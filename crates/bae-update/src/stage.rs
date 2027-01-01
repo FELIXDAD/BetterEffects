@@ -41,6 +41,10 @@ pub(crate) fn unpack(
     let _ = fs::remove_file(place.state_file());
     patiently(|| fs::create_dir(place.fresh())).map_err(of)?;
     go.wait().map_err(|_| Problem::Stopped)?;
+    #[cfg(target_os = "linux")]
+    if place.kind == Kind::AppImage {
+        crate::appimage::keep(place).map_err(of)?;
+    }
     match package.extension().and_then(|e| e.to_str()) {
         Some("zip") if delta => {
             from_delta(package, product, place, version, go).map_err(|error| {
@@ -54,12 +58,25 @@ pub(crate) fn unpack(
             unpack::zip(package, &place.fresh(), product.inside.as_deref(), u64::MAX).map_err(of)?
         }
         Some("dmg") => from_image(package, place).map_err(of)?,
+        // `….tar.gz`: Linux, which has the program for it.
+        #[cfg(target_os = "linux")]
+        Some("AppImage") if place.kind == Kind::AppImage => {
+            fs::copy(package, place.new_root()).map_err(of)?;
+        }
+        #[cfg(target_os = "linux")]
+        Some("gz") if place.kind == Kind::Folder => {
+            from_tar(package, &place.fresh()).map_err(of)?
+        }
         _ => return Err(Problem::NoPackage),
     }
     let root = place.new_root();
     let program = crate::place::program_in(place.kind, &root, &product.program);
     if !program.is_file() {
         return Err(Problem::Damaged);
+    }
+    #[cfg(target_os = "linux")]
+    if place.kind == Kind::AppImage {
+        crate::appimage::executable(&program).map_err(of)?;
     }
     #[cfg(target_os = "macos")]
     if place.kind == Kind::Bundle {
@@ -78,7 +95,7 @@ pub(crate) fn unpack(
     go.wait().map_err(|_| Problem::Stopped)?;
     let mut files = match place.kind {
         Kind::Folder => changed(&root, &place.root).map_err(of)?,
-        Kind::Bundle => Vec::new(),
+        _ => Vec::new(),
     };
     // The program last: the old one can still start until then.
     let last = program
@@ -107,6 +124,21 @@ pub(crate) fn unpack(
         why: None,
     };
     place.set_state(&state).map_err(of)
+}
+
+/// Everything is in one folder in the package.
+#[cfg(target_os = "linux")]
+fn from_tar(package: &Path, to: &Path) -> io::Result<()> {
+    let done = Command::new("tar")
+        .args(["--strip-components=1", "--no-same-owner", "-xzf"])
+        .arg(package)
+        .arg("-C")
+        .arg(to)
+        .output()?;
+    match done.status.success() {
+        true => Ok(()),
+        false => Err(io::Error::other(String::from_utf8_lossy(&done.stderr))),
+    }
 }
 
 /// Whether the new program starts on this computer and is the version it should be.
@@ -215,11 +247,19 @@ fn from_delta(
     let mut open = |name: &str, take: &mut dyn FnMut(&mut dyn io::Read) -> io::Result<()>| {
         take(&mut archive.by_name(name).map_err(io::Error::other)?)
     };
-    let root = place.new_root();
+    let (old, root) = (&place.root, place.new_root());
+    #[cfg(target_os = "linux")]
+    let kept = place.kept();
+    #[cfg(target_os = "linux")]
+    let (old, root) = if place.kind == Kind::AppImage {
+        (&kept, place.fresh())
+    } else {
+        (old, root)
+    };
     fs::create_dir_all(&root)?;
     let versions = (product.version.to_string(), version.to_string());
     let versions = (&*versions.0, &*versions.1);
-    bae_delta::build(&mut open, versions, &place.root, &root, &|| go.wait()).map(drop)
+    bae_delta::build(&mut open, versions, old, &root, &|| go.wait()).map(drop)
 }
 
 /// The files of the new version in `new` that `old` has otherwise or not at all: the others

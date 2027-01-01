@@ -891,6 +891,13 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "The decoder is downloading. You can go on working.",
         "解码组件在后台下载，可以接着做别的。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Download the decoder archive from rimlight.studio",
+        "从 rimlight.studio 下载解码包",
+    ),
+    #[cfg(target_os = "linux")]
+    ("Choose downloaded file…", "选择下载好的文件…"),
     ("Retry", "重试"),
     ("Skip unavailable files", "跳过无法读取的文件"),
     ("Relink Assets", "批量重新链接素材"),

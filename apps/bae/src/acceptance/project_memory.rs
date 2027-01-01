@@ -279,7 +279,7 @@ fn measure(phase: &str, work: impl FnOnce()) -> u64 {
 fn profile_case() {
     let path = path();
     let case = path.file_stem().unwrap().to_str().unwrap();
-    let mut app = Gui::new();
+    bae_media::memory::watch(); let mut app = Gui::new();
     assert!(app.with_gpu());
     let registry = Arc::new(bae_gpu::viewport::ViewportTextureRegistry::new());
     app.app.insert_resource(registry.clone());
@@ -359,6 +359,10 @@ fn profile_case() {
             let drawing = Instant::now();
             frame(&mut h);
             costs.push(drawing.elapsed().as_micros());
+            if std::env::var_os("BAE_MEMORY_SIM").is_some() {
+                assert_eq!(bae_media::memory::preview_limit(), bae_media::memory::PreviewLimit::Normal);
+            }
+
             changes += usize::from(h.state().now() != before);
             let seen = super::project_playback::picture(&h, &registry);
             if seen.is_some() && seen != last {

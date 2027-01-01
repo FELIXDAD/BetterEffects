@@ -3603,6 +3603,14 @@ fn ram_budget_now(shared: &Shared, reserved_gb: i64, explicit: bool) -> u64 {
     static GOVERNOR: Mutex<RamGovernor> = Mutex::new(RamGovernor::new());
     let installed = bae_platform::memory::total_bytes();
     let (mut sample, free) = memory_sample(bae_platform::memory::reserve(installed, 0));
+    let (installed, free, reserved_gb, explicit) = match std::env::var("BAE_MEMORY_SIM").ok().and_then(|v| v.parse::<u64>().ok()) {
+        Some(n) => {
+            sample=MemorySample { cached:(n-13)<<30, other_resident:Some(1<<30), available:Some(3<<30) };
+            (Some(n<<30), Some(3<<30), 3, true)
+        }
+        None => (installed, free, reserved_gb, explicit),
+    };
+
     let reserve = preview_reserve(reserved_gb, explicit, installed);
     let pressure = bae_platform::memory::pressure(free, reserve);
     let mut governor = GOVERNOR.lock().unwrap();
