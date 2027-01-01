@@ -36,7 +36,7 @@ fn remote(h: &mut H, cmd: &str, params: Json) {
 #[test]
 fn remote_bar_slides_but_the_stage_and_hits_are_final() {
     let (mut h, mut tl) = shared();
-    let old = tl.bars[0].0;
+    let old = tl.last_bars[0].1;
     let layer = h.layer.clone();
     remote(
         &mut h,
@@ -45,7 +45,7 @@ fn remote_bar_slides_but_the_stage_and_hits_are_final() {
     );
     let revision = h.stage.revision();
     h.frame(&mut tl, vec![], Modifiers::NONE);
-    let goal = tl.bars[0].0;
+    let goal = tl.last_bars[0].1;
     assert!(goal.left() > old.left() + 10.);
     let painted = |h: &H| {
         h.painted_fills
@@ -74,7 +74,7 @@ fn local_moves_undo_and_playback_never_interpolate() {
     let layer = h.layer.clone();
     let params = json!({"layers":[layer],"delta":SEC});
     let final_bar =
-        |h: &H, tl: &TimelinePanel| h.painted_fills.iter().any(|(r, _)| *r == tl.bars[0].0);
+        |h: &H, tl: &TimelinePanel| h.painted_fills.iter().any(|(r, _)| *r == tl.last_bars[0].1);
     h.run("layer.shift_time", params.clone());
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(final_bar(&h, &tl));
@@ -124,7 +124,12 @@ fn new_bar_expands_and_a_removed_bar_has_no_hit_box() {
         json!({"comp":comp,"kind":"solid","name":"New"}),
     );
     h.frame(&mut tl, vec![], Modifiers::NONE);
-    let (bar, layer) = tl.bars.iter().find(|(_, l)| l != &h.layer).unwrap().clone();
+    let (layer, bar) = tl
+        .last_bars
+        .iter()
+        .find(|(l, _)| l != &h.layer)
+        .unwrap()
+        .clone();
     assert!(!h.painted_fills.iter().any(|(r, _)| *r == bar));
     h.time += 0.08;
     h.frame(&mut tl, vec![], Modifiers::NONE);
@@ -144,5 +149,5 @@ fn new_bar_expands_and_a_removed_bar_has_no_hit_box() {
     h.time += 0.08;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(short(&h));
-    assert!(tl.bars.iter().all(|(_, l)| l != &layer));
+    assert!(tl.last_bars.iter().all(|(l, _)| l != &layer));
 }
