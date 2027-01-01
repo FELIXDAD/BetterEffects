@@ -6608,3 +6608,48 @@ fn integer_sliders_without_a_stopwatch_stay_fixed() {
     "#);
     assert_eq!(result, json!([false, false, false]));
 }
+
+#[test]
+fn effect_mask_references_append_replace_and_close_gaps() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp('Pair',64,64,1,4,24);
+        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
+        for (var i=0;i<3;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
+        var refs = e.property("ADBE Effect Built In Params").property(1);
+        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
+        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
+        add(3); add(1);
+        var out = [list(),refs.property(2).propertyIndex];
+        refs.property(1).property(1).setValue(2); out.push(list());
+        try { refs.property(2).property(1).setValue(7); } catch (error) { out.push(list()); }
+        refs.property(1).remove(); out.push(list(),e.__mask());
+        e.__mask(0); out.push(list()); out
+    "#);
+    assert_eq!(out, norm(json!([[3, 1], 2, [2, 1], [2, 1], [1], 1, []])));
+}
+
+#[test]
+fn removing_one_effect_mask_is_one_undo_step_even_with_duplicates() {
+    let mut fx = Fx::new();
+    fx.ok(r#"
+        var c = app.project.items.addComp('Order',64,64,1,4,24);
+        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
+        for (var i=0;i<2;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
+        var refs = e.property("ADBE Effect Built In Params").property(1);
+        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
+        add(2); add(1); add(2); 0
+    "#);
+    let list = r#"
+        var refs = app.project.item(1).layer(1).property("Effects").property(1).property("ADBE Effect Built In Params").property(1);
+        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
+    "#;
+    assert_eq!(
+        fx.ok(&format!("{list} refs.property(1).remove(); list()")),
+        norm(json!([1, 2]))
+    );
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(fx.ok(&format!("{list} list()")), norm(json!([2, 1, 2])));
+}

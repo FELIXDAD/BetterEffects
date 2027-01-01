@@ -37,7 +37,7 @@ PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变
 PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
 PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_SaveProject	part	报错；AE 存盘
+PF AE Adv App Suite	PF_SaveProject	part	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
 PF AE App Suite	PF_CreateNewAppProgressDialog	part	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄
@@ -54,7 +54,6 @@ PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
-PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
 command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、复制、释放、压平、还原、插值和比较。没有转文字、读文字
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
@@ -85,7 +84,7 @@ change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
 get_platform_data	PF_PlatData_RES_REFNUM	none	报“没有”；老 Mac 才用
 get_platform_data	PF_PlatData_SP_PLUG_REF	none	报“没有”；老 Mac 才用
-callback	abort	part	渲染时可收到宿主的取消信号，其他命令仍答继续
+callback	abort	part	渲染只查本帧的取消信号，命令只查询本线程当前进度条。无可取消操作时继续
 callback	progress	nothing	BAE 没有单帧的进度条
 callback	app	none	报错并写日志
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
@@ -94,10 +93,10 @@ callback	info_draw_text	part	自绘控件事件期间写入信息面板，按本
 callback	begin_sampling	part	空参数也成功，透明边缘同步返回，待核对旧采样表
 callback	end_sampling	part	空参数也成功，透明边缘同步返回，待核对旧采样表
 callback	checkin_layer_pixels	nothing	
-AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	插件自己记得住，合成面板的栏不变（日志说一次）
-AEGP Comp Suite	AEGP_SetShowBlendModes	part	插件自己记得住，合成面板的栏不变（日志说一次）
-AEGP Effect Suite	AEGP_AddEffectMask	part	BAE 的效果只能限在一张蒙版里，第二张拒绝；不给那个属性的流
-AEGP Effect Suite	AEGP_SetEffectMask	part	BAE 的效果只能限在一张蒙版里；不给那个属性的流
+AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
+AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
+AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
+AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
 AEGP Render Options Suite	AEGP_SetFieldRender	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_GetFieldRender	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
@@ -116,7 +115,7 @@ AEGP Camera Suite	AEGP_SetCameraFilmSize	part	插件自己记得住，BAE 的摄
 AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份
-AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	播放时不问插件，所以永远答“没在播放”
+AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
 AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝

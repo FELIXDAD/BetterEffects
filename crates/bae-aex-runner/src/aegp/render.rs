@@ -509,7 +509,7 @@ impl Options {
             self.world,
             self.time,
             self.downsample,
-            (self.effects != ALL).then_some(self.effects),
+            super::pictures::Settings::Layer((self.effects != ALL).then_some(self.effects)),
         )
     }
 
@@ -603,7 +603,13 @@ pub(super) unsafe extern "C" fn render_layer(
         let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
         let every = super::pictures::factor(o.downsample);
         let effects = (o.effects != ALL).then_some(o.effects);
-        return match super::pictures::drawn(&of, time, every, format, effects) {
+        return match super::pictures::drawn(
+            &of,
+            time,
+            every,
+            format,
+            super::pictures::Settings::Layer(effects),
+        ) {
             Ok(picture) => {
                 let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
                 *out = picture

@@ -3995,6 +3995,52 @@ impl Shell {
         bae_aex::effect::scripts::set_busy(drags || plays && front);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+            if let Some(query) = asked.source.strip_prefix("/*BAE*//*column:") {
+                let mut fields = query.trim_end_matches("*/").split(',');
+                let id = fields.next().and_then(|s| s.parse::<u32>().ok());
+                let slot = fields.next().and_then(|s| s.parse::<usize>().ok());
+                let change = fields.next();
+                let stage = self.document.stage();
+                let result = if let (Some(id), Some(slot @ 0..=1), Some(change @ ("0" | "1" | "?"))) =
+                    (id, slot, change)
+                    && let Some(comp) = bae_motion::query::comps(stage)
+                        .into_iter()
+                        .find(|p| stage.persistent_id(p) == i64::from(id))
+                    && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
+                {
+                    let set = (change != "?").then_some(change == "1");
+                    let value = session.lock().plugin_column(&comp, slot, set);
+                    if set.is_some() {
+                        self.workspace.show_panel("timeline");
+                        self.request_redraw();
+                    }
+                    Ok(value.map_or_else(String::new, |v| u8::from(v).to_string()))
+                } else {
+                    Err("unknown timeline or column".into())
+                };
+                return (result, self.document.stage().revision());
+            }
+            if asked.source == "/*BAE*/app.project.save()" {
+                let before = self.document.location().map(std::path::Path::to_owned);
+                let result = crate::view_state::save_for_effect(
+                    &mut self.app,
+                    &mut self.document,
+                    &mut self.workspace,
+                );
+                if result.is_ok() {
+                    self.after_file_command(true, before.as_deref());
+                    self.request_redraw();
+                }
+                return (result, self.document.stage().revision());
+            }
+            if plays
+                && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
+                && let Some(time) = session
+                    .lock()
+                    .plugin_preview(&asked.source, |p| self.document.stage().persistent_id(p))
+            {
+                return (Ok(time), self.document.stage().revision());
+            }
             let mut source = asked.source.clone();
             if let Some(step) = asked.step.as_ref().filter(|step| !step.name.is_empty()) {
                 // (It names the step the user undoes.)

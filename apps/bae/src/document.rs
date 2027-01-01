@@ -3933,6 +3933,66 @@ mod tests {
         doc.stage().prim(&path.parse().unwrap()).is_some()
     }
 
+    fn effect_save(doc: &mut Document) -> Result<String, String> {
+        let mut builder = bae_app::AppBuilder::new();
+        builder.add_module(bae_ui_motion::MotionUiModule);
+        let mut app = builder.build();
+        let mut workspace = crate::ui::Workspace::new(&mut app, bae_ui::WorkbenchState::default());
+        crate::view_state::save_for_effect(&mut app, doc, &mut workspace)
+    }
+
+    #[test]
+    fn idle_effect_save_waits_for_disk_and_leaves_an_existing_save_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Effect.bae");
+        let mut doc = Document::new(None);
+        assert!(effect_save(&mut doc).is_err());
+        doc.save_as(&path).unwrap();
+        doc.save_on_worker(Arc::new(|| {}));
+        create(&mut doc, "/Before");
+        doc.save().unwrap();
+        create(&mut doc, "/After");
+        assert_eq!(
+            effect_save(&mut doc).unwrap_err(),
+            "save already in progress"
+        );
+        doc.wait_save().unwrap().result.unwrap();
+        assert!(!doc.is_saving() && doc.is_dirty());
+        let mut back = Document::new(None);
+        back.open(&path).unwrap();
+        assert!(has(&back, "/Before") && !has(&back, "/After"));
+        effect_save(&mut doc).unwrap();
+        assert!(!doc.is_saving() && !doc.is_dirty());
+        back.open(&path).unwrap();
+        assert!(has(&back, "/After"));
+    }
+
+    #[test]
+    fn idle_effect_save_keeps_a_writable_team_and_rejects_read_only_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Shared.bae");
+        let mut doc = Document::new(None);
+        doc.save_as_folder(&path).unwrap();
+        doc.share(ClientId::new("editor").unwrap(), Arc::new(|| {}))
+            .unwrap();
+        create(&mut doc, "/Together");
+        effect_save(&mut doc).unwrap();
+        assert!(doc.sharing().unwrap().connection().is_some());
+        let mut back = Document::new(None);
+        back.open(&path).unwrap();
+        assert!(has(&back, "/Together"));
+        // Offline the last access reported by the link is authoritative.
+        doc.pause_link();
+        doc.wait_own_link(Instant::now() + std::time::Duration::from_secs(10));
+        create(&mut doc, "/Private");
+        doc.sharing_mut().unwrap().access = Access::Read;
+        assert!(doc.read_only());
+        assert_eq!(effect_save(&mut doc).unwrap_err(), "read-only project");
+        assert!(!doc.is_saving());
+        back.open(&path).unwrap();
+        assert!(!has(&back, "/Private"));
+    }
+
     /// Pumps both shared documents until `done` (a minute at most).
     fn sync_until(a: &mut Document, b: &mut Document, done: impl Fn(&Document, &Document) -> bool) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);

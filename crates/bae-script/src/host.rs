@@ -2813,6 +2813,16 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             Ok(Json::Null)
         }
+        "effectMaskSlots" => {
+            let effect = path(args, "path")?;
+            let prim = view(s.stage(), &effect)?;
+            let slots: Vec<_> = (0..)
+                .map_while(|slot| prim.value(&bae_model::effect::mask_attr(slot))?.as_prim_ref())
+                .map(|mask| mask_index(s.stage(), mask))
+                .filter(|&place| place != 0)
+                .collect();
+            Ok(json!(slots))
+        }
         "sample" => {
             let (p, attr) = (path(args, "path")?, string(args, "attr")?);
             if let Some(style) = style_value(&p, &attr).filter(|_| !s.stage().has_prim(&p)) {
