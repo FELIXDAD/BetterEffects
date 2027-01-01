@@ -1664,6 +1664,16 @@ impl Shell {
                 return;
             }
             ids::ABOUT => self.workspace.show_about(),
+            crate::updates::CHECK if inv.params.as_bool() == Some(true) => {
+                if let Some(version) = self
+                    .document
+                    .sharing()
+                    .and_then(|shared| shared.peer.as_ref())
+                    .and_then(|peer| peer.version.as_deref())
+                {
+                    self.workspace.team_release(version);
+                }
+            }
             crate::updates::CHECK => self.workspace.check_for_updates(),
             ids::REVEAL_PROJECT => {
                 if let Some(path) = self.document.location() {

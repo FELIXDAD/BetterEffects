@@ -27,6 +27,7 @@ pub struct Report {
     pub bytes: u64,
     pub bytes_per_second: u64,
     pub version: Option<String>,
+    pub version_action: Option<&'static str>,
     pub team: Option<String>,
 }
 
@@ -173,16 +174,15 @@ impl Form {
                                 .replace("{team}", team),
                             _ => version.to_owned(),
                         };
-                        let update = report.different_version().then_some("Update");
                         if row(
                             ui,
                             "BAE Version",
                             &description,
                             !report.different_version(),
-                            update,
+                            report.version_action,
                             None,
                         ) {
-                            answer = Some(Some(("app.check_updates", serde_json::Value::Null)));
+                            answer = Some(Some(("app.check_updates", true.into())));
                         }
                         for (title, items) in
                             [("Fonts", &report.fonts), ("Plug-ins", &report.plugins)]
@@ -359,6 +359,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("BAE Version", "BAE 版本"),
     ("Update", "更新"),
+    ("Release Page", "查看该版本"),
     ("Fonts", "字体"),
     ("Plug-ins", "插件"),
     ("Missing Fonts", "缺少字体"),
