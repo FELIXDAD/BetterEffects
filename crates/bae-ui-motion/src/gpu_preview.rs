@@ -1711,7 +1711,7 @@ impl GpuPreview {
             resolution,
             display: self.display,
             roi: self.roi,
-            keep_shown: false,
+            keep_shown: self.keep_shown,
             plays: false,
             measure: false,
             samples: None,

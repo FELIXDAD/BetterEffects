@@ -1932,6 +1932,7 @@ impl Panel for CompositionViewer {
             || self.nudge.is_some()
             || self.select.drag.is_some()
             || self.select.path_dragging()
+            || self.camera_drag.is_some()
             || self.pen.path_preview().is_some()
             || self.feather.path_preview().is_some()
             || self.type_tool.edited_layer().is_some();
@@ -2307,24 +2308,26 @@ impl Panel for CompositionViewer {
         }
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
-        if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
-            camera_tool::frame(
-                &mut self.camera_drag,
-                &resp,
-                ui,
-                cx,
-                &session,
-                &info.path,
-                &comp,
-                size,
-                &view,
-                camera_tool,
-                time,
-                dolly_notches,
-                self.prefs.reverse_dolly_drag,
-            );
-        }
-        let dragged = (self.camera_drag.as_ref()).and_then(|d| d.project_camera());
+        let dragged =
+            if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
+                camera_tool::frame(
+                    &mut self.camera_drag,
+                    &resp,
+                    ui,
+                    cx,
+                    &session,
+                    &info.path,
+                    &comp,
+                    size,
+                    &view,
+                    camera_tool,
+                    time,
+                    dolly_notches,
+                    self.prefs.reverse_dolly_drag,
+                )
+            } else {
+                None
+            };
         let preview_camera = dragged.or_else(|| {
             session.lock().views3d.get(&info.path).and_then(|v| {
                 let kept = comp.default_camera.as_ref();
@@ -2366,6 +2369,9 @@ impl Panel for CompositionViewer {
             // Footage that is not decoded yet: the picture stays until the live
             // thread has made the next one.
             g.never_waits = true;
+            // A live texture can remain on screen after button-up while the
+            // committed frame is pending. Never render over that texture.
+            g.keep_shown = true;
             // Edits render on the live thread, never on this one.
             g.draft_mask = self
                 .shape
