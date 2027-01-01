@@ -129,6 +129,8 @@ fn check<const N: usize>(h: &mut H, layers: &[PrimPath; N], cases: &[(&str, [&st
             let session = h.session();
             let mut s = session.lock();
             s.selected_layers = vec![layers[0].clone()];
+            // Each independent case starts with a fresh outline.
+            s.tabs.remove(&h.comp);
             s.reveal.clear();
             s.hidden_rows.clear();
             s.besides.clear();
@@ -610,6 +612,8 @@ fn the_keys_leave_the_selection() {
             let session = h.session();
             let mut s = session.lock();
             s.selected_layers = vec![layer.clone()];
+            // Each independent case starts with a fresh outline.
+            s.tabs.remove(&h.comp);
             s.reveal.clear();
             s.selected_props = selected.clone();
             s.selected_keys = keys.clone();
@@ -687,6 +691,8 @@ fn an_expression_that_is_added_opens_the_way_to_it() {
         {
             let mut s = session.lock();
             s.selected_layers = vec![layer.clone()];
+            // Each independent case starts with a fresh outline.
+            s.tabs.remove(&h.comp);
             s.reveal.clear();
             s.open_expressions.clear();
         }
