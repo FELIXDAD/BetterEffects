@@ -1,0 +1,200 @@
+name: Market Windows release costs
+on:
+  push:
+    branches: [tmp/market018-one18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  measure:
+    runs-on: windows-2025
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure plain
+        if: (success() || failure())
+        run: |
+          git checkout -q 2722cea3b5615a6e63e45b514f5c7f634210845f
+          cargo xtask size --no-breakdown --json size-plain.json || test -s size-plain.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE plain $bytes"
+          echo "plain $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'plain' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+
+          if ((bytes-53709824>150000)) || [[ "$NEED_REDUCTION" == true ]]; then
+            mkdir -p crates/bae-plugin/examples
+            git show "$GITHUB_SHA:tools/market/measure_pixels.rs" > crates/bae-plugin/examples/measure_pixels.rs
+            cargo run --release --locked -p bae-plugin --example measure_pixels
+            rm crates/bae-plugin/examples/measure_pixels.rs
+          fi
+      - name: Measure reduced
+        if: (success() || failure()) && env.NEED_REDUCTION == 'true'
+        run: |
+          git checkout -q 3c778d8e76609980cc636824d53a1869cce263c9
+          cargo xtask size --no-breakdown --json size-reduced.json || test -s size-reduced.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE reduced $bytes"
+          echo "reduced $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'reduced' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+
+          if ((bytes-53709824>150000)) || [[ "$NEED_REDUCTION" == true ]]; then
+            mkdir -p crates/bae-plugin/examples
+            git show "$GITHUB_SHA:tools/market/measure_pixels.rs" > crates/bae-plugin/examples/measure_pixels.rs
+            cargo run --release --locked -p bae-plugin --example measure_pixels
+            rm crates/bae-plugin/examples/measure_pixels.rs
+          fi
+      - name: Measure aex
+        if: (success() || failure()) && env.NEED_REDUCTION != 'true'
+        run: |
+          git checkout -q e4e316d46d0d7bdad9b59165e24b313e74637e45
+          cargo xtask size --no-breakdown --json size-aex.json || test -s size-aex.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE aex $bytes"
+          echo "aex $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'aex' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure aexsmall
+        if: (success() || failure()) && env.NEED_REDUCTION == 'true'
+        run: |
+          git checkout -q fb5f538040c9b36dad99a2d47d5b16bf37a781df
+          cargo xtask size --no-breakdown --json size-aexsmall.json || test -s size-aexsmall.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE aexsmall $bytes"
+          echo "aexsmall $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'aexsmall' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure ext
+        if: (success() || failure())
+        run: |
+          git checkout -q 3e489178389535aed8236991098be2ab3f305344
+          cargo xtask size --no-breakdown --json size-ext.json || test -s size-ext.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE ext $bytes"
+          echo "ext $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'ext' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure scripts
+        if: (success() || failure())
+        run: |
+          git checkout -q 6c1b3b039a9a289a7e1271ebbca7ecba7e9b15e5
+          cargo xtask size --no-breakdown --json size-scripts.json || test -s size-scripts.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE scripts $bytes"
+          echo "scripts $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'scripts' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure fonts
+        if: (success() || failure())
+        run: |
+          git checkout -q d8982e6006288d3edf23b2cb82ff0b1e7a3939b8
+          cargo xtask size --no-breakdown --json size-fonts.json || test -s size-fonts.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE fonts $bytes"
+          echo "fonts $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'fonts' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure skins
+        if: (success() || failure())
+        run: |
+          git checkout -q c78425666f1ad03e83e0fae6a9adcb946ac26ad9
+          cargo xtask size --no-breakdown --json size-skins.json || test -s size-skins.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE skins $bytes"
+          echo "skins $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'skins' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure installed
+        if: (success() || failure())
+        run: |
+          git checkout -q 20429eb20e53173d6d10133174eaabc68cf56464
+          cargo xtask size --no-breakdown --json size-installed.json || test -s size-installed.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE installed $bytes"
+          echo "installed $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'installed' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure shared
+        if: (success() || failure())
+        run: |
+          git checkout -q e0fc20c74363e0773d84c2ff182abf97d178a7f0
+          cargo xtask size --no-breakdown --json size-shared.json || test -s size-shared.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE shared $bytes"
+          echo "shared $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'shared' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure reviewed
+        if: (success() || failure())
+        run: |
+          git checkout -q 47b3b278487191212a78e80079813df027d34bd3
+          cargo xtask size --no-breakdown --json size-reviewed.json || test -s size-reviewed.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE reviewed $bytes"
+          echo "reviewed $bytes" >> "$GITHUB_STEP_SUMMARY"
+          if [[ 'reviewed' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Capture the classic Night Harbor skin
+        if: (success() || failure())
+        run: |
+          git show "$GITHUB_SHA:tools/market/harbor018.py" > tools/market/harbor018.py
+          python -X utf8 tools/market/harbor018.py
+      - name: Capture the official 40-icon skin from a clean installation
+        if: (success() || failure())
+        run: |
+          mkdir -p sample
+          git archive 914c6bbcd48cdb9adc72edb6033f14dfcd47de17 assets/skins/bae.toml assets/skins/icons | tar -xf - -C sample
+          git show "$GITHUB_SHA:tools/market/preview018.py" > tools/market/preview018.py
+          python -X utf8 tools/market/preview018.py
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: preview
+          path: preview-artifact
+          if-no-files-found: warn
+      - name: Check Windows-specific desktop code
+        if: (success() || failure())
+        run: |
+          git checkout -q 2722cea3b5615a6e63e45b514f5c7f634210845f
+          if [[ "$NEED_REDUCTION" == true ]]; then
+            git checkout -q 3c778d8e76609980cc636824d53a1869cce263c9
+            cargo test --locked -p bae-plugin-pixels --lib -- rows_are_aligned copy_and_swizzle_respect_roi_stride working_roundtrip
+          fi
+          cargo clippy --locked -p bae-shell -p bae-render --all-targets --no-deps -- -D warnings
+      - name: Load a user-requested CEP panel
+        if: (success() || failure())
+        run: |
+          cargo test --locked -p bae-shell --lib extensions_are_window_extensions_panels
+      - uses: actions/upload-artifact@v4
+        if: (success() || failure())
+        with:
+          name: bytes
+          path: size-*.json
