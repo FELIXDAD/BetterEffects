@@ -699,3 +699,70 @@ fn repository_updates_need_a_click_and_ask_again_only_for_new_permissions() {
     });
     assert_eq!(installed().approval, one.approval);
 }
+
+#[test]
+fn discovered_products_are_virtualized_searchable_and_reversible() {
+    use bae_platform::discovered::{Discoveries, NATIVE, Product};
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    let service = h.state().service.clone();
+    until(&mut h, "market ready", |_| !service.state().looking);
+    let list = Discoveries::new(&h.state().dirs);
+    let rows = || {
+        (0..1000)
+            .map(|i| {
+                let name = format!("Example {i}");
+                Product {
+                    kind: NATIVE,
+                    id: format!("effect:{i}"),
+                    name: name.clone(),
+                    files: vec![PathBuf::from(format!("Plug-ins/Test/{i}.aex"))],
+                    vendor: "Example".into(),
+                    effects: (0..3)
+                        .map(|j| (format!("Test {i}.{j}"), format!("Item {i}.{j}")))
+                        .collect(),
+                    ..Default::default()
+                }
+            })
+            .collect()
+    };
+    list.publish(&[NATIVE], rows());
+    let products = list.clone();
+    service.connect_ae(crate::Sources {
+        list: list.clone(),
+        turn: Default::default(),
+        reason: str::to_owned,
+        change: Box::new(move |request| match request {
+            crate::Request::Remove(ids) => products.set_removed(&ids, true),
+            crate::Request::Restore(id) => {
+                let restored = products.set_removed(&[id].into(), false);
+                products.publish(&[NATIVE], rows());
+                restored
+            }
+            _ => false,
+        }),
+    });
+    service.state().show_ae = true;
+    let start = Instant::now();
+    h.step();
+    eprintln!(
+        "Installed (1000 files / 3000 effects, including UI step): {:?}",
+        start.elapsed()
+    );
+    assert!(h.query_by_label("Uninstall Example 0").is_some());
+    assert!(h.query_by_label("Uninstall Example 990").is_none());
+    assert!(h.query_by_label("Remove Selected").is_none());
+    h.state_mut().panel.search = "Item 990.1".into();
+    h.step();
+    click(&mut h, "Uninstall Example 990");
+    click(&mut h, "Cancel");
+    assert_eq!(list.get().active.len(), 1000);
+    click(&mut h, "Uninstall Example 990");
+    click(&mut h, "Remove from BAE");
+    until(&mut h, "removed", |_| list.get().removed.len() == 1);
+    assert_eq!(list.get().active.len(), 999);
+    click(&mut h, "Removed");
+    click(&mut h, "Restore Example 990");
+    until(&mut h, "restored", |_| list.get().active.len() == 1000);
+    assert!(list.get().removed.is_empty());
+}

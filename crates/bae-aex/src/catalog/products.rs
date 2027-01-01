@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bae_aex_host::scan::{Found, Installed, scan_if};
+use bae_aex_host::scan::{Found, Installed, scan_if, scan_indexed};
 use bae_platform::discovered::{Discoveries, NATIVE, Product};
 use parking_lot::Mutex;
 
@@ -24,10 +24,36 @@ struct Files {
     rows: BTreeMap<String, Product>,
     folders: Vec<PathBuf>,
     stamps: BTreeMap<PathBuf, (u64, u64)>,
+    directories: Vec<(PathBuf, (u64, u64))>,
     pending: BTreeMap<String, String>,
+    broken: BTreeMap<String, String>,
     versions: BTreeMap<String, bae_aex_host::pipl::EffectVersion>,
     held: BTreeSet<String>,
     general: Option<PathBuf>,
+}
+
+impl Files {
+    fn waiting(&self) -> impl Iterator<Item = &Product> {
+        self.pending
+            .keys()
+            .chain(self.broken.keys())
+            .filter_map(|id| self.rows.get(id))
+    }
+
+    fn watch(&mut self, dirs: Vec<PathBuf>) {
+        self.directories = dirs
+            .into_iter()
+            .map(|path| {
+                let at = stamp(&path);
+                (path, at)
+            })
+            .collect();
+    }
+
+    fn changed(&self) -> bool {
+        self.directories.iter().any(|(p, old)| stamp(p) != *old)
+            || self.stamps.iter().any(|(p, old)| stamp(p) != *old)
+    }
 }
 
 fn version(i: &Installed) -> String {
@@ -82,15 +108,23 @@ impl Index {
         let mut files = self.files.lock();
         files.folders = folders.to_vec();
         files.stamps.clear();
-        let mut found = scan_if(folders, |path| {
-            if self.external(path) && !packages.iter().any(|p| path.starts_with(p)) {
-                if view.skip(NATIVE, path) {
-                    return false;
+        files.pending.retain(|id, _| !view.excluded(id));
+        files.broken.retain(|id, _| !view.excluded(id));
+        let mut directories = Vec::new();
+        let mut found = scan_indexed(
+            folders,
+            |path| {
+                if self.external(path) && !packages.iter().any(|p| path.starts_with(p)) {
+                    if view.skip(NATIVE, path) {
+                        return false;
+                    }
+                    files.stamps.insert(path.to_owned(), stamp(path));
                 }
-                files.stamps.insert(path.to_owned(), stamp(path));
-            }
-            startup.enabled(path)
-        });
+                startup.enabled(path)
+            },
+            &mut directories,
+        );
+        files.watch(directories);
         // A moved file can be identified only after reading its static descriptor.
         if !view.removed.is_empty() {
             let removed: BTreeSet<_> = view
@@ -117,6 +151,7 @@ impl Index {
         files.held = files
             .pending
             .keys()
+            .chain(files.broken.keys())
             .filter_map(|id| files.rows.get(id))
             .filter(|row| !view.excluded(&row.id))
             .flat_map(|row| row.effects.iter().map(|(key, _)| key.clone()))
@@ -127,6 +162,14 @@ impl Index {
         found
             .others
             .retain(|i| !files.held.contains(i.descriptor.match_name.as_str()));
+        if !files.held.is_empty() {
+            let waiting = |path: &Path| files.waiting().any(|r| r.files.iter().any(|p| p == path));
+            found.unread.retain(|(path, _)| !waiting(path));
+            found.skipped.retain(|e| !waiting(&e.path));
+            found.general.retain(|p| !waiting(p));
+            found.effects.retain(|i| !waiting(&i.path));
+            found.others.retain(|i| !waiting(&i.path));
+        }
         found
     }
 
@@ -151,10 +194,8 @@ impl Index {
             let item = Product::file(NATIVE, path);
             rows.insert(item.id.clone(), item);
         }
-        for id in files.pending.keys() {
-            if let Some(old) = files.rows.get(id) {
-                rows.insert(id.clone(), old.clone());
-            }
+        for old in files.waiting() {
+            rows.insert(old.id.clone(), old.clone());
         }
         let mut by_path = BTreeMap::new();
         for i in found {
@@ -237,7 +278,19 @@ impl Known {
                 files.rows.insert(row.id.clone(), row);
             }
         }
-        list.native(files.rows.values().cloned().collect());
+        list.native(
+            files
+                .rows
+                .values()
+                .map(|row| {
+                    let mut item = row.clone();
+                    if let Some(why) = files.broken.get(&item.id) {
+                        item.problem.clone_from(why);
+                    }
+                    item
+                })
+                .collect(),
+        );
         if !files.pending.is_empty() {
             list.offer(&files.pending);
         }
@@ -276,26 +329,70 @@ impl crate::Again {
         };
         let view = list.get();
         let mut files = index.files.lock();
-        let packages = crate::PLUGGED.lock().clone();
-        let mut changed = false;
-        let found = scan_if(&files.folders, |path| {
-            if !index.external(path)
-                || packages.iter().any(|p| path.starts_with(p))
-                || view.skip(NATIVE, path)
-            {
-                return false;
-            }
-            if files.stamps.get(path) == Some(&stamp(path)) {
-                return false;
-            }
-            changed = true;
-            true
-        });
-        if !changed {
+        if !files.changed() {
             return false;
         }
-        let mut newer = BTreeMap::new();
+        let folders = files.folders.clone();
+        let mut directories = Vec::new();
+        let packages = crate::PLUGGED.lock().clone();
+        let mut changed = BTreeSet::new();
+        let found = scan_indexed(
+            &folders,
+            |path| {
+                if !index.external(path)
+                    || packages.iter().any(|p| path.starts_with(p))
+                    || view.skip(NATIVE, path)
+                {
+                    return false;
+                }
+                let now = stamp(path);
+                if files.stamps.get(path) == Some(&now) {
+                    return false;
+                }
+                files.stamps.insert(path.to_owned(), now);
+                changed.insert(path.to_owned());
+                true
+            },
+            &mut directories,
+        );
+        files.watch(directories);
+        files.stamps.retain(|p, _| p.exists());
+        if changed.is_empty() {
+            return false;
+        }
+        let mut newer = files.pending.clone();
         let mut added = false;
+        let mut broken = files.broken.clone();
+        for row in files
+            .rows
+            .values()
+            .filter(|row| row.files.iter().any(|p| changed.contains(p)))
+        {
+            newer.remove(&row.id);
+            broken.remove(&row.id);
+            if let Some(e) = found.skipped.iter().find(|e| row.files.contains(&e.path)) {
+                broken.insert(row.id.clone(), e.why.clone());
+            }
+        }
+        for path in found
+            .general
+            .iter()
+            .chain(found.unread.iter().map(|(p, _)| p))
+            .chain(found.fx_console.iter())
+        {
+            if !files.rows.values().any(|row| row.files.contains(path)) {
+                added = true;
+            }
+        }
+        for entry in &found.skipped {
+            if !files
+                .rows
+                .values()
+                .any(|row| row.files.contains(&entry.path))
+            {
+                added = true;
+            }
+        }
         for i in &found.effects {
             let (id, _) = identify(i);
             if view.excluded(&id) {
@@ -319,13 +416,97 @@ impl crate::Again {
             }
         }
         files.pending = newer;
-        let changes = list.offer(&files.pending);
-        if added {
-            drop(files);
-            self.search_again();
-            self.known.publish();
-            return true;
+        let failures = files.broken != broken;
+        files.broken = broken;
+        if !added && !failures {
+            return list.offer(&files.pending);
         }
-        changes
+        drop(files);
+        if added {
+            self.search_again();
+        }
+        self.known.publish();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bae_aex_host::{binary, testing};
+    use bae_platform::AppDirs;
+    use bae_plugin::AppEffectRegistries;
+
+    #[test]
+    fn only_a_confirmed_suite_shares_a_row_and_only_selected_updates_move() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under_root(temp.path().join("home"));
+        let list = Discoveries::new(&dirs);
+        let mut index = Index::default();
+        index.attach(list, &dirs);
+        let registry = AppEffectRegistries {
+            definitions: Arc::new(bae_app::Registry::default()),
+            effects: Arc::new(bae_app::Registry::default()),
+        };
+        let suite = temp.path().join("Sapphire");
+        let items: Vec<_> = ["S_One", "S_Two", "S_Three", "Example"]
+            .into_iter()
+            .map(|name| {
+                let path = suite.join(format!("{name}.plugin"));
+                testing::effect_bundle(&path, name, name, 1);
+                let mut d = binary::read_plugin(&path).unwrap().effects.remove(0);
+                if name != "S_Three" {
+                    d.category = "Sapphire Render".into();
+                }
+                index.files.lock().stamps.insert(path.clone(), stamp(&path));
+                Installed {
+                    path,
+                    descriptor: d,
+                    effect: 0,
+                    in_ae: false,
+                }
+            })
+            .collect();
+        index.keep(&items, &[], &registry);
+        let mut files = index.files.lock();
+        assert_eq!(files.rows.len(), 3);
+        assert_eq!(files.rows["suite:Sapphire"].effects.len(), 2);
+        for id in ["suite:Sapphire", "effect:S_Three"] {
+            files.pending.insert(id.into(), "2.0".into());
+        }
+        files.pending.remove("suite:Sapphire");
+        drop(files);
+        index.keep(&[], &[], &registry);
+        let files = index.files.lock();
+        assert_eq!(files.rows.len(), 1);
+        assert_eq!(files.rows["effect:S_Three"].version, "1.0");
+    }
+
+    #[test]
+    fn focus_probe_only_reads_metadata_and_sees_nested_installs() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut files = Files::default();
+        for n in 0..1000 {
+            let path = root.join(format!("{n}.aex"));
+            std::fs::write(&path, "test").unwrap();
+            files.stamps.insert(path.clone(), stamp(&path));
+        }
+        let nested = root.join("vendor");
+        std::fs::create_dir(&nested).unwrap();
+        files.watch(vec![root.to_owned(), nested.clone()]);
+        let start = std::time::Instant::now();
+        assert!(!files.changed());
+        eprintln!(
+            "1000 installed files, warm metadata check: {:?}",
+            start.elapsed()
+        );
+        std::fs::write(root.join("999.aex"), "longer").unwrap();
+        assert!(files.changed());
+        let file = root.join("999.aex");
+        files.stamps.insert(file.clone(), stamp(&file));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(nested.join("new.aex"), "new").unwrap();
+        assert!(files.changed());
     }
 }
