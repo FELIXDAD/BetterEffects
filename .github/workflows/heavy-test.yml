@@ -1,0 +1,60 @@
+name: Check identical turbulence and blur pixels
+on:
+  push:
+    branches: ['tmp/sdk-019-shader-*']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: "1"
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libasound2-dev libxkbcommon-dev libwayland-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+      - run: |
+          rustup toolchain install || rustup show
+          rustc -vV
+          cargo fmt -p bae-effects -- --check
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Same driver, unmodified effects
+        run: |
+          set -eu
+          git restore --source=1a8b5f1c645563fc1f8bdc0638d5b8a05ca68530 -- crates/bae-effects/src
+          PIXEL_OUT=baseline cargo test --locked -p bae-effects --test heavy_pixels -- --nocapture
+          git restore --source=HEAD -- crates/bae-effects/src
+      - name: Same driver, new effects
+        run: |
+          set -eu
+          git diff --exit-code HEAD -- crates/bae-effects/src
+          PIXEL_OUT=trial cargo test --locked -p bae-effects --test heavy_pixels -- --nocapture
+          cd crates/bae-effects
+          python ../../.github/check_pixels.py
+      - name: GPU cases and lints
+        if: ${{ !cancelled() && hashFiles('crates/bae-effects/trial/*') != '' }}
+        run: |
+          cargo test --locked -p bae-effects --test distort --test blur -- --test-threads=1
+          cargo clippy --locked -p bae-effects --all-targets -- -D warnings
