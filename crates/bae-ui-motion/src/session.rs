@@ -1532,8 +1532,11 @@ impl Session {
 
     /// Scrubbing a point or activating its picker targets that property.
     pub(crate) fn select_effect_point(&mut self, effect: &PrimPath, attr: &str) {
-        if matches!(&self.selected_props[..], [(p, a)] if p == effect && a == attr)
-            && self.selected_effects.is_empty()
+        // A selected property may already be part of a multi-property edit.
+        if self
+            .selected_props
+            .iter()
+            .any(|(p, a)| p == effect && a == attr)
         {
             return;
         }

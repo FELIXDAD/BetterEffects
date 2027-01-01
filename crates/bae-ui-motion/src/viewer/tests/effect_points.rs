@@ -56,8 +56,13 @@ fn effect_point_timeline_property_shows_both_handles_and_allows_a_live_drag() {
         h.session().lock().selected_effects.is_empty(),
         "Delete still acts on the property"
     );
+    h.session()
+        .lock()
+        .selected_props
+        .push((fx.clone(), bae_model::effect::param_attr(3)));
     h.drag_to((120., 90.), (180., 115.), Modifiers::NONE);
     h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_props.len(), 2);
     assert!(shows_point(&h, 180., 115.));
     assert_eq!(h.value(&fx, &attr), Some(Value::Vec2([120., 90.])));
     let r = h.release((180., 115.), Modifiers::NONE);
