@@ -17,25 +17,15 @@ pub(super) struct Screen {
 
 #[cfg(windows)]
 fn describe(m: &MonitorHandle) -> Option<(String, String, [u32; 2])> {
-    use windows::Win32::Graphics::Gdi::{
-        DISPLAY_DEVICEW, EnumDisplayDevicesW, GetMonitorInfoW, HMONITOR, MONITORINFOEXW,
-    };
+    use windows::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
     use windows::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
-    use winit::platform::windows::MonitorHandleExtWindows as _;
-
-    // winit's Windows size() and name() unwrap GetMonitorInfoW. A removed
-    // monitor can disappear between enumeration and this call.
-    let mut info = MONITORINFOEXW::default();
-    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let info = super::super::win_dpi::monitor_info(m)?;
     let mut device = DISPLAY_DEVICEW {
         cb: size_of::<DISPLAY_DEVICEW>() as u32,
         ..Default::default()
     };
-    // SAFETY: both out structures are sized. szDevice is NUL terminated on success.
+    // SAFETY: the structure is sized. szDevice is NUL terminated on success.
     unsafe {
-        GetMonitorInfoW(HMONITOR(m.hmonitor() as _), &mut info.monitorInfo)
-            .ok()
-            .ok()?;
         let _ = EnumDisplayDevicesW(
             windows_core::PCWSTR(info.szDevice.as_ptr()),
             0,

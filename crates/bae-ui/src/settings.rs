@@ -639,6 +639,20 @@ impl SettingsDialog {
         &self.draft
     }
 
+    /// A shortcut can select a first monitor while the dialog is open.
+    pub fn preview_video(&mut self, prefs: &Preferences) {
+        self.set(
+            bae_prefs::keys::TRANSMIT,
+            prefs.bool(bae_prefs::keys::TRANSMIT),
+        );
+        for id in prefs.video_devices() {
+            if !self.draft.video_devices().any(|d| d == id) {
+                self.draft.set_video_device(id, true);
+                self.display_changed = true;
+            }
+        }
+    }
+
     /// Sets a draft value (host answers to Choose…, tests).
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
         if self.draft.set(key, value) {
@@ -1197,7 +1211,7 @@ impl SettingsDialog {
                         };
                         ui.add_sized(
                             vec2(check - 122.0, 22.0),
-                            egui::Label::new(&name).truncate(),
+                            egui::Label::new(&name).halign(egui::Align::Min).truncate(),
                         )
                         .on_hover_text(name);
                         dialog::at_x(ui, check - 114.0);
