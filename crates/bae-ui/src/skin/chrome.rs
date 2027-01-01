@@ -6,7 +6,7 @@ pub(crate) fn apply(style: SkinStyle) {
 
     crate::dock::bind_tabs(style);
 
-    // Button
+    crate::dialog::bind_buttons(style);
 
     // Dropdown
 
