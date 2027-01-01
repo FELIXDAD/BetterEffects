@@ -1,0 +1,55 @@
+name: Windows FLAC end timestamps, fallback and final keyframes
+on:
+  push:
+    branches: [tmp/flac-019-tail*]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  PYTHONUTF8: "1"
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 160
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes imageio-ffmpeg
+          Copy-Item tools/ci/window.py "$env:RUNNER_TEMP/window.py"
+          python -u tools/ci/make.py "$env:RUNNER_TEMP/signal"
+      - name: Verify the updated executable
+        run: |
+          mkdir -p reports
+          export BAE_BUILD_SHA=$(git rev-parse HEAD^)
+          git switch --detach "$BAE_BUILD_SHA"
+          cargo xtask size --no-breakdown --json reports/final.json || test -s reports/final.json
+          cat reports/final.json
+          python -u "$RUNNER_TEMP/window.py" final 2>&1 | tee reports/final.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: audio-menu
+          path: |
+            reports/*.json
+            reports/*/*.png
+            reports/*/*.json
+            reports/*.log
+            reports/*/bae.txt
+          retention-days: 3
