@@ -491,7 +491,9 @@ pub fn builtin_tools() -> Vec<ToolEntry> {
 }
 
 fn command_entry(registry: &CommandRegistry, info: &CommandInfo) -> ToolEntry {
-    let read_only = registry.get(&info.id).is_some_and(|cmd| cmd.is_query());
+    let read_only = registry
+        .get(&info.id)
+        .is_some_and(|cmd| cmd.agent_read_only() == Some(true));
     let mut description = info.description.clone();
     if !read_only {
         description.push_str(

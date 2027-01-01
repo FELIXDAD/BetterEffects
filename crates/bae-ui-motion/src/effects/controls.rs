@@ -1693,13 +1693,25 @@ fn param_row(
                     _ => None,
                 }
                 .unwrap_or_else(|| tr("Apply Color LUT"));
-                ui.add_enabled_ui(!disabled,|ui|{
-                    ui.menu_button(label,|ui|{
-                        for d in entries.iter().filter(|d|d.kind=="lut"){
-                            if ui.button(&d.name).clicked(){
-                                match bae_color::lutfile::embed(&d.path){
-                                    Ok(bytes)=>cx.invoke_with("attr.set",json!({"path":effect,"attr":attr,"value":Value::Bytes(bytes.into())})),
-                                    Err(e)=>crate::dialogs::alert(cx,"Apply Color LUT",e.to_string()),
+                ui.add_enabled_ui(!disabled, |ui| {
+                    ui.menu_button(label, |ui| {
+                        for d in entries.iter().filter(|d| d.kind == "lut") {
+                            if ui.button(&d.name).clicked() {
+                                match bae_color::lutfile::embed(&d.path) {
+                                    Ok(bytes) => {
+                                        let value = Value::Bytes(bytes.into());
+                                        cx.invoke_with(
+                                            "attr.set",
+                                            json!({
+                                                "path": effect, "attr": attr, "value": value
+                                            }),
+                                        );
+                                    }
+                                    Err(e) => crate::dialogs::alert(
+                                        cx,
+                                        tr("Apply Color LUT"),
+                                        e.to_string(),
+                                    ),
                                 }
                                 ui.close();
                             }

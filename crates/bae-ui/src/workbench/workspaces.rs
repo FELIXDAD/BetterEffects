@@ -491,72 +491,6 @@ impl EditList {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn list(bar: &[&str], menu: &[&str]) -> EditList {
-        let row = |id: &&str| EditRow {
-            id: (*id).to_owned(),
-            title: (*id).to_owned(),
-            deletable: *id != "a",
-        };
-        EditList {
-            rows: bar.iter().chain(menu).map(row).collect(),
-            bar: bar.len(),
-            selected: None,
-            deleted: Vec::new(),
-        }
-    }
-
-    fn shown(list: &EditList) -> (String, String) {
-        let ids = |rows: &[EditRow]| rows.iter().map(|r| r.id.as_str()).collect::<String>();
-        (ids(&list.rows[..list.bar]), ids(&list.rows[list.bar..]))
-    }
-
-    /// Where a dragged row goes, in its group and to the other one. The drawn
-    /// lines: heading, a, b, c, heading, x, y.
-    #[test]
-    fn a_dragged_workspace_goes_where_the_line_is() {
-        for (from, line, bar, menu) in [
-            (0, 1, "abc", "xy"),
-            (0, 2, "abc", "xy"),
-            (0, 3, "bac", "xy"),
-            (0, 4, "bca", "xy"),
-            (2, 1, "cab", "xy"),
-            (0, 5, "bc", "axy"),
-            (0, 7, "bc", "xya"),
-            (4, 1, "yabc", "x"),
-            (4, 4, "abcy", "x"),
-            (4, 5, "abc", "yx"),
-            (3, 7, "abc", "yx"),
-        ] {
-            let mut list = list(&["a", "b", "c"], &["x", "y"]);
-            list.move_row(from, line);
-            let want = (bar.to_owned(), menu.to_owned());
-            assert_eq!(shown(&list), want, "{from} to {line}");
-        }
-        // Both groups can be empty.
-        let mut one = list(&["a"], &[]);
-        one.move_row(0, 3);
-        assert_eq!(shown(&one), (String::new(), "a".into()));
-        one.move_row(0, 1);
-        assert_eq!(shown(&one), ("a".into(), String::new()));
-    }
-
-    #[test]
-    fn deleting_waits_for_ok_and_spares_what_cannot_be_deleted() {
-        let mut list = list(&["a", "b"], &["x"]);
-        list.selected = Some(0);
-        list.delete_selected();
-        assert_eq!(shown(&list), ("ab".into(), "x".into()));
-        list.selected = Some(1);
-        list.delete_selected();
-        assert_eq!(shown(&list), ("a".into(), "x".into()));
-        assert_eq!(list.deleted, ["b"]);
-    }
-}
-
 impl Workbench {
     pub(super) fn register_installed_workspaces(&self) {
         for (id, preset) in &self.workspaces {
@@ -621,5 +555,71 @@ impl Workbench {
         {
             self.state.active = self.state.previous_workspace.take();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(bar: &[&str], menu: &[&str]) -> EditList {
+        let row = |id: &&str| EditRow {
+            id: (*id).to_owned(),
+            title: (*id).to_owned(),
+            deletable: *id != "a",
+        };
+        EditList {
+            rows: bar.iter().chain(menu).map(row).collect(),
+            bar: bar.len(),
+            selected: None,
+            deleted: Vec::new(),
+        }
+    }
+
+    fn shown(list: &EditList) -> (String, String) {
+        let ids = |rows: &[EditRow]| rows.iter().map(|r| r.id.as_str()).collect::<String>();
+        (ids(&list.rows[..list.bar]), ids(&list.rows[list.bar..]))
+    }
+
+    /// Where a dragged row goes, in its group and to the other one. The drawn
+    /// lines: heading, a, b, c, heading, x, y.
+    #[test]
+    fn a_dragged_workspace_goes_where_the_line_is() {
+        for (from, line, bar, menu) in [
+            (0, 1, "abc", "xy"),
+            (0, 2, "abc", "xy"),
+            (0, 3, "bac", "xy"),
+            (0, 4, "bca", "xy"),
+            (2, 1, "cab", "xy"),
+            (0, 5, "bc", "axy"),
+            (0, 7, "bc", "xya"),
+            (4, 1, "yabc", "x"),
+            (4, 4, "abcy", "x"),
+            (4, 5, "abc", "yx"),
+            (3, 7, "abc", "yx"),
+        ] {
+            let mut list = list(&["a", "b", "c"], &["x", "y"]);
+            list.move_row(from, line);
+            let want = (bar.to_owned(), menu.to_owned());
+            assert_eq!(shown(&list), want, "{from} to {line}");
+        }
+        // Both groups can be empty.
+        let mut one = list(&["a"], &[]);
+        one.move_row(0, 3);
+        assert_eq!(shown(&one), (String::new(), "a".into()));
+        one.move_row(0, 1);
+        assert_eq!(shown(&one), ("a".into(), String::new()));
+    }
+
+    #[test]
+    fn deleting_waits_for_ok_and_spares_what_cannot_be_deleted() {
+        let mut list = list(&["a", "b"], &["x"]);
+        list.selected = Some(0);
+        list.delete_selected();
+        assert_eq!(shown(&list), ("ab".into(), "x".into()));
+        list.selected = Some(1);
+        list.delete_selected();
+        assert_eq!(shown(&list), ("a".into(), "x".into()));
+        assert_eq!(list.deleted, ["b"]);
     }
 }

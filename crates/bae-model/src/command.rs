@@ -49,9 +49,9 @@ pub trait Command: Send + Sync + 'static {
 /// Type-erased command, implemented for every [`Command`] and directly by plugins.
 pub trait DynCommand: Send + Sync {
     fn info(&self) -> &CommandInfo;
-    /// Only commands that enforce read access may be exposed as MCP queries.
-    fn is_query(&self) -> bool {
-        false
+    /// An explicit Agent grant. Regular commands keep their existing argument handling.
+    fn agent_read_only(&self) -> Option<bool> {
+        None
     }
     /// Whether invocation requires authority over files outside the project model.
     fn requires_filesystem(&self) -> bool {

@@ -121,7 +121,7 @@ fn skills_clamp_queries_inside_write_packages_and_unload_together() {
         let cmd = registry
             .get(&format!("plugin.org.example.studio.{name}"))
             .unwrap();
-        assert_eq!(cmd.is_query(), name != "create");
+        assert_eq!(cmd.agent_read_only(), Some(name != "create"));
         stage
             .transact(&author, name, |tx| cmd.run_json(tx, json!({})))
             .map(|(out, _)| out)

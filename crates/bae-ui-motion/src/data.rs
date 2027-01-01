@@ -1,5 +1,6 @@
 //! Readers for file contributions. The CLI inspector, installer and UI share the parsed values.
 use bae_ui::data::{Entry, Payload, json};
+use std::io::Read as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -128,35 +129,47 @@ fn check_graphics(path: &Path) -> Result<(), String> {
         return Err("expected an embedded graphics project".into());
     };
     let mut inner = tempfile::tempfile().map_err(|e| e.to_string())?;
-    let mut stream = outer.by_name(&name).map_err(|e| e.to_string())?;
-    if stream.size() > 30_000_000 {
+    let stream = outer.by_name(&name).map_err(|e| e.to_string())?;
+    let size = stream.size();
+    if size > 30_000_000 || stream.is_symlink() {
         return Err("graphics archive is too large".into());
     }
-    std::io::copy(&mut stream, &mut inner).map_err(|e| e.to_string())?;
+    if std::io::copy(&mut stream.take(size + 1), &mut inner).map_err(|e| e.to_string())? != size {
+        return Err("invalid graphics archive size".into());
+    }
     let mut project = bae_model::project::open_zip(inner).map_err(|e| e.to_string())?;
     let mut remaining = 30_000_000u64;
     let mut found = false;
+    let mut names = std::collections::HashSet::new();
     if project.len() > 4096 {
         return Err("too many graphics files".into());
     }
     for i in 0..project.len() {
-        let mut f = project.by_index(i).map_err(|e| e.to_string())?;
+        let f = project.by_index(i).map_err(|e| e.to_string())?;
         let name = f.enclosed_name().ok_or("invalid graphics path")?;
+        let size = f.size();
         remaining = remaining
-            .checked_sub(f.size())
+            .checked_sub(size)
             .ok_or("graphics project is too large")?;
-        if f.is_symlink() {
-            return Err("invalid graphics link".into());
+        if f.is_symlink() || !names.insert(name.clone()) {
+            return Err("invalid or duplicate graphics entry".into());
         }
-        if name.components().count() == 1
+        let mut f = f.take(size + 1);
+        let copied = if name.components().count() == 1
             && name
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("aep"))
         {
             let mut data = Vec::new();
-            std::io::copy(&mut f, &mut data).map_err(|e| e.to_string())?;
+            let len = std::io::copy(&mut f, &mut data).map_err(|e| e.to_string())?;
             bae_interop_ae::read_project_bytes(&name, &data).map_err(|e| e.to_string())?;
             found = true;
+            len
+        } else {
+            std::io::copy(&mut f, &mut std::io::sink()).map_err(|e| e.to_string())?
+        };
+        if copied != size {
+            return Err("invalid graphics file size".into());
         }
     }
     found

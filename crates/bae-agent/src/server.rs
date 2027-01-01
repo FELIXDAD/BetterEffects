@@ -524,7 +524,7 @@ impl BaeMcpServer {
             let schema = |command: &String| {
                 let id = tools::resolve_command(ws.registry, command)?;
                 let cmd = ws.registry.get(&id)?;
-                if cmd.info().owner.is_some() {
+                if cmd.agent_read_only().is_some() {
                     return None;
                 }
                 Some(cmd.info().params_schema.clone())
@@ -780,7 +780,7 @@ impl BaeMcpServer {
                 let command = ws
                     .registry
                     .get(&tool.id)
-                    .filter(|c| c.is_query())
+                    .filter(|c| c.agent_read_only() == Some(true))
                     .ok_or_else(|| AgentError::Invalid(tool.id.clone()))?;
                 crate::unknown::check(&command.info().params_schema, args)
                     .map_err(AgentError::Invalid)?;
@@ -792,12 +792,12 @@ impl BaeMcpServer {
                     .identity()
                     .author()
                     .clone();
-                let (output, _) =
-                    ws.project
-                        .stage
-                        .transact_guarded(&author, &tool.title, &|_| false, |tx| {
-                            command.run_json(tx, args.clone())
-                        })?;
+                let (output, _) = ws.project.stage.reading_copy().transact_guarded(
+                    &author,
+                    &tool.title,
+                    &|_| false,
+                    |tx| command.run_json(tx, args.clone()),
+                )?;
                 return Ok(Reply::Json(json!({"ok":true,"output":output})).into());
             }
             let step = Step {
@@ -1658,8 +1658,8 @@ mod tests {
             fn info(&self) -> &CommandInfo {
                 &self.0
             }
-            fn is_query(&self) -> bool {
-                true
+            fn agent_read_only(&self) -> Option<bool> {
+                Some(true)
             }
             fn run_json(&self, tx: &mut Transaction<'_>, _: Json) -> Result<Json, CommandError> {
                 Ok(json!(tx.stage().layer_stack().len()))
@@ -1667,6 +1667,11 @@ mod tests {
         }
         let mut ws = Workspace::new(bae_model::Project::new());
         let count = ws.project.stage.layer_stack().len();
+        let artist = bae_model::AuthorId::new("user:artist").unwrap();
+        ws.project
+            .stage
+            .preview(&artist, &|_| true, |_| Ok::<_, CommandError>(()))
+            .unwrap();
         let id = "plugin.org.example.studio.count";
         ws.registry
             .register_dyn(Arc::new(Count(CommandInfo {
@@ -1694,6 +1699,7 @@ mod tests {
         );
         let result = server.call(&name, json!({}));
         assert_eq!(result.structured.unwrap()["output"], json!(count));
+        assert!(shared.lock().project.stage.has_preview());
         assert_eq!(shared.lock().project.stage.layer_stack().len(), count);
         assert!(server.call("attr_set", json!({})).is_error);
     }

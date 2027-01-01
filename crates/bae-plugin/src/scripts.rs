@@ -200,8 +200,8 @@ impl DynCommand for ScriptCommand {
         &self.info
     }
 
-    fn is_query(&self) -> bool {
-        self.agent == Some(ProjectAccess::Read)
+    fn agent_read_only(&self) -> Option<bool> {
+        self.agent.map(|a| a == ProjectAccess::Read)
     }
 
     fn run_json(&self, tx: &mut Transaction<'_>, params: Value) -> Result<Value, CommandError> {
@@ -239,7 +239,7 @@ impl DynCommand for ScriptCommand {
             active_comp: selection.comp,
             selected_layers: selection.layers,
             time: selection.time,
-            view: if self.is_query() {
+            view: if self.agent_read_only() == Some(true) {
                 None
             } else {
                 self.services.view.as_deref()
