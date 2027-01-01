@@ -56,6 +56,7 @@ pub fn run(app: &mut App, global: &GlobalOptions) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    crate::graphics_card::sync_skin_level();
     crash::set_context("gpu", gpu.summary());
     app.insert_resource(gpu.clone());
     if let Some(desktop) = app.resource::<bae_ui_motion::script_services::Desktop>() {
