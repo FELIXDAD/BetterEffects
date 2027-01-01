@@ -144,7 +144,7 @@ pub fn label_color(prefs: &Preferences, index: usize) -> Color32 {
 /// Applies the preferences the UI shell draws with: the skin and color theme
 /// (Appearance), label colors and names (Labels page). Call at startup and
 /// after OK. A label color left at AE's value is drawn in the skin's color
-/// for it (the Adobe skin: as measured on screen in AE, `theme::LABELS`); a
+/// for it (the Classic skin: as measured on screen in AE, `theme::LABELS`); a
 /// changed one is drawn as chosen.
 pub fn apply(prefs: &Preferences) {
     use bae_prefs::keys;
@@ -394,6 +394,8 @@ pub struct SettingsDialog {
     cache_root: Option<std::path::PathBuf>,
     open: bool,
     confirm_reset: bool,
+    confirm_layout: bool,
+    suggested_for: Option<String>,
     save_theme_name: Option<String>,
     display_changed: bool,
     page: usize,
@@ -447,6 +449,7 @@ pub struct SettingsDialog {
     color_before: Option<(&'static str, String)>,
     /// A custom skin's color being picked: the skin before, for Cancel.
     skin_edit: Option<skins::SkinEdit>,
+    skin_hover: skins::Hover,
     /// Draws the page called About ([`Self::with_about`]).
     about: Option<HostPage>,
 }
@@ -596,9 +599,12 @@ impl SettingsDialog {
         self.show_level();
         self.open = true;
         self.confirm_reset = false;
+        self.confirm_layout = false;
+        self.suggested_for = None;
         self.save_theme_name = None;
         self.display_changed = false;
         self.skin_edit = None;
+        self.skin_hover = skins::Hover::default();
         self.lang_at_open = Some((
             crate::i18n::lang(),
             current.str(bae_prefs::keys::LANGUAGE).to_owned(),
@@ -614,6 +620,11 @@ impl SettingsDialog {
         PAGES[self.page].id
     }
 
+    /// A consent is for the chosen skin only and does not outlive the dialog.
+    pub fn use_skin_layout(&self) -> bool {
+        self.suggested_for.as_deref() == Some(self.draft.str(bae_prefs::keys::SKIN))
+    }
+
     /// The edited, not yet stored values.
     pub fn draft(&self) -> &Preferences {
         &self.draft
@@ -623,6 +634,17 @@ impl SettingsDialog {
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
         if self.draft.set(key, value) {
             self.display_changed |= visual_setting(key);
+            if key == bae_prefs::keys::SKIN {
+                // A newly installed skin can offer a layout. Built-in skins
+                // keep the same explicit button without an installation prompt.
+                self.suggested_for = None;
+                self.confirm_layout = crate::skin::preset(self.draft.str(key)).is_none()
+                    && crate::skin::selected(&self.draft)
+                        .and_then(|skin| skin.extension)
+                        .is_some_and(|e| {
+                            !e.layout.center.is_empty() || !e.layout.toolbar.is_empty()
+                        });
+            }
             if key == "disk.disk_cache_folder" {
                 self.request_disk_measurement();
             }
@@ -649,7 +671,8 @@ impl SettingsDialog {
 
     /// New display values from this frame, including an in-progress number drag.
     pub fn take_display_preview(&mut self) -> Option<&Preferences> {
-        std::mem::take(&mut self.display_changed).then_some(&self.draft)
+        std::mem::take(&mut self.display_changed)
+            .then_some(self.skin_hover.preview.as_ref().unwrap_or(&self.draft))
     }
 
     /// Buttons pressed since the last call that the host has to run.
@@ -662,6 +685,7 @@ impl SettingsDialog {
         if !self.open {
             return Outcome::None;
         }
+        self.skin_hover.seen = false;
         let mut outcome = Outcome::None;
         // Clicks outside the window do nothing (modal), without dimming the app.
         let screen = ctx.content_rect();
@@ -708,6 +732,23 @@ impl SettingsDialog {
             }
             return Outcome::None;
         }
+        if self.confirm_layout {
+            let id = egui::Id::new("temporary-skin-layout");
+            let shown = dialog::window(ctx, id, tr("Suggested Layout"), |ui| {
+                ui.set_width(358.);
+                ui.label(tr("Try this panel and toolbar layout after clicking OK? Your saved workspace stays unchanged."));
+                dialog::buttons_labeled(ui, true, tr("Try Layout"), tr("Keep Current Layout"))
+            });
+            if shown == Some(dialog::Outcome::Ok) {
+                self.suggested_for = Some(self.draft.str(bae_prefs::keys::SKIN).to_owned());
+            }
+            if matches!(shown, Some(dialog::Outcome::Ok | dialog::Outcome::Cancel))
+                || (shown.is_none() && dialog::closed_by_title_bar(ctx, id))
+            {
+                self.confirm_layout = false;
+            }
+            return Outcome::None;
+        }
         if self.confirm_reset {
             let id = egui::Id::new("reset-all-preferences");
             let shown = dialog::window(ctx, id, tr(title()), |ui| {
@@ -718,6 +759,7 @@ impl SettingsDialog {
             let ok = shown == Some(dialog::Outcome::Ok) || enter;
             if ok {
                 self.draft = self.draft.factory_defaults();
+                self.skin_hover.cards = None;
                 self.request_disk_measurement();
                 self.display_changed = true;
             }
@@ -736,8 +778,12 @@ impl SettingsDialog {
         } else if enter || (!typing && ctx.input(|i| i.key_pressed(Key::Enter))) {
             outcome = Outcome::Ok(self.draft.clone());
         }
+        if !self.skin_hover.seen || outcome != Outcome::None {
+            self.restore_skin();
+        }
         self.preview_language(outcome == Outcome::Cancel);
         if outcome != Outcome::None {
+            self.skin_hover.cards = None;
             self.open = false;
         }
         outcome
@@ -1251,7 +1297,7 @@ impl SettingsDialog {
             self.skin_control(ui);
             return;
         }
-        // Color Theme is the Adobe skin's (other skins have their own shades).
+        // Color Theme is the Classic skin's (other skins have their own shades).
         let adobe = p.key != bae_prefs::keys::COLOR_THEME
             || self.draft.str(bae_prefs::keys::SKIN) == crate::skin::ADOBE;
         let enabled = !p.unsupported && self.draft.enabled(p) && adobe;
@@ -1817,6 +1863,11 @@ fn swatch(ui: &mut Ui, c: Color32) {
 
 /// A Color Theme card: a small picture of the theme above its name.
 fn theme_card(ui: &mut Ui, id: &str, name: &str, selected: bool) -> bool {
+    // The general "Light" translation names a light layer, not a brightness.
+    let name = match (id, crate::i18n::lang()) {
+        ("light", crate::Lang::Zh) => "浅色",
+        _ => name,
+    };
     let (bg, fg) = match id {
         "light" => (Color32::from_gray(0xe1), Color32::from_gray(0x50)),
         "dark" => (Color32::from_gray(0x32), Color32::from_gray(0xb8)),

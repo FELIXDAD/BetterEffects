@@ -27,6 +27,10 @@ pub trait Toolbar: Send + Sync {
     /// through `cx` like a panel's (`cx.panel` is `"toolbar"`).
     fn ui(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, keymap: &Keymap);
 
+    /// Apply a temporary button order. An empty list restores the original
+    /// order. No commands, shortcuts or tool selection are changed.
+    fn skin_order(&self, _order: &[String]) {}
+
     /// Persistent state (current tool, tool options), saved by the workbench.
     fn save_state(&self) -> Option<serde_json::Value> {
         None
