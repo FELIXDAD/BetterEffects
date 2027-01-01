@@ -700,7 +700,11 @@ fn open_menu_button(
     add_contents: &mut dyn FnMut(&mut Ui),
 ) -> Response {
     use egui::containers::menu;
-    let add_contents = |ui: &mut Ui| crate::native_menu::scroll_within_window(ui, add_contents);
+    let parent = ui.layer_id().id;
+    let add_contents = |ui: &mut Ui| {
+        crate::native_menu::inherit_press(ui, parent);
+        crate::native_menu::scroll_within_window(ui, add_contents)
+    };
     if menu::is_in_menu(ui) {
         menu::SubMenuButton::from_button(egui::Button::new(title).right_text(SUBMENU_ARROW))
             .ui(ui, add_contents)
@@ -1110,8 +1114,7 @@ fn choice_dropdown(
         let id = id(ui);
         let mut picked = None;
         let below = resp.rect.left_bottom();
-        egui::Popup::menu(&resp)
-            .id(id)
+        crate::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(id))
             .width(width.max(DROPDOWN_MENU_WIDTH))
             .show(|ui| {
                 let lines = || {
@@ -1154,7 +1157,8 @@ fn choice_dropdown(
                             if let Some(class) = source(i) {
                                 crate::a11y::value_source(&response, class);
                             }
-                            if response.clicked() {
+                            if crate::native_menu::picked(&response) {
+                                ui.close();
                                 picked = Some(i);
                             }
                         }
@@ -1373,8 +1377,7 @@ fn line_dropdown(
         let resp = dropdown_field(ui, width, current, label);
         let mut picked = None;
         let below = resp.rect.left_bottom();
-        egui::Popup::menu(&resp)
-            .id(id)
+        crate::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(id))
             .width(width.max(DROPDOWN_MENU_WIDTH))
             .show(|ui| picked = line_menu(ui, id, below, items, selected));
         picked
@@ -1435,7 +1438,8 @@ fn line_menu(
                 Some(at) => ui.selectable_label(at == i, text),
                 None => ui.button(text),
             };
-            if ui.add_enabled_ui((items.enabled)(i), line).inner.clicked() {
+            if crate::native_menu::picked(&ui.add_enabled_ui((items.enabled)(i), line).inner) {
+                ui.close();
                 picked = Some(i);
             }
         }
@@ -1660,25 +1664,30 @@ pub fn workspace_bar(
                 pos2(x + text_w + GAP + MENU_W, rect.top() + 32.5),
             );
             ui.painter().rect_filled(ul, 1.0, color::TAB_ACTIVE);
-            crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
-                ui.set_min_width(220.0);
-                if ui
-                    .button(crate::i18n::tr("Reset to Saved Layout"))
-                    .clicked()
-                {
-                    event = Some(WorkspaceEvent::Reset);
-                }
-                if ui
-                    .button(crate::i18n::tr("Save Changes to this Workspace"))
-                    .clicked()
-                {
-                    event = Some(WorkspaceEvent::Save);
-                }
-                ui.separator();
-                if ui.button(crate::i18n::tr("Edit Workspaces...")).clicked() {
-                    event = Some(WorkspaceEvent::Edit);
-                }
-            });
+            crate::native_menu::show_popup(
+                crate::native_menu::on_press(&resp, egui::Popup::menu(&resp)),
+                &mut |ui| {
+                    ui.set_min_width(220.0);
+                    if crate::native_menu::picked(
+                        &ui.button(crate::i18n::tr("Reset to Saved Layout")),
+                    ) {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Reset);
+                    }
+                    if crate::native_menu::picked(
+                        &ui.button(crate::i18n::tr("Save Changes to this Workspace")),
+                    ) {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Save);
+                    }
+                    ui.separator();
+                    if crate::native_menu::picked(&ui.button(crate::i18n::tr("Edit Workspaces...")))
+                    {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Edit);
+                    }
+                },
+            );
         } else if resp.clicked() {
             event = Some(WorkspaceEvent::Switch(i));
         }
@@ -1697,13 +1706,17 @@ pub fn workspace_bar(
         color::TAB_INACTIVE
     };
     icons::paint(ui.painter(), r, Icon::ChevronDoubleRight, c);
-    crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
-        for &i in &hidden {
-            if ui.button(names[i]).clicked() {
-                event = Some(WorkspaceEvent::Switch(i));
+    crate::native_menu::show_popup(
+        crate::native_menu::on_press(&resp, egui::Popup::menu(&resp)),
+        &mut |ui| {
+            for &i in &hidden {
+                if crate::native_menu::picked(&ui.button(names[i])) {
+                    ui.close();
+                    event = Some(WorkspaceEvent::Switch(i));
+                }
             }
-        }
-    });
+        },
+    );
     event
 }
 
