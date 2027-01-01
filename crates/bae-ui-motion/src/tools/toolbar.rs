@@ -455,18 +455,21 @@ impl AeToolbar {
                             o.gizmo = mode;
                         }
                     }
-                    ui.label(small(tr(match o.gizmo {
-                        GizmoMode::Universal => "Universal",
-                        GizmoMode::Position => "Position",
-                        GizmoMode::Scale => "Scale",
-                        GizmoMode::Rotation => "Rotation",
-                    })));
+                    theme::strip_label(
+                        ui,
+                        small(tr(match o.gizmo {
+                            GizmoMode::Universal => "Universal",
+                            GizmoMode::Position => "Position",
+                            GizmoMode::Scale => "Scale",
+                            GizmoMode::Rotation => "Rotation",
+                        })),
+                    );
                 }
                 divider_line(ui);
                 if tool == Tool::Rotation {
                     let items = [tr("Orientation"), tr("Rotation")];
                     let mut i = usize::from(!o.rotation_sets_orientation);
-                    ui.label(small(tr("Set:")));
+                    theme::strip_label(ui, small(tr("Set:")));
                     if widgets::dropdown(ui, "rotation_sets", &mut i, &items, 90.0).changed() {
                         o.rotation_sets_orientation = i == 0;
                     }
@@ -508,9 +511,9 @@ impl AeToolbar {
                 });
                 add_menu(ui, cx, &o, !paint.is_empty());
                 if tool.is_pen() {
-                    widgets::checkbox(ui, &mut o.roto_bezier, tr("RotoBezier"));
+                    widgets::strip_checkbox(ui, &mut o.roto_bezier, tr("RotoBezier"));
                 } else {
-                    widgets::checkbox(ui, &mut o.bezier_path, tr("Bezier Path"))
+                    widgets::strip_checkbox(ui, &mut o.bezier_path, tr("Bezier Path"))
                         .on_hover_text(tr("Create new shape as a Bezier path"));
                 }
                 snapping(ui, &mut o);
@@ -567,8 +570,8 @@ fn puppet_options(
             .and_then(|v| query::static_value(&v, "pin_type"));
         v.as_ref().and_then(Value::as_str) == Some(kind)
     });
-    ui.label(small(tr("Mesh:")));
-    widgets::checkbox(ui, &mut o.puppet_show_mesh, tr("Show"))
+    theme::strip_label(ui, small(tr("Mesh:")));
+    widgets::strip_checkbox(ui, &mut o.puppet_show_mesh, tr("Show"))
         .on_hover_text(tr("Show the underlying structure used by the Puppet tool"));
     let expansion = param(EXPANSION);
     let density = param(DENSITY);
@@ -651,7 +654,7 @@ fn puppet_options(
         ],
     };
     for (new, of, (attr, unset), [label, tip], range) in numbers {
-        ui.label(small(tr(label))).on_hover_text(tr(tip));
+        theme::strip_label(ui, small(tr(label))).on_hover_text(tr(tip));
         let id = ui.id().with(("puppet option", label));
         let held = ui.data(|d| d.get_temp::<f64>(id));
         let mut v = match (held, of.first()) {
@@ -771,7 +774,7 @@ pub(crate) fn add_menu(
     let session = common::session(cx.resources);
     let enabled = shape_layers || !group_targets(cx.stage, &session.lock()).is_empty();
     ui.add_enabled_ui(enabled, |ui| {
-        ui.label(small(tr("Add:")));
+        theme::strip_label(ui, small(tr("Add:")));
         let resp = icons::button(ui, Icon::PlayCircle, 20.0, false)
             .labeled(egui::WidgetType::Button, tr("Add"))
             .on_hover_text(tr("Add"))
@@ -924,7 +927,7 @@ fn axis_modes(ui: &mut Ui, o: &mut ToolOptions) {
 /// inverts it while held). The two options next to it (extend layer edges,
 /// snap to features of collapsed and text layers) are not available yet.
 fn snapping(ui: &mut Ui, o: &mut ToolOptions) {
-    widgets::checkbox(ui, &mut o.snapping, tr("Snapping"));
+    widgets::strip_checkbox(ui, &mut o.snapping, tr("Snapping"));
     // AE's two snapping options, usable while Snapping is on: 24 pt buttons
     // 2 pt apart, 16 pt after the label.
     ui.add_space(10.0);
@@ -1243,7 +1246,7 @@ fn auto_open(ui: &mut Ui, cx: &mut PanelContext<'_>, o: &mut ToolOptions) {
             json!({"id": "properties", "toggle": true}),
         );
     }
-    widgets::checkbox(ui, &mut o.auto_open_panels, tr("Auto-Open Panel"))
+    widgets::strip_checkbox(ui, &mut o.auto_open_panels, tr("Auto-Open Panel"))
         .on_hover_text(tr("Automatically open the utility panel for this tool."));
 }
 
