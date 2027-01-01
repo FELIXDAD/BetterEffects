@@ -1,0 +1,119 @@
+name: UI text alignment 0.2.17
+on: { push: { branches: ['tmp/feedback018-type017'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 122
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Before and after pixel checks
+        if: always() && !cancelled()
+        run: |
+          mkdir -p screenshots
+          git restore --source=03996984ae58a5a1b31d0204919b2332e42071ca --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          python -u tools/windows/ui_font.py time
+          ret=0
+          cargo test --locked -p bae-ui --lib mixed_ui_text_and_single_line_controls_align_to_one_pixel -- --nocapture > before.txt 2>&1 || ret=$?
+          tail -65 before.txt
+          result=0
+          grep "mixed_ui_text_and_single_line_controls_align_to_one_pixel .*FAILED" before.txt || result=1
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          python -u tools/windows/ui_font.py time
+          cargo test --locked -p bae-ui --lib -- mixed_ui_text_and_single_line_controls_align_to_one_pixel small_dialog_titles_keep_latin_weight_and_follow_display_scale --nocapture || result=1
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          exit $result
+      - name: Render five pairs on the Windows desktop
+        if: always() && !cancelled()
+        run: |
+          python -m pip install --quiet pillow
+          python -u tools/windows/ui_font.py fixture
+          ret=0
+          git restore --source=03996984ae58a5a1b31d0204919b2332e42071ca --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          cargo build --locked -p bae && python -u tools/windows/ui_font.py show before || ret=$?
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          cargo build --locked -p bae && python -u tools/windows/ui_font.py show after || ret=$?
+          git restore --source=HEAD --worktree -- apps/bae/src/updates.rs apps/bae/src/headless.rs
+          exit $ret
+      - name: Clippy and style
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- apps/bae/src/updates.rs apps/bae/src/headless.rs
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          cargo fmt -p bae-ui --check
+          cargo clippy --locked -p bae-ui --all-targets -- -D warnings
+      - name: Compare release size
+        if: always() && !cancelled()
+        run: |
+          mkdir -p screenshots
+          git restore --source=03996984ae58a5a1b31d0204919b2332e42071ca --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          cargo xtask size --no-breakdown --json screenshots/before-size.json
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          cargo xtask size --no-breakdown --json screenshots/after-size.json
+          python -u tools/windows/ui_font.py size
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-desktop
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
+  native:
+    needs: desktop
+    if: always() && !cancelled()
+    runs-on: macos-latest
+    timeout-minutes: 115
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: Before and after pixel checks
+        if: always() && !cancelled()
+        run: |
+          mkdir -p screenshots
+          git restore --source=03996984ae58a5a1b31d0204919b2332e42071ca --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          python3 -u tools/windows/ui_font.py time
+          ret=0
+          cargo test --locked -p bae-ui --lib mixed_ui_text_and_single_line_controls_align_to_one_pixel -- --nocapture > before.txt 2>&1 || ret=$?
+          tail -65 before.txt
+          result=0
+          grep "test result:" before.txt || result=1
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          python3 -u tools/windows/ui_font.py time
+          cargo test --locked -p bae-ui --lib -- mixed_ui_text_and_single_line_controls_align_to_one_pixel small_dialog_titles_keep_latin_weight_and_follow_display_scale --nocapture || result=1
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          exit $result
+      - name: Compare release size
+        if: always() && !cancelled()
+        run: |
+          mkdir -p screenshots
+          git restore --source=03996984ae58a5a1b31d0204919b2332e42071ca --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          cargo xtask size --no-breakdown --json screenshots/before-size.json
+          cargo build --locked --release -p bae-aex-runner
+          cargo xtask dist --no-build
+          python3 -u tools/windows/ui_font.py bundle before
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/theme.rs crates/bae-ui/Cargo.toml Cargo.lock
+          cargo xtask size --no-breakdown --json screenshots/after-size.json
+          python3 -u tools/windows/ui_font.py size
+          cargo xtask dist --no-build
+          python3 -u tools/windows/ui_font.py bundle after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-native
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
