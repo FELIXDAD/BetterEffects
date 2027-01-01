@@ -1,0 +1,53 @@
+name: Skin compact1
+on:
+  push:
+    branches: [tmp/skin-018-compact1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Confirm that the inline grid fails the new compact picker regression
+        run: |
+          git restore --source=HEAD^2 --worktree -- crates/bae-ui/src/settings/skins.rs crates/bae-ui/src/settings.rs
+          if cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p bae-ui --lib -- settings::tests::skin_picker_stays_on_one_line --test-threads=1 2>&1 | tee "$RUNNER_TEMP/red.log"; then exit 1; fi
+          grep -F '0 passed; 1 failed' "$RUNNER_TEMP/red.log"
+      - name: Check selection, cancellation, archives and session-only recovery
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings/skins.rs crates/bae-ui/src/settings.rs
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p bae-ui --lib -- skin_picker_stays_on_one_line settings::tests::picker_ shift_session_never old_bae_selection_survives comparing_resources_uses_only --test-threads=1
+      - name: Capture the Appearance row, chooser and editor with the shared left-aligned columns
+        if: always() && !cancelled()
+        run: python3 .github/skin-picker.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-018-picker
+          path: out-picker
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Verify the active archive, shared cleanup and polling deadline
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings/skins.rs crates/bae-ui/src/settings.rs
+          cargo test --config 'profile.dev.package."*".opt-level=0' --locked -p bae-shell --lib -- startup_checks_only cleanup_only_reclaims watcher_retires --test-threads=1
