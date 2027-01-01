@@ -148,25 +148,19 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
         let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
-        let scripts = runtime.clone();
-        let menus = app.resource::<bae_ui_motion::scripts::ScriptMenus>().cloned();
-        let update_scripts = move || {
-            if let (Some(menus), Some(runtime)) = (&menus, &scripts) {
-                let scripts = runtime.ae_scripts().into_iter().map(|file| bae_ui_motion::scripts::Plugged {
-                    id: format!("{}/{}", file.plugin, file.id),
-                    name: file.name,
-                    path: file.path,
-                    panel: file.panel,
-                });
-                menus.set_plugged(scripts.collect());
+        let extensions = runtime.clone();
+        let finder = app.resource::<std::sync::Arc<crate::cep::Finder>>().cloned();
+        let update_extensions = move || {
+            if let (Some(finder), Some(runtime)) = (&finder, &extensions) {
+                finder.set_plugged(runtime.ae_extensions());
             }
         };
-        update_scripts();
+        update_extensions();
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
                     presets();
-                    update_scripts();
+                    update_extensions();
                 }
                 bae_gpu::warm_up::request_redraw();
             });

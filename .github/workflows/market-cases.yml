@@ -1,0 +1,53 @@
+name: Market checks check-b
+on:
+  push:
+    branches: [tmp/market018-check-b]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check script
+        if: always()
+        run: |
+          git checkout -q 4f5b04bec0e5d5a25772fa7c14d17d716a557bf6
+          failed=0
+          cargo clippy --locked -p bae-plugin -p bae-market -p bae-ui-market -p bae-ui-motion -p bae-script -p bae --all-targets -- -D warnings || failed=1
+          cargo test -p bae-plugin --test manifest a_later_manifest || failed=1
+          cargo test -p bae-plugin --test file_names || failed=1
+          cargo test -p bae-market --lib -- ask::tests || failed=1
+          cargo test -p bae-market --test ours our_own_plug_ins_are_complete || failed=1
+          cargo test -p bae-ui-market --lib a_script_for_after || failed=1
+          cargo test -p bae-script --lib removing_a_market_panel || failed=1
+          cargo test -p bae-ui-motion --lib scripts_are_found_again || failed=1
+          exit $failed
+      - name: Check ext
+        if: always()
+        run: |
+          git checkout -q 626de976f6baf64c32156ffb1749751163e56f0f
+          failed=0
+          cargo clippy --locked -p bae-plugin -p bae-market -p bae-ui-market -p bae-cep -p bae --all-targets -- -D warnings || failed=1
+          cargo test -p bae-plugin --lib extension::tests || failed=1
+          cargo test -p bae-market --lib -- ask::tests || failed=1
+          cargo test -p bae-ui-market --lib an_extension_opens || failed=1
+          cargo test -p bae-cep --lib of_a_bundle_in_a_plug_in || failed=1
+          cargo test -p bae --bin bae extensions_are_window_extensions_panels || failed=1
+          exit $failed
