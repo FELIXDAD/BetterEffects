@@ -85,3 +85,111 @@ fn viewer_tab_swatches_and_hover_tips_follow_appearance() {
         assert_eq!(shown, on, "hover tip");
     }
 }
+
+#[test]
+fn interface_size_shortcuts_yield_to_other_bindings_and_can_be_reassigned() {
+    let mut h = gui();
+    new_comp(&mut h);
+    let commands = [
+        "app.interface_larger",
+        "app.interface_smaller",
+        "app.interface_auto",
+    ];
+    let rows = h.state().workspace.shortcut_rows();
+    for id in commands {
+        assert!(rows.iter().any(|r| r.id == id), "missing {id}");
+        assert!(
+            !h.state()
+                .workspace
+                .keymap()
+                .bindings
+                .iter()
+                .any(|b| b.action == id)
+        );
+        assert!(!h.state().menu_items().iter().any(|m| m.invocation.id == id));
+    }
+    let wb = h.state_mut().workspace.workbench();
+    let mut keys = wb.keymap_overrides("ae");
+    keys.bind(bae_ui::Binding::new("F7", commands[0]));
+    keys.bind(bae_ui::Binding::new("Cmd+-", "timeline.zoom_out").when("timeline"));
+    wb.set_keymap_overrides("ae", keys);
+    h.state_mut().workspace.focus_panel("timeline");
+    for (mods, k, expected) in [
+        (Modifiers::COMMAND, Key::Minus, "timeline.zoom_out"),
+        (Modifiers::COMMAND, Key::Num0, ids::OPEN_PANEL),
+        (Modifiers::NONE, Key::F7, commands[0]),
+    ] {
+        h.state_mut().dispatched.clear();
+        key(&mut h, mods, k);
+        let sent = &h.state().dispatched;
+        assert!(sent.iter().any(|i| i.id == expected), "{k:?}: {sent:?}");
+        assert_eq!(
+            sent.iter()
+                .filter(|i| commands.contains(&i.id.as_str()))
+                .count(),
+            usize::from(expected == commands[0])
+        );
+    }
+    // A modal page owns no panel zoom chords. This is the old egui fallback.
+    h.state_mut().workspace.show_settings(Some("appearance"));
+    settle(&mut h);
+    for (k, expected) in [
+        (Key::Plus, commands[0]),
+        (Key::Equals, commands[0]),
+        (Key::Minus, commands[1]),
+        (Key::Num0, commands[2]),
+    ] {
+        h.state_mut().dispatched.clear();
+        key(&mut h, Modifiers::COMMAND, k);
+        assert_eq!(
+            h.state()
+                .dispatched
+                .iter()
+                .filter(|i| i.id == expected)
+                .count(),
+            1,
+            "{k:?}"
+        );
+        assert_eq!(h.ctx.zoom_factor(), 1., "egui must not zoom a second time");
+    }
+}
+
+#[test]
+fn interface_size_keeps_skin_and_workspace_window_placements_separate() {
+    use bae_prefs::keys::{INTERFACE_SIZE, SKIN};
+    let size = egui::vec2(2560., 1440.);
+    let mut h = gui_sized(Gui::new(), size);
+    let id = "ae_undocked_panels";
+    let store = h.state().prefs.clone();
+    let wb = h.state_mut().workspace.workbench();
+    assert!(wb.switch_workspace(id));
+    let panel = &mut wb.dock_mut().layout.floating[0];
+    panel.pos = Some([240., 180.]);
+    panel.size = [300., 208.];
+    let place = (panel.pos, panel.size);
+    for (skin, level) in [("bae", "150"), ("adobe", "125"), ("bae", "auto")] {
+        assert!(
+            h.state_mut()
+                .workspace
+                .workbench()
+                .switch_workspace("motion")
+        );
+        let mut prefs = (*store.current()).clone();
+        prefs.set(SKIN, skin);
+        prefs.set(INTERFACE_SIZE, level);
+        store.set(prefs).unwrap();
+        assert!(bae_ui::settings::apply_interface_size(&h.ctx, &store.current(), size).is_none());
+        settle(&mut h);
+        let work = &mut h.state_mut().workspace;
+        assert!(work.workbench().switch_workspace(id));
+        let state = work.state();
+        let layout = &state.current[id];
+        let back = bae_ui::dock::Layout::from_json(&layout.to_json()).unwrap();
+        let window = &back.floating[0];
+        assert_eq!((window.pos, window.size), place);
+        let (saved, fixed) = bae_prefs::Preferences::from_json(&store.current().to_json());
+        assert!(fixed.is_empty());
+        assert_eq!(saved.str(SKIN), skin);
+        assert_eq!(saved.str(INTERFACE_SIZE), level);
+    }
+}

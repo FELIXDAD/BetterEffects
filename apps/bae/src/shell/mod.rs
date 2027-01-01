@@ -1793,6 +1793,20 @@ impl Shell {
                     self.pending.extend(crate::recent::open_most_recent(dirs));
                 }
             }
+            ids::INTERFACE_LARGER | ids::INTERFACE_SMALLER | ids::INTERFACE_AUTO => {
+                if let Some(view) = &mut self.view {
+                    let zoom = view.egui_ctx.zoom_factor();
+                    match self.workspace.settings_dialog().step_interface_size(
+                        &self.prefs,
+                        &inv.id,
+                        zoom,
+                    ) {
+                        Ok(Some(message)) => self.set_notice(message.to_owned()),
+                        Ok(None) => view.apply_interface_size(&self.prefs.display()),
+                        Err(error) => self.pending.push(bae_ui::panel::settings_not_saved(&error)),
+                    }
+                }
+            }
             bae_ui::settings::TRANSMIT_ACTION => self.toggle_video(),
             bae_ui::settings::ACTION => self
                 .workspace

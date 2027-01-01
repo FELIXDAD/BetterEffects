@@ -1135,6 +1135,9 @@ impl Workspace {
                 id,
                 ids::OPEN_RECENT
                     | ids::KEYBOARD_SHORTCUTS
+                    | ids::INTERFACE_LARGER
+                    | ids::INTERFACE_SMALLER
+                    | ids::INTERFACE_AUTO
                     | ids::QUIT
                     | motion::NEW_COMP
                     | motion::PROJECT_SETTINGS
@@ -1290,6 +1293,35 @@ impl Workspace {
             }
         }
         out.extend(self.show_updates(ui.ctx(), resources));
+        // Replace egui's four end-of-pass shortcut scans with one. Native floats
+        // forward their keys to this pass. A bound key has gone by now.
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                use bae_ui::action::ids;
+                use egui::{Event, Key, Modifiers};
+                let Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                if !modifiers.matches_logically(Modifiers::COMMAND) {
+                    return true;
+                }
+                let id = match key {
+                    Key::Plus | Key::Equals => ids::INTERFACE_LARGER,
+                    Key::Minus => ids::INTERFACE_SMALLER,
+                    Key::Num0 => ids::INTERFACE_AUTO,
+                    _ => return true,
+                };
+                out.push(Invocation::new(id));
+                false
+            })
+        });
         out
     }
 
@@ -1478,7 +1510,14 @@ impl Workspace {
                 let takes = &Self::works_over_home;
                 over_home = (self.workbench).shortcuts_over_a_page(ui.ctx(), resources, takes);
             }
-            if over_home.is_empty() {
+            if over_home.iter().all(|inv| {
+                matches!(
+                    inv.id.as_str(),
+                    bae_ui::action::ids::INTERFACE_LARGER
+                        | bae_ui::action::ids::INTERFACE_SMALLER
+                        | bae_ui::action::ids::INTERFACE_AUTO
+                )
+            }) {
                 self.workbench.set_external_modal(true);
             } else {
                 self.dismiss_home();
