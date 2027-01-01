@@ -207,6 +207,7 @@ fn find_ae_libraries() {
 fn info(module: &Module) -> EffectInfo {
     let d = &module.descriptor;
     EffectInfo {
+        version: Some(d.version),
         name: d.name.clone(),
         category: d.category.clone(),
         match_name: d.match_name.as_str().to_owned(),
@@ -233,9 +234,12 @@ fn describe(path: &Path) -> Result<Vec<Result<EffectInfo, String>>, String> {
             if what.kind != PluginKind::Effect {
                 return Err(format!("{} is no effect", what.name));
             }
-            let module =
-                std::mem::ManuallyDrop::new(Module::load(path, i).map_err(|e| e.to_string())?);
-            Ok(info(&module))
+            let loaded = Module::load(path, i);
+            let commands = bae_aex_runner::described_commands();
+            let module = std::mem::ManuallyDrop::new(loaded.map_err(|e| e.to_string())?);
+            let mut described = info(&module);
+            described.commands = commands;
+            Ok(described)
         })
         .collect())
 }
@@ -1486,11 +1490,18 @@ fn frames_through(
     >,
     pictures: Pictures,
 ) -> Frames {
-    Box::new(move |at, scale| {
+    Box::new(move |at, scale, item| {
         let mut line = line.lock().ok()?;
         let _turn = general::turn();
         let (pipe, input) = &mut *line;
-        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+        let ask = match item {
+            Some(view) if std::env::var_os("BAE_AEX_ITEM_VIEW").is_some() => {
+                Reply::DialogItem(at, scale, view)
+            }
+            Some(bae_aex_host::ipc::ItemView::Layer(_)) => return None,
+            _ => Reply::DialogFrame(at, scale),
+        };
+        write_message(pipe, &ask).ok()?;
         let bytes = read_message(input).ok()?;
         let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
         else {

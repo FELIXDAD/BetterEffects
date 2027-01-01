@@ -55,6 +55,12 @@ pub struct Interface {
     pub button: [u8; 3],
     /// Fields, dark edges.
     pub field: [u8; 3],
+    /// Left inset and height of a custom parameter title in panel coordinates.
+    #[serde(default)]
+    pub title: [i32; 2],
+    /// Pending input for a control that scrolled out of view.
+    #[serde(default)]
+    pub dont_draw: bool,
 }
 
 impl Interface {
@@ -67,6 +73,8 @@ impl Interface {
         frame: [0x3d; 3],
         button: [0x2a; 3],
         field: [0x0e; 3],
+        title: [0; 2],
+        dont_draw: false,
     };
 }
 
@@ -80,6 +88,8 @@ pub enum Window {
     Comp,
     /// The layer on its own.
     Layer,
+    /// A separate preview port, when opened by a client.
+    Preview,
 }
 
 /// How the panel shows the layer.

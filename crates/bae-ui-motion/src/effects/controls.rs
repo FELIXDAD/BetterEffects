@@ -542,7 +542,7 @@ fn recursive_click(ui: &Ui) -> bool {
 
 // AE 26's Effect Controls, measured at 100 % (from the panel's left edge).
 /// Row height; a 1 pt dark rule follows each parameter row (17 pt pitch).
-const ROW_H: f32 = 16.0;
+pub(super) const ROW_H: f32 = 16.0;
 /// The value column's offset from the panel's left edge: AE 26.2 starts it at
 /// half the panel's width plus 15 pt (175 at the default width; measured from
 /// 260 pt to a maximized panel).

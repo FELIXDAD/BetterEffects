@@ -139,6 +139,17 @@ fn ask(question: Question) -> Option<Answer> {
     }
 }
 
+fn render_ui() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_RENDER_UI").is_some())
+}
+
+pub(crate) fn request_refresh() {
+    if render_ui() {
+        let _ = ask(Question::Refresh);
+    }
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

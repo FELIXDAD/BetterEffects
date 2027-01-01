@@ -343,6 +343,64 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
     Answer::Noted
 }
 
+static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    static CONTROL_INPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A control painting its own input must not schedule its next paint.
+/// Runner replies are handled on the thread waiting for that render.
+/// A viewer on another thread can still request a refresh at any time.
+pub fn control_input<T>(read: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CONTROL_INPUT.set(self.0);
+        }
+    }
+    let _restore = Restore(CONTROL_INPUT.replace(true));
+    read()
+}
+
+/// Several frames may finish before the next panel draw. Wake the UI once.
+pub(crate) fn request_refresh() {
+    if !CONTROL_INPUT.get() && !REFRESH.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        changed();
+    }
+}
+
+/// Called by the first active custom control, never by an idle project.
+pub fn take_refresh() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    REFRESH.load(Relaxed) && REFRESH.swap(false, Relaxed)
+}
+
+#[test]
+fn repainting_a_control_that_fetches_frames_stops_on_an_idle_project() {
+    assert!(!take_refresh());
+    request_refresh();
+    request_refresh();
+    // Every render asks for another draw, including the frame that the
+    // control checks out during DRAW. Stop a regression at a finite bound.
+    let mut draws = 0;
+    while draws < 8 && take_refresh() {
+        draws += 1;
+        control_input(|| {
+            control_input(request_refresh);
+            request_refresh();
+        });
+    }
+    assert_eq!(draws, 1);
+    assert!(!take_refresh());
+
+    control_input(|| std::thread::spawn(request_refresh).join().unwrap());
+    assert!(take_refresh());
+    request_refresh();
+    assert!(take_refresh());
+    assert!(!take_refresh());
+}
+
 #[test]
 fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     use crate::general::Answer;

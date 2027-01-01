@@ -105,6 +105,9 @@ pub fn refresh() -> u64 {
 
 /// Changes with each [`refresh`].
 pub fn refreshed() -> u64 {
+    if bae_aex_host::windows::take_refresh() {
+        return refresh();
+    }
     REFRESHED.load(Ordering::Relaxed)
 }
 

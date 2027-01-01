@@ -1641,6 +1641,80 @@ fn masks_that_do_not_mask_stay_for_effects_to_draw_along() {
     );
 }
 
+#[test]
+fn effect_references_combine_in_parade_order_without_cutting_the_layer() {
+    let mut b = SceneBuilder::new();
+    let comp = b
+        .comp("Pair", 120, 40, FrameRate::FPS_30, Time::from_seconds(1.))
+        .unwrap();
+    let layer = b
+        .solid_layer(&comp, "Red", [1., 0., 0., 1.], [120, 40], [0., 0.])
+        .unwrap();
+    let right = b
+        .mask(&layer, "Right", rect_path(40., 0., 120., 40.), "intersect")
+        .unwrap();
+    let left = b
+        .mask(&layer, "Left", rect_path(0., 0., 80., 40.), "add")
+        .unwrap();
+    b.prim(&format!("{}/effects", layer.as_str()), "Folder")
+        .unwrap();
+    let fx = b
+        .prim(&format!("{}/effects/paint", layer.as_str()), "Effect")
+        .unwrap();
+    b.set(&fx, "match_name", Value::String("test.blue".into()))
+        .unwrap();
+    b.set(
+        &fx,
+        bae_model::effect::MASK_ATTR,
+        Value::PrimRef(left.clone()),
+    )
+    .unwrap();
+    b.set(
+        &fx,
+        &bae_model::effect::mask_attr(1),
+        Value::PrimRef(right.clone()),
+    )
+    .unwrap();
+    let stage = b.into_stage();
+    let rc = AnimEvaluator::new(None)
+        .evaluate(&stage, &comp, Time::ZERO)
+        .unwrap();
+    let red = &rc.layers[0];
+    assert_eq!(
+        red.effect_limits
+            .iter()
+            .filter_map(|l| l.mask.as_ref().map(|m| &m.path))
+            .collect::<Vec<_>>(),
+        [&left, &right]
+    );
+    assert!(red.masks.iter().all(|m| m.mode == MaskMode::None));
+    let Some(gpu) = gpu() else { return };
+    let mut r = Renderer::new(gpu);
+    r.effects_mut().register(Arc::new(Paint(
+        EffectDef {
+            match_name: "test.blue".into(),
+            name: "Blue".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: true,
+        },
+        wgpu::Color::BLUE,
+    )));
+    let frame = r.render_frame(&rc, &RenderRequest::full()).unwrap();
+    let image = r.read_rgba8(&frame, OutputAlpha::Straight).unwrap();
+    for (x, want) in [
+        (20, [255, 0, 0, 255]),
+        (60, [0, 0, 255, 255]),
+        (100, [255, 0, 0, 255]),
+    ] {
+        let i = ((20 * image.width + x) * 4) as usize;
+        assert_eq!(&image.data[i..i + 4], &want);
+    }
+    println!("red, blue, red at x = 20, 60, 100");
+}
+
 /// An effect limited to a mask of its layer (Compositing Options > Masks,
 /// `compositing:mask`): its result inside the mask, the layer as it was
 /// before the effect outside, and the mask no longer masks the layer, also

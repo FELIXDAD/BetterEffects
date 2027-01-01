@@ -31,7 +31,6 @@ in_data->utils get_platform_data 6 	only on a Mac
 AEGP Item Suite (after: )?item \d+ "(solids|tone.wav|changed layer)"	the folder of solids has another name in AE's language, and its place in the order goes by that
 AEGP Layer Suite AEGP_SetLayerFlag 0x(10000|100000) 	BAE makes no null of a layer that is there, and has no such switch for sublayers
 AEGP Layer Mask Suite the mask at first 	the next colour of a cycle, which each program has its own of
-in_data shutter_phase .*RENDER 4 	AE's numbers of 16 bits: a 65536th
 extra output_request .*RENDER [345] 	how far beyond the comp a plug-in is asked: AE rounds its tenth otherwise
 AEGP Effect Suite (AEGP_AddEffectMask|AEGP_NumEffectMask with two|AEGP_GetEffectMaskID 1 with two)	BAE keeps an effect to one mask
 AEGP Layer Suite AEGP_SetLayerFlag 0x2000 	looking at a point of interest: of cameras in BAE, of every layer in AE
