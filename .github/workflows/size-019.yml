@@ -1,0 +1,59 @@
+name: Compare skin startup and release bytes
+on:
+  push:
+    branches: [tmp/skin-019-full-win1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 230
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 9
+          persist-credentials: false
+      - run: |
+          cp tools/ci/market_ui.py "$RUNNER_TEMP/"
+          cp tools/ci/market_skins.py "$RUNNER_TEMP/"
+          if [[ "$RUNNER_OS" = Windows ]]; then echo "PY=python"; else echo "PY=python3"; fi >> "$GITHUB_ENV"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Measure per-commit release sizes and alternate first presentations
+        run: $PY -u "$RUNNER_TEMP/market_skins.py"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-019-${{ runner.os }}
+          path: ${{ runner.temp }}/skin-019/*.json
+          retention-days: 4
+          if-no-files-found: warn
+      - name: Compare the two real Windows interfaces
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pillow comtypes
+          python -u "$RUNNER_TEMP/market_ui.py"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: market-desktop
+          path: ${{ runner.temp }}/market-ui/*.png
+          retention-days: 14
+          if-no-files-found: warn
