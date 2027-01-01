@@ -8575,7 +8575,9 @@ pub(crate) mod tests {
             *SHUTTER.lock().unwrap()
         };
         assert_eq!(told(None), [0, 0]);
-        assert_eq!(told(Some([180.0, -90.0])), [32768, -16384]);
+        // AE 26.2.1: Still Lights, and the original examiner's fourth instance.
+        assert_eq!(told(Some([180.0, -90.0])), [32768, -16383]);
+        assert_eq!(told(Some([90.0, -30.0])), [16384, -5460]);
         assert_eq!(told(Some([720.0, 360.0])), [131072, 65536]);
         module.forget(instance);
     }

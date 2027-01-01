@@ -712,12 +712,73 @@ mod tests {
     }
 
     fn state_of(fx: ae::PF_ProgPtr, index: ae::PF_ParamIndex) -> ae::PF_State {
+        state_at(fx, index, std::ptr::null(), std::ptr::null())
+    }
+
+    fn state_at(
+        fx: ae::PF_ProgPtr,
+        index: ae::PF_ParamIndex,
+        start: *const ae::A_Time,
+        length: *const ae::A_Time,
+    ) -> ae::PF_State {
         // SAFETY: all-zero is a valid PF_State.
         let mut s: ae::PF_State = unsafe { std::mem::zeroed() };
-        // SAFETY: the call is running; the state outlives the call.
-        let err = unsafe { current_state(fx, index, std::ptr::null(), std::ptr::null(), &mut s) };
+        // SAFETY: the test supplies a running call and live times or null.
+        let err = unsafe { current_state(fx, index, start, length, &mut s) };
         assert_eq!(err, ok());
         s
+    }
+
+    /// Still Lights, AE 26.2.1: two static lights, a solid, Seed 123 and a keyed slider.
+    /// All three comp/layer blur combinations gave the same answers at 199 and 200.
+    #[test]
+    fn still_lights_state_intervals() {
+        with_frame(1, 100, 1, |fx| {
+            // SAFETY: the running test frame is only borrowed for setup.
+            let f = unsafe { frame(fx) }.unwrap();
+            f.when.layer.solid = true;
+            f.place = Some(0);
+            f.defs.swap(1, 2);
+            f.defs[1] = def(ae::PF_Param_FLOAT_SLIDER);
+            f.values.swap(0, 1);
+            f.values[0] = ParamValue::Float(123.0);
+            f.layer_ids.clear();
+            f.animation.params[0].param = 1;
+            let at = |i, n, factor| {
+                let time = |ticks| ae::A_Time {
+                    value: ticks * 1024 * factor,
+                    scale: (25600 * factor) as _,
+                };
+                state_at(fx, i, &time(n), &time(1))
+            };
+            let same = |a: ae::PF_State, b: ae::PF_State| {
+                let mut answer = 9;
+                // SAFETY: both returned states and the out value are live.
+                let err = unsafe { states_identical(fx, &a, &b, &mut answer) };
+                assert_eq!(err, ok());
+                answer
+            };
+            for i in [
+                0,
+                1,
+                2,
+                ae::PF_ParamIndex_CHECK_ALL,
+                ae::PF_ParamIndex_CHECK_ALL_EXCEPT_LAYER_PARAMS,
+            ] {
+                let all = state_of(fx, i);
+                for n in [199, 200] {
+                    let now = at(i, n, 1);
+                    assert_eq!(same(now, at(i, n, 1)), 1);
+                    assert_eq!(same(now, at(i, n, 2)), 1);
+                    assert_eq!(
+                        same(now, at(i, n - 1, 1)),
+                        u8::from(matches!(i, 0 | 1)),
+                        "prev {i}"
+                    );
+                    assert_eq!(same(now, all), u8::from(i == 1), "all {i}");
+                }
+            }
+        });
     }
 
     /// States are the same while nothing changes (whatever the frame), and
