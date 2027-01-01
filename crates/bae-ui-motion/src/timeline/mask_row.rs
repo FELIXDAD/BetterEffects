@@ -146,10 +146,7 @@ impl TimelinePanel {
 
         // AE: a switch's dark box, and the word.
         let on = masks::inverted(stage, mask);
-        let cell = Rect::from_min_size(
-            pos2(menu.rect.right() + 6.0, rect.top().round() + 1.0),
-            vec2(13.0, 13.0),
-        );
+        let cell = switches::cell_at(menu.rect.right() + 6.0, rect);
         let word =
             ui.painter()
                 .layout_no_wrap(tr("Inverted").to_owned(), theme::body(), color::TEXT);
