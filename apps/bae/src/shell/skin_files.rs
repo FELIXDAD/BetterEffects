@@ -10,16 +10,144 @@ fn location(dirs: &AppDirs, key: &str) -> PathBuf {
     dirs.data.join("Skins").join(format!("{key}.zip"))
 }
 
-pub(super) fn restore(dirs: Option<&AppDirs>, prefs: &Preferences) {
+/// Startup runs on the window thread. Resolve at most the selected archive.
+pub(super) fn restore(dirs: Option<&AppDirs>, prefs: &Preferences) -> Option<String> {
+    let id = prefs.str(bae_prefs::keys::SKIN);
+    let value = prefs.custom_skin(id)?;
+    let key = Skin::resource_key(value)?;
+    if let Some(skin) = dirs.and_then(|dirs| load(dirs, id, key)) {
+        skin.keep_resources();
+        return None;
+    }
+    Some(missing(id, value, true))
+}
+
+fn missing(id: &str, value: &serde_json::Value, selected: bool) -> String {
+    let name = |field: &str| value.get(field)?.as_str().filter(|s| !s.is_empty());
+    let zh = bae_ui::i18n::lang() == bae_ui::i18n::Lang::Zh;
+    let title = name(if zh { "name_zh" } else { "name" })
+        .or_else(|| name("name"))
+        .unwrap_or(id);
+    let text = if selected {
+        super::tr("Could not load the resources for “{skin}”. Using Classic.")
+    } else {
+        super::tr("Could not load the resources for “{skin}”.")
+    };
+    text.replace("{skin}", title)
+}
+
+fn load(dirs: &AppDirs, id: &str, key: &str) -> Option<Skin> {
+    match Skin::from_path(id, &location(dirs, key)) {
+        Ok(skin) if skin.resource_id() == key => return Some(skin),
+        Ok(_) => tracing::warn!("resource mismatch for {id}"),
+        Err(error) => tracing::warn!("could not restore skin {id}: {error}"),
+    }
+    None
+}
+
+pub(crate) const LOAD_CARDS: &str = "appearance.load_skin_cards";
+
+#[derive(Debug)]
+pub(super) struct Card {
+    id: String,
+    key: String,
+    skin: Option<Skin>,
+}
+
+impl Shell {
+    pub(super) fn load_skin_cards(&mut self) {
+        let Some(dirs) = self.app.resource::<AppDirs>().cloned() else {
+            return;
+        };
+        if self.loading_skins {
+            return;
+        }
+        let prefs = self.prefs.current();
+        let mut pending = std::collections::BTreeMap::new();
+        for (id, value) in prefs.custom_skins() {
+            if let Some(key) = Skin::resource_key(value)
+                && !Skin::resources_loaded(key)
+            {
+                pending
+                    .entry(key.to_owned())
+                    .or_insert_with(|| id.to_owned());
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        let proxy = self.proxy.clone();
+        match std::thread::Builder::new()
+            .name("skin cards".into())
+            .spawn(move || {
+                let mut cards = Vec::new();
+                for (key, id) in pending {
+                    let skin = load(&dirs, &id, &key);
+                    cards.push(Card { id, key, skin });
+                }
+                let _ = proxy.send_event(UserEvent::SkinCards(cards));
+            }) {
+            Ok(_) => self.loading_skins = true,
+            Err(error) => self.skin_error(&error.to_string()),
+        }
+    }
+
+    pub(super) fn accept_skin_cards(&mut self, cards: Vec<Card>) {
+        self.loading_skins = false;
+        let saved = self.prefs.current();
+        let mut notice = None;
+        for card in cards {
+            // A user can delete the skin or replace it while the worker runs.
+            if let Some(value) = saved.custom_skin(&card.id)
+                && Skin::resource_key(value) == Some(card.key.as_str())
+            {
+                if let Some(skin) = card.skin {
+                    skin.keep_resources();
+                } else {
+                    notice.get_or_insert_with(|| missing(&card.id, value, false));
+                }
+            }
+        }
+        if self.workspace.preferences_open() {
+            self.workspace.settings_dialog().refresh_skin_cards();
+            if let Some(text) = notice {
+                self.set_notice(text);
+            }
+            self.request_redraw();
+        }
+    }
+}
+
+/// Only retire digests from the previous successful snapshot. Never sweep
+/// unrelated files, follow a replacement directory link, or remove a shared copy.
+pub(crate) fn cleanup(
+    dirs: Option<&AppDirs>,
+    before: &Preferences,
+    saved: &Preferences,
+    draft: &Preferences,
+) {
     let Some(dirs) = dirs else { return };
-    for (id, value) in prefs.custom_skins() {
+    for (_, value) in before.custom_skins() {
         let Some(key) = Skin::resource_key(value) else {
             continue;
         };
-        match Skin::from_path(id, &location(dirs, key)) {
-            Ok(skin) if skin.keep_resources().as_deref() == Some(key) => {}
-            Ok(_) => tracing::warn!("resource mismatch for {id}"),
-            Err(error) => tracing::warn!("could not restore skin {id}: {error}"),
+        if [saved, draft].iter().any(|prefs| {
+            prefs
+                .custom_skins()
+                .any(|(_, v)| Skin::resource_key(v) == Some(key))
+        }) {
+            continue;
+        }
+        let path = location(dirs, key);
+        if dirs
+            .data
+            .join("Skins")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir())
+            && path.symlink_metadata().is_ok_and(|m| m.is_file())
+            && let Err(error) = std::fs::remove_file(path)
+        {
+            tracing::warn!("could not remove an unused skin archive: {error}");
         }
     }
 }
@@ -46,19 +174,28 @@ pub(crate) fn save(dirs: Option<&AppDirs>, prefs: &Preferences) -> io::Result<()
 
 use super::{Proxy, Shell, UserEvent};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+fn poll_delay(open: bool, quiet: Duration) -> Option<Duration> {
+    if open {
+        Some(Duration::from_millis(450))
+    } else {
+        (quiet < Duration::from_secs(600)).then(|| Duration::from_secs(2))
+    }
+}
 
 /// The workspace owns the only strong reference. Discarding an import,
 /// opening another file or quitting retires the observer and queued results.
 pub(crate) struct Watch {
-    token: Arc<()>,
+    token: Arc<AtomicBool>,
     last: Option<(String, serde_json::Value)>,
 }
 
 #[derive(Debug)]
 pub(super) struct Loaded {
-    token: Weak<()>,
+    token: Weak<AtomicBool>,
     result: Result<Box<Skin>, String>,
 }
 
@@ -85,6 +222,10 @@ fn sources(path: &Path, skin: &Skin) -> Vec<PathBuf> {
 }
 
 impl Watch {
+    pub(crate) fn set_open(&self, open: bool) {
+        self.token.store(open, Ordering::Relaxed);
+    }
+
     pub(crate) fn retain_selected(watch: &mut Option<Self>, prefs: &Preferences) {
         if let Some(source) = watch
             && !source
@@ -98,7 +239,7 @@ impl Watch {
 
     pub(super) fn start(proxy: Proxy, id: String, path: PathBuf) -> io::Result<Self> {
         let watch = Self {
-            token: Arc::new(()),
+            token: Arc::new(AtomicBool::new(true)),
             last: None,
         };
         let token = Arc::downgrade(&watch.token);
@@ -107,7 +248,11 @@ impl Watch {
             .spawn(move || {
                 let mut paths = vec![path.clone()];
                 let mut seen = Vec::new();
-                while token.strong_count() > 0 {
+                let mut last_change = Instant::now();
+                while let Some(open) = token.upgrade().map(|t| t.load(Ordering::Relaxed)) {
+                    if open {
+                        last_change = Instant::now();
+                    }
                     let current = stamp(&paths);
                     if current != seen {
                         // A save may replace the file in several steps.
@@ -126,6 +271,7 @@ impl Watch {
                             continue;
                         }
                         seen = after;
+                        last_change = Instant::now();
                         if proxy
                             .send_event(UserEvent::SkinFile(Loaded {
                                 token: token.clone(),
@@ -136,7 +282,10 @@ impl Watch {
                             break;
                         }
                     }
-                    std::thread::sleep(Duration::from_millis(450));
+                    let Some(delay) = poll_delay(open, last_change.elapsed()) else {
+                        break;
+                    };
+                    std::thread::sleep(delay);
                 }
             })?;
         Ok(watch)
@@ -196,8 +345,10 @@ impl Shell {
                 self.skin_error(&error.to_string());
                 return;
             }
-            Skin::retain_resources(&self.prefs.current());
-            bae_ui::settings::apply(&self.prefs.current());
+            let saved = self.prefs.current();
+            cleanup(self.app.resource::<AppDirs>(), &current, &saved, &saved);
+            Skin::retain_resources(&saved);
+            self.workspace.settings_dialog().apply_saved(&saved);
         }
         if let Some(watch) = &mut self.workspace.skin_watch {
             watch.last = Some((id, value));
@@ -207,11 +358,62 @@ impl Shell {
 }
 
 #[test]
+fn startup_checks_only_the_selected_package_and_names_a_missing_skin() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let mut prefs = Preferences::default();
+    let key = "af".repeat(32);
+    prefs.set_custom_skin(
+        "custom-1",
+        serde_json::json!({"name":"Harbor","_skin_assets": key}),
+    );
+    assert!(restore(Some(&dirs), &prefs).is_none());
+    prefs.set(bae_prefs::keys::SKIN, "custom-1");
+    assert!(restore(Some(&dirs), &prefs).unwrap().contains("Harbor"));
+}
+
+#[test]
+fn cleanup_only_reclaims_previously_owned_unreferenced_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let mut before = Preferences::default();
+    let key = "ad".repeat(32);
+    let path = location(&dirs, &key);
+    let other = location(&dirs, &"be".repeat(32));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "owned").unwrap();
+    std::fs::write(&other, "unrelated").unwrap();
+    let value = serde_json::json!({"_skin_assets":key});
+    before.set_custom_skin("custom-1", value.clone());
+    let mut shared = Preferences::default();
+    shared.set_custom_skin("custom-2", value);
+    let empty = Preferences::default();
+    cleanup(Some(&dirs), &before, &shared, &empty);
+    assert!(path.exists());
+    cleanup(Some(&dirs), &before, &empty, &shared);
+    assert!(path.exists());
+    cleanup(Some(&dirs), &before, &empty, &empty);
+    assert!(!path.exists());
+    assert!(other.exists());
+}
+
+#[test]
+fn watcher_retires_after_ten_quiet_minutes_outside_preferences() {
+    let two = Some(Duration::from_secs(2));
+    assert_eq!(poll_delay(false, Duration::from_secs(599)), two);
+    assert_eq!(poll_delay(false, Duration::from_secs(600)), None);
+    assert_eq!(
+        poll_delay(true, Duration::from_secs(600)),
+        Some(Duration::from_millis(450))
+    );
+}
+
+#[test]
 fn closing_preferences_stops_unselected_and_pending_sources() {
     let mut prefs = Preferences::default();
     let value = serde_json::json!({"name":"From file"});
     let mut watch = Some(Watch {
-        token: Arc::new(()),
+        token: Arc::new(AtomicBool::new(true)),
         last: Some(("custom-1".into(), value.clone())),
     });
     let worker = Arc::downgrade(&watch.as_ref().unwrap().token);
@@ -222,7 +424,7 @@ fn closing_preferences_stops_unselected_and_pending_sources() {
     Watch::retain_selected(&mut watch, &Preferences::default());
     assert!(worker.upgrade().is_none());
     let mut pending = Some(Watch {
-        token: Arc::new(()),
+        token: Arc::new(AtomicBool::new(true)),
         last: None,
     });
     Watch::retain_selected(&mut pending, &prefs);

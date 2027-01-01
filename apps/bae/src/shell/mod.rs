@@ -292,6 +292,7 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 #[derive(Debug)]
 enum UserEvent {
     SkinFile(skin_files::Loaded),
+    SkinCards(Vec<skin_files::Card>),
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -755,13 +756,25 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .resource::<bae_ui::files::ProjectFile>()
         .expect("script project location");
     document.tell(project_file);
-    skin_files::restore(app.resource::<AppDirs>(), &prefs.current());
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
-    bae_ui::settings::apply(&prefs.current());
+    let recovering = app
+        .remove_resource::<crate::startup::RecoverSkin>()
+        .is_some();
+    let skin_notice = if recovering {
+        bae_ui::settings::apply_classic(&prefs.current());
+        Some(tr("Opened with Classic for this session.").to_owned())
+    } else {
+        let notice = skin_files::restore(app.resource::<AppDirs>(), &prefs.current());
+        bae_ui::settings::apply(&prefs.current());
+        notice
+    };
     document.set_undo_limit(prefs.current().levels_of_undo());
     document.set_display_name(prefs.current().str(bae_prefs::keys::COLLABORATOR_NAME));
     apply_collab_prefs(&mut document, &prefs.current());
     let mut workspace = Workspace::new(&mut app, workbench_state);
+    if recovering {
+        workspace.settings_dialog().recover_skin(&prefs.current());
+    }
     if let Some(session) = app.resource::<bae_ui_motion::SharedSession>() {
         session.lock().use_system_clipboard();
     }
@@ -806,6 +819,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         });
     }
     let mut shell = Shell {
+        loading_skins: false,
+        skin_notice,
         aex_dialog: false,
         aex_added: Default::default(),
         folders,
@@ -1089,6 +1104,8 @@ impl SmokeTest {
 }
 
 struct Shell {
+    loading_skins: bool,
+    skin_notice: Option<String>,
     aex_dialog: bool,
     aex_added: aex_dialog::Added,
     /// Preferences ▸ Plug-in & Script Folders.
@@ -2761,7 +2778,7 @@ impl Shell {
         let prefs = self.prefs.current();
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
         crate::graphics_card::sync_skin_level();
-        bae_ui::settings::apply(&prefs);
+        self.workspace.settings_dialog().apply_saved(&prefs);
         #[cfg(target_os = "macos")]
         {
             let standard = prefs.bool("composition.use_system_shortcut_keys");
@@ -3184,6 +3201,8 @@ impl Shell {
                 if let Some(dirs) = self.app.resource::<AppDirs>() {
                     reveal(&dirs.config_file(bae_prefs::FILE_NAME));
                 }
+            } else if request == skin_files::LOAD_CARDS {
+                self.load_skin_cards();
             } else if request == bae_ui::settings::IMPORT_SKIN {
                 self.import_skin();
             } else if request == crate::ae_import::CHOOSE_FOLDER {
@@ -6055,6 +6074,9 @@ impl ApplicationHandler<UserEvent> for Shell {
                 {
                     self.set_notice(tr("BAE found no graphics card it can use: the processor draws, which is much slower. If this computer has one, update its driver.").to_owned());
                 }
+                if let Some(text) = self.skin_notice.take() {
+                    self.set_notice(text);
+                }
                 if self.menu.is_none() {
                     self.menu_lang = bae_ui::i18n::lang();
                     self.build_menu(false);
@@ -6286,6 +6308,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 }
             }
             UserEvent::SkinFile(loaded) => self.accept_skin_file(loaded),
+            UserEvent::SkinCards(cards) => self.accept_skin_cards(cards),
             UserEvent::CacheVolume { dir, mut free } => {
                 if self
                     .app

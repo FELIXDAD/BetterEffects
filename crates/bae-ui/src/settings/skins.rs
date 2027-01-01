@@ -40,6 +40,30 @@ pub(super) struct Hover {
 const HOVER_DELAY: f64 = 0.15;
 
 impl SettingsDialog {
+    pub fn recover_skin(&mut self, current: &bae_prefs::Preferences) {
+        self.recovered_skin = Some(current.str(keys::SKIN).to_owned());
+    }
+
+    pub fn apply_saved(&self, prefs: &bae_prefs::Preferences) {
+        if self.recovered_skin.is_some() {
+            super::apply_classic(prefs);
+        } else {
+            super::apply(prefs);
+        }
+    }
+
+    pub(super) fn confirm_skin(&mut self, saved: &mut bae_prefs::Preferences) {
+        if self.skin_chosen {
+            self.recovered_skin = None;
+        } else if let Some(id) = &self.recovered_skin {
+            saved.set(keys::SKIN, id.as_str());
+        }
+    }
+
+    pub fn refresh_skin_cards(&mut self) {
+        self.skin_hover.cards = None;
+    }
+
     pub(super) fn restore_skin(&mut self) {
         self.skin_hover.pending = None;
         self.display_changed |= self.skin_hover.preview.take().is_some();

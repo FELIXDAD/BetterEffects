@@ -369,6 +369,18 @@ const ZH: &[(&str, &str)] = &[
     ("Blue", "蓝色"),
     ("Value", "值"),
     // Preferences ▸ Appearance ▸ Skin (`settings::skins`, docs/ui/skins.md).
+    (
+        "Opened with Classic for this session.",
+        "这次用经典皮肤打开",
+    ),
+    (
+        "Could not load the resources for “{skin}”. Using Classic.",
+        "无法读取“{skin}”的皮肤资源，已使用经典皮肤。",
+    ),
+    (
+        "Could not load the resources for “{skin}”.",
+        "无法读取“{skin}”的皮肤资源。",
+    ),
     ("Suggested Layout...", "推荐布局…"),
     ("Suggested Layout", "推荐布局"),
     ("Try Layout", "临时使用"),

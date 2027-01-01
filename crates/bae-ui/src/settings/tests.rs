@@ -4,6 +4,34 @@ use egui::accesskit::Toggled;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
+#[test]
+fn shift_session_never_saves_classic_for_an_unrelated_preference() {
+    let mut prefs = Preferences::default();
+    prefs.set(keys::SKIN, "bae");
+    let store = bae_prefs::PrefsStore::new(prefs);
+    let mut dialog = SettingsDialog::default();
+    dialog.recover_skin(&store.current());
+    dialog.open(Some("appearance"), &store.current());
+    assert_eq!(store.generation(), 0);
+    assert_eq!(dialog.draft().str(keys::SKIN), crate::skin::ADOBE);
+    dialog.set(keys::COLOR_THEME, "light");
+    let mut saved = dialog.draft().clone();
+    dialog.confirm_skin(&mut saved);
+    store.set(saved).unwrap();
+    assert_eq!(store.current().str(keys::SKIN), "bae");
+    assert_eq!(store.current().str(keys::COLOR_THEME), "light");
+    dialog.open(Some("appearance"), &store.current());
+    dialog.set(keys::SKIN, "bae-slate");
+    // Cancel and reopen, then explicitly choose Classic.
+    dialog.open(Some("appearance"), &store.current());
+    assert_eq!(dialog.draft().str(keys::SKIN), crate::skin::ADOBE);
+    dialog.set(keys::SKIN, crate::skin::ADOBE);
+    let mut chosen = dialog.draft().clone();
+    dialog.confirm_skin(&mut chosen);
+    assert_eq!(chosen.str(keys::SKIN), crate::skin::ADOBE);
+    assert!(dialog.recovered_skin.is_none());
+}
+
 struct State {
     dialog: SettingsDialog,
     outcomes: Vec<Outcome>,

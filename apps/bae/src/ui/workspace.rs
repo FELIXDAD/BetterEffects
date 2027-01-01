@@ -735,8 +735,7 @@ impl Workspace {
         self.settings.draft()
     }
 
-    /// The Preferences window for application acceptance tests.
-    #[cfg(test)]
+    /// Session display settings and the open Preferences window.
     pub fn settings_dialog(&mut self) -> &mut bae_ui::settings::SettingsDialog {
         &mut self.settings
     }
@@ -964,7 +963,7 @@ impl Workspace {
             }
         }
         if matches!(answer, Answer::Import | Answer::PutBack) {
-            bae_ui::settings::apply(&self.prefs.current());
+            self.settings.apply_saved(&self.prefs.current());
             // Open behind it, Preferences shows what changed: OK there keeps it.
             if self.settings.is_open() {
                 let before = before.to_json();
@@ -1567,18 +1566,23 @@ impl Workspace {
                 let before = self.prefs.current();
                 let confirmed = matches!(&outcome, bae_ui::settings::Outcome::Ok(_))
                     && self.settings.use_skin_layout();
-                if let bae_ui::settings::Outcome::Ok(prefs) = outcome
-                    && let Err(error) = crate::shell::skin_files::save(
-                        resources.get::<bae_platform::AppDirs>(),
-                        &prefs,
-                    )
-                    .and_then(|()| self.prefs.set(prefs))
-                {
-                    out.push(bae_ui::panel::settings_not_saved(&error));
+                if let bae_ui::settings::Outcome::Ok(prefs) = outcome {
+                    let dirs = resources.get::<bae_platform::AppDirs>();
+                    match crate::shell::skin_files::save(dirs, &prefs)
+                        .and_then(|()| self.prefs.set(prefs))
+                    {
+                        Ok(()) => crate::shell::skin_files::cleanup(
+                            dirs,
+                            &before,
+                            &self.prefs.current(),
+                            self.settings.draft(),
+                        ),
+                        Err(error) => out.push(bae_ui::panel::settings_not_saved(&error)),
+                    }
                 }
                 let current = self.prefs.current();
                 bae_ui::skin::Skin::retain_resources(&current);
-                bae_ui::settings::apply(&current);
+                self.settings.apply_saved(&current);
                 if before.str(bae_prefs::keys::SKIN) != current.str(bae_prefs::keys::SKIN) {
                     self.workbench.end_skin_layout();
                 }
@@ -1600,6 +1604,13 @@ impl Workspace {
                     &mut self.skin_watch,
                     &self.prefs.current(),
                 );
+            }
+            if let Some(watch) = &self.skin_watch {
+                watch.set_open(page.is_some());
+            }
+            if page == Some("appearance") {
+                self.host_requests
+                    .push(crate::shell::skin_files::LOAD_CARDS.to_owned());
             }
             self.settings_page = page;
             if page == Some(crate::folders::PAGE) {

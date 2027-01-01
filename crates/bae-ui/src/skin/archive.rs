@@ -20,6 +20,17 @@ impl Skin {
             .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
     }
 
+    pub fn resources_loaded(key: &str) -> bool {
+        LOADED
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(key)
+    }
+
+    pub fn resource_id(&self) -> &str {
+        &self.resources.key
+    }
+
     pub fn keep_resources(&self) -> Option<String> {
         let key = &self.resources.key;
         if key.is_empty() {

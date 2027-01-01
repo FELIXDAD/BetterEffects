@@ -147,8 +147,17 @@ pub fn label_color(prefs: &Preferences, index: usize) -> Color32 {
 /// for it (the Classic skin: as measured on screen in AE, `theme::LABELS`); a
 /// changed one is drawn as chosen.
 pub fn apply(prefs: &Preferences) {
+    apply_with_skin(prefs, crate::skin::selected(prefs));
+}
+
+/// Use the saved color theme and labels without opening the selected skin.
+pub fn apply_classic(prefs: &Preferences) {
+    apply_with_skin(prefs, None);
+}
+
+fn apply_with_skin(prefs: &Preferences, skin: Option<crate::skin::Skin>) {
     use bae_prefs::keys;
-    crate::theme::set_skin(crate::skin::selected(prefs));
+    crate::theme::set_skin(skin);
     crate::theme::set_label_colors(std::array::from_fn(|i| label_color(prefs, i)));
     crate::theme::set_label_names(std::array::from_fn(|i| {
         let name = prefs.label_name(i);
@@ -450,6 +459,9 @@ pub struct SettingsDialog {
     /// A custom skin's color being picked: the skin before, for Cancel.
     skin_edit: Option<skins::SkinEdit>,
     skin_hover: skins::Hover,
+    /// Shift at launch changes the display only, even after an unrelated OK.
+    recovered_skin: Option<String>,
+    skin_chosen: bool,
     /// Draws the page called About ([`Self::with_about`]).
     about: Option<HostPage>,
 }
@@ -593,6 +605,10 @@ impl SettingsDialog {
             .unwrap_or(0);
         self.listed = None;
         self.draft = current.clone();
+        self.skin_chosen = false;
+        if self.recovered_skin.is_some() {
+            self.draft.set(bae_prefs::keys::SKIN, crate::skin::ADOBE);
+        }
         if let Some(total) = self.installed_ram {
             self.draft.set_installed_ram(total);
         }
@@ -632,6 +648,7 @@ impl SettingsDialog {
 
     /// Sets a draft value (host answers to Choose…, tests).
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
+        self.skin_chosen |= key == bae_prefs::keys::SKIN;
         if self.draft.set(key, value) {
             self.display_changed |= visual_setting(key);
             if key == bae_prefs::keys::SKIN {
@@ -759,6 +776,7 @@ impl SettingsDialog {
             let ok = shown == Some(dialog::Outcome::Ok) || enter;
             if ok {
                 self.draft = self.draft.factory_defaults();
+                self.skin_chosen = true;
                 self.skin_hover.cards = None;
                 self.request_disk_measurement();
                 self.display_changed = true;
@@ -780,6 +798,9 @@ impl SettingsDialog {
         }
         if !self.skin_hover.seen || outcome != Outcome::None {
             self.restore_skin();
+        }
+        if let Outcome::Ok(saved) = &mut outcome {
+            self.confirm_skin(saved);
         }
         self.preview_language(outcome == Outcome::Cancel);
         if outcome != Outcome::None {

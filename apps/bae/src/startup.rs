@@ -116,7 +116,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         bae_host::prefs::open(&dirs)
     });
     if recover_skin {
-        reset_skin(&prefs);
+        app.insert_resource(RecoverSkin);
     }
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
@@ -287,31 +287,4 @@ fn shift_down() -> bool {
     false
 }
 
-fn reset_skin(store: &bae_prefs::PrefsStore) {
-    let mut prefs = (*store.current()).clone();
-    if prefs.set(bae_prefs::keys::SKIN, bae_ui::skin::ADOBE)
-        && let Err(error) = store.set(prefs)
-    {
-        // The store publishes first. Classic remains usable for this session
-        // even on read-only storage.
-        tracing::warn!("could not save the recovery skin: {error}");
-    }
-}
-
-#[test]
-fn shift_recovery_only_changes_the_skin_selection() {
-    use bae_prefs::{Preferences, PrefsStore, keys};
-    let mut prefs = Preferences::default();
-    prefs.set(keys::SKIN, "custom-1");
-    prefs.set(keys::COLOR_THEME, "light");
-    prefs.set_custom_skin("custom-1", serde_json::json!({"name":"Local"}));
-    let store = PrefsStore::new(prefs);
-    reset_skin(&store);
-    let restored = store.current();
-    assert_eq!(restored.str(keys::SKIN), bae_ui::skin::ADOBE);
-    assert_eq!(restored.str(keys::COLOR_THEME), "light");
-    assert!(restored.custom_skin("custom-1").is_some());
-    let generation = store.generation();
-    reset_skin(&store);
-    assert_eq!(generation, store.generation());
-}
+pub(crate) struct RecoverSkin;
