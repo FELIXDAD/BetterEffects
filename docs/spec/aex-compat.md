@@ -569,6 +569,10 @@ AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即�
 - AE（26.2.1）只给它有的 suite 和版本：用自己的探针插件问遍接口里的每个名字和第 1 到 40 版，AE 给的写在 `crates/bae-aex-runner/src/ae_suites.rs`，BAE 照这张表给，多一个少一个都不行（测试 `suites_are_given_as_ae_gives_them`）。不给时的错误码是 `S!Fd`。表里有而 BAE 还没有函数的 suite 也给：插件拿得到，只有真的调用那个函数时才得到“没有这个回调”，日志里有函数名。Premiere 才有的几个（`PF Utility Suite`、`PF Source Settings Suite`、`PF Transition Suite`、`PF Background Frame Suite`）和 `PF Pixel Format Suite`、`PF Cache On Load Suite` 在 AE 里不给，BAE 也不给。
 - 同一个函数，老版本里的参数常常不一样：名字从一个字节的文字变成 UTF-16，标记从四段定长的文字变成句柄，集合里的一项多了一个字段，有的函数少一个参数。`suite_table.rs` 带着每一版每个函数的参数形状（几个、各多大、是不是小数），测试 `a_versions_functions_take_what_they_take_in_ae` 拿它和 BAE 放进表里的函数对，形状不一样就报错。文字是哪种编码、句柄里装什么，形状看不出来，要看公开绑定里参数的名字，再用考官第 27 问在 AE 里问。
 
+AE 26.2.1 的两份已测结果可用于核对取样。Render Suite 请求所在合成从 0.25 秒起的 10 毫秒声音，48 kHz 下返回 480 对样本。BAE 画帧时仅为请求声音的实例准备混音。另一合成和未放到图层里的素材按项目编号查找，尚待实机核对。
+
+[平面 EXR 考官记录](../../crates/bae-aex-runner/tests/examiner/exr-26.2.1.tsv)含两个时刻的通道描述和样本。AE 先列原始通道，再列 Motion.XY 和 Normal.XYZ，按类型只找到深度。BAE 让宿主根据图层和合成时间选择文件，插件只传通道编号和类型。其他时间的序列取样仍需核对。
+
 ### 3.17 插件慢的时候：先找瓶颈，修不了再由 BAE 画
 
 加上一个插件，整个合成都慢下来，按这个顺序处理：
