@@ -3660,11 +3660,11 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(view_options::ZH);
-    bae_ui::i18n::register(start::ZH);
-    bae_ui::i18n::register(display::ZH);
-    bae_ui::i18n::register(navigator::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(view_options::ZH);
+    bae_ui::i18n::register_table!(start::ZH);
+    bae_ui::i18n::register_table!(display::ZH);
+    bae_ui::i18n::register_table!(navigator::ZH);
     crate::register_panel(
         app,
         "composition",

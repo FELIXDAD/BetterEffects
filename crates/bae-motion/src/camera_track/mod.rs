@@ -342,6 +342,16 @@ fn let_go(tx: &mut Transaction<'_>, effect: &PrimPath) -> Result<(), CommandErro
 }
 impl Command for Record {
     type Params = Recording;
+    bae_model::read_command_params!(Recording {
+        effect,
+        settings,
+        method,
+        error,
+        data,
+        points,
+        measured = optional,
+        timing,
+    });
     type Output = ();
     const ID: &'static str = "camera_tracker.record";
     const TITLE: &'static str = "Solve Camera";

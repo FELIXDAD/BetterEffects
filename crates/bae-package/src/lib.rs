@@ -74,3 +74,6 @@ pub use trim::{
 pub fn register_commands(registry: &mut bae_model::CommandRegistry) {
     commands::register(registry);
 }
+
+#[cfg(test)]
+mod reader_cases;

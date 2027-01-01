@@ -22,7 +22,7 @@ impl AppModule for UpdateCliModule {
 
     fn build(&self, app: &mut AppBuilder) {
         crate::register_words();
-        bae_i18n::register(ZH);
+        bae_i18n::packed!(ZH).register();
         let product = self.0;
         let registry = app.registry::<CliSubcommand>();
         let update = CliSubcommand::new("update", "Look for a new version and install it")

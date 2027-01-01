@@ -14,7 +14,6 @@ use std::sync::atomic::AtomicBool;
 use bae_i18n::tr;
 use bae_update::{Problem as Fetching, fetch};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::catalog::{Catalog, Release, Words};
 use crate::market::UpdateFrom;
@@ -243,7 +242,7 @@ impl Note {
 
     fn read(text: &str) -> Result<Self, Problem> {
         let wrong = |why: &dyn fmt::Display| Problem::Unreadable(format!("{NOTE}: {why}"));
-        let value: Value = bae_model::read_json(text.as_bytes()).map_err(|e| wrong(&e))?;
+        let value = bae_model::parse_json_value(text).map_err(|e| wrong(&e))?;
         if value["format"].as_u64() != Some(FORMAT.into()) {
             return Err(Problem::NewerPackage);
         }

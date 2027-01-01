@@ -408,8 +408,9 @@ fn gradient(ui: &mut Ui, stops: &[f64]) -> Edit {
 }
 
 pub(super) fn register_i18n() {
-    let mut pairs: Vec<_> = styles::GROUPS.iter().map(|g| (g.name, g.zh)).collect();
-    pairs.extend([
+    let pairs: Vec<_> = styles::GROUPS.iter().map(|g| (g.name, g.zh)).collect();
+    i18n::register(&pairs);
+    i18n::register_table!(&[
         ("Layer Styles", "图层样式"),
         ("Show All", "全部显示"),
         ("Remove All", "全部移除"),
@@ -440,5 +441,4 @@ pub(super) fn register_i18n() {
         ("Outside", "外部"),
         ("Inside", "内部"),
     ]);
-    i18n::register(&pairs);
 }
