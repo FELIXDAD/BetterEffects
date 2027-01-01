@@ -757,7 +757,10 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     let a = read(&h.stage);
     assert_eq!((a[0].start, a[0].base, a[0].end), (t(2), t(4), t(7)));
     assert!(a[0].reaches(t(6), t(7)) && !a[0].reaches(t(6), t(5)));
-    h.run("roto.stroke", stroke(10));
+    let mut quick = stroke(10);
+    quick["manual"] = json!(false);
+    quick["quick"] = json!(true);
+    h.run("roto.stroke", quick);
     let b = read(&h.stage);
     assert_eq!(b.len(), 2);
     assert_eq!(b[1].start, t(8));
@@ -809,8 +812,8 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
         prim.value(&param_attr(STROKE_MODES)),
         Some(&Value::FloatList(vec![
             bae_vision::KEEPS_NEAR,
-            1.,
-            1.,
+            bae_vision::KEEPS_MANUAL,
+            bae_vision::KEEPS_QUICK,
             bae_vision::KEEPS_NEAR,
             bae_vision::KEEPS_NEAR,
         ]))

@@ -1034,6 +1034,47 @@ fn roto_carries_ordinary_corrections_along_both_arrows_until_replaced_or_hidden(
     }
 }
 
+/// The base covers a light bar. Erase down its centre, and add a darker
+/// bar outside it. Both textured patches travel one pixel per frame.
+#[test]
+fn roto_quick_and_exact_corrections_travel_with_their_patches() {
+    use bae_vision::{KEEPS_MANUAL, KEEPS_QUICK, append_stroke};
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    const SIZE: [u32; 2] = [192, 112];
+    let step = bae_model::FrameRate::FPS_30.frame_duration().0;
+    let at = |i: i64| Time(i * step);
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, at(0), 16., &[[51., 35.], [51., 74.]]);
+    append_stroke(&mut strokes, at(1), -4., &[[52., 40.], [52., 72.]]);
+    append_stroke(&mut strokes, at(1), 4., &[[111., 40.], [111., 72.]]);
+    for mode in [KEEPS_QUICK, KEEPS_MANUAL] {
+        let scene = |t: Time| {
+            let dx = (t.0 / step) as u32;
+            let block = |x, y, w, h, grey: f32| ([x + dx, y], [w, h], [grey / 255.; 3]);
+            let blocks = [
+                block(48, 51, 6, 8, 207.),
+                block(107, 51, 6, 8, 127.),
+                block(49, 22, 4, 69, 180.),
+                block(28, 19, 49, 74, 155.),
+                block(107, 30, 7, 48, 92.),
+                ([0, 0], SIZE, [76. / 255.; 3]),
+            ];
+            blocks_with_strokes(SIZE, &blocks, [strokes.clone(), vec![mode; 6]], t)
+        };
+        for f in [0, 1, 2, 16, 31] {
+            let frame = pixels(&mut renderer, scene, at(f).as_seconds());
+            let on = |x: usize| frame[4 * (55 * 192 + x + f as usize) + 3] > 127;
+            assert_eq!(
+                [on(41), on(51), on(110)],
+                [true, f == 0, f != 0],
+                "mode {mode}, frame {f}"
+            );
+        }
+    }
+}
+
 /// Someone in striped clothes before a rough place, no plain colour anywhere:
 /// one stroke down the middle takes the person, not what is around the stroke.
 #[test]

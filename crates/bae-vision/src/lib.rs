@@ -28,12 +28,15 @@ pub const VIEW_OVERLAY: i64 = 2;
 pub const VIEW_COLOR: u32 = 50_008;
 /// Refine Edge X-ray: the refined region shows its matte in grey (`Bool`).
 pub const XRAY: u32 = 50_009;
-/// A mode per STROKES segment. 0 (also absent) is Object Matte as it selected
-/// through 0.2.17, by colour however far from its strokes, 1 is the exact
-/// Selection Brush, 2 is local Quick Selection and [`KEEPS_NEAR`] is Object
-/// Matte since. (Versions before that take it for 0.)
+/// One mode per STROKES segment. Through 0.2.17: Object Matte 0 (also
+/// absent), exact Selection Brush 1, local Quick Selection 2. Keep these
+/// values when reopening or trimming. Older readers treat unknown modes
+/// as Object Matte, retaining the sign and geometry of the stroke.
 pub const STROKE_MODES: u32 = 50_010;
+/// Object Matte, Quick Selection and Selection Brush with motion constraints.
 pub const KEEPS_NEAR: f64 = 3.;
+pub const KEEPS_QUICK: f64 = 4.;
+pub const KEEPS_MANUAL: f64 = 5.;
 pub const SEGMENT_SHADER: &str = include_str!("segment.wgsl");
 
 /// Consecutive segments preserve pen order and the source time of each seed.
@@ -189,7 +192,11 @@ mod tests {
         // A correction on a later frame leaves the first selection as it was; the exact
         // brush and Quick Selection are as ever.
         assert!(base(&[0., KEEPS_NEAR], &[5, 7]));
-        assert!(!base(&[1.], &[5]) && !base(&[2.], &[5]) && !base(&[], &[]));
+        assert!(!base(&[], &[]));
+        for mode in [1., 2., KEEPS_MANUAL, KEEPS_QUICK] {
+            assert!(!base(&[mode], &[5]));
+            assert!(base(&[0., mode], &[5, 5]));
+        }
     }
 
     #[test]
