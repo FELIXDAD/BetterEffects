@@ -1,0 +1,37 @@
+name: Paired time to first presented frame in a Mac window
+on:
+  push:
+    branches: ['tmp/sdk-018-d-present-*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: never
+      BAE_BUILD_SHA: f1e52ae1333acc12dbbdd6ff2ec71baf3bd7c59c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Verify the public release and compile the test subject
+        run: bash .github/checks.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Two warmups then ten alternating pairs
+        run: python3 -I -B -u .github/frame.py start
+      - name: Three playback pairs
+        run: python3 -I -B -u .github/frame.py play
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-018-mac
+          if-no-files-found: warn
+          path: readings/*.json
+          retention-days: 3
