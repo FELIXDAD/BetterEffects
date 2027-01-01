@@ -82,14 +82,16 @@ pub(super) fn marks(
         let c = cell.right_center() - vec2(9., 0.);
         let p = p.with_clip_rect(cell.intersect(rect.with_max_x(left)));
         p.circle_stroke(c, 4.5, Stroke::new(1.3, ink.gamma_multiply(0.4)));
-        let angle = fraction.unwrap_or(0.33).max(0.04) * std::f32::consts::TAU;
-        let points = (0..=16)
-            .map(|i| {
-                let a = angle * i as f32 / 16.;
-                c + vec2(a.sin(), -a.cos()) * 4.5
-            })
-            .collect();
-        p.add(Shape::line(points, Stroke::new(1.6, ink)));
+        if let Some(value) = fraction {
+            let angle = value.max(0.04) * std::f32::consts::TAU;
+            let points = (0..=16)
+                .map(|i| {
+                    let a = angle * i as f32 / 16.;
+                    c + vec2(a.sin(), -a.cos()) * 4.5
+                })
+                .collect();
+            p.add(Shape::line(points, Stroke::new(1.6, ink)));
+        }
     }
     if let Some(bar) = bar.filter(|r| r.is_positive()) {
         let p = p.with_clip_rect(bar);
