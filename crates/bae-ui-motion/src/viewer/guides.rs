@@ -950,7 +950,7 @@ pub(crate) fn options_button(
             items.push((&mut opts.axes, "3D Reference Axes"));
         }
         for (flag, label) in items {
-            if ui.checkbox(flag, bae_ui::tr(label)).clicked() {
+            if bae_ui::native_menu::check(ui, flag, bae_ui::tr(label)) {
                 ui.close();
             }
         }
