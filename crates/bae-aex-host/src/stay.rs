@@ -95,6 +95,9 @@ pub struct FileFormat {
 pub struct Tracker {
     /// Plug-in label displayed in tracker options.
     pub name: String,
+    /// Has a dialog and can flatten its result for the next analysis.
+    #[serde(default)]
+    pub options: bool,
     /// Stable identifier supplied at registration.
     pub match_name: String,
 }

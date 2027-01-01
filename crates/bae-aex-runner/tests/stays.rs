@@ -151,6 +151,29 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[test]
+fn tracker_options_survive_two_independent_runners() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut data = None;
+    for value in [1, 2] {
+        let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+        runner
+            .restore_tracker(&plugin, "BAE Test Tracker".into(), data)
+            .unwrap();
+        let flat = runner.tracker_options().unwrap();
+        assert_eq!(&*flat, &[value]);
+        runner.close_tracker().unwrap();
+        data = Some(flat);
+    }
+}
+
+#[test]
 fn a_registered_point_tracker_does_not_need_an_idle_loop() {
     let _one = alone();
     let folder = tempfile::tempdir().unwrap();

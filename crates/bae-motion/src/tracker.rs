@@ -349,6 +349,20 @@ impl Command for ConfigureTracker {
     const DESCRIPTION: &'static str = "Change tracking mode, options or motion target.";
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
         require_tracker(tx.stage(), &p.tracker)?;
+        // Flattened bytes belong to one plug-in. Scripted changes go through
+        // the same guard as the options dialog, in the same undo transaction.
+        if let Some(key) = p.values.get("tracker_plugin")
+            && !p.values.contains_key("tracker_options")
+            && setting(tx.stage(), &p.tracker, "tracker_plugin").as_ref() != Some(key)
+            && matches!(setting(tx.stage(), &p.tracker, "tracker_options"),Some(Value::Bytes(data)) if !data.is_empty())
+        {
+            set(
+                tx,
+                &p.tracker,
+                "tracker_options",
+                Value::Bytes(Vec::new().into()),
+            )?;
+        }
         for (key, val) in p.values {
             if key == "origin"
                 || bae_model::schema::attr_def(&PrimType::MOTION_TRACKER, &key).is_none()

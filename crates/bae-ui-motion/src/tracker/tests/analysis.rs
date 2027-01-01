@@ -96,6 +96,7 @@ fn follow_precomp(plugin: bool) {
     let id = PanelId::new("tracker");
     let cx = PanelContext::new(&id, "Tracker", &stage, &author, &resources, &mut requests);
     let method = plugin.then(|| bae_aex::stay::point::Method {
+        options: true,
         plugin: std::env::var_os("BAE_TEST_POINT_TRACKER").unwrap().into(),
         name: "BAE Test Tracker".into(),
         match_name: "BAE Test Tracker".into(),

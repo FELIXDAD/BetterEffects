@@ -7,6 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Method {
+    pub options: bool,
     pub plugin: PathBuf,
     pub name: String,
     pub match_name: String,
@@ -25,6 +26,7 @@ pub(super) fn show(plugin: &Path, trackers: &[Tracker]) {
         .cloned()
         .collect();
     all.extend(trackers.iter().map(|t| Method {
+        options: t.options,
         plugin: plugin.to_owned(),
         name: t.name.clone(),
         match_name: t.match_name.clone(),
@@ -43,6 +45,7 @@ pub fn methods() -> Arc<[Method]> {
 fn replacing_a_tracker_preserves_an_open_options_snapshot() {
     let path = Path::new("test-point.aex");
     let tracker = Tracker {
+        options: false,
         name: "Test".into(),
         match_name: "test.point".into(),
     };

@@ -390,3 +390,52 @@ fn the_tracker_plugin_is_a_per_track_undoable_option() {
     stage.undo(&author).unwrap();
     assert_eq!(read(&stage, &first), before);
 }
+
+#[test]
+fn changing_the_tracker_clears_its_private_state_in_one_undo_step() {
+    let mut registry = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut registry);
+    let author = AuthorId::new("user:tracker").unwrap();
+    let mut stage = Stage::new();
+    let run = |s: &mut Stage, id, p| registry.execute(s, &author, id, p).unwrap().output;
+    let comp = run(
+        &mut stage,
+        "comp.create",
+        json!({"width":64,"height":64,"fps":24}),
+    )["path"]
+        .clone();
+    let layer = run(
+        &mut stage,
+        "layer.create",
+        json!({"comp":comp,"kind":"solid"}),
+    )["path"]
+        .clone();
+    let create = |s: &mut Stage| {
+        PrimPath::new(
+            run(s, "tracker.create", json!({"layer":layer,"center":[32,32]}))
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let first = create(&mut stage);
+    let data = Value::Bytes(vec![0, 255, 42].into());
+    let read = |s: &Stage| bae_motion::tracker::setting(s, &first, "tracker_options");
+    run(
+        &mut stage,
+        "tracker.configure",
+        json!({"tracker":first, "values":{
+            "tracker_plugin":Value::String("first".into()), "tracker_options":data
+        }}),
+    );
+    run(
+        &mut stage,
+        "tracker.configure",
+        json!({"tracker":first, "values":{
+            "tracker_plugin":Value::String("second".into())
+        }}),
+    );
+    assert_eq!(read(&stage), Some(Value::Bytes(Vec::new().into())));
+    stage.undo(&author).unwrap();
+    assert_eq!(read(&stage), Some(data));
+}
