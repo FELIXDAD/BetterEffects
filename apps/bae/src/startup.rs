@@ -36,6 +36,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let global = invocation.global().clone();
     let is_subcommand = matches!(invocation, Invocation::Subcommand { .. });
 
+    // Sample before cache cleanup or plug-in discovery can delay startup.
+    let recover_skin =
+        matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none() && shift_down();
     let dirs_ok = dirs.create_all();
 
     // Subcommands print results on stdout; keep stderr quiet unless asked, and do
@@ -110,8 +113,15 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let prefs = std::sync::Arc::new(if global.smoke_test.is_some() {
         bae_prefs::PrefsStore::default()
     } else {
-        bae_host::prefs::open(&dirs)
+        let (store, fresh) = bae_host::prefs::open_for_launch(&dirs);
+        if fresh && matches!(invocation, Invocation::Gui(_)) && !recover_skin {
+            app.insert_resource(FreshPreferences);
+        }
+        store
     });
+    if recover_skin {
+        app.insert_resource(RecoverSkin);
+    }
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
     if let Some(desktop) = app.resource::<bae_ui_motion::script_services::Desktop>() {
@@ -322,3 +332,29 @@ fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
         presets.collect()
     })
 }
+
+#[cfg(target_os = "macos")]
+fn shift_down() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+    }
+    // kCGEventSourceStateCombinedSessionState and kCGEventFlagMaskShift.
+    // SAFETY: this reads the current flags and takes no pointers.
+    unsafe { CGEventSourceFlagsState(0) & (1 << 17) != 0 }
+}
+
+#[cfg(windows)]
+fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    // SAFETY: VK_SHIFT is a valid virtual key. No pointers or handles.
+    unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn shift_down() -> bool {
+    false
+}
+
+pub(crate) struct RecoverSkin;
+pub(crate) struct FreshPreferences;

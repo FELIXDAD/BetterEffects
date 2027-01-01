@@ -22,6 +22,7 @@
 use egui::{Align, Color32, CornerRadius, Layout, Margin, Rect, Response, Sense, Ui, pos2, vec2};
 
 use crate::a11y::Accessible as _;
+use crate::dialog::BUTTONS;
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, metrics};
 use crate::widgets;
@@ -126,7 +127,7 @@ impl Form {
             .show(ui, |ui| {
                 ui.set_width(form.width());
                 ui.spacing_mut().item_spacing = vec2(LABEL_GAP, ROW_GAP);
-                ui.spacing_mut().interact_size.y = ROW_H;
+                ui.spacing_mut().interact_size.y = BUTTONS.get().form_height;
                 add(ui, &form)
             })
             .inner
@@ -248,7 +249,7 @@ pub fn column<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui, f32) -> R) -
         .show(ui, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing = vec2(LABEL_GAP, 4.0);
-            ui.spacing_mut().interact_size.y = COLUMN_ROW_H;
+            ui.spacing_mut().interact_size.y = BUTTONS.get().height;
             add(ui, width)
         })
         .inner
@@ -317,16 +318,36 @@ pub fn button(ui: &mut Ui, text: &str, width: f32) -> Response {
     } else {
         button_width(ui, text)
     };
-    let height = ui.spacing().interact_size.y.max(ROW_H);
+    let height = ui.spacing().interact_size.y.max(BUTTONS.get().form_height);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, text);
     if !ui.is_rect_visible(rect) {
         return resp;
     }
+    let p = widgets::unfaded(ui);
+    let ink = (BUTTONS.get().form)(&p, rect, &resp, ui.is_enabled(), false);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), button_font(ui), ink);
+    // A panel too narrow for the text: cut it with an ellipsis.
+    job.wrap.max_width = (width - 2.0 * (BUTTON_PAD - 4.0)).max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = p.layout_job(job);
+    let at = rect.center() - galley.size() / 2.0;
+    p.galley(at, galley, ink);
+    resp
+}
+
+pub(crate) fn classic_button<const CUSTOM: bool>(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &Response,
+    enabled: bool,
+    _: bool,
+) -> Color32 {
     let hot = resp.hovered() || resp.is_pointer_button_down_on();
-    let (fill, ink) = if !ui.is_enabled() {
+    let (fill, ink) = if !enabled {
         (PILL_DISABLED, widgets::DISABLED_INK)
-    } else if theme::active_skin().is_some() {
+    } else if CUSTOM {
         // The other skins have no color for AE's light pill that keeps its
         // text readable: their on and selected fills, which do.
         let fill = if hot {
@@ -342,17 +363,14 @@ pub fn button(ui: &mut Ui, text: &str, width: f32) -> Response {
     } else {
         (PILL, PILL_INK)
     };
-    let p = widgets::unfaded(ui);
-    p.rect_filled(rect, CornerRadius::same((height / 2.0) as u8), fill);
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), button_font(ui), ink);
-    // A panel too narrow for the text: cut it with an ellipsis.
-    job.wrap.max_width = (width - 2.0 * (BUTTON_PAD - 4.0)).max(1.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let galley = p.layout_job(job);
-    let at = rect.center() - galley.size() / 2.0;
-    p.galley(at, galley, ink);
-    resp
+    let half = (rect.height() / 2.0) as u8;
+    let radius = if CUSTOM {
+        theme::skin_style().shape.radius.unwrap_or(half)
+    } else {
+        half
+    };
+    p.rect_filled(rect, CornerRadius::same(radius), fill);
+    ink
 }
 
 /// [`button`], greyed and inert unless `enabled`.
@@ -363,7 +381,8 @@ pub fn button_enabled(ui: &mut Ui, enabled: bool, text: &str, width: f32) -> Res
 /// A bare icon in a row of a form (the Tracker's Analyze buttons), `width`
 /// wide with the space around it, `name` also its hover text.
 pub fn icon_button(ui: &mut Ui, icon: Icon, width: f32, name: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(width, BUTTONS.get().form_height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, name);
     if ui.is_rect_visible(rect) {
         let ink = if !ui.is_enabled() {
@@ -382,10 +401,10 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, width: f32, name: &str) -> Response 
 /// The value of a row that is only text, cut with an ellipsis at `width`.
 pub fn text(ui: &mut Ui, width: f32, text: &str) -> Response {
     ui.allocate_ui_with_layout(
-        vec2(width, ROW_H),
+        vec2(width, BUTTONS.get().form_height),
         Layout::left_to_right(Align::Center),
         |ui| {
-            ui.set_min_height(ROW_H);
+            ui.set_min_height(BUTTONS.get().form_height);
             ui.add(egui::Label::new(text).truncate())
         },
     )

@@ -1131,6 +1131,7 @@ dependencies = [
  "bae-platform",
  "bae-plugin-manifest",
  "bae-plugin-sdk",
+ "bae-prefs",
  "bae-render",
  "bae-script",
  "cc",
@@ -1183,9 +1184,12 @@ name = "bae-prefs"
 version = "0.2.18"
 dependencies = [
  "bae-platform",
+ "kurbo",
+ "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
  "tracing",
 ]
 
@@ -1374,11 +1378,13 @@ dependencies = [
  "bae-i18n",
  "bae-model",
  "bae-prefs",
+ "blake3",
  "eframe",
  "egui",
  "egui_kittest",
  "flate2",
  "fontique",
+ "image",
  "serde",
  "serde_json",
  "skrifa 0.49.0",
@@ -1387,6 +1393,7 @@ dependencies = [
  "tracing",
  "wgpu",
  "winit",
+ "zip",
 ]
 
 [[package]]

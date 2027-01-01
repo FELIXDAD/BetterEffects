@@ -252,6 +252,7 @@ const ZH: &[(&str, &str)] = &[
     ("Remote change", "远程更改"),
     ("Layer stack change", "工程层更改"),
     ("Change", "更改"),
+    ("Change...", "更换…"),
     // What has no name of its own there (`names`).
     ("Marker", "标记"),
     ("Markers", "标记"),
@@ -369,7 +370,34 @@ const ZH: &[(&str, &str)] = &[
     ("Blue", "蓝色"),
     ("Value", "值"),
     // Preferences ▸ Appearance ▸ Skin (`settings::skins`, docs/ui/skins.md).
+    (
+        "Opened with Classic for this session.",
+        "这次用经典皮肤打开",
+    ),
+    (
+        "Could not load the resources for “{skin}”. Using Classic.",
+        "无法读取“{skin}”的皮肤资源，已使用经典皮肤。",
+    ),
+    (
+        "Could not load the resources for “{skin}”.",
+        "无法读取“{skin}”的皮肤资源。",
+    ),
+    ("Suggested Layout...", "推荐布局…"),
+    ("Suggested Layout", "推荐布局"),
+    ("Try Layout", "临时使用"),
+    ("Keep Current Layout", "保留当前布局"),
+    (
+        "Try this panel and toolbar layout after clicking OK? Your saved workspace stays unchanged.",
+        "点击“确定”后，临时使用推荐的面板和工具栏布局吗？已保存的工作区会保持原样。",
+    ),
     ("Duplicate as Custom Skin", "复制为自定义皮肤"),
+    ("Skin Details", "细节"),
+    ("Corner Radius", "圆角半径"),
+    ("Spacing", "间距"),
+    ("Compact", "紧凑"),
+    ("Roomy", "宽松"),
+    ("Interface Font Size", "界面字号"),
+    ("Panel Opacity", "面板不透明度"),
     ("Import Skin...", "导入皮肤..."),
     ("Export Skin...", "导出皮肤..."),
     ("Delete Skin", "删除皮肤"),
@@ -380,10 +408,6 @@ const ZH: &[(&str, &str)] = &[
     ("Background Color", "背景颜色"),
     ("Text Color", "文本颜色"),
     ("Current Time Indicator", "当前时间指示器"),
-    (
-        "Color Theme applies to the Adobe skin.",
-        "颜色主题只用于 Adobe 皮肤。",
-    ),
     (
         "Text contrast: body {body}:1, secondary {secondary}:1",
         "文字对比度：正文 {body}:1，次要文字 {secondary}:1",
