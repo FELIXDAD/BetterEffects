@@ -3964,8 +3964,30 @@ impl LoroDoc {
             if oplog.is_shallow() {
                 return ExportFlushStep::Done;
             }
-            cursor.block = oplog.flush_change_blocks(cursor.block, max_blocks);
-            cursor.blocks_done = cursor.block.is_none();
+            let store = oplog.change_store().clone();
+            let Some((id, block)) = store.pending_block(cursor.block) else {
+                cursor.blocks_done = true;
+                return ExportFlushStep::More;
+            };
+            if cursor.block != Some(id) {
+                cursor.retries = 0;
+                cursor.block = Some(id);
+            }
+            if max_blocks == 0 {
+                return ExportFlushStep::More;
+            }
+            drop(oplog);
+            drop(txn);
+            let bytes = store.encode_pending(&block);
+            let txn = self.txn.lock();
+            if txn.as_ref().is_some_and(|txn| !txn.is_empty()) {
+                return ExportFlushStep::Busy;
+            }
+            let oplog = self.oplog.lock();
+            cursor.retries = oplog.change_store().publish_pending(id, &block, bytes, cursor.retries);
+            if cursor.retries == 0 {
+                cursor.block = Some(ID::new(id.peer, id.counter + 1));
+            }
             return ExportFlushStep::More;
         }
         let mut state = self.state.lock();
@@ -4119,6 +4141,15 @@ impl LoroDoc {
 
     pub fn shallow_since_frontiers(&self) -> Frontiers {
         self.oplog().lock().shallow_since_frontiers().clone()
+    }
+
+    /// BAE patch: size of the already encoded base, without copying or exporting it.
+    pub fn shallow_root_bytes(&self) -> usize {
+        self.state
+            .lock()
+            .store
+            .shallow_root_store()
+            .map_or(0, |root| root.encoded_state_bytes.len())
     }
 
     /// Check if the doc contains the full history.
@@ -4356,6 +4387,7 @@ fn isolated_scalar_root_batch(
 pub struct ExportFlushCursor {
     blocks_done: bool,
     block: Option<ID>,
+    retries: u8,
     slot: usize,
 }
 

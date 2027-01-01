@@ -2121,7 +2121,13 @@ pub(crate) fn shown_value(
     let (dragged, live) = {
         let s = session.lock();
         let dragged = s.preview_value(path, attr).cloned();
-        let follows = dragged.is_some() && has_expression(stage, path, attr);
+        // The graph previews a whole time mapping, not a single scrubbed
+        // value. Sample that mapping at the playhead just as the viewer does.
+        let remapping = attr == "time_remap"
+            && s.key_preview
+                .as_ref()
+                .is_some_and(|k| k.specs.iter().any(|o| o.prim == *path && o.attr == attr));
+        let follows = remapping || (dragged.is_some() && has_expression(stage, path, attr));
         (dragged, follows.then(|| s.live_overrides(stage)))
     };
     let Some(live) = live else {
