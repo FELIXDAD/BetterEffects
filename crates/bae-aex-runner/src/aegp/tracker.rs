@@ -254,7 +254,14 @@ struct Frame {
     frame: TrackFrame,
     pictures: Vec<ae::PF_LayerDef>,
     confidence: Vec<f32>,
-    features: Vec<Option<(ae::PF_LayerDef, Vec<u8>)>>,
+    features: Vec<Feature>,
+}
+
+// AE numbers only enabled features. Keep the original point for the reply
+// so a disabled point stays untouched even when it precedes the active one.
+struct Feature {
+    point: usize,
+    patch: Option<(ae::PF_LayerDef, Vec<u8>)>,
 }
 
 type Rect = ae::A_FloatRect;
@@ -264,7 +271,7 @@ fn during<T>(c: Context, f: impl FnOnce(&mut Frame) -> Option<T>) -> Option<T> {
 }
 
 unsafe extern "C" fn count(c: Context, out: *mut i32) -> E {
-    write(out, during(c, |s| Some(s.frame.points.len() as i32)))
+    write(out, during(c, |s| Some(s.features.len() as i32)))
 }
 unsafe extern "C" fn dimensions(c: Context, w: *mut i32, h: *mut i32) -> E {
     let size = during(c, |s| Some(s.frame.pictures[s.frame.current]));
@@ -273,18 +280,13 @@ unsafe extern "C" fn dimensions(c: Context, w: *mut i32, h: *mut i32) -> E {
     if x != 0 { x } else { y }
 }
 unsafe extern "C" fn enabled(c: Context, i: i32, out: *mut ae::A_Boolean) -> E {
-    write(
-        out,
-        during(c, |s| {
-            Some(u8::from(s.frame.points.get(i as usize)?.enabled))
-        }),
-    )
+    write(out, during(c, |s| s.features.get(i as usize).map(|_| 1)))
 }
 unsafe extern "C" fn region<const SEARCH: bool>(c: Context, i: i32, out: *mut Rect) -> E {
     write(
         out,
         during(c, |s| {
-            let p = s.frame.points.get(i as usize)?;
+            let p = &s.frame.points[s.features.get(i as usize)?.point];
             let [left, top, right, bottom] = if SEARCH { p.search } else { p.feature };
             Some(Rect {
                 left,
@@ -307,7 +309,7 @@ unsafe extern "C" fn reference(c: Context, i: i32, out: *mut World) -> E {
     write(
         out,
         during(c, |s| {
-            let (layer, _) = s.features.get_mut(i as usize)?.as_mut()?;
+            let (layer, _) = s.features.get_mut(i as usize)?.patch.as_mut()?;
             Some(ptr::from_mut(layer).cast())
         }),
     )
@@ -323,11 +325,7 @@ unsafe extern "C" fn located(c: Context, i: i32, r: *const Rect) -> E {
         return bad();
     }
     during(c, |s| {
-        let p = s.frame.points.get_mut(i as usize)?;
-        if !p.enabled {
-            return None;
-        }
-        p.feature = rect;
+        s.frame.points[s.features.get(i as usize)?.point].feature = rect;
         Some(ok())
     })
     .unwrap_or_else(bad)
@@ -337,10 +335,7 @@ unsafe extern "C" fn accuracy(c: Context, i: i32, score: f64) -> E {
         return bad();
     }
     during(c, |s| {
-        if !s.frame.points.get(i as usize)?.enabled {
-            return None;
-        }
-        s.confidence[i as usize] = score as f32;
+        s.confidence[s.features.get(i as usize)?.point] = score as f32;
         Some(ok())
     })
     .unwrap_or_else(bad)
@@ -377,15 +372,21 @@ pub fn track(frame: TrackFrame, memory: &mut [u8]) -> Reply {
     // Own each patch for this call so edge pixels have a complete last row
     // and changing the feature rectangle does not invalidate a borrowed world.
     let mut features = Vec::with_capacity(frame.points.len());
-    for point in &frame.points {
+    for (index, point) in frame.points.iter().enumerate() {
+        if !point.enabled {
+            continue;
+        }
         let [w, h] = frame.pictures[point.reference];
         let [l, t, r, b] = point.feature;
         let x = l.floor().clamp(0., w as f64) as usize;
         let y = t.floor().clamp(0., h as f64) as usize;
         let right = r.ceil().clamp(0., w as f64) as usize;
         let bottom = b.ceil().clamp(0., h as f64) as usize;
-        if !point.enabled || right <= x || bottom <= y {
-            features.push(None);
+        if right <= x || bottom <= y {
+            features.push(Feature {
+                point: index,
+                patch: None,
+            });
             continue;
         }
         let source = &memory[ranges[point.reference].clone()];
@@ -407,7 +408,10 @@ pub fn track(frame: TrackFrame, memory: &mut [u8]) -> Reply {
             pixels: &mut pixels,
         }
         .layer();
-        features.push(Some((layer, pixels)));
+        features.push(Feature {
+            point: index,
+            patch: Some((layer, pixels)),
+        });
     }
     let mut pictures = Vec::with_capacity(ranges.len());
     let mut rest = memory;
