@@ -1,0 +1,49 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-018-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo xtask size --json size.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: graph-release
+          path: |
+            target/release/bae.exe
+            size.json
+          retention-days: 1
+      - name: SendInput on a clean profile and after quitting BAE
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/graph018.py target/release/bae.exe shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-window
+          path: |
+            size.json
+            shots/*.png
+            shots/bae.txt
+          retention-days: 7
