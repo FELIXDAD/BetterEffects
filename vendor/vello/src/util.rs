@@ -244,6 +244,31 @@ impl std::fmt::Debug for RenderSurface<'_> {
     }
 }
 
+/// BAE patch: Metal can transiently fail to compile a valid compute pipeline.
+/// wgpu reports this even as a validation error. Scopes are thread-local, so
+/// install them here, on the worker that actually calls the compiler.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn compile_metal_pipeline(
+    device: &Device,
+    mut build: impl FnMut() -> wgpu::ComputePipeline,
+) -> Result<wgpu::ComputePipeline, wgpu::Error> {
+    let mut attempt = || {
+        let invalid = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let pipeline = build();
+        let error = block_on_wgpu(device, internal.pop());
+        match block_on_wgpu(device, invalid.pop()).or(error) {
+            Some(error) => Err(error),
+            None => Ok(pipeline),
+        }
+    };
+    attempt().or_else(|error| {
+        log::warn!("Retrying Metal compute pipeline once: {error}");
+        attempt()
+    })
+}
+
 /// Block on a future, polling the device as needed.
 ///
 /// This will deadlock if the future is awaiting anything other than GPU progress.

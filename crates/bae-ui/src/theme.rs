@@ -1256,6 +1256,13 @@ fn ui_fonts(faces: &[SystemFont]) -> FontDefinitions {
         if body.abs() >= 1.0 && matches!(font.name, CJK_TEXT | BOLD_CJK) {
             data.tweak.y_offset_factor = latin_origin / metrics::FONT_SIZE;
             data.baseline_shift_factor = font.y_offset_factor - data.tweak.y_offset_factor;
+            if font.name == BOLD_CJK {
+                // Small CJK glyphs use whole pixel sizes. Anchor the bold face
+                // at the snapped body size so the next size up does not shift
+                // the title by an extra pixel at 100%.
+                data.tweak.y_offset =
+                    latin_origin - metrics::FONT_SIZE.round() * data.tweak.y_offset_factor;
+            }
         }
         #[cfg(windows)]
         if matches!(font.name, CJK_TEXT | BOLD_CJK) {

@@ -99,6 +99,11 @@ fn mixed_ui_text_and_single_line_controls_align_to_one_pixel() {
                 ("bold", bold(metrics::FONT_SIZE), "H国中"),
                 ("title", dialog_title_font(&ctx, 14.4), "H国中"),
                 ("update", bold(metrics::FONT_SIZE + 1.0), "BAE 已经准备好"),
+                (
+                    "update version",
+                    bold(metrics::FONT_SIZE + 1.0),
+                    "BAE 0.2.18 已经准备好",
+                ),
                 ("home button", bold(14.0), "BAE 新建文件"),
                 ("home title", font(28.0), "欢迎使用 BAE"),
                 ("large bold", bold(28.0), "欢迎使用 BAE"),
