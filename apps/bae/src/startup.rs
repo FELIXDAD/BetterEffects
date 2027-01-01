@@ -113,7 +113,11 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let prefs = std::sync::Arc::new(if global.smoke_test.is_some() {
         bae_prefs::PrefsStore::default()
     } else {
-        bae_host::prefs::open(&dirs)
+        let (store, fresh) = bae_host::prefs::open_for_launch(&dirs);
+        if fresh && matches!(invocation, Invocation::Gui(_)) && !recover_skin {
+            app.insert_resource(FreshPreferences);
+        }
+        store
     });
     if recover_skin {
         app.insert_resource(RecoverSkin);
@@ -288,3 +292,4 @@ fn shift_down() -> bool {
 }
 
 pub(crate) struct RecoverSkin;
+pub(crate) struct FreshPreferences;

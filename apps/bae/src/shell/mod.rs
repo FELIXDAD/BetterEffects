@@ -636,6 +636,13 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             )
         });
     let loaded = workbench_file.as_ref().map(|file| file.load());
+    let first_appearance = app.resource::<crate::startup::FreshPreferences>().is_some()
+        && loaded
+            .as_ref()
+            .is_some_and(|s| s.status == bae_platform::settings::LoadStatus::Missing)
+        && dirs
+            .as_ref()
+            .is_some_and(|d| crate::ae_import::Records::new(d).last().is_none());
     let workbench_state = loaded.map(|l| l.value.0).unwrap_or_default();
     let mut document = Document::new(app.resource::<Arc<HistoryLog>>().cloned());
     document.add_module_commands(&app);
@@ -796,7 +803,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         workspace.start_without_project();
     }
     if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
-        workspace.offer_performance_level();
+        workspace.offer_performance_level(first_appearance);
     }
 
     let folders = crate::folders::Searcher::new(&app, {

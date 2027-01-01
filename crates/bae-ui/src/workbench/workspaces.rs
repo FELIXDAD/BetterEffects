@@ -17,6 +17,7 @@ use crate::workspace::WorkspacePreset;
 
 /// Prefix of user-created workspace ids.
 const CUSTOM_PREFIX: &str = "user:";
+pub(super) const STARTER: &str = "user:bae-slate";
 
 impl WorkspacePreset {
     /// Saved and imported names belong to the user, including names like "Text".
@@ -132,7 +133,17 @@ impl Workbench {
         let mut temporary = None;
         if let Some(center) = group(&suggestion.center) {
             let left = group(&suggestion.left);
-            let right = group(&suggestion.right);
+            // The starter keeps both Properties and Effects visible, even
+            // before a user discovers how to switch tabs.
+            let right = match suggestion.right.as_slice() {
+                [top, bottom, ..] if top == "properties" && bottom == "effects" => {
+                    match (group(&suggestion.right[..1]), group(&suggestion.right[1..])) {
+                        (Some(a), Some(b)) => Some(Node::column(vec![(58., a), (42., b)])),
+                        (a, b) => a.or(b),
+                    }
+                }
+                names => group(names),
+            };
             let a = if left.is_some() {
                 f32::from(suggestion.left_pct)
             } else {
@@ -189,7 +200,49 @@ impl Workbench {
             bar.skin_order(&[]);
         }
         self.set_layout(previous);
+        self.restore_starting_toolbar();
         true
+    }
+
+    /// Promote only a confirmed first-launch preview. Keep the factory
+    /// workspace intact and let the normal workspace store own future edits.
+    pub fn keep_starting_layout(&mut self) {
+        if self.before_skin.is_none() {
+            return;
+        }
+        let layout = self.dock.layout.clone();
+        self.end_skin_layout();
+        if !self.state.custom.contains_key(STARTER) {
+            self.insert_workspace(STARTER, "BAE", self.keymap_id(), layout);
+            self.state.order.insert(0, STARTER.into());
+            self.rebuild_workspaces();
+        }
+        self.switch_workspace(STARTER);
+        self.save_soon();
+    }
+
+    pub fn restore_classic_layout(&mut self) {
+        if self.active == STARTER
+            && let Some((id, _)) = self
+                .workspaces
+                .iter()
+                .filter(|(id, _)| !id.starts_with(CUSTOM_PREFIX))
+                .min_by_key(|(_, preset)| preset.order)
+        {
+            let id = id.clone();
+            self.switch_workspace(&id);
+            self.save_soon();
+        }
+    }
+
+    pub(super) fn restore_starting_toolbar(&self) {
+        if self.active == STARTER
+            && let Some(bar) = self.toolbars.get(&self.keymap_id())
+            && let Some(skin) = crate::skin::preset("bae-slate")
+            && let Some(extra) = &skin.extension
+        {
+            bar.skin_order(&extra.layout.toolbar);
+        }
     }
 
     /// "Save as New Workspace": the current layout under a new name; switches to it.
@@ -214,8 +267,13 @@ impl Workbench {
             }
             n += 1;
         };
+        self.insert_workspace(&id, title, keymap, layout);
+        id
+    }
+
+    fn insert_workspace(&mut self, id: &str, title: &str, keymap: String, layout: Layout) {
         self.state.custom.insert(
-            id.clone(),
+            id.to_owned(),
             CustomWorkspace {
                 title: title.to_owned(),
                 keymap,
@@ -223,8 +281,7 @@ impl Workbench {
             },
         );
         self.rebuild_workspaces();
-        self.register_workspace_menu(&id, title);
-        id
+        self.register_workspace_menu(id, title);
     }
 
     /// Whether the user has moved, opened or closed panels in the workspace `id` of the

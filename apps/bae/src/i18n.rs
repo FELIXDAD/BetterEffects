@@ -345,6 +345,20 @@ const ZH: &[(&str, &str)] = &[
         "Restart BAE with installed plugins disabled for this session?",
         "重新启动 BAE，并在本次运行中停用已安装的插件？",
     ),
+    ("Choose your workspace", "选择初始外观"),
+    ("AE Classic", "AE 经典"),
+    (
+        "Familiar After Effects layout and colors.",
+        "和 After Effects 一样的布局和颜色，老用户直接上手",
+    ),
+    (
+        "New colors and a more compact layout.",
+        "新的配色和布局，更紧凑",
+    ),
+    (
+        "Change this any time in Preferences ▸ Appearance.",
+        "以后在“首选项 ▸ 外观”里随时换。",
+    ),
     ("Choose a Performance Level", "选一个性能档位"),
     ("Start Using BAE", "开始使用"),
     ("Automatic (recommended)", "自动（推荐）"),

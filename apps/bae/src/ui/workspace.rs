@@ -1021,8 +1021,11 @@ impl Workspace {
 
     /// BAE starts for its user, with a window: the performance level is asked for if it never
     /// was.
-    pub fn offer_performance_level(&mut self) {
+    pub fn offer_performance_level(&mut self, fresh: bool) {
         self.first_level = super::performance::FirstLevel::new(&self.prefs.current());
+        if fresh && let Some(window) = &mut self.first_level {
+            window.offer_appearance();
+        }
     }
 
     /// Whether that window is there: it waits for whatever else asks something.
@@ -1043,12 +1046,29 @@ impl Workspace {
         }
         let machine = bae_gpu::level::machine()?;
         let window = self.first_level.as_mut()?;
-        if !window.show(ctx, &self.graphics_cards.1, machine) {
+        let before = window.appearance;
+        let done = window.show(ctx, &self.graphics_cards.1, machine);
+        if window.appearance != before {
+            let mut display = (*self.prefs.current()).clone();
+            window.apply_appearance(&mut display);
+            bae_ui::settings::apply(&display);
+            self.workbench.end_skin_layout();
+            if let Some(skin) = bae_ui::skin::selected(&display)
+                && let Some(extra) = &skin.extension
+            {
+                self.workbench.apply_skin_layout(&extra.layout);
+            }
+            ctx.request_repaint();
+        }
+        if !done {
             return None;
         }
         let window = self.first_level.take()?;
         let mut prefs = (*self.prefs.current()).clone();
         window.answer(&mut prefs);
+        if window.appearance == Some(true) {
+            self.workbench.keep_starting_layout();
+        }
         let error = self.prefs.set(prefs).err()?;
         Some(bae_ui::panel::settings_not_saved(&error))
     }
@@ -1397,7 +1417,7 @@ impl Workspace {
         // AE 26.2.1: Home covers the panels, and the keys that open, start or
         // import something still work; it goes.
         let mut over_home = Vec::new();
-        if self.home {
+        if self.home && !asks_for_level {
             if !self.workbench.modal_open(resources) {
                 let takes = &Self::works_over_home;
                 over_home = (self.workbench).shortcuts_over_a_page(ui.ctx(), resources, takes);
@@ -1446,7 +1466,12 @@ impl Workspace {
                         .push(super::crash_repair::START_IN_SAFE_MODE.to_owned());
                 }
             }
-        } else if self.home {
+        } else if self.home
+            && self
+                .first_level
+                .as_ref()
+                .is_none_or(|w| w.appearance.is_none())
+        {
             use super::home::{self, Choice};
             // Existence checks, upgrade recovery and file sizes can each
             // block on a disconnected drive. Use the recent-project worker.
@@ -1585,6 +1610,9 @@ impl Workspace {
                 self.settings.apply_saved(&current);
                 if before.str(bae_prefs::keys::SKIN) != current.str(bae_prefs::keys::SKIN) {
                     self.workbench.end_skin_layout();
+                    if current.str(bae_prefs::keys::SKIN) == bae_ui::skin::ADOBE {
+                        self.workbench.restore_classic_layout();
+                    }
                 }
                 if confirmed
                     && current.str(bae_prefs::keys::SKIN)

@@ -11,12 +11,19 @@ use bae_prefs::{Preferences, PrefsStore, keys};
 
 /// The preferences in the user's folder.
 pub fn open(dirs: &AppDirs) -> PrefsStore {
+    open_for_launch(dirs).0
+}
+
+/// A missing file is a first launch only when AE did not supply preferences.
+/// Reuse the load result so opening the window needs no second disk probe.
+pub fn open_for_launch(dirs: &AppDirs) -> (PrefsStore, bool) {
     let (store, status) = PrefsStore::open(dirs.config_file(bae_prefs::FILE_NAME));
     // First launch: the scripting preferences come from After Effects.
     if status == LoadStatus::Missing {
         crate::ae_prefs::import_scripting(&store);
     }
-    store
+    let fresh = status == LoadStatus::Missing && store.generation() == 0;
+    (store, fresh)
 }
 
 /// Puts `prefs` into effect, and each change of them from now on.

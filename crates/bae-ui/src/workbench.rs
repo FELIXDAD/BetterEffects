@@ -240,6 +240,7 @@ impl Workbench {
     pub fn with_toolbars(mut self, toolbars: Arc<Registry<dyn Toolbar>>) -> Self {
         self.toolbars = toolbars;
         self.toolbars_loaded.clear();
+        self.restore_starting_toolbar();
         self
     }
 
@@ -543,6 +544,11 @@ impl Workbench {
     }
 
     fn load_workspace(&mut self, id: &str) {
+        if self.active == workspaces::STARTER
+            && let Some(bar) = self.toolbars.get(&self.keymap_id())
+        {
+            bar.skin_order(&[]);
+        }
         self.active = id.to_owned();
         self.state.active = Some(id.to_owned());
         let layout = self
@@ -553,6 +559,7 @@ impl Workbench {
             .unwrap_or_else(|| self.saved_layout(id));
         self.set_layout(layout);
         self.rebuild_keymap();
+        self.restore_starting_toolbar();
     }
 
     /// Replace the dock layout, dropping instances of panels it no longer shows
@@ -2517,6 +2524,37 @@ mod tests {
         // Panels of the old workspace were dropped but kept their view state.
         assert!(!wb.has_instance(&"a".into()));
         assert_eq!(wb.state().panels.get("a"), Some(&serde_json::json!("kept")));
+    }
+
+    #[test]
+    fn first_skin_choice_survives_restart_without_overwriting_classic() {
+        let (kinds, presets, keymaps, actions) = registries();
+        let create = |state| {
+            Workbench::with_registries(
+                kinds.clone(),
+                presets.clone(),
+                keymaps.clone(),
+                actions.clone(),
+                state,
+            )
+        };
+        let mut wb = create(WorkbenchState::default());
+        let original = wb.dock.layout.clone();
+        let mut layout = bae_prefs::skin::resolve_toml("skin_version=2")
+            .unwrap()
+            .extension
+            .layout;
+        layout.center = vec!["c".into()];
+        wb.apply_skin_layout(&layout);
+        wb.keep_starting_layout();
+        assert_eq!(wb.active_workspace(), "user:bae-slate");
+        let mut restarted = create(wb.state());
+        assert!(restarted.dock.contains(&"c".into()));
+        restarted.restore_classic_layout();
+        assert_eq!(restarted.active_workspace(), "one");
+        assert_eq!(restarted.dock.layout, original);
+        assert!(restarted.switch_workspace("user:bae-slate"));
+        assert!(restarted.dock.contains(&"c".into()));
     }
 
     #[test]

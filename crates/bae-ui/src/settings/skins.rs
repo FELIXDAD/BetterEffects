@@ -548,6 +548,69 @@ pub fn paint_skin_thumbnail(ui: &Ui, skin: &Skin, rect: egui::Rect) {
     let header = style.parts.header_fill.map_or(p.panel, rgb);
     let indicator = style.parts.tab_ink.map_or(p.text, rgb);
     tile(0., 0., 112., 57., p.window);
+    if rect.width() >= 250. {
+        // The large cards show the sides of the actual workspaces. Keep all
+        // samples flat and independent of the currently previewed palette.
+        let bae = skin.id == "bae-slate";
+        let left = if bae { 20. } else { 23. };
+        let right = if bae { 90. } else { 92. };
+        let split = if bae { 37. } else { 34. };
+        for (x, w) in [
+            (0., left),
+            (left + 0.6, right - left - 1.2),
+            (right, 112. - right),
+        ] {
+            tile(x, 0., w, split, p.panel);
+            tile(x, 0., w, 5., header);
+            tile(x + 1.5, 2., 9., 0.6, p.text);
+            tile(x + 1.5, 4., 9., 0.6, indicator);
+        }
+        tile(1.5, 6., left - 3., 3., p.field);
+        for i in 0..4 {
+            let y = 11. + 4. * i as f32;
+            tile(2., y, 2., 2., skin.labels[i]);
+            tile(5., y + 0.5, [10., 8., 12., 9.][i], 0.7, p.text);
+        }
+        tile(left + 3., 6., right - left - 6., split - 8., p.field);
+        tile(37., 11., 38., 18., p.accent_dim);
+        tile(46., 15., 20., 10., p.accent);
+        for i in 0..5 {
+            let y = 6. + i as f32 * if bae { 3. } else { 5. };
+            tile(right + 1., y, 110. - right, 2.5, p.surface);
+            tile(
+                right + 2.,
+                y + 0.9,
+                [8., 11., 7., 13., 10.][i],
+                0.6,
+                p.text_dim,
+            );
+        }
+        if bae {
+            tile(right, 22., 112. - right, 5., header);
+            tile(right + 2., 24., 11., 0.7, p.text);
+            tile(right + 2., 26., 11., 0.6, indicator);
+            tile(right + 1., 28., 110. - right, 3., p.field);
+        }
+        tile(0., split + 0.6, 112., 56.4 - split, p.surface);
+        tile(1., split + 2., 12., 0.8, p.accent);
+        for i in 0..4 {
+            let y = split + 4. + i as f32 * 4.;
+            tile(0., y, 35., 3.5, p.row);
+            tile(2., y + 1., 2., 1.5, skin.labels[i]);
+            tile(6., y + 1.2, [10., 14., 8., 15.][i], 0.7, p.text);
+            tile(
+                [36., 48., 55., 36.][i],
+                y,
+                [62., 49., 30., 75.][i],
+                3.5,
+                skin.labels[[7, 4, 0, 3][i]],
+            );
+        }
+        tile(65., split + 1., 0.6, 56. - split, p.playhead);
+        tile(63.8, split + 1., 3., 2., p.playhead);
+        painter.add(egui::Shape::mesh(mesh));
+        return;
+    }
     tile(0., 0., 35., 34., p.panel);
     tile(36., 0., 76., 34., p.surface);
     tile(0., 0., 112., 7., header);
