@@ -1396,6 +1396,84 @@ fn an_uninstalled_renderer_survives_without_interpreting_its_data() {
     );
 }
 
+/// AE 26.2.1 saved the exact nine bytes our renderer flattened. The last
+/// byte changes from zero to one when its options dialog is accepted.
+#[test]
+fn an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes() {
+    use bae_model::{AuthorId, Op, Value};
+    fn record(marker: u8) -> Vec<u8> {
+        let mut header = [0; 104];
+        header[4..18].copy_from_slice(b"BAE Test Scene");
+        header[52..61].copy_from_slice(b"BAE Scene");
+        header[103] = 1;
+        let mut r = b"PRinprin\0\0\0h".to_vec();
+        r.extend(header);
+        r.extend(b"prda\0\0\0\x09BAE3DR01");
+        r.extend([marker, 0]);
+        r
+    }
+    let ae = fixture("t14");
+    let end = u32::from_be_bytes(ae[4..8].try_into().unwrap()) as usize + 8;
+    let mut first = true;
+    let inside = with_footage(&ae[12..end], true, &mut |kind, body| {
+        if kind == b"PRin" && first {
+            first = false;
+            record(0)[4..].to_vec()
+        } else {
+            body
+        }
+    });
+    let size = (inside.len() as u32 + 4).to_be_bytes();
+    let input = [&ae[..4], &size, &ae[8..12], &inside, &ae[end..]].concat();
+    let load = |bytes: &[u8]| {
+        let file = Path::new("/nonexistent/renderer.aep");
+        let doc = bae_interop_ae::read_project_bytes(file, bytes).unwrap();
+        let mut stage = Stage::new();
+        bae_interop_ae::open_document_into(&doc, file, &mut stage, &|_| None).unwrap();
+        let path = stage
+            .traverse()
+            .into_iter()
+            .find(|p| {
+                stage
+                    .prim(p)
+                    .and_then(|v| v.value("renderer_match_name"))
+                    .and_then(Value::as_str)
+                    == Some("BAE Test Scene")
+            })
+            .unwrap();
+        (stage, path)
+    };
+    let (mut stage, path) = load(&input);
+    let options = |marker| Value::Bytes([b"BAE3DR01".as_slice(), &[marker]].concat().into());
+    assert_eq!(
+        stage.prim(&path).unwrap().value("renderer_options"),
+        Some(&options(0))
+    );
+    stage
+        .transact(&AuthorId::system(), "Renderer options", |tx| {
+            tx.apply(Op::SetValue {
+                path: path.clone(),
+                attr: "renderer_options".into(),
+                value: Some(options(1)),
+            })
+        })
+        .unwrap();
+    let defs = aep::effect_definitions(&input).unwrap();
+    let edited = aep::encode(&export::export(&stage, &Default::default()), &|m: &str| {
+        defs.get(m).cloned()
+    })
+    .unwrap();
+    let mut expected = renderer_records(&top(&input));
+    *expected.iter_mut().find(|r| **r == record(0)).unwrap() = record(1);
+    expected.sort();
+    assert_eq!(renderer_records(&top(&edited)), expected);
+    let (reopened, path) = load(&edited);
+    assert_eq!(
+        reopened.prim(&path).unwrap().value("renderer_options"),
+        Some(&options(1))
+    );
+}
+
 /// A footage item's fields that say how AE reads its file, by the file
 /// (a placeholder: by its name).
 fn footage_items(nodes: &[Node<'_>], out: &mut BTreeMap<String, Vec<String>>) {
