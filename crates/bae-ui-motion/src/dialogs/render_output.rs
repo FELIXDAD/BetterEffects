@@ -928,6 +928,13 @@ pub(super) fn plugin_options(
     ctx: &egui::Context,
     edit: impl FnOnce() -> Result<Option<Vec<u8>>, String> + Send + 'static,
 ) -> std::io::Result<OptionsReply> {
+    launch_options(ctx, Box::new(edit))
+}
+
+type Edit = Box<dyn FnOnce() -> Result<Option<Vec<u8>>, String> + Send>;
+
+#[inline(never)]
+fn launch_options(ctx: &egui::Context, edit: Edit) -> std::io::Result<OptionsReply> {
     let reply = OptionsReply::default();
     let guard = ReplyGuard {
         answer: reply.clone(),

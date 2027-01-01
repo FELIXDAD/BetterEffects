@@ -748,8 +748,7 @@ pub(super) fn sound(
     request: Request,
     before: bae_media::Before<'_>,
 ) -> Result<Vec<f32>, String> {
-    let no_window = || None;
-    let done = run_with(stage, request, 0, |_| {}, no_window, None, before)?;
+    let done = run_with(stage, request, 0, &mut |_| {}, &mut || None, None, before)?;
     Ok(done.sound)
 }
 
@@ -766,15 +765,28 @@ pub fn run<'r>(
     base: Option<std::path::PathBuf>,
 ) -> Result<Changes, String> {
     let silence = &mut |_, _| Vec::new();
-    run_with(stage, request, owner, foreground, renderer, base, silence)
+    // Keep a single body for native windows, scripts and sound. Both
+    // callbacks remain lazy and are consumed at most once.
+    let mut foreground = Some(foreground);
+    let mut renderer = Some(renderer);
+    run_with(
+        stage,
+        request,
+        owner,
+        &mut |pid| foreground.take().unwrap()(pid),
+        &mut || renderer.take().unwrap()(),
+        base,
+        silence,
+    )
 }
 
+#[inline(never)]
 fn run_with<'r>(
     stage: &Stage,
     request: Request,
     owner: usize,
-    foreground: impl FnOnce(u32),
-    renderer: impl FnOnce() -> Option<&'r mut bae_render::Renderer>,
+    foreground: &mut dyn FnMut(u32),
+    renderer: &mut dyn FnMut() -> Option<&'r mut bae_render::Renderer>,
     base: Option<std::path::PathBuf>,
     before: bae_media::Before<'_>,
 ) -> Result<Changes, String> {
