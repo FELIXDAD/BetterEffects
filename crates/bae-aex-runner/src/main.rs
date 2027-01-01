@@ -7,7 +7,6 @@
 //! scan`, the effects BAE finds in AE's plug-in folders.
 
 use std::collections::HashMap;
-#[cfg(unix)]
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -26,7 +25,8 @@ use bae_aex_runner::host::{
 };
 use bae_aex_runner::{eprintln, general};
 use bae_ipc::shm::Mapping;
-use bae_ipc::{protocol_output, read_message, write_message};
+use bae_ipc::{protocol_output, read_message};
+use general::{read_request, write_reply};
 
 /// The reply for a frame's failure: BAE renders again with more about the
 /// layers when the plug-in asked for what it had not sent, and tells nobody
@@ -1332,7 +1332,7 @@ fn serve() -> u8 {
     let mut turn = general::turn();
     if let (Ok(output), Ok(mut input)) = (output.try_clone(), input.try_clone()) {
         turn.through(output, move || {
-            serde_json::from_slice(&read_message(&mut input).ok()?).ok()
+            read_request(&read_message(&mut input).ok()?).ok()
         });
     }
     drop(turn);
@@ -1341,7 +1341,7 @@ fn serve() -> u8 {
             return 0;
         };
         general::turn().works(true);
-        let mut request: Request = match serde_json::from_slice(&bytes) {
+        let mut request: Request = match read_request(&bytes) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("bae-aex-runner: bad request: {e}");
@@ -1559,23 +1559,19 @@ fn serve_editor(comp: Option<CompInfo>, script: &mut bae_aex_runner::Script<'_>)
 
 /// Writes the reply to a request: what the plug-in's threads ask BAE after it goes
 /// unanswered.
-fn send(output: &mut impl io::Write, reply: &Reply) -> io::Result<()> {
+fn send(output: &mut File, reply: &Reply) -> io::Result<()> {
     let mut turn = general::turn();
     turn.works(false);
-    write_message(output, reply)
+    write_reply(output, reply)
 }
 
 /// Has BAE run `source`: its result as text, or its error.
-fn run_in_bae(
-    output: &mut impl io::Write,
-    input: &mut impl io::Read,
-    source: &str,
-) -> Result<String, String> {
+fn run_in_bae(output: &mut File, input: &mut File, source: &str) -> Result<String, String> {
     let ask = bae_aex_runner::script(source);
     let _turn = general::turn();
-    write_message(output, &ask).map_err(|e| e.to_string())?;
+    write_reply(output, &ask).map_err(|e| e.to_string())?;
     let bytes = read_message(input).map_err(|e| e.to_string())?;
-    match serde_json::from_slice::<Request>(&bytes) {
+    match read_request(&bytes) {
         Ok(Request::ScriptDone { result, stamp }) => {
             bae_aex_runner::set_idle_stamp(stamp);
             result
@@ -1585,10 +1581,10 @@ fn run_in_bae(
     }
 }
 
+type Pipes = Arc<Mutex<(File, File)>>;
+
 /// [`run_in_bae`] over the pipes requests come through.
-fn scripts_through(
-    line: Arc<Mutex<(impl io::Write, impl io::Read)>>,
-) -> impl FnMut(&str) -> Result<String, String> {
+fn scripts_through(line: Pipes) -> impl FnMut(&str) -> Result<String, String> {
     move |source| {
         let mut line = line.lock().map_err(|e| e.to_string())?;
         let (output, input) = &mut *line;
@@ -1600,23 +1596,14 @@ fn scripts_through(
 type Pictures = Arc<Mutex<Option<Mapping>>>;
 
 /// Asks BAE for the layer at a time, for a window or a control of the plug-in's.
-fn frames_through(
-    line: Arc<
-        Mutex<(
-            impl io::Write + Send + 'static,
-            impl io::Read + Send + 'static,
-        )>,
-    >,
-    pictures: Pictures,
-) -> Frames {
+fn frames_through(line: Pipes, pictures: Pictures) -> Frames {
     Box::new(move |at, scale| {
         let mut line = line.lock().ok()?;
         let _turn = general::turn();
         let (pipe, input) = &mut *line;
-        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+        write_reply(pipe, &Reply::DialogFrame(at, scale)).ok()?;
         let bytes = read_message(input).ok()?;
-        let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
-        else {
+        let Request::DialogPixels { size: [w, h], shm } = read_request(&bytes).ok()? else {
             return None;
         };
         let mut memory = pictures.lock().ok()?;
@@ -1632,21 +1619,14 @@ fn frames_through(
 }
 
 /// Asks BAE for a colour the user picks, over the pipes requests come through.
-fn pick_through(
-    line: Arc<
-        Mutex<(
-            impl io::Write + Send + 'static,
-            impl io::Read + Send + 'static,
-        )>,
-    >,
-) -> Pick {
+fn pick_through(line: Pipes) -> Pick {
     Box::new(move |title, color| {
         let mut line = line.lock().ok()?;
         let (pipe, input) = &mut *line;
         let title = title.to_owned();
         let _turn = general::turn();
-        write_message(pipe, &Reply::PickColor { title, color }).ok()?;
-        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+        write_reply(pipe, &Reply::PickColor { title, color }).ok()?;
+        match read_request(&read_message(input).ok()?).ok()? {
             Request::Picked(color) => color,
             _ => None,
         }
@@ -1654,20 +1634,13 @@ fn pick_through(
 }
 
 /// What a layer sounds like before the effect, from BAE.
-fn sound_through(
-    line: Arc<
-        Mutex<(
-            impl io::Write + Send + 'static,
-            impl io::Read + Send + 'static,
-        )>,
-    >,
-) -> impl FnMut(i64, i64) -> Option<Vec<f32>> {
+fn sound_through(line: Pipes) -> impl FnMut(i64, i64) -> Option<Vec<f32>> {
     move |start, count| {
         let mut line = line.lock().ok()?;
         let (pipe, input) = &mut *line;
         let _turn = general::turn();
-        write_message(pipe, &Reply::SoundBefore { start, count }).ok()?;
-        match serde_json::from_slice(&read_message(input).ok()?).ok()? {
+        write_reply(pipe, &Reply::SoundBefore { start, count }).ok()?;
+        match read_request(&read_message(input).ok()?).ok()? {
             Request::SoundIs(Pcm(sound)) => Some(sound),
             _ => None,
         }
