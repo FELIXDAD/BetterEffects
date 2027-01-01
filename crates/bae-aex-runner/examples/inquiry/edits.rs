@@ -22,7 +22,7 @@ pub(super) unsafe fn flags(c: Comp, step: usize) -> Option<()> {
         };
         for after in 0..=u8::from(step != 20) {
             if after == 1 {
-                let on = step % 2 == 0;
+                let on = step.is_multiple_of(2);
                 let e = l.AEGP_SetLayerFlag?(h, flag as _, on.into());
                 record("set layer flag", e, &format!("flag={flag} on={on}"));
             }

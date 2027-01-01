@@ -370,7 +370,7 @@ pub(super) unsafe fn audio(when: &str) -> Option<()> {
                     if !p.is_null() {
                         let data = std::slice::from_raw_parts(p.cast::<f32>(), count as usize * 2);
                         let mut peak = [0f32; 2];
-                        for pair in data.chunks_exact(2) {
+                        for pair in data.as_chunks::<2>().0 {
                             for j in 0..2 {
                                 peak[j] = peak[j].max(pair[j].abs())
                             }

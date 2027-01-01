@@ -175,24 +175,24 @@ pub(super) unsafe fn event(
                 return pictures::draw(input, p, item, value, draw);
             }
         }
-        if ty == ae::PF_Event_DO_CLICK as i32 || ty == ae::PF_Event_DRAG as i32 {
-            if n == "BAE Click" {
-                if value == 1 {
-                    (*p).evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags
-                }
-                if value == 2 && ty == ae::PF_Event_DO_CLICK as i32 {
-                    (*p).u.do_click.send_drag = 1
-                }
-                record(
-                    "click",
-                    0,
-                    &format!(
-                        "{which} event={ty} value={value} out={} drag={}",
-                        (*p).evt_out_flags,
-                        (*p).u.do_click.send_drag
-                    ),
-                );
+        if (ty == ae::PF_Event_DO_CLICK as i32 || ty == ae::PF_Event_DRAG as i32)
+            && n == "BAE Click"
+        {
+            if value == 1 {
+                (*p).evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags
             }
+            if value == 2 && ty == ae::PF_Event_DO_CLICK as i32 {
+                (*p).u.do_click.send_drag = 1
+            }
+            record(
+                "click",
+                0,
+                &format!(
+                    "{which} event={ty} value={value} out={} drag={}",
+                    (*p).evt_out_flags,
+                    (*p).u.do_click.send_drag
+                ),
+            );
         }
         Some(())
     }
