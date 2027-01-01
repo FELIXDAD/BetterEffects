@@ -1,0 +1,30 @@
+name: Timeline collaboration focused validation
+on:
+  push:
+    branches: [checks/peer-ui-validation18]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: macos-latest
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: 0
+      BAE_LEVEL: high
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - run: cargo fmt --all --check
+      - name: Timeline interactions
+        if: always()
+        run: cargo test --locked -p bae-ui-motion --lib timeline::tests::peer_ -- --nocapture
+      - name: Incoming batches
+        if: always()
+        run: cargo test --locked -p bae-ui --lib presence::transfer_tests -- --nocapture
+      - name: Clippy on changed crates
+        if: always()
+        run: cargo clippy --locked -p bae-platform -p bae-ui -p bae-ui-motion -p bae --all-targets -- -D warnings
