@@ -116,15 +116,28 @@ fn key_halves_follow_the_bar_without_moving_the_hit_target() {
         .motion_anchor(&layer, Some(ROT), tl.last_keys[0].1)
         .unwrap();
     assert!(grip.distance(at + vec2(dx, 0.)) < 0.1);
-    let halves = h
+    // Each end key has two textured halves, with optional peer tint
+    // overlays. Both halves must share the same moving anchor.
+    let faces = h
         .painted_shapes
         .iter()
-        .filter(|s| {
-            matches!(&s.shape, egui::Shape::Path(p)
-        if p.points.first().is_some_and(|pt| pt.distance(at + vec2(dx,-6.5))<0.1))
+        .find_map(|s| {
+            let egui::Shape::Mesh(mesh) = &s.shape else {
+                return None;
+            };
+            let faces: Vec<_> = mesh
+                .vertices
+                .chunks_exact(4)
+                .filter(|q| q[0].color == egui::Color32::WHITE)
+                .map(|q| Rect::from_min_max(q[0].pos, q[3].pos))
+                .collect();
+            (faces.len() == 4 && faces[0].union(faces[1]).contains(grip)).then_some(faces)
         })
-        .count();
-    assert_eq!(halves, 4);
+        .expect("two halves on each of the two keys");
+    assert_eq!(faces[0].right(), faces[1].left());
+    let first = faces[0].union(faces[1]);
+    assert_eq!(first.size(), vec2(15., 15.));
+    assert!(first.center().distance(grip) < 0.75);
 }
 
 #[test]

@@ -2921,16 +2921,21 @@ impl GraphEditor {
         }
         // Keys: selected = solid yellow, semi-selected = hollow yellow, others the
         // curve colour.
+        use egui::emath::GuiRounding as _;
+        const SELECTED_SQUARE: Color32 = Color32::from_rgb(0xd8, 0xb5, 0x00);
         for k in &f.keys {
-            let r = Rect::from_center_size(k.pos, egui::Vec2::splat(2.0 * KEY_HALF));
             let sel = selected.contains(&k.key);
+            // Keep the grab radius independent of the visible square.
+            let side = if sel { 7. } else { 5. };
+            let r = Rect::from_center_size(k.pos, egui::Vec2::splat(side))
+                .round_to_pixels(p.pixels_per_point());
             if sel && self.picked(&f.props[k.prop], &k.key, k.dim) {
-                p.rect_filled(r, 0.0, KEY_SELECTED);
+                p.rect_filled(r, 0.0, SELECTED_SQUARE);
             } else if sel {
                 p.rect_stroke(
                     r,
                     0.0,
-                    Stroke::new(1.0, KEY_SELECTED),
+                    Stroke::new(1.0, SELECTED_SQUARE),
                     egui::StrokeKind::Inside,
                 );
             } else {

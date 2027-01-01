@@ -21,6 +21,7 @@ type Glyph = fn(&egui::Painter, Pos2, &Keyframe, f32, Color32, Stroke);
 
 #[derive(Clone, Copy)]
 struct Mark {
+    custom: bool,
     paint: Glyph,
     radius: f32,
     roving: f32,
@@ -30,11 +31,12 @@ struct Mark {
 
 impl Mark {
     const CLASSIC: Self = Self {
+        custom: false,
         paint: split,
         radius: 6.5,
         roving: 2.5,
         hit: vec2(11., 13.),
-        clip: 6.,
+        clip: 7.5,
     };
 }
 
@@ -46,18 +48,23 @@ pub(super) fn bind(style: SkinStyle) {
     let size = style.timeline.key_size;
     let radius = size * 0.5;
     let paint: Glyph = match style.timeline.key {
-        Key::Split if size == 13. => return MARK.set(Mark::CLASSIC),
-        Key::Split => split,
+        Key::Classic if size == 13. => return MARK.set(Mark::CLASSIC),
+        Key::Classic | Key::Split => split,
         Key::Diamond => diamond,
         Key::Dot => dot,
     };
     MARK.set(Mark {
+        custom: true,
         paint,
         radius,
         roving: radius * (2.5 / 6.5),
         // Small glyphs retain the stock minimum pointer target.
-        hit: Mark::CLASSIC.hit.max(egui::Vec2::splat(size)),
-        clip: radius.max(Mark::CLASSIC.clip),
+        hit: if style.timeline.key == Key::Split && size == 13. {
+            Mark::CLASSIC.hit
+        } else {
+            Mark::CLASSIC.hit.max(egui::Vec2::splat(size))
+        },
+        clip: radius.max(6.),
     });
 }
 
@@ -395,7 +402,7 @@ impl TimelinePanel {
         let menus = many && egui::Popup::is_any_open(ui.ctx());
         // Where the last one was drawn, not selected and selected.
         let mut drawn = [None; 2];
-        let mut shown: Vec<(usize, KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
+        let mut shown: Vec<(KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
         let audio = self
             .bar_audio
             .as_ref()
@@ -407,7 +414,11 @@ impl TimelinePanel {
         };
         let mark = MARK.get();
         let visible = graph.expand(mark.clip);
-        for (index, (t, k)) in spec.keyframes.iter().enumerate() {
+        let mut marks = glyphs::Marks::default();
+        let mut previous = None;
+        let mut keys = spec.keyframes.iter().enumerate().peekable();
+        while let Some((index, (t, k))) = keys.next() {
+            let prev = previous.replace(k);
             let selected = selected_times.contains(t);
             let mut ct = placement[usize::from(selected)].comp_time(*t);
             if let (Some(plan), Some(moving)) = (&self.key_plan, &moving)
@@ -429,28 +440,38 @@ impl TimelinePanel {
                 key_rects.push((hit, kr.clone()));
             }
             if shows {
-                shown.push((index, kr, k, ct, c));
+                let mut center = c;
+                let mut ink = key_ink(selected);
+                if let Some(motion) = &mut self.peer_motion {
+                    marks.tint = motion.key(&kr, index, shown.is_empty(), &mut center, &mut ink);
+                }
+                if self.display.indices {
+                    p.text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        (index + 1).to_string(),
+                        theme::small(),
+                        ink,
+                    );
+                } else if mark.custom {
+                    paint_key_with_ink(&p, center, k, ink);
+                } else {
+                    marks.key(
+                        &p,
+                        center,
+                        k,
+                        selected,
+                        prev,
+                        keys.peek().map(|(_, (_, next))| *next),
+                    );
+                }
+                shown.push((kr, k, ct, c));
             }
         }
-        for (i, (index, kr, k, ct, c)) in shown.iter().enumerate() {
+        marks.paint(&p);
+        for (i, (kr, k, ct, c)) in shown.iter().enumerate() {
             let (kr, ct, c, t) = (kr.clone(), *ct, *c, kr.time);
             let selected = selected_times.contains(&t);
-            let mut center = c;
-            let mut ink = key_ink(selected);
-            if let Some(motion) = &mut self.peer_motion {
-                motion.key(&kr, *index, i == 0, &mut center, &mut ink);
-            }
-            if self.display.indices {
-                p.text(
-                    center,
-                    Align2::CENTER_CENTER,
-                    (index + 1).to_string(),
-                    theme::small(),
-                    ink,
-                );
-            } else {
-                paint_key_with_ink(&p, center, k, ink);
-            }
             #[cfg(test)]
             self.last_keys.push((kr.clone(), c));
             // As close as they are, each answers for its own part of the row.
@@ -459,7 +480,7 @@ impl TimelinePanel {
                 let limit = mark.hit.x * 0.5;
                 let half = |other: Option<usize>| {
                     let other = other.and_then(|i| shown.get(i));
-                    other.map_or(limit, |o| ((o.4.x - c.x).abs() / 2.0).min(limit))
+                    other.map_or(limit, |o| ((o.3.x - c.x).abs() / 2.0).min(limit))
                 };
                 hit.min.x = c.x - half(i.checked_sub(1));
                 hit.max.x = c.x + half(Some(i + 1));

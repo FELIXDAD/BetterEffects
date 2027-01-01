@@ -29,7 +29,7 @@ options! {
     Dropdown { Classic = "classic", Flat = "flat" }
     Switch { Classic = "classic", Square = "square" }
     Bar { Bevel = "bevel", Flat = "flat", Outline = "outline" }
-    Key { Split = "split", Diamond = "diamond", Dot = "dot" }
+    Key { Classic = "classic", Split = "split", Diamond = "diamond", Dot = "dot" }
     Playhead { Flag = "flag", Triangle = "triangle" }
     Ruler { Classic = "classic", Compact = "compact" }
 }
@@ -102,7 +102,7 @@ section!(Timeline {
     bar: Bar = Bar::Bevel => Bar::parse,
     bar_radius: f32 = 0.0 => number(0., 6.),
     bar_mix: f32 = 0.62 => number(0.5, 1.),
-    key: Key = Key::Split => Key::parse,
+    key: Key = Key::Classic => Key::parse,
     key_size: f32 = 13.0 => number(7., 15.),
     playhead: Playhead = Playhead::Flag => Playhead::parse,
     line: f32 = 1.0 => number(1., 3.),

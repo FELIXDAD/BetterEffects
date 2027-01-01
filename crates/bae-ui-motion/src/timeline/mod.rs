@@ -15,6 +15,7 @@ mod dialogs;
 mod drags;
 mod empty;
 mod frame_cells;
+mod glyphs;
 pub(crate) mod header;
 mod keys;
 mod layer_bar;

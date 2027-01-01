@@ -892,12 +892,14 @@ impl TimelinePanel {
                     let graph = Rect::from_min_max(pos2(axis.left, rect.top()), rect.max);
                     let p = graph_ui.painter().with_clip_rect(graph);
                     let mut drawn = None;
+                    let mut marks = glyphs::Marks::default();
                     for t in times.iter() {
                         let x = axis.x(*t);
                         if graph.x_range().expand(3.0).contains(x) && keys::apart(&mut drawn, x) {
-                            p.circle_filled(pos2(x, cy), 2.5, color::TEXT_DIM);
+                            marks.summary(&p, pos2(x, cy));
                         }
                     }
+                    marks.paint(&p);
                     #[cfg(test)]
                     self.last_summary.push((id.clone(), times.to_vec()));
                 }

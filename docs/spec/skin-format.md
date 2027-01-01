@@ -8,7 +8,7 @@
 | `[shape]` | `radius`（0–16）缺省保留面板 0、控件 3、搜索及菜单 4、对话框 Mac 16 / Windows 8、胶囊半高。`border` 1（1–2），`divider` 4（2–8），`shadow` 弹窗 0、浮窗 24（0–32）。`density` standard/compact/roomy 对应 6×4、4×2、8×6。 |
 | `[font]` | `family` system 或本机字体族名（≤64 字，缺字回系统），`size` 11.5（11–16），`small` 10.5（10–正文）。 |
 | `[parts]` | 画法均缺省 classic。可选 `header` tinted、`tabs` accent/pill、`button` flat/outline、`slider` filled、`dropdown` flat、`switch` square。`header_fill`、`tab_ink` 默认面板色和原活动线色，可填十六进制色。`tab_height` 28（24–36），`tab_gap` 24（10–28），`tab_line` 1（1–3），`control_height` 常规 18、表单 20、对话框 24（18–32），`knob` 直径 13（8–16）。 |
-| `[timeline]` | `row_height` 17（17–32），`bar` bevel/flat/outline，`bar_radius` 0（0–6），`bar_mix` 0.62（0.5–1）。`key` split/diamond/dot，`key_size` 13（7–15），保留插值及游走标记。`playhead` flag/triangle，`line` 1（1–3），`ruler` classic/compact，`label_spacing` 49.5（40–100）。 |
+| `[timeline]` | `row_height` 17（17–32），`bar` bevel/flat/outline，`bar_radius` 0（0–6），`bar_mix` 0.62（0.5–1）。`key` 默认 classic，键心 9，选中时外圈 15。自定义 split/diamond/dot 的 `key_size` 默认 13（7–15），保留插值及游走标记。`playhead` flag/triangle，`line` 1（1–3），`ruler` classic/compact，`label_spacing` 49.5（40–100）。 |
 | `[icons]`、`[background]` | 按 `Icon::ALL` 的 179 个名字替换，如 `Selection = "icons/Selection.svg"`，未列用原图。`file` 无或 background.png / background.jpg，面板 `opacity` 1（0.8–1），`blur` 0（0–32 像素）。安装或更新时预模糊，低配禁背景及透明。主副视图四周保持不透明中性灰，画面、色块不换色。 |
 | `[layout]`、`[motion]` | 默认不换布局。`left/center/right/bottom` 为面板 id 数组，按序放标签。`left_pct/right_pct/bottom_pct` 默认 20/20/32（两侧各 10–30，下方 15–50）。`toolbar` 按 `Group::ALL` 组名排列，遗漏按原序补。另问同意才开临时布局，不写回工作区。`enabled` true/false，`speed` 1（0.5–2），仅限界面过渡。 |
 
