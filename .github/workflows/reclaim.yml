@@ -1,0 +1,332 @@
+name: Check AE renderers, trackers, queue and tools
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-linux*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          bash tools/ci/aex_linux.sh
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Observe the disabled point before filtering
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source=6b4f644ee7b --worktree -- crates/bae-aex-runner/src/aegp/tracker.rs
+          trap 'git restore --source=HEAD --worktree -- crates/bae-aex-runner/src/aegp/tracker.rs' EXIT
+          cargo build --locked --keep-going -p bae-aex-runner --bin bae-aex-runner --example queue_state --example tracker_answers --example artisan --example offers_suite --example asks_for_suites --example aeio_reader 2>&1 | tee results/build-old.log
+          if cargo test --locked -p bae-aex-runner --test stays tracker_preserves_fractional_bounds_and_ignores_disabled_points >results/red.log 2>&1; then cat results/red.log; exit 1;fi
+          tail -26 results/red.log
+          grep -F 'panicked at' results/red.log
+          grep -F 'test result: FAILED. 0 passed; 1 failed' results/red.log
+      - name: Observe the previous writer timing
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git diff --name-only a528ff2c5a5 590d8c666dc -- crates > "$RUNNER_TEMP/movie-files"
+          git diff 590d8c666dc a528ff2c5a5 -- crates |git apply -
+          trap 'git restore --source=HEAD --worktree --pathspec-from-file="$RUNNER_TEMP/movie-files"' EXIT
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example aeio_reader 2>&1 | tee results/pre-clock-build.log
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.plugin"
+          export BAE_AEX_TEST_IMPORT="$RUNNER_TEMP/import/aeio_reader.plugin"
+          export BAE_AEX_TEST_READER="$RUNNER_TEMP/reader/aeio_reader.plugin"
+          export BAE_AEX_TEST_STILL="$RUNNER_TEMP/still/aeio_reader.plugin"
+          mkdir -p "$RUNNER_TEMP"/{writer,reader,still,import}
+          cat > crates/bae-aex-runner/tests/aeio_fixture.rs <<'RUST'
+          mod install;
+          #[test]
+          fn provision() {
+              for (key, entry) in [("WRITER","WriterMain"),("IMPORT","ImportMain"),("READER","GeneralMain"),("STILL","StillMain")] {
+                  let path=std::path::PathBuf::from(std::env::var_os(format!("BAE_AEX_TEST_{key}")).unwrap());
+                  assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some(entry)),path);
+              }
+          }
+          RUST
+          trap 'git restore --source=HEAD --worktree --pathspec-from-file="$RUNNER_TEMP/movie-files"; rm -f crates/bae-aex-runner/tests/aeio_fixture.rs' EXIT
+          cargo test --locked -p bae-aex-runner --test aeio_fixture
+          fail=0
+          export BAE_EXAMINER="$RUNNER_TEMP/kit-old"
+          mkdir "$BAE_EXAMINER"
+          if cargo test --locked -p bae-aex --lib b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs -- --ignored --test-threads=1 >results/pre-clock.log 2>&1; then cat results/pre-clock.log;exit 1;fi
+          tail -15 results/pre-clock.log
+          grep -F 'panicked at' results/pre-clock.log
+          grep -F 'stage=start still=0 first=37 start=37037/24000 step=1001/24000' results/pre-clock.log
+      - name: Observe previous cancellation
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source=5c4f10c291f --worktree -- crates/bae-aex-runner/src/aegp{.rs,/queue.rs}
+          git restore --source=34ee2c0ae52 --worktree -- crates/bae-aex-runner/src/aegp/{later,render}.rs
+          trap 'git restore --source=HEAD --worktree -- crates/bae-aex-runner/src/aegp{.rs,/queue.rs} crates/bae-aex-runner/src/aegp/{later,render}.rs' EXIT
+          if cargo test --locked -p bae-aex-runner --lib -- --test-threads=1 frames_nobody_waits_for_come_later a_general_listener_can_be_registered_removed_and_registered_again >results/red-async.log 2>&1; then cat results/red-async.log; exit 1;fi
+          tail -24 results/red-async.log
+          grep -F 'panicked at' results/red-async.log
+          grep -F 'test result: FAILED. 0 passed; 2 failed' results/red-async.log
+      - name: Targeted library tests
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-render -p bae-script -p bae-track -p bae-ui-motion -p bae-media -p bae-motion --lib -- --test-threads=1 scene_packet_preserves_bits_and_rejects_partial_messages a_hang_is_told_from_a_crash a_slow_frame_is_not_cut_short a_stuck_runner_is_stopped writing_movies_counts_file_progress_even_with_no_runner_cpu writer_rgba8_keeps_alpha_and_never_touches_padding writer_rgba8_rejects_bad_rows_before_writing output_dimensions_are_checked_before_allocating_a_world an_exr_checkout_uses_only_the_requested_evaluated_moment workspace_routes_have_no_caller_selected_plugin_or_process context_lookup_rejects_wrong_kind_foreign_and_retired_tokens failed_draw_keeps_its_error_and_retires_the_frame retired_view_tokens_are_rejected_by_every_interactive_slot frame_keys_cover_hidden_mattes_and_expire_with_the_sample texture_and_whole_layer_are_separate_and_only_the_owner_can_return_them receipts_compare_the_new_sample_and_belong_to_one_instance query_validates_spaces_handles_times_and_matrix_lifetime current_bin_and_target_share_the_comp_suite_handle_and_time_units sampling_is_local_and_bad_factors_or_unrepresentable_rois_fail current_table_exposes_bin_callbacks_in_the_sdk_layout selection_is_scoped_and_invalid_indices_leave_it_unchanged both_counters_honour_cancellation_even_when_throttled window_query_data_stays_with_one_instance_and_context viewport_pairs_are_local_to_the_active_view frame_leaves_queue_state_alone_and_cannot_change_it artisan_entries_are_owned_by_the_primary_plugin an_absent_tracker_table_is_a_parameter_error slider_metadata_survives_replacing_values_as_in_ae helper_tools_match_ae_26_and_none_is_an_explicit_choice tool_selection_is_observable_and_returned_only_once a_plug_in_without_smartfx_gets_all_of_a_masked_layer definitions_are_given_as_ae_does a_versions_functions_take_what_they_take_in_ae import_slots_reject_stale_options_and_keep_distinct_comp_callbacks footage_interpretation_reports_source_fields_and_pixel_depth sidecar_maps_are_local_to_startup_and_do_not_accept_paths rational_bounds_allow_omitted_results_and_reject_bad_scales still_rate_is_separate_from_movie_time_and_dies_with_the_spec image_readback_is_per_spec_in_all_four_input_suites each_profile_outlives_the_movie_and_unavailable_codes_have_no_claim movie_queries_keep_fractional_times_and_reject_invalid_outputs output_revisions_share_only_the_same_live_spec movie_sound_layout_roundtrips_on_the_active_spec output_v9_keeps_options_and_filenames_with_their_own_spec movie_output_needs_all_three_frame_callbacks camera_suite_sets_millimeters_and_reads_the_current_project a_reused_layer_id_reads_the_film_of_this_project_only null_and_per_character_switches_reach_the_layer_and_return_in_its_flags resident_calls_request_the_current_stack_only_for_live_handles cross_layer_calls_rebase_the_stack_for_nested_requests explicit_generic_call_uses_the_stretched_target_key_and_clock samples_are_in_the_form_asked_for resident_checkouts_keep_polling_without_reissuing_a_pending_frame frames_nobody_waits_for_come_later registering_an_update_hook_keeps_the_menu_owner_available arbitrary_clipboard_converts_whole_columns_and_releases_partial_scans commands_are_shown_and_run a_general_listener_can_be_registered_removed_and_registered_again bins_follow_the_existing_partial_stack_including_single_layer_groups renderer_restart_is_limited_to_one_wanted_preview viewer_context_is_nested_and_retired_before_export pre_artisan_cache_is_probed_once_on_upgrade interactive_peers_never_cross_plugin_files renderer_lookup_folds_equal_versions_in_scan_order replacing_a_tracker_preserves_an_open_options_snapshot native_timecode_keeps_the_first_frame_independent_of_decoder_time only_a_described_movie_can_be_imported only_untagged_argb_keeps_straight_alpha_and_follows_import_preferences rgb_and_labeled_argb_describe_eight_bit_worlds empty_aeio_cache_needs_one_probe_for_file_importers those_that_ask_for_idle_time_are_started remapped_exr_uses_the_rendered_member_including_loops thirty_frames_of_a_thousand_scan_once audio_by_item_id_finds_a_sibling_comp_and_unplaced_footage a_stale_item_cannot_borrow_the_current_mix_or_silence_a_valid_request two_items_with_identical_audio_ranges_are_different_requests time_is_counted_as_in_ae a_stretched_layers_clock_is_ae_s only_a_dynamic_menu_needs_its_owner_before_the_first_command interactive_view_schedules_all_bins_but_final_only_the_3d_group external_selection_changes_the_cache_key_and_never_falls_back_on_export installed_movie_writer_aborts_on_render_error_but_not_on_stop installed_movie_writer_aborts_when_the_next_segment_cannot_open installed_movie_writer_aborts_on_rejected_frame_even_during_drain installed_movie_writer_borrows_and_returns_padded_gpu_rows movie_audio_matches_the_observed_one_second_blocks fractional_frames_share_blocks_and_stop_at_a_cut registered_renderers_round_trip_and_unknown_names_use_classic only_a_successful_callback_with_a_live_item_commits_the_project external_tracker_accuracy_is_the_observed_key_value external_tracker_regions_retain_fractional_edges registered_tool_ids_round_trip_through_the_toolbar the_interface_is_dark_without_a_skin nested_artisan_selection_changes_the_preview_wait_decision commands_query_and_change_the_same_tool_as_the_user external_tracker_fields_use_matching_rows_at_both_edges tracker_pixels_are_premultiplied_once an_unavailable_point_tracker_does_not_change_to_the_builtin background_analysis_follows_motion_inside_a_precomp arbitrary_key_text_keeps_tabs_subframes_and_multiple_columns panel_preview_rejects_ambiguous_targets_and_limits_resolution panel_preview_shared_budget_yields_to_playback asset_attributes_match_the_schema info_serializes frames_decode_from_their_key_frame installed_movie_writer_cannot_publish_empty_success negotiated_integer_bytes_cover_signed_and_unsigned_extremes mapped_pcm_matches_movie_bytes film_settings_validate_the_measurement_axis_and_size 2>&1 | tee results/lib.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/lib.log").read_text()
+          wanted=set("scene_packet_preserves_bits_and_rejects_partial_messages a_hang_is_told_from_a_crash a_slow_frame_is_not_cut_short a_stuck_runner_is_stopped writing_movies_counts_file_progress_even_with_no_runner_cpu writer_rgba8_keeps_alpha_and_never_touches_padding writer_rgba8_rejects_bad_rows_before_writing output_dimensions_are_checked_before_allocating_a_world an_exr_checkout_uses_only_the_requested_evaluated_moment workspace_routes_have_no_caller_selected_plugin_or_process context_lookup_rejects_wrong_kind_foreign_and_retired_tokens failed_draw_keeps_its_error_and_retires_the_frame retired_view_tokens_are_rejected_by_every_interactive_slot frame_keys_cover_hidden_mattes_and_expire_with_the_sample texture_and_whole_layer_are_separate_and_only_the_owner_can_return_them receipts_compare_the_new_sample_and_belong_to_one_instance query_validates_spaces_handles_times_and_matrix_lifetime current_bin_and_target_share_the_comp_suite_handle_and_time_units sampling_is_local_and_bad_factors_or_unrepresentable_rois_fail current_table_exposes_bin_callbacks_in_the_sdk_layout selection_is_scoped_and_invalid_indices_leave_it_unchanged both_counters_honour_cancellation_even_when_throttled window_query_data_stays_with_one_instance_and_context viewport_pairs_are_local_to_the_active_view frame_leaves_queue_state_alone_and_cannot_change_it artisan_entries_are_owned_by_the_primary_plugin an_absent_tracker_table_is_a_parameter_error slider_metadata_survives_replacing_values_as_in_ae helper_tools_match_ae_26_and_none_is_an_explicit_choice tool_selection_is_observable_and_returned_only_once a_plug_in_without_smartfx_gets_all_of_a_masked_layer definitions_are_given_as_ae_does a_versions_functions_take_what_they_take_in_ae import_slots_reject_stale_options_and_keep_distinct_comp_callbacks footage_interpretation_reports_source_fields_and_pixel_depth sidecar_maps_are_local_to_startup_and_do_not_accept_paths rational_bounds_allow_omitted_results_and_reject_bad_scales still_rate_is_separate_from_movie_time_and_dies_with_the_spec image_readback_is_per_spec_in_all_four_input_suites each_profile_outlives_the_movie_and_unavailable_codes_have_no_claim movie_queries_keep_fractional_times_and_reject_invalid_outputs output_revisions_share_only_the_same_live_spec movie_sound_layout_roundtrips_on_the_active_spec output_v9_keeps_options_and_filenames_with_their_own_spec movie_output_needs_all_three_frame_callbacks camera_suite_sets_millimeters_and_reads_the_current_project a_reused_layer_id_reads_the_film_of_this_project_only null_and_per_character_switches_reach_the_layer_and_return_in_its_flags resident_calls_request_the_current_stack_only_for_live_handles cross_layer_calls_rebase_the_stack_for_nested_requests explicit_generic_call_uses_the_stretched_target_key_and_clock samples_are_in_the_form_asked_for resident_checkouts_keep_polling_without_reissuing_a_pending_frame frames_nobody_waits_for_come_later registering_an_update_hook_keeps_the_menu_owner_available arbitrary_clipboard_converts_whole_columns_and_releases_partial_scans commands_are_shown_and_run a_general_listener_can_be_registered_removed_and_registered_again bins_follow_the_existing_partial_stack_including_single_layer_groups renderer_restart_is_limited_to_one_wanted_preview viewer_context_is_nested_and_retired_before_export pre_artisan_cache_is_probed_once_on_upgrade interactive_peers_never_cross_plugin_files renderer_lookup_folds_equal_versions_in_scan_order replacing_a_tracker_preserves_an_open_options_snapshot native_timecode_keeps_the_first_frame_independent_of_decoder_time only_a_described_movie_can_be_imported only_untagged_argb_keeps_straight_alpha_and_follows_import_preferences rgb_and_labeled_argb_describe_eight_bit_worlds empty_aeio_cache_needs_one_probe_for_file_importers those_that_ask_for_idle_time_are_started remapped_exr_uses_the_rendered_member_including_loops thirty_frames_of_a_thousand_scan_once audio_by_item_id_finds_a_sibling_comp_and_unplaced_footage a_stale_item_cannot_borrow_the_current_mix_or_silence_a_valid_request two_items_with_identical_audio_ranges_are_different_requests time_is_counted_as_in_ae a_stretched_layers_clock_is_ae_s only_a_dynamic_menu_needs_its_owner_before_the_first_command interactive_view_schedules_all_bins_but_final_only_the_3d_group external_selection_changes_the_cache_key_and_never_falls_back_on_export installed_movie_writer_aborts_on_render_error_but_not_on_stop installed_movie_writer_aborts_when_the_next_segment_cannot_open installed_movie_writer_aborts_on_rejected_frame_even_during_drain installed_movie_writer_borrows_and_returns_padded_gpu_rows movie_audio_matches_the_observed_one_second_blocks fractional_frames_share_blocks_and_stop_at_a_cut registered_renderers_round_trip_and_unknown_names_use_classic only_a_successful_callback_with_a_live_item_commits_the_project external_tracker_accuracy_is_the_observed_key_value external_tracker_regions_retain_fractional_edges registered_tool_ids_round_trip_through_the_toolbar the_interface_is_dark_without_a_skin nested_artisan_selection_changes_the_preview_wait_decision commands_query_and_change_the_same_tool_as_the_user external_tracker_fields_use_matching_rows_at_both_edges tracker_pixels_are_premultiplied_once an_unavailable_point_tracker_does_not_change_to_the_builtin background_analysis_follows_motion_inside_a_precomp arbitrary_key_text_keeps_tabs_subframes_and_multiple_columns panel_preview_rejects_ambiguous_targets_and_limits_resolution panel_preview_shared_budget_yields_to_playback asset_attributes_match_the_schema info_serializes frames_decode_from_their_key_frame installed_movie_writer_cannot_publish_empty_success negotiated_integer_bytes_cover_signed_and_unsigned_extremes mapped_pcm_matches_movie_bytes film_settings_validate_the_measurement_axis_and_size".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: bae-interop-ae project round trips
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-interop-ae --test import --test aep_layout -- --test-threads=1 third_party_tracker_bytes_round_trip_without_the_plugin_installed footage_keeps_the_pixel_depth_recorded_in_the_project renderer_records_round_trip_in_both_languages an_uninstalled_renderer_survives_without_interpreting_its_data 2>&1 | tee results/bae-interop-ae.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/bae-interop-ae.log").read_text()
+          wanted=set("third_party_tracker_bytes_round_trip_without_the_plugin_installed footage_keeps_the_pixel_depth_recorded_in_the_project renderer_records_round_trip_in_both_languages an_uninstalled_renderer_survives_without_interpreting_its_data".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: bae-motion project round trips
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-motion --test commands --test tracker -- --test-threads=1 renderer_settings_survive_a_bae_save_with_a_legacy_enum renderer_and_private_data_change_and_undo_together the_tracker_plugin_is_a_per_track_undoable_option changing_the_tracker_clears_its_private_state_in_one_undo_step disabled_external_points_receive_no_keyframes 2>&1 | tee results/bae-motion.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/bae-motion.log").read_text()
+          wanted=set("renderer_settings_survive_a_bae_save_with_a_legacy_enum renderer_and_private_data_change_and_undo_together the_tracker_plugin_is_a_per_track_undoable_option changing_the_tracker_clears_its_private_state_in_one_undo_step disabled_external_points_receive_no_keyframes".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: bae-script project round trips
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-script --test scripts -- --test-threads=1 sublayers_on_shapes_and_cameras_keep_three_d_after_being_cleared an_av_layer_can_be_a_null_and_recover_its_source 2>&1 | tee results/bae-script.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/bae-script.log").read_text()
+          wanted=set("sublayers_on_shapes_and_cameras_keep_three_d_after_being_cleared an_av_layer_can_be_a_null_and_recover_its_source".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: Build our own test plug-ins
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked --keep-going -p bae-aex-runner --bin bae-aex-runner --example queue_state --example tracker_answers --example artisan --example offers_suite --example asks_for_suites --example aeio_reader 2>&1 | tee results/build.log
+      - name: Real calls in the helper
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner --test stays --test artisan --test queue_state --test aeio_writer --test aeio_open -- --test-threads=1 tracker_options_survive_two_independent_runners a_registered_point_tracker_does_not_need_an_idle_loop tracker_preserves_fractional_bounds_and_ignores_disabled_points point_tracking_uses_the_selected_world_and_keeps_context_between_frames discovery_reports_both_renderers_without_menu_or_idle_hooks guest_can_offer_a_suite_after_registering_both_renderers interactive_renderer_writes_blue_through_the_viewport_buffer interactive_draws_controls_between_prepare_and_swap renderer_writes_the_shared_destination_in_each_depth isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly smartfx_queue_answers_match_ae_26_during_setup_and_render b3ow_reports_its_output_limits_and_dialog_in_both_processes a_reader_can_verify_its_input_before_the_first_frame_and_on_reopen the_reader_can_supply_rgb_and_non_rgb_color_metadata the_file_process_can_negotiate_the_published_register_suite 2>&1 | tee results/process.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/process.log").read_text()
+          wanted=set("tracker_options_survive_two_independent_runners a_registered_point_tracker_does_not_need_an_idle_loop tracker_preserves_fractional_bounds_and_ignores_disabled_points point_tracking_uses_the_selected_world_and_keeps_context_between_frames discovery_reports_both_renderers_without_menu_or_idle_hooks guest_can_offer_a_suite_after_registering_both_renderers interactive_renderer_writes_blue_through_the_viewport_buffer interactive_draws_controls_between_prepare_and_swap renderer_writes_the_shared_destination_in_each_depth isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly smartfx_queue_answers_match_ae_26_during_setup_and_render b3ow_reports_its_output_limits_and_dialog_in_both_processes a_reader_can_verify_its_input_before_the_first_frame_and_on_reopen the_reader_can_supply_rgb_and_non_rgb_color_metadata the_file_process_can_negotiate_the_published_register_suite".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: Real frames from the tracker to the timeline
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_TEST_POINT_TRACKER="$RUNNER_TEMP/fixture/track/tracker_answers.plugin"
+          cat >crates/bae-aex-runner/tests/fixture019.rs <<'RUST'
+          mod install;
+          #[test]
+          fn own_tracker() {
+              let dst = std::path::PathBuf::from(std::env::var_os("BAE_TEST_POINT_TRACKER").unwrap());
+              let dir = dst.parent().unwrap();
+              let plugin = install::install(dir, "tracker_answers", true);
+              assert_eq!(plugin, dst);
+              std::fs::write(dir.join("examiner-folder.txt"), dir.to_str().unwrap()).unwrap();
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/fixture019.rs' EXIT
+          cargo test --locked -p bae-aex-runner --test fixture019
+          cargo test --locked --no-fail-fast -p bae-ui-motion --lib -- --ignored --test-threads=1 a_selected_tracker_records_its_own_points_and_confidence 2>&1 | tee results/timeline.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/timeline.log").read_text()
+          wanted=set("a_selected_tracker_records_its_own_points_and_confidence".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: File module fixture self-tests
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner --example aeio_reader -- --test-threads=1 writer_rgba8_reads_three_frames_from_the_same_shared_world output_probe_flush_after_end_preserves_pixels_and_rejects_reuse 2>&1 | tee results/probe.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/probe.log").read_text()
+          wanted=set("writer_rgba8_reads_three_frames_from_the_same_shared_world output_probe_flush_after_end_preserves_pixels_and_rejects_reuse".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: Verify stills, sequences, color, audio and clean failure
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.plugin"
+          export BAE_AEX_TEST_IMPORT="$RUNNER_TEMP/import/aeio_reader.plugin"
+          export BAE_AEX_TEST_READER="$RUNNER_TEMP/reader/aeio_reader.plugin"
+          export BAE_AEX_TEST_STILL="$RUNNER_TEMP/still/aeio_reader.plugin"
+          mkdir -p "$RUNNER_TEMP"/{writer,reader,still,import}
+          cat > crates/bae-aex-runner/tests/aeio_fixture.rs <<'RUST'
+          mod install;
+          #[test]
+          fn provision() {
+              for (key, entry) in [("WRITER","WriterMain"),("IMPORT","ImportMain"),("READER","GeneralMain"),("STILL","StillMain")] {
+                  let path=std::path::PathBuf::from(std::env::var_os(format!("BAE_AEX_TEST_{key}")).unwrap());
+                  assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some(entry)),path);
+              }
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/aeio_fixture.rs' EXIT
+          cargo test --locked -p bae-aex-runner --test aeio_fixture
+          fail=0
+          export BAE_EXAMINER="$RUNNER_TEMP/kit0"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib registered_import_runs_verify_then_selects_one_sibling_sequence -- --ignored --test-threads=1 2>&1 | tee results/aeio0.log || fail=1
+          grep -F "1 passed" results/aeio0.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit1"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib registered_stills_keep_native_sequence_rate_and_read_each_member_at_zero -- --ignored --test-threads=1 2>&1 | tee results/aeio1.log || fail=1
+          grep -F "1 passed" results/aeio1.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit2"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib the_registered_reader_draws_into_the_media_library -- --ignored --test-threads=1 2>&1 | tee results/aeio2.log || fail=1
+          grep -F "1 passed" results/aeio2.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit3"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib queue_writer_roundtrips_b3ow_and_preserves_a_previous_movie_on_failure -- --ignored --test-threads=1 2>&1 | tee results/aeio3.log || fail=1
+          grep -F "1 passed" results/aeio3.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit4"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs -- --ignored --test-threads=1 2>&1 | tee results/aeio4.log || fail=1
+          grep -F "1 passed" results/aeio4.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit5"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib b3ow_measured_rgb_and_alpha_keep_the_same_coverage -- --ignored --test-threads=1 2>&1 | tee results/aeio5.log || fail=1
+          grep -F "1 passed" results/aeio5.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit6"
+          mkdir "$BAE_EXAMINER"
+          cargo test --locked --no-fail-fast -p bae-aex --lib b3ow_accepts_the_layout_selected_by_either_output_callback -- --ignored --test-threads=1 2>&1 | tee results/aeio6.log || fail=1
+          grep -F "1 passed" results/aeio6.log || fail=1
+          exit "$fail"
+      - name: Single-byte clipboard plug-in
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --example arbitrary_answers clipboard_field_is_bounded_by_the_supplied_length 2>&1 |tee results/clip.log
+          grep -F "1 passed" results/clip.log
+      - name: Read all registered tables
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner --lib -- --ignored --nocapture interface::list 2>&1 | tee results/tables.log
+          grep -F "1 passed" results/tables.log
+      - name: Compare identical checkout lists before and after the shared codec
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          source=crates/bae-aex-host/src/layers.rs
+          trap 'git restore --source=HEAD --worktree -- "$source"' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          p=Path("crates/bae-aex-host/src/layers.rs")
+          old=subprocess.check_output(["git","show","329a08593b1:"+str(p)], text=True)
+          constructor=old[old.index("    pub fn new("):old.index("    /// Its number;")].replace('pub fn new(', 'fn previous(')
+          sink=old[old.index("struct Said("):old.index("/// A list in a message.")]
+          with p.open("a") as out:
+              out.write('\n'+sink+'\nimpl CompList {\n'+constructor+'}\n')
+          PY
+          cat >>"$source" <<'RUST'
+          #[test]
+          fn old_and_new_checkout_cost() {
+              use crate::keys::{KeySet,StreamKeys};
+              use std::{hint::black_box,time::Instant};
+              for n in [1_u32, 50] {
+                  let mut common = Vec::new();
+                  for i in 1..=n {
+                      let mut l=crate::ipc::layer_of(i);
+                      l.effects = vec!["Slider Control".into(), "Nested effect".into()];
+                      l.keys=Some(KeySet{id:i as u64, streams:Some(vec![StreamKeys::default()].into())});
+                      common.push(l);
+                  }
+                  let one=|f:fn(Vec<CompLayer>,f64)->CompList| {
+                      let sets=(0..1000/n).map(|_|common.clone()).collect::<Vec<_>>();
+                      let t=Instant::now();
+                      let count=sets.len();
+                      for (k,l) in sets.into_iter().enumerate() {
+                          black_box(f(black_box(l),k as f64/25.));
+                      }
+                      t.elapsed().as_nanos()/count as u128
+                  };
+                  let old=CompList::previous;
+                  let new=CompList::new;
+                  assert_eq!(old(common.clone(),0.).id(),new(common.clone(),0.).id());
+                  for i in 0..3 {
+                      let (a,b)=if i%2==0 {(one(old),one(new))} else {let b=one(new);(one(old),b)};
+                      println!("COMPLIST layers={n} old_ns={a} new_ns={b}");
+                  }
+              }
+          }
+          RUST
+          CARGO_PROFILE_RELEASE_DEBUG=0 cargo test --release --locked -p bae-aex-host --lib old_and_new_checkout_cost -- --nocapture 2>&1 |tee results/checkout-time.log
+          test "$(grep -co 'COMPLIST layers=' results/checkout-time.log)" = 6
+      - name: Lint changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-model -p bae-motion -p bae-interop-ae -p bae-render -p bae-ui-motion -p bae-track -p bae-script -p bae-media -p bae-ipc -p bae-anim --all-targets --no-deps --message-format short 2>&1 | tee results/lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclaim-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
