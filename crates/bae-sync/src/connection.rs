@@ -3657,46 +3657,25 @@ mod tests {
     }
 
     #[test]
-    fn the_token_is_not_printed() {
-        let t = Target::Folder(PathBuf::from("x"));
-        assert!(format!("{t:?}").contains('x'));
+    fn connection_debug_output_has_no_address_or_token() {
+        let folder = Target::Folder(PathBuf::from("private-share"));
+        assert!(!format!("{folder:?}").contains("private-share"));
         #[cfg(feature = "hub")]
         {
-            let t = Target::Hub {
-                url: "ws://nas/projects/a".into(),
-                token: Some("very-secret-token".into()),
+            let hub = Target::Hub {
+                url: "ws://private-host/projects/a?token=private-query#private-invite".into(),
+                token: Some("private-token".into()),
             };
-            assert!(!format!("{t:?}").contains("very-secret"));
-            // The query parameter form (spec 3.1), also in a connection.
-            for url in [
-                "ws://nas/projects/a?token=very-secret-token",
-                "ws://nas/projects/a?x=1&TOKEN=very-secret-token#top",
-                "ws://nas/projects/a?token",
-            ] {
-                let t = Target::Hub {
-                    url: url.into(),
-                    token: None,
-                };
-                let shown = format!("{t:?}");
-                assert!(!shown.contains("very-secret"), "{shown}");
-                assert!(shown.contains("token=…"), "{shown}");
-            }
-            assert!(
-                format!("{:?}", redact_token("ws://nas/projects/a?x=1&y=2#f"))
-                    .contains("x=1&y=2#f")
-            );
+            assert!(!format!("{hub:?}").contains("private"));
             let c = Connection::start(
                 Target::Hub {
-                    url: "ws://127.0.0.1:9/projects/a?token=very-secret-token&x=1".into(),
+                    url: "ws://127.0.0.1:9/projects/a?token=private-token&x=1".into(),
                     token: None,
                 },
                 ConnectionConfig::new(ClientId::new("u").unwrap(), quiet()),
             );
             let shown = format!("{c:?}");
-            assert!(
-                !shown.contains("very-secret") && shown.contains("x=1"),
-                "{shown}"
-            );
+            assert!(!shown.contains("private") && !shown.contains("127.0.0.1"));
         }
     }
 
