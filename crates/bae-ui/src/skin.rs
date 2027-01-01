@@ -28,6 +28,7 @@ mod assets;
 pub use assets::Resources;
 pub mod background;
 pub(crate) mod chrome;
+pub(crate) mod metrics;
 pub use bae_prefs::skin::{
     Background, Bar, Button, Density, Dropdown, Extension, Font, Header, Key, Layout, Motion,
     Parts, Playhead, Ruler, Shape, SkinStyle, Slider, Switch, Tabs, Timeline,

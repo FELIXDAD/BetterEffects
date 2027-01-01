@@ -1577,6 +1577,7 @@ impl Workspace {
                 self.host_requests.push(crate::folders::LIST.to_owned());
             }
         }
+        bae_ui::theme::finish_skin(ui.ctx());
         out
     }
 

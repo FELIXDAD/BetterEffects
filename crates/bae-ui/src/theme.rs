@@ -10,6 +10,7 @@
 
 use crate::skin::SkinStyle;
 pub use crate::skin::background::{paint_backdrop, paint_panel};
+pub use crate::skin::metrics::finish_skin;
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Galley, TextStyle};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -487,10 +488,19 @@ pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32
 }
 
 pub fn sync_skin(ui: &mut egui::Ui) {
-    let (fill, ink) = selection_colors(appearance(), active_skin().is_some());
+    let (fill, ink) = match active_skin() {
+        Some(active) => {
+            crate::skin::metrics::sync(ui, Some(&active.skin));
+            selection_colors(appearance(), true)
+        }
+        None => selection_colors(appearance(), false),
+    };
     let selection = ui.visuals().selection;
     if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
+    }
+    if fill == color::ACCENT {
+        crate::skin::metrics::sync(ui, None);
     }
     let apply = |v: &mut egui::Visuals| {
         v.selection.bg_fill = fill;
@@ -658,8 +668,19 @@ pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
     if skin.is_none() && a == Appearance::Darkest && !accessible {
         return;
     }
-    // Runs of vertices share a color (a rectangle, a word): map each once.
-    let mut last: Option<(Color32, bool, Color32)> = None;
+    recolor(prims, skin.as_ref().map(|s| &s.look), a, accessible);
+}
+
+fn recolor(
+    prims: &mut [egui::ClippedPrimitive],
+    look: Option<&crate::skin::Look>,
+    a: Appearance,
+    accessible: bool,
+) {
+    // Adjacent antialiased vertices alternate between the same solid and
+    // transparent colors. Keep both, and reuse them across glyphs and rows.
+    // The full RGBA key guards collisions. Transparent maps to itself.
+    let mut cache = [[(Color32::TRANSPARENT, Color32::TRANSPARENT); 256]; 2];
     for prim in prims {
         if let egui::epaint::Primitive::Mesh(mesh) = &mut prim.primitive
             && mesh.texture_id == egui::TextureId::default()
@@ -667,22 +688,60 @@ pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
             for v in &mut mesh.vertices {
                 // Glyphs sample the font atlas; shapes use its white texel.
                 let text = accessible && v.uv != egui::epaint::WHITE_UV;
-                if let Some((from, was_text, to)) = last
-                    && from == v.color
-                    && was_text == text
-                {
-                    v.color = to;
-                    continue;
+                let rgba = u32::from_le_bytes(v.color.to_array());
+                let index = (rgba.wrapping_mul(0x9e37_79b9) >> 24) as usize;
+                let entry = &mut cache[usize::from(text)][index];
+                if entry.0 != v.color {
+                    let to = match look {
+                        Some(look) if text => look.map_with(v.color, contrast_text_gray),
+                        Some(look) => look.map(v.color),
+                        None => adjust_text(v.color, a, text),
+                    };
+                    *entry = (v.color, to);
                 }
-                let to = match &skin {
-                    Some(skin) if text => skin.look.map_with(v.color, contrast_text_gray),
-                    Some(skin) => skin.look.map(v.color),
-                    None => adjust_text(v.color, a, text),
-                };
-                last = Some((v.color, text, to));
-                v.color = to;
+                v.color = entry.1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn skin_color_cache_keeps_text_alpha_and_collisions_distinct() {
+    let look = crate::skin::Look::new(crate::skin::preset("nord").unwrap());
+    for skin in [None, Some(&look)] {
+        let mut mesh = egui::epaint::Mesh::default();
+        let mut expected = Vec::new();
+        for gray in 0..=255 {
+            for alpha in [0, 112, 255] {
+                let c = Color32::from_rgba_unmultiplied(gray, gray, gray, alpha);
+                for text in [false, true, false] {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: egui::Pos2::ZERO,
+                        uv: if text {
+                            egui::pos2(0.5, 0.5)
+                        } else {
+                            egui::epaint::WHITE_UV
+                        },
+                        color: c,
+                    });
+                    expected.push(match skin {
+                        Some(look) if text => look.map_with(c, contrast_text_gray),
+                        Some(look) => look.map(c),
+                        None => adjust_text(c, Appearance::Light, text),
+                    });
+                }
+            }
+        }
+        let mut frame = [egui::ClippedPrimitive {
+            clip_rect: egui::Rect::EVERYTHING,
+            primitive: egui::epaint::Primitive::Mesh(mesh),
+        }];
+        recolor(&mut frame, skin, Appearance::Light, true);
+        let egui::epaint::Primitive::Mesh(actual) = &frame[0].primitive else {
+            unreachable!()
+        };
+        assert!(actual.vertices.iter().map(|v| v.color).eq(expected));
     }
 }
 
@@ -727,11 +786,11 @@ pub fn baseline_offset(galley: &Galley) -> f32 {
 }
 
 pub fn body() -> FontId {
-    font(metrics::FONT_SIZE)
+    font(skin_style().font.size)
 }
 
 pub fn small() -> FontId {
-    font(metrics::SMALL_FONT_SIZE)
+    font(skin_style().font.small)
 }
 
 /// One UI font found on the system: the egui font name, the file's bytes (memory
