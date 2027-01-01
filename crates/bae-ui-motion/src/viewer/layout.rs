@@ -119,7 +119,7 @@ impl CompositionViewer {
                     cx.stage,
                     comp,
                     self.render_factor,
-                    camera,
+                    camera.map(crate::live_preview::PreviewCamera::view),
                     false,
                 )
             }) {

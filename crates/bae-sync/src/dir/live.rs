@@ -196,6 +196,21 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> io::Result<JoinHandle
 }
 
 impl Live {
+    // Capture only shared timestamps so a final check can run just before
+    // the rename, after the temporary file has made it to the server.
+    pub(super) fn quiet_check(&self, interval: Duration) -> impl Fn() -> bool + use<> {
+        let active = self.active.clone();
+        let drag = self.own_drag.clone();
+        let wrote = self.wrote;
+        move || {
+            let now = Instant::now();
+            [wrote, *active.lock().unwrap(), *drag.lock().unwrap()]
+                .into_iter()
+                .flatten()
+                .all(|t| now.saturating_duration_since(t) >= interval)
+        }
+    }
+
     pub(super) fn busy(&self, now: Instant) -> bool {
         [self.wrote, *self.active.lock().unwrap()]
             .iter()

@@ -156,6 +156,7 @@ impl LayerMasks {
         );
         let select = select_tool::frame(
             &mut self.select,
+            None,
             ui,
             resp,
             cx,

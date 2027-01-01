@@ -820,6 +820,24 @@
   Object.defineProperty(media, "__frame", {value: frame(function (l) {
     return {comp:l.containingComp._p, layer:l._p};
   })});
+  // A resident plug-in can let the desktop draw a read-only snapshot while it continues.
+  function beginFrame(of) {
+    return function(time, every, bits, effects) {
+      var args = of(this);
+      args.time = time; args.every = every; args.bits = bits;
+      if (effects !== undefined) args.effects = effects;
+      return host("beginFrame", args);
+    };
+  }
+  Object.defineProperty(media, "__beginFrame", {value:beginFrame(function(l) {
+    return {comp:l.containingComp._p, layer:l._p};
+  })});
+  Object.defineProperty(g.CompItem.prototype, "__beginFrame", {value:beginFrame(function(c) { return {comp:c._p}; })});
+  Object.defineProperty(g.FootageItem.prototype, "__beginFrame", {value:beginFrame(function(i) { return {item:i._p}; })});
+  Object.defineProperty(g.app, "__takeFrame", {value:function (id, path, wait) {
+    var result = host("takeFrame", {id:id, path:path, wait:!!wait});
+    return result === null ? "" : result.join(" ");
+  }});
   // What a comp or footage sounds like, for an AE plug-in that asks: `count` stereo samples
   // from `start` seconds on, floats, to a file.
   function sound(of) {
