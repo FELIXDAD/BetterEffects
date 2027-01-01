@@ -34,6 +34,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         if: runner.os == 'Windows'
         with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure ordinary
+        if: ${{ !cancelled() }}
+        run: $PY -u "$RUNNER_TEMP/kit/now018.py" ordinary 2c2b154a9cf6dc177bc6f5a952c1d30ac80a7985
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ordinary-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/ordinary/
+          retention-days: 5
+          if-no-files-found: warn
       - name: Measure timeline
         if: ${{ !cancelled() }}
         run: $PY -u "$RUNNER_TEMP/kit/now018.py" timeline 29734a584fa300872eb958e716a8f67cc116145a
