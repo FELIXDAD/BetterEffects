@@ -84,9 +84,18 @@ impl On {
     }
 }
 
+/// Only catalogs predating shelves need to derive these from the old kind and category.
+pub(crate) fn places(listing: &Listing) -> Cow<'_, [Shelf]> {
+    if listing.shelves.is_empty() {
+        Cow::Owned(listing.places())
+    } else {
+        Cow::Borrowed(&listing.shelves)
+    }
+}
+
 /// The lines, with `on` shown of `listed`.
 pub(crate) fn lines(groups: &[Group], listed: &[&Listing], on: &On) -> Vec<Line> {
-    let places: Vec<Vec<Shelf>> = listed.iter().map(|listing| listing.places()).collect();
+    let places: Vec<_> = listed.iter().map(|listing| places(listing)).collect();
     lines_of(groups, on, &|filter| {
         places.iter().filter(|p| filter.has(groups, p)).count()
     })
