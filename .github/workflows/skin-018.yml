@@ -1,0 +1,50 @@
+name: Skin classicwin4
+on:
+  push:
+    branches: [tmp/skin-018-classicwin4]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Save harness, build the candidate
+        run: |
+          cp .github/skin-final.py run-skin-final.py
+          python -X utf8 run-skin-final.py build full 1
+      - name: Capture the Classic skin at three scales and three brightnesses
+        if: always() && !cancelled()
+        run: python -X utf8 run-skin-final.py captures classic
+      - name: Build v0.2.17 with the same clock and capture the reference
+        if: always() && !cancelled()
+        run: |
+          python -X utf8 run-skin-final.py build parent 2
+          python -X utf8 run-skin-final.py captures parent
+          python -X utf8 run-skin-final.py pixels
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-018-reference-Windows
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
