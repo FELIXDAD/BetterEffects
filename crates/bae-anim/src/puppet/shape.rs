@@ -239,17 +239,25 @@ impl Mask {
 
     /// The mask grown by `grow` pixels, to whole cells, with the room it takes.
     pub fn grown(&self, grow: f64) -> Mask {
-        let by = (grow / self.step).ceil();
-        if by.is_nan() || by <= 0.0 {
+        if !grow.is_finite() || grow == 0.0 {
             return self.clone();
         }
-        let room = by as usize + 1;
-        let (cols, rows) = (self.cols + 2 * room, self.rows + 2 * room);
-        // The squares of how far the closest cell inside is: in each cell's
-        // row, then over all rows.
-        let mut away = vec![(cols * cols + rows * rows) as f64; cols * rows];
+        // Keep the padding within trace resolution even at AE's maximum
+        // on a tiny source. Combine occupied cells instead of dropping thin parts.
+        let shrink = grow < 0.;
+        let stride = (grow / (0.5 * TRACE_CELLS) / self.step).ceil().max(1.) as usize;
+        let step = self.step * stride as f64;
+        let by = (grow.abs() / step).ceil();
+        let room = if shrink { 1 } else { by as usize + 1 };
+        let cols = self.cols.div_ceil(stride) + 2 * room;
+        let rows = self.rows.div_ceil(stride) + 2 * room;
+        // Distance to the nearest occupied cell, or for erosion to the
+        // nearest empty cell, including the space just outside the image.
+        let far = (cols * cols + rows * rows) as f64;
+        let mut away = vec![if shrink { 0. } else { far }; cols * rows];
         for i in (0..self.on.len()).filter(|i| self.on[*i]) {
-            away[(i / self.cols + room) * cols + i % self.cols + room] = 0.0;
+            let at = (i / self.cols / stride + room) * cols + i % self.cols / stride + room;
+            away[at] = if shrink { far } else { 0. };
         }
         away.chunks_exact_mut(cols).for_each(nearest);
         let mut column = vec![0.0; rows];
@@ -263,11 +271,11 @@ impl Mask {
             }
         }
         Mask {
-            origin: self.origin - room as f64 * self.step,
-            step: self.step,
+            origin: self.origin - room as f64 * step,
+            step,
             cols,
             rows,
-            on: away.into_iter().map(|d| d <= by * by).collect(),
+            on: away.into_iter().map(|d| (d <= by * by) != shrink).collect(),
         }
     }
 }
@@ -303,7 +311,7 @@ fn nearest(f: &mut [f64]) {
 
 /// How far (layer pixels) a mesh reaches past the outline, by its Expansion.
 pub fn reach(expansion: f64, legacy: bool) -> f64 {
-    expansion.max(0.0) * if legacy { 1.0 } else { 1.5 }
+    expansion.clamp(-2000., 2000.) * if legacy { 1.0 } else { 1.5 }
 }
 
 /// The two engine controls are independent. Older BAE documents used
@@ -412,6 +420,9 @@ pub fn grid(min: DVec2, max: DVec2, density: f64) -> Mesh {
 }
 
 fn grid_at(min: DVec2, max: DVec2, budget: MeshSize) -> Mesh {
+    if min.x >= max.x || min.y >= max.y {
+        return Mesh::default();
+    }
     let size = (max - min).max(DVec2::ONE);
     build(
         min,
@@ -575,6 +586,28 @@ mod tests {
                 .flat_map(|r| r.bytes())
                 .map(|b| b == b'#')
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn puppet_expansion_covers_ae_limits_and_erodes_at_negative_values() {
+        let square = mask(&["#####"; 5]);
+        assert_eq!(square.grown(-1.).area(), 9.);
+        assert_eq!(square.grown(-2.).area(), 1.);
+        assert_eq!(square.grown(-2000.).area(), 0.);
+        assert!(
+            mesh_of(None, [DVec2::ZERO, DVec2::splat(5.)], -3., 10.)
+                .tris
+                .is_empty()
+        );
+        for legacy in [true, false] {
+            let limit = if legacy { 2000. } else { 3000. };
+            assert_eq!(reach(-2001., legacy), -limit);
+            assert_eq!(reach(2000., legacy), limit);
+            let wide = square.grown(limit);
+            assert!(wide.cols <= 520 && wide.rows <= 520);
+            assert!(wide.at(DVec2::new(-limit + wide.step, 1.)));
+            assert!(!wide.at(DVec2::splat(-limit)));
         }
     }
 
