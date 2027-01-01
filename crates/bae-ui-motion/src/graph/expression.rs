@@ -8,6 +8,7 @@ use egui::Rect;
 
 pub(super) struct Input<'a> {
     pub stage: &'a Stage,
+    pub frame: Time,
     pub overrides: Vec<AttrOverride>,
 }
 
@@ -48,17 +49,18 @@ impl Input<'_> {
         );
         boundaries.sort_unstable();
         boundaries.dedup();
+        // Expressions read the pre-expression value on a 1/1024-frame grid.
+        // Match it exactly. A fixed delta gives the wrong rate at most fps.
+        let tick = (self.frame.0 as f64 / 1024.).max(1.);
+        let index = |t: Time| (t.0 as f64 / tick).round();
+        let grid = |i: f64| Time((i * tick).round() as i64);
         let mut times = Vec::new();
         let mut segments = Vec::new();
         for pair in boundaries.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let steps = (((axis.x(b) - axis.x(a)) / 5.).ceil() as i64).clamp(1, 256);
             let mut points = Vec::with_capacity(steps as usize + 1);
-            let step = Time(
-                (Time::FLICKS_PER_SECOND / 10_000)
-                    .min((b - a).0 / 1000)
-                    .max(1),
-            );
+            let (start, end) = (index(a), index(b));
             for i in 0..=steps {
                 let t = if i == steps {
                     b
@@ -66,8 +68,12 @@ impl Input<'_> {
                     a + Time(((b - a).0 as f64 * i as f64 / steps as f64).round() as i64)
                 };
                 if p.speed {
-                    let lo = (t - step).max(a);
-                    let hi = (t + step).min(b);
+                    let at = index(t);
+                    let (lo, hi) = if start < end {
+                        (grid((at - 1.).max(start)), grid((at + 1.).min(end)))
+                    } else {
+                        (a, b)
+                    };
                     times.extend([lo, hi]);
                     points.push((axis.x(t), (hi - lo).as_seconds()));
                 } else {

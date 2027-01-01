@@ -1977,6 +1977,7 @@ impl GraphEditor {
         let expressions = || {
             enabled.then(|| expression::Input {
                 stage,
+                frame: info.frame_duration(),
                 overrides: session.lock().live_overrides(stage),
             })
         };
