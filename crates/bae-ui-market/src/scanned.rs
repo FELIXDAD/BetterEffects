@@ -457,18 +457,17 @@ impl View {
             service.scan(Request::Search);
         }
         let end = right.min_rect().left() - 8.;
-        let room = (end - x).max(0.);
-        let columns = [x, x + room * 0.36, x + room * 0.66, end];
+        // All rows share the same column starts. Only the space for the
+        // final value depends on which actions the product offers.
+        let room = (first.right() - 12. - x).max(0.);
+        let columns = [x, x + room * 0.28, x + room * 0.52, end];
         let painter = ui.painter().clone();
         let draw = |col: usize, dy: f32, text: &str, ink, font| {
-            widgets::clipped_text(
-                &painter,
-                pos2(columns[col], y + dy),
-                text,
-                font,
-                ink,
-                (columns[col + 1] - columns[col] - 6.).max(0.),
-            );
+            let width = end.min(columns[col + 1]) - columns[col] - 6.;
+            if width < 12. || text.is_empty() {
+                return;
+            }
+            widgets::clipped_text(&painter, pos2(columns[col], y + dy), text, font, ink, width);
         };
         let details = [p.vendor.as_str(), &p.version]
             .into_iter()

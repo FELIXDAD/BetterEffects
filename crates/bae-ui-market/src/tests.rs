@@ -718,6 +718,7 @@ fn discovered_products_are_virtualized_searchable_and_reversible() {
                     name: name.clone(),
                     files: vec![PathBuf::from(format!("Plug-ins/Test/{i}.aex"))],
                     vendor: "Example".into(),
+                    update: if i == 0 { "1.1.0" } else { "" }.into(),
                     effects: (0..3)
                         .map(|j| (format!("Test {i}.{j}"), format!("Item {i}.{j}")))
                         .collect(),
@@ -748,6 +749,17 @@ fn discovered_products_are_virtualized_searchable_and_reversible() {
     eprintln!(
         "Installed (1000 files / 3000 effects, including UI step): {:?}",
         start.elapsed()
+    );
+    // Only the first item has an Update button. The type column must not move.
+    let mut types = h.output().shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == bae_ui::tr("AE Plug-in") => Some(t.pos.x),
+        _ => None,
+    });
+    let x = types.next().expect("first product type");
+    let next = types.next().expect("second product type");
+    assert!(
+        (x - next).abs() <= 1.,
+        "type column moved from {x} to {next}"
     );
     assert!(h.query_by_label("Uninstall Example 0").is_some());
     assert!(h.query_by_label("Uninstall Example 990").is_none());

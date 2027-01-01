@@ -137,25 +137,24 @@ impl Form {
             let width = if lang() == Lang::En { 510. } else { 420. };
             ui.set_width(width);
             let report = self.report.as_ref();
-            dialog::line(ui, 32., |ui| {
+            dialog::line(ui, 26., |ui| {
                 dot(ui, true);
                 ui.label(tr("Joined"));
+                dialog::at_x(ui, value_x());
                 if let Some(name) = report
                     .and_then(|r| r.team.as_deref())
                     .filter(|n| *n != self.setup.project)
                 {
-                    ui.add_sized(
-                        [105., 22.],
-                        egui::Label::new(egui::RichText::new(name).strong()).truncate(),
-                    )
-                    .on_hover_text(name);
+                    ui.allocate_ui(vec2(105., 22.), |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
+                    });
+                    ui.add_space(6.);
                     ui.label("·");
+                    ui.add_space(6.);
                 }
-                ui.add_sized(
-                    [155., 22.],
-                    egui::Label::new(&self.setup.project).truncate(),
-                )
-                .on_hover_text(&self.setup.project);
+                ui.allocate_ui(vec2((ui.available_width() - 80.).max(40.), 22.), |ui| {
+                    ui.add(egui::Label::new(&self.setup.project).truncate());
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(tr(if self.setup.read_only {
                         "View Only"
@@ -309,6 +308,10 @@ fn dot(ui: &mut Ui, ok: bool) {
         .circle_filled(r.center(), 3.75, if ok { GREEN } else { AMBER });
 }
 
+fn value_x() -> f32 {
+    if lang() == Lang::En { 132. } else { 98. }
+}
+
 fn row(
     ui: &mut Ui,
     title: &str,
@@ -317,17 +320,21 @@ fn row(
     action: Option<&str>,
     names: Option<&[String]>,
 ) -> bool {
-    dialog::line(ui, 32., |ui| {
+    dialog::line(ui, 26., |ui| {
         if !title.is_empty() {
             dot(ui, ok);
             ui.label(tr(title));
         }
-        dialog::at_x(ui, if lang() == Lang::En { 132. } else { 98. });
+        dialog::at_x(ui, value_x());
         let width = (ui.available_width() - if action.is_some() { 112. } else { 4. }).max(55.);
-        let response = ui.add_sized(
-            [width, 22.],
-            egui::Label::new(egui::RichText::new(text).color(color::TEXT_STRONG)).truncate(),
-        );
+        let response = ui
+            .allocate_ui(vec2(width, 22.), |ui| {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(text).color(color::TEXT_STRONG))
+                        .truncate(),
+                )
+            })
+            .inner;
         if let Some(names) = names {
             response.on_hover_ui(|ui| {
                 for name in names.iter().take(20) {

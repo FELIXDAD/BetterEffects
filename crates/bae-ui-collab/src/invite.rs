@@ -13,6 +13,8 @@ use bae_ui::{
 use egui::{Context, Id, Ui};
 use std::sync::{Arc, mpsc};
 
+// Leave enough room for both "Invitation Link" and "Connection".
+const FIELD_X: f32 = 92.;
 const INVALID: &str = "This invitation is invalid. Ask for a new one.";
 const UNAVAILABLE: &str = "Cannot connect. Install Tailscale or specify a server.";
 const KEYCHAIN: &str = "Cannot access the system credential store. The key was not saved.";
@@ -507,7 +509,7 @@ impl Form {
         let mut work = None;
         let shown = dialog::window(ctx, id, title, |ui| {
             ui.set_width(484.);
-            ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+            ui.spacing_mut().item_spacing = egui::vec2(8., 4.);
             if let (Some(list), Some(team)) = (&mut self.members, &self.issue) {
                 ui.strong(&team.project);
                 ui.separator();
@@ -546,7 +548,7 @@ impl Form {
                 if let Some((link, code)) = &self.generated {
                     dialog::line(ui, 24., |ui| {
                         ui.label(tr("Invitation Link"));
-                        dialog::at_x(ui, 67.);
+                        dialog::at_x(ui, FIELD_X);
                         ui.label("https://rimlight.studio/join#…");
                         dialog::at_x(ui, 389.);
                         if dialog::button(ui, tr("Copy Link"), 95.).clicked() {
@@ -555,7 +557,7 @@ impl Form {
                     });
                     dialog::line(ui, 24., |ui| {
                         ui.label(tr("Pairing Code"));
-                        dialog::at_x(ui, 67.);
+                        dialog::at_x(ui, FIELD_X);
                         ui.strong(format!("{} {}", &code[..3], &code[3..]));
                         dialog::at_x(ui, 389.);
                         if dialog::button(ui, tr("Copy Code"), 95.).clicked() {
@@ -572,20 +574,23 @@ impl Form {
                         {
                             work = Some(Work::Members(team.clone(), None));
                         }
-                        dialog::at_x(ui, 402.);
-                        close = dialog::pill(ui, tr("Done"), true, true).clicked();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            close = dialog::pill(ui, tr("Done"), true, true).clicked();
+                        });
                     });
                 } else if !busy {
-                    if dialog::button(ui, tr("Manage Members"), 0.).clicked() {
-                        work = Some(Work::Members(team.clone(), None));
-                    }
-                    match dialog::buttons_labeled(ui, true, tr("Create Invitation"), tr("Cancel")) {
-                        Outcome::Ok => {
-                            work = Some(self.settings.request(team.clone(), &self.routes))
+                    dialog::line(ui, dialog::CONTROL_H, |ui| {
+                        if dialog::button(ui, tr("Manage Members"), 0.).clicked() {
+                            work = Some(Work::Members(team.clone(), None));
                         }
-                        Outcome::Cancel => close = true,
-                        Outcome::None => {}
-                    }
+                        match dialog::button_row(ui, true, tr("Create Invitation"), tr("Cancel")) {
+                            Outcome::Ok => {
+                                work = Some(self.settings.request(team.clone(), &self.routes))
+                            }
+                            Outcome::Cancel => close = true,
+                            Outcome::None => {}
+                        }
+                    });
                 }
             } else if let Some(invite) = &self.confirmed {
                 ui.strong(&invite.project);
@@ -604,14 +609,9 @@ impl Form {
                     "Only join if you know the sender and these destinations.",
                 ));
                 if !busy {
-                    dialog::line(ui, 24., |ui| {
-                        dialog::at_x(ui, 308.);
-                        close = dialog::pill(ui, tr("Cancel"), false, true).clicked();
-                        // A key press queued for a different window must not
-                        // authorize a network connection.
-                        if dialog::pill(ui, tr("Join"), true, true)
-                            .clicked_by(egui::PointerButton::Primary)
-                        {
+                    // A queued key press cannot authorize a connection.
+                    match dialog::confirm_by_click(ui, tr("Join"), tr("Cancel")) {
+                        Outcome::Ok => {
                             let name = cx
                                 .author
                                 .as_str()
@@ -628,13 +628,15 @@ impl Form {
                                 },
                             ));
                         }
-                    });
+                        Outcome::Cancel => close = true,
+                        Outcome::None => {}
+                    }
                 }
             } else if !busy {
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.input)
                         .id(id.with("invitation-entry"))
-                        .desired_width(470.)
+                        .desired_width(f32::INFINITY)
                         .char_limit(1024)
                         .hint_text(tr("Invitation link or six-digit code"))
                         .password(true),
@@ -712,18 +714,22 @@ impl Options {
     fn controls(&mut self, ui: &mut Ui, team: &Team, routes: &[(usize, String)]) {
         let mut choices = vec![Choice::Item(tr("Automatic"))];
         choices.extend(routes.iter().map(|(_, label)| Choice::Item(label.as_str())));
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("{} · {}", team.name, team.project)).strong(),
+            )
+            .truncate(),
+        );
         dialog::line(ui, 24., |ui| {
-            ui.strong(&team.name);
-            ui.label(&team.project);
-            dialog::at_x(ui, 251.);
             ui.label(tr("Connection"));
-            dialog::at_x(ui, 307.);
+            dialog::at_x(ui, FIELD_X);
             dialog::dropdown(ui, "route", &mut self.route, &choices, 177.);
         });
         dialog::line(ui, 24., |ui| {
-            dialog::label_to(ui, 58., tr("Access"));
-            dialog::at_x(ui, 66.);
+            ui.label(tr("Access"));
+            dialog::at_x(ui, FIELD_X);
             widgets::radio_value(ui, &mut self.read_only, true, tr("View Only"));
+            ui.add_space(16.);
             widgets::radio_value(ui, &mut self.read_only, false, tr("Can Edit"));
         });
         for (label, id, selected, options) in [
@@ -745,9 +751,9 @@ impl Options {
                 .map(|s| Choice::Item(tr(s)))
                 .collect::<Vec<_>>();
             dialog::line(ui, 24., |ui| {
-                dialog::label_to(ui, 58., tr(label));
-                dialog::at_x(ui, 66.);
-                dialog::dropdown(ui, id, selected, &choices, 148.);
+                ui.label(tr(label));
+                dialog::at_x(ui, FIELD_X);
+                dialog::dropdown(ui, id, selected, &choices, 177.);
             });
         }
     }
