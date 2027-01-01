@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 310
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false, fetch-depth: 10 }
+        with: { persist-credentials: false, fetch-depth: 24 }
       - run: |
           cp -R tools/ci/reclaim019 "$RUNNER_TEMP/kit"
           git switch --detach 7ce9150cd4f
@@ -114,6 +114,11 @@ jobs:
           git -c user.name=measurement -c user.email=measurement@example.invalid commit -m 'ci: local measurement with catalog unchanged'
           python -u "$RUNNER_TEMP/kit/build.py" metadata
           python -u "$RUNNER_TEMP/kit/compare.py" transport metadata effects startup
+      - name: Time the native link with and without extra folding passes
+        if: '!cancelled()'
+        run: |
+          git switch --detach 75c4ee01d30
+          python -u "$RUNNER_TEMP/kit/link-time.py"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
