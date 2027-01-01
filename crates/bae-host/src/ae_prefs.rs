@@ -322,6 +322,34 @@ impl AfterEffects {
     }
 }
 
+/// The keyboard file for the version a CEP page sees. Other releases on
+/// the same computer may have a different file under the same name.
+pub fn shortcut_file(version: &str) -> Option<String> {
+    let (version, _) = version.rsplit_once('.')?;
+    shortcut_in(&root()?.join("After Effects").join(version))
+}
+
+fn shortcut_in(folder: &Path) -> Option<String> {
+    let keys = folder.join("aeks");
+    let prefs = settings(folder, false, true)?;
+    let mut values = Values::default();
+    for file in prefs.files {
+        let stem = name(&file);
+        if (!stem.contains("indep-") || stem.ends_with("-indep-general.txt"))
+            && let Ok(data) = std::fs::read(file)
+        {
+            values.add(&data);
+        }
+    }
+    let file = values.text("General Section", "Shortcut File Location")?;
+    // The preference is a leaf. Never use an absolute or relative path
+    // from a preferences file to look outside the keyboard preset folder.
+    if file.contains(['/', '\\', ':']) || !file.to_ascii_lowercase().ends_with(".txt") {
+        return None;
+    }
+    keys.join(file).is_file().then(|| file.to_owned())
+}
+
 /// Called when BAE starts without a preferences file of its own.
 pub fn import_scripting(store: &bae_prefs::PrefsStore) {
     let all = on_this_computer();
@@ -493,6 +521,11 @@ mod tests {
             assert!(unread.is_empty());
             ae.shortcuts(&values)
         };
+        let folder = keys.parent().unwrap();
+        assert_eq!(
+            shortcut_in(folder).as_deref(),
+            Some("After Effects 默认值.txt")
+        );
         assert_eq!(read().unwrap(), None);
         put(
             root,
@@ -502,7 +535,9 @@ mod tests {
             1,
         );
         assert_eq!(read().unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(shortcut_in(folder), None);
         std::fs::write(keys.join("自定义.txt"), table("F5")).unwrap();
+        assert_eq!(shortcut_in(folder).as_deref(), Some("自定义.txt"));
         let changed = Shortcut {
             context: "CSwitchboard".into(),
             command: "CompSettings".into(),

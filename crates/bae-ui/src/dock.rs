@@ -3,7 +3,7 @@
 //! A [`Node::Split`] lays its children out in a row or a column with a 4pt
 //! black gap; the gaps are the drag handles. A [`Frame`] holds a group of
 //! panels shown either as tabs or, when `stacked`, as a column of headers with
-//! one panel expanded (AE's stacked panel groups). Panels are identified by a
+//! one or more panels expanded (AE's stacked panel groups). Panels use a
 //! [`PanelId`]; their titles and contents come from a [`PanelHost`].
 //!
 //! Dragging a tab moves one panel, dragging the empty part of a tab row (the
@@ -113,9 +113,12 @@ pub struct Frame {
     /// Stacked: whether every panel is collapsed.
     #[serde(default)]
     pub collapsed: bool,
-    /// Stacked: content height of the expanded panel; `None` fills the frame.
+    /// Default expanded height in presets and older workspaces.
     #[serde(default)]
     pub stack_height: Option<f32>,
+    /// Per-panel overrides, shared by frame snapshots until a handle moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_heights: Option<std::sync::Arc<std::collections::BTreeMap<PanelId, f32>>>,
     #[serde(default)]
     pub small_tabs: bool,
     /// Expanded panels when Solo Panels in Stack is off.
@@ -147,6 +150,7 @@ impl Frame {
             stacked: false,
             collapsed: false,
             stack_height: None,
+            stack_heights: None,
             small_tabs: false,
             expanded_panels: None,
             cramped: [false; 2],
@@ -823,7 +827,7 @@ enum Action {
     ToggleSmallTabs(FrameId),
     ToggleSolo(FrameId),
     Collapse(FrameId, usize),
-    StackHeight(FrameId, f32),
+    StackHeight(FrameId, PanelId, f32),
     Drop(Dragged, Landing),
     CloseWindow(u32),
 }
@@ -2341,6 +2345,34 @@ impl Dock {
     }
 
     fn stack_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
+        if frame.stack_heights.is_none() {
+            self.stack_rows(ui, rect, frame, host);
+            return;
+        }
+
+        // A saved height is independent of the other open panels. Keep
+        // lower headers reachable even when their sum exceeds the stack.
+        let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(frame.id));
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+        egui::ScrollArea::vertical()
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(&mut child, |ui| {
+                let origin = ui.max_rect().min;
+                let viewport =
+                    Rect::from_min_size(origin, vec2(ui.available_width(), rect.height()));
+                let height = self.stack_rows(ui, viewport, frame, host);
+                ui.set_min_height(height);
+            });
+    }
+
+    fn stack_rows(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        frame: &Frame,
+        host: &mut impl PanelHost,
+    ) -> f32 {
         let n = frame.tabs.len();
         let expanded = (0..n).filter(|i| frame.expanded(*i)).count();
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
@@ -2390,7 +2422,11 @@ impl Dock {
             self.stack_header(ui, header, frame, i, &info, host);
             y += h;
             if is_open {
-                let own_h = fits[i].map_or(content_h, |h| (h * fit_scale).floor());
+                let own_h = frame
+                    .stack_heights
+                    .as_ref()
+                    .and_then(|heights| heights.get(panel).copied())
+                    .unwrap_or_else(|| fits[i].map_or(content_h, |h| (h * fit_scale).floor()));
                 let content = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), own_h));
                 if fits[i].is_some() {
                     // Measure the contents with all the room they could get,
@@ -2407,8 +2443,9 @@ impl Dock {
                 }
                 let content_h = own_h;
                 y += content_h;
-                // Drag the line under an expanded panel to change its height.
-                let handle = sep_stroke_rect(y).expand2(vec2(0.0, 2.0));
+                // Drag the separator or the bottom six points of the content.
+                let mut handle = sep_stroke_rect(y);
+                handle.min.y = y - 6.0;
                 let hr = ui
                     .interact(handle, id.with("stack-resize"), Sense::drag())
                     .labeled(
@@ -2419,8 +2456,9 @@ impl Dock {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
                 }
                 if hr.dragged() {
-                    let h = (content_h + hr.drag_delta().y).clamp(20.0_f32.min(share), share);
-                    self.actions.push(Action::StackHeight(frame.id, h));
+                    let h = (content_h + hr.drag_delta().y).max(20.0);
+                    self.actions
+                        .push(Action::StackHeight(frame.id, panel.clone(), h));
                 }
                 ui.painter()
                     .rect_filled(sep_stroke_rect(y), 0.0, color::APP_BG);
@@ -2431,6 +2469,7 @@ impl Dock {
                 y += geom::STACK_SEP;
             }
         }
+        y - rect.top()
     }
 
     fn stack_header(
@@ -3185,9 +3224,10 @@ impl Dock {
                         fr.collapse(i);
                     }
                 }
-                Action::StackHeight(f, h) => {
+                Action::StackHeight(f, panel, h) => {
                     if let Some(fr) = self.frame_mut(f) {
-                        fr.stack_height = Some(h);
+                        let heights = fr.stack_heights.get_or_insert_with(Default::default);
+                        std::sync::Arc::make_mut(heights).insert(panel, h);
                     }
                 }
                 Action::Drop(_, Landing::Document(panel, key, to)) => {
@@ -4467,6 +4507,160 @@ mod tests {
             pressed,
             modifiers: Modifiers::NONE,
         }
+    }
+
+    #[test]
+    fn stacked_panel_handles_resize_only_their_panel_and_survive_layout_restore() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let frame = Frame::new(&["short", "long", "closed"])
+            .stacked(Some(180.0))
+            .multi(&["short", "long"]);
+        let mut dock = Dock::new(Node::frame(frame));
+        let rect = |name| {
+            panel_areas(&ctx)
+                .into_iter()
+                .find(|a| a.panel.as_str() == name)
+                .unwrap()
+                .rect
+        };
+        let resize = |dock: &mut Dock, name, delta| {
+            let from = rect(name).center_bottom();
+            let to = from + vec2(0.0, delta);
+            run(&ctx, dock, vec![Event::PointerMoved(from)]);
+            run(&ctx, dock, vec![press(from, true)]);
+            run(&ctx, dock, vec![Event::PointerMoved(to)]);
+            run(&ctx, dock, vec![press(to, false)]);
+            run(&ctx, dock, Vec::new());
+        };
+        let heights = || [rect("short").height(), rect("long").height()];
+        run(&ctx, &mut dock, Vec::new());
+        // Older layouts have a single default for the whole stack.
+        assert_eq!(heights(), [180.0, 180.0]);
+        resize(&mut dock, "short", -120.0);
+        assert_eq!(heights(), [60.0, 180.0]);
+        resize(&mut dock, "long", 80.0);
+        assert_eq!(heights(), [60.0, 260.0]);
+
+        let id = dock.frame_of(&"short".into()).unwrap();
+        dock.frame_mut(id).unwrap().collapse(0);
+        run(&ctx, &mut dock, Vec::new());
+        assert_eq!(rect("long").height(), 260.0);
+        dock.frame_mut(id).unwrap().activate(0);
+        run(&ctx, &mut dock, Vec::new());
+        assert_eq!(heights(), [60.0, 260.0]);
+        let mut restored = Dock::from_layout(Layout::from_json(&dock.layout.to_json()).unwrap());
+        run(&ctx, &mut restored, Vec::new());
+        assert_eq!(heights(), [60.0, 260.0]);
+        // A tab's saved height belongs to its id, not its index in the stack.
+        let id = restored.frame_of(&"short".into()).unwrap();
+        restored.frame_mut(id).unwrap().tabs.swap(0, 1);
+        run(&ctx, &mut restored, Vec::new());
+        assert_eq!(heights(), [60.0, 260.0]);
+    }
+
+    #[test]
+    fn stack_grip_is_inside_content_and_stops_at_twenty_points() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut dock = Dock::new(Node::frame(
+            Frame::new(&["align", "audio"])
+                .stacked(Some(160.0))
+                .multi(&["align", "audio"]),
+        ));
+        let areas = || {
+            let panels = panel_areas(&ctx);
+            [panels[0].rect, panels[1].rect]
+        };
+        run(&ctx, &mut dock, Vec::new());
+        let [first, second] = areas();
+        let grip = dock
+            .id
+            .with(("tab", PanelId::new("align")))
+            .with("stack-resize");
+        let hit = ctx.read_response(grip).unwrap().rect;
+        let from = first.center_bottom() - vec2(0.0, 3.0);
+        assert!(hit.contains(from));
+        assert!(hit.contains(first.center_bottom() + vec2(0.0, 1.0)));
+        let to = from - vec2(0.0, 170.0);
+        run(&ctx, &mut dock, vec![Event::PointerMoved(from)]);
+        run(&ctx, &mut dock, vec![press(from, true)]);
+        run(&ctx, &mut dock, vec![Event::PointerMoved(to)]);
+        run(&ctx, &mut dock, vec![press(to, false)]);
+        run(&ctx, &mut dock, Vec::new());
+        let [short, next] = areas();
+        assert_eq!(short.height(), 20.0);
+        assert_eq!(next, second.translate(vec2(0.0, -140.0)));
+    }
+
+    #[test]
+    fn first_stack_resize_keeps_scroll_caret_and_uncommitted_text() {
+        #[derive(Default)]
+        struct Editor {
+            id: Option<Id>,
+            offset: f32,
+            draft: String,
+        }
+
+        impl PanelHost for Editor {
+            fn tab(&mut self, panel: &PanelId) -> TabInfo {
+                TabInfo::new(panel.as_str())
+            }
+
+            fn ui(&mut self, ui: &mut Ui, _: &PanelId) {
+                let mut list = egui::ScrollArea::vertical().max_height(64.0);
+                if self.id.is_none() {
+                    list = list.vertical_scroll_offset(96.0);
+                }
+                let list = list.show(ui, |ui| ui.allocate_space(vec2(80.0, 256.0)));
+                self.offset = list.state.offset.y;
+                let key = ui.make_persistent_id("draft");
+                let mut draft = ui
+                    .data(|d| d.get_temp::<String>(key))
+                    .unwrap_or_else(|| "ab".to_owned());
+                let response = ui.text_edit_singleline(&mut draft);
+                if let Some(id) = self.id {
+                    assert_eq!(response.id, id);
+                } else {
+                    self.id = Some(response.id);
+                    response.request_focus();
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), response.id).unwrap();
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(
+                            egui::text::CCursor::new(1),
+                        )));
+                    state.store(ui.ctx(), response.id);
+                }
+                self.draft.clone_from(&draft);
+                ui.data_mut(|d| d.insert_temp(key, draft));
+            }
+        }
+
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut dock = Dock::new(Node::frame(Frame::new(&["editor"]).stacked(Some(180.0))));
+        let mut editor = Editor::default();
+        let mut pass = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| dock.show(ui, &mut editor));
+            out.textures_delta.clear();
+            assert_eq!(editor.offset, 96.0);
+            editor.draft.clone()
+        };
+        pass(Vec::new());
+        assert_eq!(pass(vec![Event::Text("Q".into())]), "aQb");
+        let before = panel_areas(&ctx)[0].rect;
+        let from = before.center_bottom();
+        let to = from + vec2(0.0, -40.0);
+        pass(vec![Event::PointerMoved(from)]);
+        pass(vec![press(from, true)]);
+        pass(vec![Event::PointerMoved(to)]);
+        pass(vec![press(to, false)]);
+        assert_eq!(pass(Vec::new()), "aQb");
+        assert_eq!(panel_areas(&ctx)[0].rect.height(), before.height() - 40.0);
+        assert_eq!(pass(vec![Event::Text("Z".into())]), "aQZb");
     }
 
     #[test]

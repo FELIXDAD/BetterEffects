@@ -13,7 +13,7 @@ use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{ActionHandler, Invocation, PanelContext};
 use serde_json::json;
 
-const CHOOSE: &str = "motion.plugin.command";
+pub(crate) const CHOOSE: &str = "motion.plugin.command";
 /// How the ids of the menu items begin.
 const ITEM: &str = "motion.plugin.command.";
 

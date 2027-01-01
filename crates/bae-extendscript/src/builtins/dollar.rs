@@ -148,13 +148,30 @@ pub fn run_file(vm: &mut Vm, path: &Path) -> R {
         }
     };
     let script = if crate::jsxbin::is_jsxbin(&text) {
-        crate::jsxbin::read(&text).map_err(|m| m.to_string())
+        crate::jsxbin::read(&text).map_err(|m| (m.to_string(), 0))
     } else {
-        crate::parser::parse(&text).map_err(|e| e.message)
+        crate::parser::parse_script(&text, vm.page_accessors).map_err(|e| (e.message, e.line))
     };
     let mut script = match script {
         Ok(s) => s,
-        Err(message) => return vm.throw(ErrorKind::Syntax, &message),
+        Err((message, line)) => {
+            // Parsing failed before the file got its own call frame.
+            let error = vm.new_error(ErrorKind::Syntax, &message);
+            if let Value::Object(object) = &error {
+                let props = &mut vm.heap.get_mut(*object).props;
+                props.set(
+                    Key::Atom(vm.names.line),
+                    Value::Number(f64::from(line)),
+                    DONT_ENUM,
+                );
+                props.set(
+                    Key::Atom(vm.names.file_name),
+                    str_value(&path.to_string_lossy()),
+                    DONT_ENUM,
+                );
+            }
+            return Err(error);
+        }
     };
     script.file = Some(path.to_string_lossy().into());
     let file = std::mem::replace(&mut vm.file, path.to_string_lossy().into());

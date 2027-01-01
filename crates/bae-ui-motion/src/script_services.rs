@@ -223,6 +223,8 @@ type GpuSource = Arc<dyn Fn() -> Result<Arc<bae_gpu::GpuContext>> + Send + Sync>
 type RunAction = Arc<dyn Fn(bae_ui::Invocation) + Send + Sync>;
 
 struct State {
+    menu_items: std::sync::OnceLock<Weak<bae_app::Registry<bae_ui::MenuItemSpec>>>,
+    plugin_ids: Mutex<Vec<Value>>,
     /// The app's preferences (none until the app attaches them: writes
     /// refused). Held weakly: the app owns the store, whose subscribers hold
     /// the session, and a strong reference here kept both alive after the app
@@ -234,6 +236,7 @@ struct State {
     events: Mutex<Vec<(String, String)>>,
     settings: Mutex<Settings>,
     settings_file: Option<PathBuf>,
+    shortcut_file: std::sync::OnceLock<fn() -> Option<String>>,
     queue: crate::SharedRenderQueue,
     /// The render queue's templates.
     templates: Mutex<Option<Arc<crate::render_queue::Store>>>,
@@ -336,12 +339,15 @@ impl Desktop {
     ) -> Self {
         let settings = load_settings(file.as_deref());
         Self(Arc::new(State {
+            menu_items: Default::default(),
+            plugin_ids: Mutex::default(),
             prefs: Mutex::default(),
             current: Mutex::default(),
             sockets: Default::default(),
             events: Mutex::default(),
             settings: Mutex::new(settings),
             settings_file: file,
+            shortcut_file: Default::default(),
             queue,
             templates: Mutex::default(),
             project,
@@ -1138,6 +1144,11 @@ impl Desktop {
         }
     }
 
+    /// Resolve the host's shortcut file only on an explicit preference read.
+    pub fn use_shortcut_file(&self, read: fn() -> Option<String>) {
+        let _ = self.0.shortcut_file.set(read);
+    }
+
     fn setting(&self, op: &str, args: &Value) -> Result<Value> {
         let section = args["section"]
             .as_str()
@@ -1145,7 +1156,16 @@ impl Desktop {
         let key = args["key"].as_str().ok_or("expected setting name")?;
         let mut settings = self.0.settings.lock().unwrap();
         if op == "setting" {
-            return Ok(json!(settings.get(section).and_then(|s| s.get(key))));
+            let saved = settings.get(section).and_then(|s| s.get(key));
+            if saved.is_none()
+                && section == "Preferences/General Section"
+                && key == "Shortcut File Location"
+                && let Some(read) = self.0.shortcut_file.get()
+            {
+                drop(settings);
+                return Ok(json!(read()));
+            }
+            return Ok(json!(saved));
         }
         let value = args["value"].as_str().ok_or("expected setting text")?;
         if settings
@@ -1259,6 +1279,7 @@ impl bae_script::ScriptApplication for Desktop {
             "setting" | "saveSetting" => self.setting(op, args),
             "projectFile" => Ok(json!(self.0.project.get())),
             "projectDirty" => Ok(json!(self.0.project.dirty())),
+            "mousePosition" => Ok(json!(bae_platform::system::pointer_position())),
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
             "framePixels" | "beginFrame" | "takeFrame" => self.plugin_frame(stage, op, args),
@@ -1273,6 +1294,11 @@ impl bae_script::ScriptApplication for Desktop {
             )),
             "menuItem" => {
                 let id = args["id"].as_u64().ok_or("expected a menu command id")?;
+                if id >= actions::PLUGIN_BASE {
+                    return Ok(self
+                        .plugin_item(id)
+                        .map_or(Value::Null, |i| json!({"action": i.action})));
+                }
                 Ok(menu_command(id).map_or(
                     Value::Null,
                     |i| json!({"action": i.action, "params": i.params}),
@@ -1285,13 +1311,21 @@ impl bae_script::ScriptApplication for Desktop {
                     let id = args["args"]["id"]
                         .as_u64()
                         .ok_or("expected a menu command id")?;
-                    let item = menu_command(id).ok_or("unknown menu command")?;
-                    let params = if item.params.is_empty() {
-                        Value::Null
+                    let menu = if id >= actions::PLUGIN_BASE {
+                        let Some(inv) = self.plugin_command(id, stage, &bae_app::Resources::new())
+                        else {
+                            return Ok(Value::Null);
+                        };
+                        inv
                     } else {
-                        serde_json::from_str(item.params).map_err(|e| e.to_string())?
+                        let item = menu_command(id).ok_or("unknown menu command")?;
+                        let params = if item.params.is_empty() {
+                            Value::Null
+                        } else {
+                            serde_json::from_str(item.params).map_err(|e| e.to_string())?
+                        };
+                        bae_ui::Invocation::with_params(item.action, params)
                     };
-                    let menu = bae_ui::Invocation::with_params(item.action, params);
                     let step = serde_json::from_value(args["step"].clone());
                     self.post(match step {
                         Ok(step) => bae_ui::action::part_of(menu, step),
@@ -1356,7 +1390,9 @@ impl bae_script::ScriptApplication for Desktop {
                 let name = args["name"].as_str().ok_or("expected menu title")?;
                 Ok(json!(
                     menu_item(&|i| i.title == name || bae_ui::tr(i.title) == name)
-                        .map_or(0, |i| script_id(&i))
+                        .map(|i| u64::from(script_id(&i)))
+                        .or_else(|| self.plugin_id(name))
+                        .unwrap_or(0)
                 ))
             }
             op if op.starts_with("queue") => self.queue(stage, op, args),
@@ -1471,6 +1507,17 @@ mod settings_tests {
             bae_ui::files::ProjectFile::default(),
             Some(file.to_owned()),
         )
+    }
+
+    #[test]
+    fn shortcut_preference_uses_the_host_only_until_a_script_saves_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let d = desktop(&temp.path().join("settings.json"));
+        let args = json!({"section":"Preferences/General Section", "key":"Shortcut File Location", "value":"Own.txt"});
+        d.use_shortcut_file(|| Some("Keys.txt".into()));
+        assert_eq!(d.setting("setting", &args).unwrap(), "Keys.txt");
+        d.setting("saveSetting", &args).unwrap();
+        assert_eq!(d.setting("setting", &args).unwrap(), "Own.txt");
     }
 
     fn get(d: &Desktop, key: &str) -> Value {

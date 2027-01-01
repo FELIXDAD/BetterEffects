@@ -3847,6 +3847,15 @@ impl Shell {
             }
             frame.set_ended(ended, &open);
         }
+        if drawn.refocus.is_some() {
+            self.cep.return_focus = drawn.refocus;
+        }
+        if let Some(panel) = &self.cep.return_focus
+            && !self.workspace.has_alerts()
+            && self.cep.refocus(panel)
+        {
+            self.cep.return_focus = None;
+        }
         self.cep.flyouts(drawn.menus, drawn.chosen);
         if self.cep.waiting() {
             view.egui_ctx
@@ -4044,7 +4053,7 @@ impl Shell {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
             }
-            let (edited, report) = self.run_session_script(event_loop, params, false);
+            let (edited, report) = self.run_session_script(event_loop, params, None);
             changed |= edited;
             let stamp = self.document.stage().revision();
             let result = report.and_then(|report| match report.error {
@@ -4247,7 +4256,8 @@ impl Shell {
             "file": loaded.extension.script_path,
             "time_limit": crate::cep::EVAL_TIME_LIMIT,
         });
-        let (changed, report) = self.run_session_script(event_loop, params, true);
+        let (changed, report) =
+            self.run_session_script(event_loop, params, Some((panel, !loaded.is_background())));
         if changed {
             if let Some(menu) = &mut self.menu {
                 menu.set_undo_state(self.document.undo_state());
@@ -4330,7 +4340,8 @@ impl Shell {
                 "file": path,
                 "time_limit": crate::cep::EVAL_TIME_LIMIT,
             });
-            let (_, report) = self.run_session_script(event_loop, params, true);
+            let (_, report) =
+                self.run_session_script(event_loop, params, Some((panel, !loaded.is_background())));
             if let Some(error) = report.ok().and_then(said_where) {
                 let error = bae_cep::quiet::quiet(&error);
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);

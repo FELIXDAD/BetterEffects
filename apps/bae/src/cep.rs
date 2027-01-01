@@ -147,10 +147,67 @@ pub struct Placement {
 #[derive(Debug, Default)]
 pub struct Drawn {
     pub placements: Vec<Placement>,
+    pub refocus: Option<PanelId>,
+    warning: Option<PageWarning>,
     /// The panels whose ☰ menu is open.
     pub menus: Vec<PanelId>,
     /// Flyout items chosen: panel, `menuId`, `menuName`.
     pub chosen: Vec<(PanelId, String, String)>,
+}
+
+/// A script warning is drawn by the page which raised it. A page may
+/// disappear between the request and its next frame. In that case the
+/// workspace must still ask the question, e.g. about unsaved changes.
+#[derive(Debug)]
+struct PageWarning {
+    owner: Option<PanelId>,
+    alert: Option<bae_ui::dialog::Alert>,
+    shown: bool,
+    answer: Option<usize>,
+}
+
+impl Frame {
+    pub fn begin_warning(&self, owner: Option<&PanelId>, alert: &bae_ui::dialog::Alert) {
+        self.drawn.lock().unwrap().warning = Some(PageWarning {
+            owner: owner.cloned(),
+            alert: owner.map(|_| alert.clone()),
+            shown: false,
+            answer: None,
+        });
+    }
+}
+
+impl Drawn {
+    fn warning_over(&mut self, ctx: &egui::Context, panel: &PanelId) -> bool {
+        let Some(w) = self.warning.as_mut() else {
+            return false;
+        };
+        if w.owner.as_ref() == Some(panel)
+            && w.answer.is_none()
+            && let Some(alert) = w.alert.as_ref()
+        {
+            let id = egui::Id::new("bae.alert");
+            // egui only measures a new window on its first pass. Paint it
+            // before the WebView exposes the hole, even on an idle desktop.
+            if ctx.memory(|m| m.area_rect(id).is_none()) {
+                ctx.request_discard("measure the first extension alert");
+            }
+            w.shown = true;
+            w.answer = bae_ui::dialog::alert(ctx, id, alert);
+        }
+        true
+    }
+}
+
+impl Frame {
+    pub fn end_warning(&self) -> Option<(bool, Option<usize>)> {
+        let mut drawn = self.drawn.lock().unwrap();
+        let w = drawn.warning.take()?;
+        if w.answer.is_some() {
+            drawn.refocus = w.owner;
+        }
+        Some((w.shown, w.answer))
+    }
 }
 
 /// What a panel shows whose page is not opened any more.
@@ -567,6 +624,7 @@ impl bae_ui::DialogHost for Modals {
         }
         let title = self.frame.titles.lock().unwrap().get(&panel).cloned();
         let id = egui::Id::new(("cep.modal", panel.as_str()));
+        let inert = self.frame.drawn.lock().unwrap().warning_over(ctx, &panel);
         bae_ui::dialog::page_window(ctx, id, title.as_deref().unwrap_or(&info.title), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             match info.trust.get() {
@@ -589,7 +647,7 @@ impl bae_ui::DialogHost for Modals {
                 key: panel.as_str().to_owned(),
                 rect,
                 over: over(ctx, rect, ui.layer_id()),
-                inert: false,
+                inert,
                 viewport: ctx.viewport_id(),
             });
         });
@@ -680,12 +738,14 @@ impl Panel for CepPanel {
             cx.grow_window(size - rect.size());
         }
         ui.allocate_rect(rect, egui::Sense::hover());
-        self.frame.drawn.lock().unwrap().placements.push(Placement {
+        let mut drawn = self.frame.drawn.lock().unwrap();
+        let inert = drawn.warning_over(ui.ctx(), cx.panel) || bae_ui::panel::modal_open(ui.ctx());
+        drawn.placements.push(Placement {
             panel: cx.panel.clone(),
             key: self.key.clone(),
             rect,
             over: over(ui.ctx(), rect, ui.layer_id()),
-            inert: bae_ui::panel::modal_open(ui.ctx()),
+            inert,
             viewport: ui.ctx().viewport_id(),
         });
     }
@@ -1260,6 +1320,10 @@ impl HostCalls {
             "util/scrypt" => Some(bae_cep::node::scrypt(&args)),
             "util/aes" => Some(bae_cep::node::aes(&args)),
             "util/power" => Some(bae_cep::node::power(&args)),
+            "util/mousePosition" => Some(match bae_platform::system::pointer_position() {
+                Some([x, y]) => json!({"err": 0, "data": {"x": x, "y": y}}),
+                None => json!({"err": 1}),
+            }),
             "util/system" => Some(json!({ "err": 0, "data": computer() })),
             "util/openURL" => {
                 let url = args.get("url").and_then(|u| u.as_str()).unwrap_or("");
@@ -1511,6 +1575,24 @@ pub fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_page_warning_already_paints_its_message() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let frame = Frame::default();
+        let panel = PanelId::new("cep.a");
+        let alert = bae_ui::dialog::Alert::ok(bae_ui::dialog::AlertKind::Warning, "Panel notice");
+        // A floating viewport can measure and paint in one outer frame.
+        frame.begin_warning(Some(&panel), &alert);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            assert!(frame.drawn.lock().unwrap().warning_over(ui.ctx(), &panel));
+        });
+        out.textures_delta.clear();
+        assert_eq!(frame.end_warning(), Some((true, None)));
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == alert.message)
+        }));
+    }
 
     /// Frames that nobody took what they drew from, as while an edge of the window is dragged: only
     /// the last one's places are there, and what was chosen in any of them.

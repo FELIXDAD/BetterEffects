@@ -597,6 +597,7 @@ pub(crate) fn session(
     };
     e.vm.track_access_errors();
     for (source, for_plugin) in code {
+        e.vm.page_accessors = !for_plugin;
         e.vm.begin(Some(Instant::now() + limit));
         // A new run: the host code's caches start over.
         if let Bridge::Channel { runs, .. } = self::bridge(&mut e.vm) {
@@ -604,6 +605,13 @@ pub(crate) fn session(
         }
         let result = refresh_locale(&mut e.vm).and_then(|()| {
             let r = e.run(&source, "script");
+            if let Err(err) = &r
+                && !for_plugin
+                && !matches!(err.file.as_str(), "script" | "bae-host.js")
+                && let Some(name) = crate::script_file::name(&err.file)
+            {
+                let _ = requests.send(Request::Source(name));
+            }
             if for_plugin {
                 match &r {
                     Ok(Value::Null | Value::Undefined) => {

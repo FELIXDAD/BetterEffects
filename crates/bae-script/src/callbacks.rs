@@ -209,6 +209,78 @@ fn a_panel_and_a_window_work_after_their_script_ended() {
     assert!(all.iter().all(|shown| *shown == all[0]));
 }
 
+#[test]
+fn custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click() {
+    let source = r#"var w = new Window("palette", "T"), status = w.add("statictext",undefined,"");
+        function log(e){ status.text += e.type + " "; }
+        function addSurface(kind) {
+            var c = w.add(kind);
+            c.onClick = function(){ status.text += "method"; };
+            c.addEventListener("mousedown", log);
+            c.addEventListener("click", log);
+            c.addEventListener("mouseup", log);
+        }
+        addSurface("customView");
+        addSurface("customBoundedValue");
+        w.show();"#;
+    let mut desk = Desk::new(false);
+    assert_eq!(
+        desk.run(json!({"source":source,"interactive":true})).error,
+        None
+    );
+    for kind in ["customview", "customboundedvalue"] {
+        let id = desk.control(kind)["id"].clone();
+        desk.event(&id, "mousedown", json!([4, 5]));
+        desk.event(&id, "onClick", json!([4, 5]));
+    }
+    assert_eq!(
+        desk.control("statictext")["text"],
+        "mousedown click mouseup mousedown click mouseup "
+    );
+}
+
+/// AE 26.2.1: when a custom button has both listeners and an onClick,
+/// mousedown and the method fire, without a second action from click.
+#[test]
+fn a_drawn_custom_button_paints_and_acts_once() {
+    let source = r#"var w = new Window("palette", "T"), b = w.add("customButton");
+        b.preferredSize = [120, 40];
+        var events = [], clicks = 0;
+        function record(e) { events.push(e.type); }
+        b.addEventListener("mousedown", record);
+        b.addEventListener("mouseup", record);
+        b.addEventListener("click", record);
+        b.onClick = function () { clicks++; events.push("onClick"); };
+        b.onDraw = function (state) {
+            var g = this.graphics, path = g.newPath();
+            g.ellipsePath(2, 2, 36, 36);
+            var color = state.leftButtonPressed ? [1,0,0] : (clicks ? [0,1,0] : [0,0,1]);
+            g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, color), path);
+            var pen = g.newPen(g.PenType.SOLID_COLOR, [1,1,1], 1);
+            g.drawString(clicks + ":" + events.join(","), pen, 40, 8);
+        };
+        w.show();"#;
+    let mut desk = Desk::new(false);
+    let opened = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(opened.error, None);
+    let button = desk.control("custombutton");
+    let id = &button["id"];
+    assert_eq!(
+        button["draw"][0],
+        json!({"path":[["ellipsePath",2,2,36,36]],"fill":[0,0,1,1]})
+    );
+    desk.event(id, "mousedown", json!([12, 14]));
+    assert_eq!(
+        desk.control("custombutton")["draw"][0]["fill"],
+        json!([1, 0, 0, 1])
+    );
+    desk.event(id, "onClick", json!([12, 14]));
+    let drawn = desk.control("custombutton");
+    assert_eq!(drawn["draw"][0]["fill"], json!([0, 1, 0, 1]));
+    assert_eq!(drawn["draw"][1]["text"], "1:mousedown,onClick");
+    assert_eq!(drawn["draw"][1]["color"], json!([1, 1, 1, 1]));
+}
+
 /// What `onDraw` draws goes with the control, drawn again when the pointer comes and presses;
 /// listeners hear where that was.
 #[test]
@@ -548,6 +620,52 @@ fn tasks_wait_for_a_dialog_and_outlive_a_panel() {
     assert!(desk.windows.windows().is_empty());
 }
 
+/// Failed panel construction must not run user drawing code before reporting
+/// the failure. A drawing handler can even open another modal dialog.
+#[test]
+fn a_failed_panel_releases_progress_before_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Broken.jsx");
+    let source = r#"var item = this.add("button", [0, 0, 40, 30], "item");
+item.onDraw = function () { confirm("Should not run"); };
+$.sleep(1250);
+this.add("noSuchControl");"#;
+    std::fs::write(&file, source).unwrap();
+    let mut desk = Desk::new(false);
+    desk.windows
+        .register_panel("broken".into(), Arc::new(PanelProgram::new(file)));
+    let started =
+        desk.run(json!({"panel":"broken","name":"Broken","interactive":true,"by_user":true}));
+    assert_eq!(started.error, None);
+    assert!(desk.windows.windows()[0].is_running());
+    let (ended, _) = desk.go_on();
+    assert!(desk.windows.windows().is_empty());
+    assert!(!serde_json::to_string(&ended).unwrap().contains("this.add("));
+    let reason = ended.error.unwrap();
+    assert!(
+        reason.contains("line 4") && reason.contains("nosuchcontrol"),
+        "{reason}"
+    );
+    assert_eq!(desk.run(json!({"source":"String(6 * 7)"})).result, "42");
+}
+
+#[test]
+fn an_already_shown_palette_can_close_before_its_first_draw_after_an_error() {
+    let source = r#"var w = new Window("palette", "Open");
+        var b = w.add("button", undefined, "Go");
+        b.onDraw = function () { confirm("Should not run"); };
+        w.show();
+        w.add("noSuchControl");"#;
+    let mut desk = Desk::new(false);
+    let begun = desk.run(json!({"source": source, "interactive": true}));
+    assert!(begun.error.unwrap().contains("nosuchcontrol"));
+    let window = desk.windows.windows().remove(0);
+    assert_eq!(window.tree["type"], "palette");
+    let end = desk.run(json!({"window":window.id, "event":{"close":true}}));
+    assert_eq!(end.error, None);
+    assert!(desk.windows.windows().is_empty());
+}
+
 /// An error ends a script, but not its tasks and its window (as measured in
 /// AE 26.2): it is told once.
 #[test]
@@ -661,6 +779,33 @@ fn functions_of_an_earlier_run_are_called() {
         .unwrap();
     }
     COLLECT_ALWAYS.store(false, Ordering::Relaxed);
+}
+
+#[test]
+fn a_page_can_use_accessors_without_host_privileges() {
+    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
+    let mut desk = Desk::new(false);
+    let source = r#"var n = 1, tools = {
+        get amount() { return n * 2; }, set amount(v) { n = v; },
+        get: 10, set: 20
+    }; tools.amount = 7; [tools.amount, tools.get, tools.set, typeof Map, typeof Object.defineProperty].join("|");"#;
+    let page = |s: &str| json!({"source":s, "session":"main"});
+    let file = tempfile::tempdir().unwrap();
+    let path = file.path().join("Tools.jsx");
+    std::fs::write(&path, source).unwrap();
+    for call in [
+        source.to_owned(),
+        format!("eval({})", json!(source)),
+        format!("$.evalFile({})", json!(path)),
+    ] {
+        let start = Instant::now();
+        let report = desk.run(page(&call));
+        eprintln!("page accessors {:?}", start.elapsed());
+        assert_eq!(report.error, None);
+        assert_eq!(report.result, "14|10|20|undefined|undefined");
+    }
+    let strict = desk.run(json!({"source":source}));
+    assert!(strict.error.is_some());
 }
 
 /// A script waits for the menu command it chose and goes on with what that did, in one undo
@@ -1001,4 +1146,62 @@ fn a_script_asks_for_a_color() {
         let report = desk.run(json!({"window": window.id, "event": event}));
         assert_eq!(report.alerts, [says]);
     }
+}
+
+#[test]
+fn errors_identify_the_file_and_line_in_panels() {
+    let _turn = COLLECTING.write().unwrap_or_else(|e| e.into_inner());
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("Source.jsx");
+    let mut desk = Desk::new(false);
+    std::fs::write(
+        &file,
+        "function fail() {\n throw new Error('test');\n}\nfail();",
+    )
+    .unwrap();
+    let report = desk.run(json!({"session":"main", "name":"Page",
+        "source":format!("$.evalFile({});", json!(file))}));
+    assert_eq!(report.name, "Source.jsx");
+    assert!(
+        report
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("line 2")),
+        "{:?}",
+        report.error
+    );
+
+    std::fs::write(&file, "// header\nvar a = ;").unwrap();
+    let syntax = desk.run(json!({"session":"main", "name":"Page",
+        "source":format!("$.evalFile({});", json!(file))}));
+    assert_eq!(syntax.name, "Source.jsx");
+    assert!(
+        syntax
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("line 2")),
+        "{:?}",
+        syntax.error
+    );
+
+    std::fs::write(&file, "this.add('button', undefined, 'Run').onClick = function() {\n throw new Error('click');\n};\nthis.layout.layout(true);").unwrap();
+    let program = Arc::new(PanelProgram::new(file));
+    desk.windows.register_panel("test".into(), program);
+    let opened =
+        desk.run(json!({"source":"", "panel":"test", "interactive":true, "name":"Source.jsx"}));
+    assert_eq!(opened.error, None);
+    let window = desk.windows.windows().remove(0);
+    let button = desk.control("button")["id"].clone();
+    let report = desk.run(
+        json!({"window":window.id,"name":"Panel title","event":{"kind":"onClick","id":button}}),
+    );
+    assert_eq!(report.name, "Source.jsx");
+    assert!(
+        report
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("line 2")),
+        "{:?}",
+        report.error
+    );
 }

@@ -83,6 +83,10 @@ impl bae_script::ScriptView for crate::SharedSession {
         }
     }
 
+    fn has_key_clipboard(&self) -> bool {
+        self.lock().clipboard.is_some()
+    }
+
     fn clipboard(&self) -> bae_script::ScriptClipboard {
         let session = self.lock();
         if !session.content_clipboard.is_empty() {
@@ -145,6 +149,11 @@ impl bae_script::ScriptView for crate::session::WeakSession {
         if let Some(s) = self.upgrade() {
             bae_script::ScriptView::set_selection(&s, selection);
         }
+    }
+
+    fn has_key_clipboard(&self) -> bool {
+        self.upgrade()
+            .is_some_and(|s| bae_script::ScriptView::has_key_clipboard(&s))
     }
 
     fn clipboard(&self) -> bae_script::ScriptClipboard {
@@ -210,7 +219,7 @@ const OUT_OF_MEMORY: &str = "The script uses more memory than a script may (2 GB
 
 /// How AE words an error that stopped a script: "Unable to execute script at
 /// line 3. <message>" (the engine reports `TypeError at line 3: <message>`).
-fn error_text(error: &str) -> String {
+pub fn error_text(error: &str) -> String {
     let error = &error.replace(bae_script::TOO_MANY_TASKS, tr(bae_script::TOO_MANY_TASKS));
     let at_line = error.split_once(": ").and_then(|(head, message)| {
         let (_, line) = head.rsplit_once(" at line ")?;

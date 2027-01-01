@@ -121,13 +121,36 @@ impl Form {
     pub fn show<R>(ui: &mut Ui, spec: Spec<'_>, add: impl FnOnce(&mut Ui, &Form) -> R) -> R {
         let pad = metrics::PANEL_PADDING;
         let form = Self::new(ui, spec, ui.available_width() - 2.0 * pad);
+        form.inset(ui, add)
+    }
+
+    /// Keep a two-column form intact even in a stack narrower than its
+    /// panel minimum. Only the narrow stack needs a horizontal scrollbar.
+    /// Returns the preferred width for the next dock layout.
+    pub fn show_full(ui: &mut Ui, spec: Spec<'_>, add: impl FnOnce(&mut Ui, &Form)) -> f32 {
+        let form = Self::new(ui, spec, f32::INFINITY);
+        let width = form.width() + 2.0 * metrics::PANEL_PADDING;
+        let draw = |ui: &mut Ui| form.inset(ui, add);
+        if ui.available_width() < width {
+            egui::ScrollArea::horizontal()
+                .min_scrolled_width(0.0)
+                .auto_shrink([false, true])
+                .show(ui, draw);
+        } else {
+            draw(ui);
+        }
+        width
+    }
+
+    fn inset<R>(&self, ui: &mut Ui, add: impl FnOnce(&mut Ui, &Form) -> R) -> R {
+        let pad = metrics::PANEL_PADDING;
         egui::Frame::new()
             .inner_margin(Margin::same(pad as i8))
             .show(ui, |ui| {
-                ui.set_width(form.width());
+                ui.set_width(self.width());
                 ui.spacing_mut().item_spacing = vec2(LABEL_GAP, ROW_GAP);
                 ui.spacing_mut().interact_size.y = ROW_H;
-                add(ui, &form)
+                add(ui, self)
             })
             .inner
     }
