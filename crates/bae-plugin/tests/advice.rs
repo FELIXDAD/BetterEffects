@@ -301,5 +301,5 @@ fn a_skin_that_cannot_be_read_is_said() {
         advise(&package.unwrap_or_else(|d| panic!("{d:?}")))
     };
     assert_eq!(advice("#b7c5dd"), []);
-    one(&advice("#2b3b59"), true, &["Night", "`text` / `panel` 1."]);
+    one(&advice("#2b3b59"), true, &["Night", "text on panel: 1.50 < 4.5"]);
 }

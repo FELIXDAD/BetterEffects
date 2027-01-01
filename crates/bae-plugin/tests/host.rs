@@ -253,7 +253,20 @@ fn official_examples_load_through_the_host() {
     let panels = semver::VersionReq::parse(">=0.2.14")
         .unwrap()
         .matches(&version);
-    assert_eq!(problems.len(), if panels { 1 } else { 2 }, "{problems:#?}");
+    let extensions = [
+        "com.example.node-graph",
+        "com.example.panel-align",
+        "org.bae.bspline",
+        "org.bae.framing",
+        "org.bae.portrait-safe",
+    ];
+    let mut missing = if panels { 1 } else { 2 };
+    if version >= semver::Version::new(0, 2, 18) {
+        expected.extend(extensions);
+    } else {
+        missing += extensions.len();
+    }
+    assert_eq!(problems.len(), missing, "{problems:#?}");
     if panels {
         expected.push("com.example.stagger");
         let stagger = host.get("com.example.stagger").unwrap().panels();
@@ -265,6 +278,7 @@ fn official_examples_load_through_the_host() {
         assert!(host.get("com.example.stagger").is_none());
     }
     expected.push("com.example.vignette");
+    expected.sort_unstable();
     assert_eq!(loaded, expected);
     assert_eq!(regs.library.len(), 3);
     assert!(
