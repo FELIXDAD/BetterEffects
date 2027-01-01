@@ -74,6 +74,7 @@ winit.workspace = true
 bae-anim.workspace = true
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
+bae-hub = { path = "../../services/bae-hub", default-features = false, features = ["team"] }
 rfd.workspace = true
 # CEP panels (`shell::cep_views`): the system WebView, no bundled browser.
 wry.workspace = true
@@ -103,7 +104,7 @@ qrcodegen = "1.8.0"
 # Signs test extensions as ZXPSignCmd does (bae-cep's test key).
 bae-cep = { workspace = true, features = ["test-signing"] }
 # Two documents sharing a project through a running hub (document tests).
-bae-hub = { path = "../../services/bae-hub" }
+bae-hub = { path = "../../services/bae-hub", default-features = false }
 # Unpacks the .aep test fixtures of bae-interop-ae (already a workspace dependency).
 flate2.workspace = true
 # Glyph coverage test (ui_text.rs) reads font character maps; already linked through

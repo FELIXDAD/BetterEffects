@@ -22,6 +22,9 @@ pub mod auth;
 pub mod config;
 mod error;
 mod link;
+#[cfg(feature = "team")]
+mod members;
+#[cfg(feature = "standalone")]
 pub mod probe;
 mod project;
 mod registry;
@@ -54,16 +57,14 @@ const PENDING_GRACE: Duration = Duration::from_secs(5);
 pub struct RunningHub {
     addr: SocketAddr,
     shared: Arc<Shared>,
-    acceptor: Option<JoinHandle<()>>,
+    acceptors: Vec<JoinHandle<()>>,
     janitor: Option<(JoinHandle<()>, mpsc::Sender<()>)>,
     _lock: File,
 }
 
 impl std::fmt::Debug for RunningHub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RunningHub")
-            .field("addr", &self.addr)
-            .finish_non_exhaustive()
+        f.debug_struct("RunningHub").finish_non_exhaustive()
     }
 }
 
@@ -78,14 +79,32 @@ impl RunningHub {
         self.stop();
     }
 
+    /// Permanently revoke this desktop host before moving its open
+    /// document. This operation is intentionally not an HTTP endpoint.
+    #[cfg(feature = "team")]
+    pub fn retire_local(&mut self) -> Result<(), HubError> {
+        if self.shared.secure.is_none() {
+            return Err(HubError::Config("a desktop host is required".into()));
+        }
+        self.shared
+            .members
+            .retire()
+            .map_err(|_| HubError::Config("cannot revoke the previous share".into()))?;
+        self.stop();
+        Ok(())
+    }
+
     fn stop(&mut self) {
         if self.shared.stopping.swap(true, Ordering::AcqRel) {
             return;
         }
-        // Wake the blocking accept loop with one last connection.
-        let _ = TcpStream::connect_timeout(&wake_addr(self.addr), Duration::from_secs(1));
-        if let Some(t) = self.acceptor.take() {
-            let _ = t.join();
+        if self.shared.secure.is_none() {
+            // The standalone listener uses blocking accept.
+            let _ = TcpStream::connect_timeout(&wake_addr(self.addr), Duration::from_secs(1));
+        }
+        for thread in self.acceptors.drain(..) {
+            thread.thread().unpark();
+            let _ = thread.join();
         }
         if let Some((t, stop)) = self.janitor.take() {
             drop(stop);
@@ -119,13 +138,56 @@ fn wake_addr(addr: SocketAddr) -> SocketAddr {
 /// Bind `config.listen` and start serving on background threads.
 pub fn start(config: HubConfig) -> Result<RunningHub, HubError> {
     config.validate()?;
+    let listener = TcpListener::bind(config.listen).map_err(HubError::Network)?;
+    serve(config, vec![listener], None)
+}
+
+/// The platform finishes the TLS handshake before the service sees a byte.
+/// A failed handshake closes the socket, including on the owner's own machine.
+pub type Accept = dyn Fn(TcpStream) -> Option<Box<dyn bae_sync::HubStream>> + Send + Sync;
+
+/// All pre-bound private interfaces share one registry and one invitation store.
+/// No implicit listener is created, even if the interface list is empty.
+pub fn start_secure(
+    config: HubConfig,
+    listeners: Vec<TcpListener>,
+    accept: Arc<Accept>,
+) -> Result<RunningHub, HubError> {
+    config.validate()?;
+    for socket in &listeners {
+        let local = socket.local_addr().map_err(HubError::Network)?;
+        if local.ip().is_unspecified() {
+            return Err(HubError::Config("a specific interface is required".into()));
+        }
+        // The adapter can disappear before shutdown, so waking accept by
+        // connecting to the adapter's old address is unreliable.
+        socket.set_nonblocking(true).map_err(HubError::Network)?;
+    }
+    serve(config, listeners, Some(accept))
+}
+
+fn serve(
+    mut config: HubConfig,
+    listeners: Vec<TcpListener>,
+    secure: Option<Arc<Accept>>,
+) -> Result<RunningHub, HubError> {
+    let addr = listeners
+        .first()
+        .ok_or_else(|| HubError::Config("no listening interfaces".into()))?
+        .local_addr()
+        .map_err(HubError::Network)?;
     std::fs::create_dir_all(&config.data_dir).map_err(HubError::io(&config.data_dir))?;
     let lock = lock_data_dir(&config)?;
-    let listener = TcpListener::bind(config.listen).map_err(HubError::Network)?;
-    let addr = listener.local_addr().map_err(HubError::Network)?;
+    let tokens = config.tokens.len();
+    let auth = Auth::new(&config.tokens, config.anonymous);
+    // Keep only hashes in the running service's configuration.
+    config.tokens.clear();
     let config = Arc::new(config);
     let shared = Arc::new(Shared {
-        auth: Auth::new(&config.tokens, config.anonymous),
+        secure,
+        auth,
+        #[cfg(feature = "team")]
+        members: members::Membership::load(&config.data_dir)?,
         registry: Registry::new(config.clone())?,
         stopping: AtomicBool::new(false),
         started: Instant::now(),
@@ -133,21 +195,29 @@ pub fn start(config: HubConfig) -> Result<RunningHub, HubError> {
         config: config.clone(),
     });
     tracing::info!(
-        %addr,
-        data = %config.data_dir.display(),
-        tokens = config.tokens.len(),
+        tokens,
         anonymous = ?config.anonymous,
         "bae-hub {} listening",
         env!("CARGO_PKG_VERSION")
     );
-    let acceptor = std::thread::Builder::new()
-        .name("hub-accept".into())
-        .spawn({
-            let shared = shared.clone();
-            move || server::accept_loop(listener, shared)
-        })
-        .map_err(HubError::Network)?;
-    let janitor = match config.idle_unload {
+    // Construct the guard before starting threads. A partial failure must
+    // also stop all listeners and release the data directory.
+    let mut hub = RunningHub {
+        addr,
+        shared: shared.clone(),
+        acceptors: Vec::new(),
+        janitor: None,
+        _lock: lock,
+    };
+    for listener in listeners {
+        let shared = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("hub-accept".into())
+            .spawn(move || server::accept_loop(listener, shared))
+            .map_err(HubError::Network)?;
+        hub.acceptors.push(thread);
+    }
+    hub.janitor = match config.idle_unload {
         Some(idle) => {
             let (stop, rx) = mpsc::channel::<()>();
             let shared = shared.clone();
@@ -164,13 +234,7 @@ pub fn start(config: HubConfig) -> Result<RunningHub, HubError> {
         }
         None => None,
     };
-    Ok(RunningHub {
-        addr,
-        shared,
-        acceptor: Some(acceptor),
-        janitor,
-        _lock: lock,
-    })
+    Ok(hub)
 }
 
 fn lock_data_dir(config: &HubConfig) -> Result<File, HubError> {

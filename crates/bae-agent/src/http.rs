@@ -341,33 +341,26 @@ fn bad(message: &str) -> io::Error {
 
 /// One HTTP/1.1 request; `None` at a clean end of the connection.
 pub fn read_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
+    let Some(head) = bae_sync::http_head::read(reader, MAX_HEADERS)? else {
         return Ok(None);
-    }
-    let mut parts = line.split_whitespace();
-    let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
-        return Err(bad("malformed request line"));
     };
-    let (method, path) = (method.to_owned(), path.to_owned());
+    let request = bae_sync::http_head::parse(&head).ok_or_else(|| bad("malformed HTTP request"))?;
+    let method = request.method.to_owned();
+    let path = request.target.to_owned();
+    // Never let a later field replace a security or framing decision.
     let mut headers = HashMap::new();
-    let mut size = line.len();
-    loop {
-        let mut h = String::new();
-        if reader.read_line(&mut h)? == 0 {
-            return Err(bad("connection closed in the headers"));
+    for (name, value) in request.headers {
+        if matches!(
+            name.as_str(),
+            "host" | "origin" | "authorization" | "content-length" | "transfer-encoding"
+        ) && headers.contains_key(&name)
+        {
+            return Err(bad("ambiguous request headers"));
         }
-        size += h.len();
-        if size > MAX_HEADERS {
-            return Err(bad("headers too large"));
-        }
-        let h = h.trim_end();
-        if h.is_empty() {
-            break;
-        }
-        if let Some((name, value)) = h.split_once(':') {
-            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
-        }
+        headers.insert(name, value);
+    }
+    if headers.contains_key("content-length") && headers.contains_key("transfer-encoding") {
+        return Err(bad("ambiguous body length"));
     }
     let chunked = headers
         .get("transfer-encoding")
@@ -683,6 +676,33 @@ fn post_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_limit_applies_before_reading_the_next_line() {
+        let bytes = vec![b'X'; MAX_HEADERS + 32];
+        let mut reader = bytes.as_slice();
+        assert!(read_request(&mut reader).is_err());
+        assert_eq!(reader.len(), 32);
+    }
+
+    #[test]
+    fn ambiguous_mcp_headers_are_rejected_before_authorization() {
+        for extra in [
+            "hOST: localhost:4100",
+            "Origin: http://localhost:4100",
+            "aUthorization: Bearer duplicate",
+            "CoNtent-Length: 0",
+            "Transfer-Encoding: chunked",
+            "Host : localhost:4100",
+        ] {
+            let input = format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost:4100\r\nOrigin: http://localhost:4100\r\nAuthorization: Bearer example\r\nContent-Length: 0\r\n{extra}\r\n\r\n0\r\n\r\n"
+            );
+            let mut reader = input.as_bytes();
+            assert!(read_request(&mut reader).is_err());
+            assert_eq!(reader, b"0\r\n\r\n");
+        }
+    }
 
     #[test]
     fn loopback_hosts_only() {
