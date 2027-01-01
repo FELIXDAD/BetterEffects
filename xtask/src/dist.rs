@@ -229,9 +229,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         let stage = dist.join(&name);
         recreate_dir(&stage)?;
         let app = assemble_macos_bundle(&ws, binaries, &version, build_time(), &stage)?;
-        // (Its signature is of that, too.)
-        write_list(&app, official)?;
-        sign_bundle_ad_hoc(&app, &target)?;
+        sign_bundle_ad_hoc(&app, official, &target)?;
         // The disk image holds BAE.app and a link to /Applications to drag it
         // onto, as Mac installers do, in a window that says so.
         #[cfg(unix)]
@@ -379,7 +377,9 @@ fn assemble_macos_bundle(
     let contents = app.join("Contents");
     let macos = contents.join("MacOS");
     let resources = contents.join("Resources");
-    for dir in [&macos, &resources] {
+    let runner = macos.join("bae-aex-runner.app/Contents");
+    let runner_bin = runner.join("MacOS");
+    for dir in [&macos, &resources, &runner_bin] {
         fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
     }
     write_file(
@@ -387,7 +387,11 @@ fn assemble_macos_bundle(
         info_plist(version, built).as_bytes(),
     )?;
     copy_file(binaries.app, &macos.join(APP_BIN))?;
-    copy_file(binaries.runner, &macos.join(AEX_RUNNER_BIN))?;
+    write_file(
+        &runner.join("Info.plist"),
+        runner_plist(version, built).as_bytes(),
+    )?;
+    copy_file(binaries.runner, &runner_bin.join(AEX_RUNNER_BIN))?;
     copy_file(
         &icon::icon_file(&ws.workspace_root, "bae.icns"),
         &resources.join(format!("{ICON_NAME}.icns")),
@@ -548,21 +552,13 @@ fn check_exe_resources(exe: &Path) -> Result<()> {
 /// invalid ("code has no resources but signature indicates they must be present"), and
 /// Gatekeeper reports a downloaded copy as damaged with no way to open it (#105).
 ///
-/// Signs inside out without `--deep`: every executable in `Contents/MacOS` first, then the
-/// bundle itself (which re-signs the main executable with the bundle identifier and writes
-/// `Contents/_CodeSignature/CodeResources`). No hardened runtime: it would turn on library
-/// validation, and BAE loads unsigned plugin libraries. A Developer ID signature and
-/// notarization replace this once there is an Apple developer account.
-fn sign_bundle_ad_hoc(app: &Path, target: &Target) -> Result<()> {
-    let macos = app.join("Contents").join("MacOS");
-    let mut executables = fs::read_dir(&macos)
-        .with_context(|| format!("failed to read {}", macos.display()))?
-        .map(|entry| entry.map(|e| e.path()))
-        .collect::<io::Result<Vec<_>>>()?;
-    executables.sort();
-    for code in executables.iter().map(PathBuf::as_path).chain([app]) {
-        sign_ad_hoc(code, target)?;
-    }
+/// Sign inside out. The nested signature is part of the update manifest,
+/// which in turn is sealed by the main signature. No hardened runtime:
+/// library validation would prevent loading unsigned plug-ins.
+fn sign_bundle_ad_hoc(app: &Path, official: bool, target: &Target) -> Result<()> {
+    sign_ad_hoc(&app.join("Contents/MacOS/bae-aex-runner.app"), target)?;
+    write_list(app, official)?;
+    sign_ad_hoc(app, target)?;
     verify_bundle_signature(app)
 }
 
@@ -751,13 +747,38 @@ pub fn info_plist(version: &str, built: u64) -> String {
             ]),
         ),
     ];
+    plist_xml(entries.into())
+}
+
+// A plug-in can initialize AppKit before the host opens its first dialog.
+// The runner must be an agent from launch, but still able to show windows.
+fn runner_plist(version: &str, built: u64) -> String {
+    use Plist::{Bool, String as Str};
+    let build = bundle_build(built);
+    let id = format!("{BUNDLE_ID}.aex-runner");
+    plist_xml(vec![
+        ("CFBundleName", Str(AEX_RUNNER_BIN)),
+        ("CFBundleIdentifier", Str(&id)),
+        ("CFBundleExecutable", Str(AEX_RUNNER_BIN)),
+        ("CFBundlePackageType", Str("APPL")),
+        ("CFBundleShortVersionString", Str(bundle_version(version))),
+        ("CFBundleVersion", Str(&build)),
+        ("CFBundleInfoDictionaryVersion", Str("6.0")),
+        ("LSMinimumSystemVersion", Str(MIN_MACOS)),
+        ("NSHighResolutionCapable", Bool(true)),
+        ("NSSupportsAutomaticGraphicsSwitching", Bool(true)),
+        ("LSUIElement", Bool(true)),
+    ])
+}
+
+fn plist_xml(entries: Vec<(&str, Plist<'_>)>) -> String {
     let mut xml = String::from(concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ",
         "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
         "<plist version=\"1.0\">\n",
     ));
-    write_plist(&mut xml, &Plist::Dict(entries.into()), 0);
+    write_plist(&mut xml, &Plist::Dict(entries), 0);
     xml.push_str("</plist>\n");
     xml
 }
@@ -1139,6 +1160,62 @@ mod tests {
             .collect()
     }
 
+    /// A plug-in may start AppKit as soon as its library is opened, before the
+    /// host gets a chance to set a policy for a dialog. Check both executables
+    /// where they ship, with the exact same first call into AppKit.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_main_app_appears_in_the_dock() {
+        let tmp = scratch_dir("dock");
+        let source = tmp.join("app.m");
+        fs::write(
+            &source,
+            r#"#import <AppKit/AppKit.h>
+int main(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        printf("%ld %s\n", (long)app.activationPolicy,
+               NSBundle.mainBundle.bundleIdentifier.UTF8String ?: "(none)");
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let probe = tmp.join("probe");
+        assert!(
+            Command::new("xcrun")
+                .args(["clang", "-framework", "AppKit", "-o"])
+                .arg(&probe)
+                .arg(&source)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let binaries = Binaries {
+            app: &probe,
+            runner: &probe,
+        };
+        let app =
+            assemble_macos_bundle(&test_workspace(&tmp), binaries, "0.1.0", BUILT, &tmp).unwrap();
+        sign_bundle_ad_hoc(&app, false, &Target::resolve(None).unwrap()).unwrap();
+        let observe = |exe: &str| {
+            let out = Command::new(app.join("Contents/MacOS").join(exe))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{exe}: {out:?}");
+            let policy = String::from_utf8(out.stdout).unwrap();
+            println!("{exe}: {policy}");
+            policy.trim().to_owned()
+        };
+        let main = observe("bae");
+        let runner = observe("bae-aex-runner.app/Contents/MacOS/bae-aex-runner");
+        assert_eq!(main, format!("0 {BUNDLE_ID}"));
+        assert_eq!(runner, format!("1 {BUNDLE_ID}.aex-runner"));
+        assert_eq!(bae_delta::Packed::read(&app).unwrap().changed(&app), None);
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
     #[test]
     fn macos_bundle_layout() {
         let tmp = scratch_dir("mac");
@@ -1155,8 +1232,14 @@ mod tests {
         assert_eq!(file_name(&app), "BAE.app");
         let contents = app.join("Contents");
         assert_eq!(fs::read(contents.join("MacOS/bae")).unwrap(), b"binary");
+        let runner = contents.join("MacOS/bae-aex-runner.app/Contents");
+        assert!(!contents.join("MacOS/bae-aex-runner").exists());
+        let agent = fs::read_to_string(runner.join("Info.plist")).unwrap();
+        assert!(agent.contains("<key>LSUIElement</key>\n\t<true/>"));
+        assert!(!agent.contains("CFBundleDocumentTypes"));
+        assert!(!info_plist("0.1.0", BUILT).contains("LSUIElement"));
         assert_eq!(
-            fs::read(contents.join("MacOS/bae-aex-runner")).unwrap(),
+            fs::read(runner.join("MacOS/bae-aex-runner")).unwrap(),
             b"runner"
         );
         assert_eq!(

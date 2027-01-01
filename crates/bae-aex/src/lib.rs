@@ -197,14 +197,32 @@ pub fn ae_is_open() -> bool {
     bae_aex_host::scan::ae_is_open()
 }
 
-/// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one next to BAE.
+/// The packaged runner, or the bare executable in a development build.
+fn runner_path(bae: &std::path::Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if bae.parent().is_some_and(|p| p.ends_with("Contents/MacOS")) {
+        return bae.with_file_name("bae-aex-runner.app/Contents/MacOS/bae-aex-runner");
+    }
+    bae.with_file_name(format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one shipped with BAE.
 pub fn runner_exe() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(RUNNER_ENV) {
         return Some(path.into());
     }
-    let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::current_exe().ok()?.parent()?.join(name);
-    path.is_file().then_some(path)
+    let bae = std::env::current_exe().ok()?;
+    let path = runner_path(&bae);
+    if path.is_file() {
+        return Some(path);
+    }
+    // Older bundles put the runner directly beside the app.
+    #[cfg(target_os = "macos")]
+    if path.parent() != bae.parent() {
+        let old = bae.with_file_name("bae-aex-runner");
+        return old.is_file().then_some(old);
+    }
+    None
 }
 
 /// The plug-ins that were found and are not used, with the search `again` that found them;
@@ -220,7 +238,7 @@ pub fn unused(again: Option<&Again>) -> Vec<catalog::Unused> {
 /// What is said where the program that runs plug-ins is not next to BAE.
 fn no_runner() -> catalog::Unused {
     let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::current_exe().map(|bae| bae.with_file_name(&name));
+    let path = std::env::current_exe().map(|bae| runner_path(&bae));
     catalog::Unused {
         path: path.unwrap_or_else(|_| name.into()),
         why: format!("{}: it is not there", bae_aex_host::ipc::NO_RUNNER),
@@ -444,6 +462,20 @@ impl bae_gpu::warm_up::WarmUp for FrameWarmUp {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_packaged_app_looks_in_the_agent_bundle() {
+        use std::path::Path;
+        assert_eq!(
+            runner_path(Path::new("/BAE.app/Contents/MacOS/bae")),
+            Path::new("/BAE.app/Contents/MacOS/bae-aex-runner.app/Contents/MacOS/bae-aex-runner")
+        );
+        assert_eq!(
+            runner_path(Path::new("/target/debug/bae")),
+            Path::new("/target/debug/bae-aex-runner")
+        );
+    }
 
     /// A folder on a server that is away holds the others up no longer than it may.
     #[test]

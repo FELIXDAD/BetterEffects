@@ -372,7 +372,7 @@ jobs:
           if [[ "$RUNNER_OS" == macOS ]]; then
             hdiutil attach -readonly -nobrowse -mountpoint "$to" "$ARCHIVE"
             trap 'hdiutil detach "$to"' EXIT
-            "$py" tools/ci/system_libraries.py "$to"/BAE.app/Contents/MacOS/*
+            "$py" tools/ci/system_libraries.py "$to"/BAE.app
             # (And nothing that the oldest macOS it is for does not have, #2849.)
             "$py" tools/ci/oldest_macos.py "$to"/BAE.app
           else
@@ -393,7 +393,11 @@ jobs:
           mkdir -p "$(dirname "$app")"
           ditto "$mount/BAE.app" "$app"
           test -x "$app/Contents/MacOS/bae"
-          test -x "$app/Contents/MacOS/bae-aex-runner"
+          helper="$app/Contents/MacOS/bae-aex-runner.app/Contents"
+          test -x "$helper/MacOS/bae-aex-runner"
+          test ! -e "$app/Contents/MacOS/bae-aex-runner"
+          test "$(plutil -extract LSUIElement raw "$helper/Info.plist")" = true
+          test "$(plutil -extract CFBundleIdentifier raw "$helper/Info.plist")" = io.github.felixdad.bae.aex-runner
           version="$(jq -er .version size-report.json)"
           plist="$app/Contents/Info.plist"
           test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 12.0

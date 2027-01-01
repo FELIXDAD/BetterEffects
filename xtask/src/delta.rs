@@ -147,7 +147,7 @@ pub(crate) fn unpack(package: &Path, to: &Path) -> Result<PathBuf> {
             check_mac_arch(
                 &suffix,
                 arch(crate::util::APP_BIN)?.trim(),
-                arch(crate::util::AEX_RUNNER_BIN)?.trim(),
+                arch(mac_runner(&bin)?)?.trim(),
             )
             .with_context(|| format!("BAE {version}: {}", package.display()))?;
         }
@@ -160,6 +160,18 @@ pub(crate) fn unpack(package: &Path, to: &Path) -> Result<PathBuf> {
         [one] if one.is_dir() => one.clone(),
         _ => to.to_owned(),
     })
+}
+
+/// The source of a delta can still use the flat layout through 0.2.17.
+/// Require exactly one runner and verify its architecture in either case.
+fn mac_runner(bin: &Path) -> Result<&'static str> {
+    const AGENT: &str = "bae-aex-runner.app/Contents/MacOS/bae-aex-runner";
+    let bare = crate::util::AEX_RUNNER_BIN;
+    match (bin.join(bare).is_file(), bin.join(AGENT).is_file()) {
+        (true, false) if !bin.join("bae-aex-runner.app").exists() => Ok(bare),
+        (false, true) => Ok(AGENT),
+        _ => bail!("expected a single AE plug-in host in {}", bin.display()),
+    }
 }
 
 /// The two programs are shipped as single-architecture executables.
@@ -191,6 +203,22 @@ mod tests {
         }
         zip.finish().unwrap();
         path
+    }
+
+    #[test]
+    fn mac_delta_source_may_have_a_bare_or_bundled_runner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path();
+        let bare = bin.join("bae-aex-runner");
+        let nested = bin.join("bae-aex-runner.app/Contents/MacOS/bae-aex-runner");
+        assert!(mac_runner(bin).is_err());
+        fs::write(&bare, b"old").unwrap();
+        assert_eq!(bin.join(mac_runner(bin).unwrap()), bare);
+        fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        fs::write(&nested, b"new").unwrap();
+        assert!(mac_runner(bin).is_err());
+        fs::remove_file(bare).unwrap();
+        assert_eq!(bin.join(mac_runner(bin).unwrap()), nested);
     }
 
     #[test]
