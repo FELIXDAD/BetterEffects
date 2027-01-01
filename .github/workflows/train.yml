@@ -1,0 +1,202 @@
+---
+name: 0.2.17 candidate 2 packages
+'on':
+  push:
+    branches:
+    - tmp/train-rc017-2
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  BAE_BUILD_SHA: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '1'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  pack:
+    runs-on: windows-latest
+    timeout-minutes: 125
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+        persist-credentials: false
+    - run: |
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        rustup toolchain install || rustup show
+        cargo metadata --locked --no-deps --format-version 1 > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with:
+        shared-key: x86_64-pc-windows-msvc-build
+        save-if: false
+    - name: Build once and check this archive
+      run: |
+        set -euo pipefail
+        echo "$BAE_BUILD_SHA" > commit.txt
+        cat > "$RUNNER_TEMP/collect_map.rs" <<'RUST'
+        use std::{env,process::Command,path::PathBuf};
+        fn main() {
+            let mut args = env::args_os().skip(1);
+            let mut compiler = Command::new(args.next().unwrap());
+            let flags: Vec<_> = args.collect();
+            compiler.args(&flags);
+            if flags.windows(2).any(|p| p[0]=="--crate-name" && p[1]=="bae") &&
+                flags.windows(2).any(|p| p[0]=="--crate-type" && p[1]=="bin") {
+                let dest=PathBuf::from(env::var_os("GITHUB_WORKSPACE").unwrap()).join("bae.map");
+                compiler.arg("-C").arg(format!("link-arg=/MAP:{}",dest.display()));
+            }
+            std::process::exit(compiler.status().unwrap().code().unwrap_or(1));
+        }
+        RUST
+        rustc --edition=2021 "$RUNNER_TEMP/collect_map.rs" -o "$RUNNER_TEMP/collect_map.exe"
+        RUSTC_WRAPPER="$(cygpath -w "$RUNNER_TEMP/collect_map.exe")" cargo xtask size --json size-report.json 2>&1 | tee size.log
+        bin=$(cygpath -u "$(jq -r .binary size-report.json)")
+        test "$(wc -c < "$bin" | tr -d ' ')" = "$(jq -r .bytes size-report.json)"
+        test "$(jq -r .bytes size-report.json)" -le 54525952
+        grep -aFq "$BAE_BUILD_SHA" "$bin"
+        mkdir -p target/symbols
+        dir=$(dirname "$bin")
+        test -s "$dir/bae.pdb"
+        cp "$dir/bae.pdb" "$bin" target/symbols/
+        # Cargo may use the Rust crate name for the runner PDB.
+        pdb="$dir/bae-aex-runner.pdb"
+        if [[ ! -s "$pdb" ]]; then pdb="$dir/bae_aex_runner.pdb"; fi
+        if [[ -s "$pdb" ]]; then
+          cp "$pdb" target/symbols/bae-aex-runner.pdb
+        else
+          echo "::error::Missing bae-aex-runner.pdb"
+          exit 1
+        fi
+        cargo xtask dist --no-build --official
+        zip=target/dist/BAE-0.2.17-x86_64-windows.zip
+        cargo xtask list --check "$zip"
+        python -m zipfile -e "$zip" packed
+        exe=$(find packed -type f -name bae.exe -print -quit)
+        test -n "$exe"
+        cmp "$bin" "$exe"
+        cmp "$dir/bae-aex-runner.exe" "$(dirname "$exe")/bae-aex-runner.exe"
+        test -z "$(find packed -iname '*.pdb' -print -quit)"
+        python tools/ci/system_libraries.py "$exe" "$(dirname "$exe")/bae-aex-runner.exe"
+        sha256sum "$zip" "$exe" > candidate.sha256
+        cat candidate.sha256
+        "$exe" --version || true
+        "$exe" --headless --smoke-test 30 2>&1 | tee smoke.log
+        cp commit.txt revision.txt
+        if test ! -s bae.map; then echo "::warning::No link map from MSVC"; fi
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        path: |
+          target/dist/BAE-0.2.17-x86_64-windows.zip
+          size-report.json
+          commit.txt
+          candidate.sha256
+        if-no-files-found: error
+        retention-days: 14
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: candidate-size
+        path: |
+          size.log
+          smoke.log
+          size-report.json
+          commit.txt
+        if-no-files-found: warn
+        retention-days: 14
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-x86_64-pc-windows-msvc
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 90
+    - uses: actions/upload-artifact@v4
+      if: always() && hashFiles('bae.map') != ''
+      with:
+        name: bae-map-x86_64-pc-windows-msvc
+        path: |
+          bae.map
+          revision.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 7
+  mac_package:
+    name: "${{ matrix.part }}"
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 170
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - part: mac-package
+          os: macos-26
+          target: aarch64-apple-darwin
+          ref: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: cd109e8780e57d0c29c252bfc3bcb98adc5cf316
+        persist-credentials: false
+    - uses: actions/checkout@v4
+      with:
+        ref: "${{ github.sha }}"
+        path: train-kit
+        sparse-checkout: tools/train
+        persist-credentials: false
+    - run: mv train-kit/tools/train "$RUNNER_TEMP/kit" && rm -rf train-kit && (rustup
+        toolchain install || rustup show)
+    - run: test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+    - name: go
+      env:
+        BAE_GPU_VALIDATION: "${{ matrix.os == 'windows-latest' && '0' || '' }}"
+      run: |
+        set -eo pipefail
+        test "$(uname -m)" = arm64
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        bash "$RUNNER_TEMP/kit/mac-pack.sh" mac-package
+        dmg=target/dist/BAE-0.2.17-aarch64-macos.dmg
+        test "$(jq -r .bytes size-report.json)" -le 44040192
+        hdiutil verify -quiet "$dmg"
+        git rev-parse HEAD > commit.txt
+        shasum -a 256 "$dmg" target/debug/xtask size-report.json commit.txt > candidate.sha256
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: result-${{ matrix.part }}
+        path: |-
+          ${{ runner.temp }}/o/*.log
+          ${{ runner.temp }}/o/result.txt
+          size-report.json
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/upload-artifact@v4
+      with:
+        name: bae-${{ matrix.target }}
+        path: |-
+          target/dist/*.dmg
+          size-report.json
+          commit.txt
+          candidate.sha256
+        if-no-files-found: error
+        retention-days: 1
+    - if: always() && (matrix.part == 'mac-package' || matrix.part == 'win-package')
+      uses: actions/upload-artifact@v4
+      with:
+        name: bae-symbols-${{ matrix.target }}
+        path: target/symbols
+        if-no-files-found: error
+        retention-days: 90
+    - uses: actions/upload-artifact@v4
+      with:
+        name: xtask-aarch64-apple-darwin
+        path: target/debug/xtask
+        if-no-files-found: error
+        retention-days: 1
+    - name: Confirm the file list on a fresh mount
+      run: target/debug/xtask list --check target/dist/BAE-0.2.17-aarch64-macos.dmg
