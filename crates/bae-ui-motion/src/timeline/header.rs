@@ -173,6 +173,55 @@ pub(crate) fn ruler_label(frame: i64, rate: FrameRate, step: i64) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RulerStyle {
+    label: fn(i64, FrameRate, i64) -> String,
+    major: f32,
+    minor: f32,
+    empty_ticks: fn(f32) -> (u16, f32),
+}
+
+const CLASSIC: RulerStyle = RulerStyle {
+    label: ruler_label,
+    major: 7.,
+    minor: 5.,
+    empty_ticks: |_| (15, 6.),
+};
+
+thread_local! {
+    static RULER: std::cell::Cell<RulerStyle> = const { std::cell::Cell::new(CLASSIC) };
+}
+
+pub(super) fn bind_ruler(style: bae_ui::skin::SkinStyle) {
+    use bae_ui::skin::Ruler;
+    RULER.set(match style.timeline.ruler {
+        Ruler::Classic => CLASSIC,
+        Ruler::Compact => RulerStyle {
+            label: compact_label,
+            major: 5.,
+            minor: 3.,
+            empty_ticks: |width| {
+                let spacing = theme::skin_style().timeline.label_spacing;
+                ((width / spacing).floor().max(1.) as u16, 4.)
+            },
+        },
+    });
+}
+
+pub(super) fn empty_ticks(width: f32) -> (u16, f32) {
+    (RULER.get().empty_ticks)(width)
+}
+
+fn compact_label(frame: i64, rate: FrameRate, step: i64) -> String {
+    let fps = widgets::timecode_base(rate.as_f64());
+    let (seconds, subframe) = (frame / fps, frame % fps);
+    if step < fps && subframe != 0 {
+        format!("{seconds}:{subframe:02}f")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 impl TimeAxis {
     /// Timecode names whole seconds; between them only the frame digits
     /// are needed. Frame and footage counts use the same origin as the readout.
@@ -194,6 +243,7 @@ impl TimeAxis {
         let last = rate.time_to_frame(self.start + self.span);
         let current = rate.time_to_frame(now);
         let highlight = self.frame_width(info) >= 9. && (first..=last).contains(&current);
+        let ruler = RULER.get();
         let label = |f: i64| {
             let frame = start + f;
             let text = if style.frames {
@@ -201,9 +251,9 @@ impl TimeAxis {
             } else if step < fps && frame.saturating_abs() % fps >= step {
                 format!("{:02}f", frame.saturating_abs() % fps)
             } else if frame < 0 {
-                format!("-{}", ruler_label(frame.saturating_abs(), rate, step))
+                format!("-{}", (ruler.label)(frame.saturating_abs(), rate, step))
             } else {
-                ruler_label(frame, rate, step)
+                (ruler.label)(frame, rate, step)
             };
             let x = self.x(rate.frame_to_time(f));
             let active = highlight && f == current;
@@ -220,7 +270,11 @@ impl TimeAxis {
         for f in (first..=last).step_by(step as usize) {
             let x = self.x(rate.frame_to_time(f));
             if ticks {
-                let len = if (start + f) % fps == 0 { 7. } else { 5. };
+                let len = if (start + f) % fps == 0 {
+                    ruler.major
+                } else {
+                    ruler.minor
+                };
                 p.vline(x, (y + 11.5 - len)..=y + 11.5, Stroke::new(1.0, TICK));
             }
             if !highlight || (x - self.x(now)).abs() >= 40. {

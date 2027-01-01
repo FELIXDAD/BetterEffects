@@ -1988,7 +1988,7 @@ impl TimelinePanel {
         }
         let renaming_before = self.rename.is_some() || self.rename_group.is_some();
         let full = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full, 0.0, color::PANEL);
+        bae_ui::skin::background::paint_panel_interior(ui.painter(), full);
 
         // Move the entire timeline origin, including the timecode editor,
         // ruler hit areas, column headers and the empty-composition layout.
@@ -2810,6 +2810,7 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         .edits_project(),
     );
     theme::on_skin_style_change(header::bind_playhead);
+    theme::on_skin_style_change(header::bind_ruler);
 }
 
 #[cfg(test)]
