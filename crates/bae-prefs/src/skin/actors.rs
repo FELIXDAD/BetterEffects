@@ -361,6 +361,20 @@ mod tests {
                 .unwrap();
             output
         };
+        let mut stripes = Vec::new();
+        PngEncoder::new(&mut stripes)
+            .write_image(
+                &[0, 0, 0, 255, 255, 0, 0, 255].repeat(64 * 128),
+                128,
+                128,
+                ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        let reduced = decode_actors(actors, |_| Ok(stripes.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reduced.tile, 64);
+        assert!((127..=128).contains(&reduced.rgba[0]));
         let mut reads = 0;
         let atlas = decode_actors(actors, |_| {
             reads += 1;
@@ -369,9 +383,9 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(reads, 3);
-        assert_eq!((atlas.width, atlas.height, atlas.tile), (256, 256, 128));
+        assert_eq!((atlas.width, atlas.height, atlas.tile), (128, 128, 64));
         assert_eq!(
-            (atlas.rgba[0], atlas.rgba[512], atlas.rgba[256 * 128 * 4]),
+            (atlas.rgba[0], atlas.rgba[256], atlas.rgba[128 * 64 * 4]),
             (1, 2, 3)
         );
         assert!(decode_actors(actors, |_| Ok(png(1025, 0))).is_err());
