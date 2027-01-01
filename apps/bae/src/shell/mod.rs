@@ -4000,7 +4000,11 @@ impl Shell {
                 }
                 window.request_redraw();
             }
-            WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
+            WindowEvent::ScaleFactorChanged { .. } => {
+                f.fit_after_dpi = true;
+                window.request_redraw();
+            }
+            WindowEvent::Occluded(false) => {
                 window.request_redraw();
             }
             WindowEvent::Moved(_) => {
@@ -5225,20 +5229,19 @@ impl Shell {
         if native_floating {
             carry_drag(view, &self.floats, self.pressed_in, &mut input);
             let mut floats = self.floats.borrow_mut();
-            floats.begin(&view.egui_ctx, &view.viewport_info, input.time);
+            let zoom = view.egui_ctx.zoom_factor();
+            floats.begin(
+                &view.egui_ctx,
+                &view.viewport_info,
+                input.time,
+                zoom,
+                screens(event_loop, view.window.scale_factor(), zoom),
+            );
             input.viewports.extend(floats.infos());
             drop(floats);
             // A panel being dragged between windows: where the pointer is on
             // the screen (the window it started in may not hear it).
             bae_ui::dock::set_pointer(&view.egui_ctx, pointer);
-            bae_ui::dock::set_screens(
-                &view.egui_ctx,
-                screens(
-                    event_loop,
-                    view.window.scale_factor(),
-                    view.egui_ctx.zoom_factor(),
-                ),
-            );
         }
         #[cfg(target_os = "macos")]
         control_click_as_secondary(&mut input.events, &mut view.control_click);
