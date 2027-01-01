@@ -169,7 +169,7 @@ pub(crate) struct Asked<'a> {
 }
 
 /// PF_ExtendedSuiteTool. Keep these wire IDs independent of toolbar order.
-fn tool_id(tool: crate::tools::Tool) -> u8 {
+pub(crate) fn tool_id(tool: crate::tools::Tool) -> u8 {
     use crate::tools::Tool::*;
     match tool {
         Selection => 1,
@@ -218,7 +218,7 @@ fn tool_id(tool: crate::tools::Tool) -> u8 {
     }
 }
 
-fn toolbar_tool(id: u8) -> Option<crate::tools::Tool> {
+pub(crate) fn toolbar_tool(id: u8) -> Option<crate::tools::Tool> {
     use crate::tools::Group;
     if id == 0 {
         return None;
@@ -244,13 +244,13 @@ fn registered_tool_ids_round_trip_through_the_toolbar() {
 }
 
 /// What BAE looks like now, with the skin or the Color Theme.
-pub(crate) fn interface(tool: crate::tools::Tool) -> Interface {
+pub(crate) fn interface(tool: u8) -> Interface {
     let now = |c: Color32| {
         let [r, g, b, _] = theme::shade(c).to_array();
         [r, g, b]
     };
     Interface {
-        tool: tool_id(tool),
+        tool,
         panel: now(color::PANEL),
         text: now(color::TEXT),
         disabled: now(color::TEXT_DISABLED),
@@ -348,7 +348,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
                         super::controls::ROW_H as i32
                     },
                 ],
-                ..interface(crate::tools::shared(cx.resources).current())
+                ..interface(crate::tools::shared(cx.resources).lock().plugin_id())
             },
             over: None,
             refreshed: drawn::refreshed(),
@@ -479,8 +479,10 @@ impl Own {
         let now = ui.input(|i| i.time);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => {
-                if let Some(tool) = answer.tool.and_then(toolbar_tool) {
-                    crate::tools::shared(cx.resources).lock().set(tool);
+                if let Some(tool) = answer.tool {
+                    crate::tools::shared(cx.resources)
+                        .lock()
+                        .plugin_tool(Some(tool));
                     ui.ctx().request_repaint();
                 }
                 if let Some((key, _)) = self.key.take()
@@ -1448,7 +1450,10 @@ mod tests {
     /// Without a skin a control is drawn in the colours it always was.
     #[test]
     fn the_interface_is_dark_without_a_skin() {
-        assert_eq!(interface(crate::tools::Tool::Selection), Interface::DARK);
+        assert_eq!(
+            interface(tool_id(crate::tools::Tool::Selection)),
+            Interface::DARK
+        );
     }
 
     #[test]
