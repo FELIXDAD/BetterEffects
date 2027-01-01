@@ -2745,6 +2745,7 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         })
         .edits_project(),
     );
+    theme::on_skin_style_change(header::bind_ruler);
 }
 
 #[cfg(test)]
