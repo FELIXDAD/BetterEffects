@@ -1683,7 +1683,7 @@ impl Sublayer {
                 for id in ids {
                     self.kids.remove(&TreeParentId::Node(id));
                     if let Some(node) = self.nodes.remove(&id) {
-                        self.extension_data.remove(&id);
+                        self.extension_data.remove(id);
                         self.by_path.remove(&node.path);
                     }
                 }
