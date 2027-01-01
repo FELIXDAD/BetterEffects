@@ -288,6 +288,46 @@ fn fit(window: &Window) {
     }
 }
 
+#[test]
+fn first_floating_pass_keeps_the_shared_font_atlas() {
+    // All viewports share the atlas. Simulate a main window at 100% and
+    // 150%, opening first one panel, then another before its window exists.
+    for scale in [1.0, 1.5] {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let mut floats = Floats::default();
+        let mut root = egui::RawInput {
+            max_texture_side: Some(8192),
+            ..Default::default()
+        };
+        root.viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(scale);
+        floats.begin(&ctx, root.viewport(), root.time, 1., vec![]);
+        let _ = ctx.run_ui(root, |ui| {
+            ui.label("Timeline");
+        });
+        for i in 0..2 {
+            let id = ViewportId::from_hash_of(("Panel", i));
+            let input = floats.input(&ctx, id, &ViewportBuilder::default());
+            let pass = ctx.run_ui(input, |ui| {
+                ui.label("Timeline");
+                assert_eq!(ui.ctx().pixels_per_point(), scale);
+            });
+            assert!(
+                !pass
+                    .textures_delta
+                    .set
+                    .get(&egui::TextureId::default())
+                    .into_iter()
+                    .flatten()
+                    .any(|d| d.pos.is_none()),
+                "the nested pass replaced the main window's font texture"
+            );
+        }
+    }
+}
+
 /// How many pixels a unit of the desktop is, in which the dock has the places of windows and
 /// of the pointer: a point of the main window on Windows, where windows are placed in pixels
 /// and each has the scale of its screen (at 150 % beside one at 100 % the points of each start
@@ -502,6 +542,7 @@ impl Floats {
                 viewports.insert(
                     id,
                     ViewportInfo {
+                        native_pixels_per_point: self.root.native_pixels_per_point,
                         inner_rect: Some(egui::Rect::from_min_size(
                             builder.position.unwrap_or_default(),
                             size,
@@ -511,6 +552,10 @@ impl Floats {
                 );
                 egui::RawInput {
                     viewport_id: id,
+                    // This pass runs inside the main pass, before winit has a
+                    // window. Its default limit would rebuild the shared font
+                    // atlas under glyphs already laid out by the main window.
+                    max_texture_side: Some(ctx.input_for(ViewportId::ROOT, |i| i.max_texture_side)),
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                     ..Default::default()
                 }
