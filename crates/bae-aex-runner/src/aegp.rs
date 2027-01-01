@@ -1115,7 +1115,7 @@ pub mod tracker;
 pub use application::wants_idle_time;
 pub(crate) use comp::step;
 pub(crate) use idle_effects::answers_for_several;
-pub(crate) use menus::{asked, changed, chosen};
+pub(crate) use menus::{asked, changed, chosen, updates_menus};
 pub use menus::{commands, described_commands};
 pub(crate) use panels::float;
 pub(crate) use register::artisans;

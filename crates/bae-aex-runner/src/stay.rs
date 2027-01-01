@@ -184,6 +184,7 @@ pub fn stay(
         Ok(()) => Reply::Stays(Stays {
             trackers: Some(aegp::tracker::registered()),
             idle: effect.is_none() && aegp::has_idle_hooks(),
+            menu_updates: Some(effect.is_none() && aegp::updates_menus()),
             commands: aegp::commands(),
             try_classic: effect.is_none() && aegp::take_classic_request(),
             formats: Some(if effect.is_none() {

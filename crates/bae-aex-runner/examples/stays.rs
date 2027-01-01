@@ -117,7 +117,8 @@ pub unsafe extern "C" fn GeneralMain(
         let on_command = hooks.AEGP_RegisterCommandHook.expect("there");
         e |= on_command(id, early, command, Some(chosen), none.cast());
         if only_a_command() {
-            return e;
+            // The Windows command-only fixture has no menu-update hook.
+            return e | commands.AEGP_EnableCommand.expect("there")(command);
         }
         let on_menu = hooks.AEGP_RegisterUpdateMenuHook.expect("there");
         e |= on_menu(id, Some(menus), none.cast());

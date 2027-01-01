@@ -70,6 +70,14 @@ pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
     CHANGED.load(Ordering::Relaxed).then(commands)
 }
 
+/// Only the owner runs these hooks. Copies loaded for a suite register no menu hooks.
+pub(crate) fn updates_menus() -> bool {
+    !MENU_HOOKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+}
+
 /// Asks the plug-in what of its own can be chosen now.
 pub(crate) fn asked() {
     let hooks = MENU_HOOKS
@@ -207,7 +215,9 @@ unsafe extern "C" fn insert(
             name,
             menu: menu as i32,
             after: after as i32,
-            enabled: true,
+            // AE 26.2.1, case 109: a general command stays disabled until
+            // enabled explicitly. Describing an effect runs no menu hooks.
+            enabled: !general::general_menu(),
             checked: false,
         });
         CHANGED.store(true, Ordering::Relaxed);
@@ -347,6 +357,18 @@ mod tests {
 
     /// Chosen, the hooks of a command and those of all are called; only what the plug-in
     /// turns on can be chosen.
+    #[test]
+    fn registering_an_update_hook_keeps_the_menu_owner_available() {
+        let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(!updates_menus());
+        // SAFETY: local test callback, never invoked with a foreign refcon.
+        let result = unsafe { menu_hook(0, Some(menus), std::ptr::null_mut()) };
+        let updates = updates_menus();
+        MENU_HOOKS.lock().unwrap().clear();
+        assert_eq!(result, ok());
+        assert!(updates);
+    }
+
     #[test]
     fn commands_are_shown_and_run() {
         let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);

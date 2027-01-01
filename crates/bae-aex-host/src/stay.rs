@@ -177,6 +177,9 @@ pub struct Stays {
     /// Analysis has its own process and lifetime, independent of idle hooks.
     #[serde(default)]
     pub trackers: Option<Vec<Tracker>>,
+    /// Update-menu callbacks can run before the first command. Missing in older scans.
+    #[serde(default)]
+    pub menu_updates: Option<bool>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.
@@ -190,6 +193,13 @@ pub struct Stays {
     /// A newer, opaque IO registration was made during startup.
     #[serde(default)]
     pub try_classic: bool,
+}
+
+impl Stays {
+    /// An update-menu hook has to be available before a command is chosen.
+    pub fn resident(&self) -> bool {
+        self.idle || self.menu_updates == Some(true)
+    }
 }
 
 /// What BAE does for one of them, on a thread of its own.

@@ -70,12 +70,14 @@ impl Trial {
         let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
         let stays = runner.stay(&plugin, owner).unwrap();
         assert!(stays.idle);
+        assert_eq!(stays.menu_updates, Some(true));
         let [command] = &stays.commands[..] else {
             panic!("{stays:?}");
         };
         let (window, by_name) = (7, -2);
         assert_eq!((command.menu, command.after), (window, by_name));
         assert_eq!(command.name, "BAE Stays");
+        assert!(!command.enabled, "the menu update has not run yet");
         let (tell, ended) = channel();
         let (tell_commands, commands) = channel();
         let bae = Bae {
