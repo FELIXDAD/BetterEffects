@@ -1,0 +1,46 @@
+name: Measure the last three skin commits on a single arm64 runner
+on:
+  push:
+    branches: [tmp/size-019-skin-split]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - run: |
+          cp tools/ci/market_skins.py "$RUNNER_TEMP/"
+          if [[ "$RUNNER_OS" = Windows ]]; then echo "PY=python"; else echo "PY=python3"; fi >> "$GITHUB_ENV"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Record signed executable and section sizes at each revision
+        run: $PY -u "$RUNNER_TEMP/market_skins.py"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: skin-019-${{ runner.os }}
+          path: ${{ runner.temp }}/skin-019/
+          retention-days: 3
+          if-no-files-found: error
