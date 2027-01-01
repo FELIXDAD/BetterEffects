@@ -1165,6 +1165,8 @@ name = "bae-prefs"
 version = "0.2.16"
 dependencies = [
  "bae-platform",
+ "kurbo",
+ "roxmltree",
  "serde",
  "serde_json",
  "tempfile",

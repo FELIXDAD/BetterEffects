@@ -24,6 +24,8 @@ use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
+mod assets;
+pub use assets::Resources;
 pub mod background;
 pub(crate) mod chrome;
 pub use bae_prefs::skin::{
@@ -184,6 +186,7 @@ pub struct Skin {
     pub labels: [Color32; 16],
     /// A v2 skin carries its validated optional tables through edits and copies.
     pub extension: Option<Arc<Extension>>,
+    pub resources: Arc<Resources>,
 }
 
 /// A skin file that cannot be read.
@@ -269,6 +272,7 @@ impl Skin {
             base: data.base,
             colors,
             labels,
+            resources: Arc::default(),
             extension: (data.version == 2).then(|| Arc::new(data.extension)),
         })
     }
@@ -325,6 +329,7 @@ impl Skin {
             light,
             base: file.base,
             extension: None,
+            resources: Arc::default(),
             colors,
             labels,
         })

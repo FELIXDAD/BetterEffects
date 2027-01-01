@@ -2,8 +2,10 @@
 //! Resolution never opens paths supplied by a skin. The host resolves the
 //! returned asset names inside its package, before switching the UI.
 mod checks;
+mod icon;
 mod style;
 pub use checks::{contrast, difference, luminance, oklab};
+pub use icon::{IconLayer, SkinIcon, parse_icon};
 pub use style::*;
 
 use std::collections::{BTreeMap, BTreeSet};
