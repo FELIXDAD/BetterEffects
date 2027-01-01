@@ -816,10 +816,11 @@
   })});
   // A resident plug-in can let the desktop draw a read-only snapshot while it continues.
   function beginFrame(of) {
-    return function(time, every, bits, effects) {
+    return function(time, every, bits, effects, switches) {
       var args = of(this);
       args.time = time; args.every = every; args.bits = bits;
       if (effects !== undefined) args.effects = effects;
+      if (switches !== undefined) args.switches = switches;
       return host("beginFrame", args);
     };
   }

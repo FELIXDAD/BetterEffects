@@ -498,7 +498,7 @@ impl Options {
             self.world,
             self.time,
             self.downsample,
-            (self.effects != ALL).then_some(self.effects),
+            super::pictures::Settings::Layer((self.effects != ALL).then_some(self.effects)),
         )
     }
 
