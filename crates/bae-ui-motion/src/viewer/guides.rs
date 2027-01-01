@@ -794,11 +794,9 @@ pub(crate) fn frame(
         && let Some(item) = item
     {
         let place = Rect::from_points(&line(&g)).expand(GRAB).intersect(area);
-        // Claim both hits. A click-only guide leaves the drag hit on the
-        // canvas, so its context menu also opens on the same button press.
-        let resp = ui.interact(place, ui.id().with("guide menu"), Sense::click_and_drag());
+        let resp = ui.interact(place, ui.id().with("guide menu"), Sense::click());
         common::context_menu(&resp, &mut |ui| super::guide_menu::show(ui, cx, item, &g));
-        // Keep the guide while the pointer moves into its menu.
+        // (It opens when the button is let go, and stays while the pointer is in it.)
         let opening = resp.secondary_clicked() || ui.input(|i| i.pointer.secondary_down());
         if !opening && !resp.context_menu_opened() {
             state.menu = None;
