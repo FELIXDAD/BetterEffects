@@ -931,7 +931,10 @@ impl Writer {
             let _ = fs::remove_file(&tmp);
             // A locked heartbeat can wait for the next sample. Never
             // disconnect a healthy document over a sharing violation.
-            if sharing_violation(&e) {
+            // After a cut, replaying an already completed rename can also
+            // report a missing temporary file. The next sample replaces
+            // the heartbeat anyway. A missing directory remains an error.
+            if sharing_violation(&e) || (e.kind() == io::ErrorKind::NotFound && dir.is_dir()) {
                 return Ok(false);
             }
             return Err(SyncError::io(&path)(e));

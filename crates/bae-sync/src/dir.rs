@@ -635,8 +635,8 @@ pub struct DirTransport {
     scanned: bool,
     poll_now: bool,
     last_poll: Option<Instant>,
-    /// Time to give pending appends after a slow desktop scan.
-    write_window: Duration,
+    /// The last desktop scan outlasted the usual poll interval.
+    slow_scan: bool,
     /// When the heartbeats were last looked at, with or without a scan.
     last_look: Option<Instant>,
     wake: Arc<AtomicBool>,
@@ -949,7 +949,7 @@ impl DirTransport {
             scanned: false,
             poll_now: true,
             last_poll: None,
-            write_window: Duration::ZERO,
+            slow_scan: false,
             last_look: None,
             wake: Arc::new(AtomicBool::new(false)),
             heard: Arc::default(),
@@ -1391,11 +1391,10 @@ impl DirTransport {
         // A remote scan can outlast the poll interval. If it found even
         // one heartbeat, the I/O thread calls recv again to drain it.
         // Repeating the scan there can starve the outgoing queue forever.
-        self.write_window = Duration::ZERO;
-        if self.live.is_some() && took >= Duration::from_secs(1) {
+        self.slow_scan = self.live.is_some() && took >= Duration::from_secs(1);
+        if self.slow_scan {
             self.last_poll = Some(Instant::now());
             self.last_look = self.last_poll;
-            self.write_window = took.min(Duration::from_secs(30));
         }
     }
 
@@ -1782,9 +1781,13 @@ impl DirTransport {
                 let mut buf = Vec::new();
                 // A failed read can still have returned whole records before
                 // the cut. Deliver those and retry only the unverified suffix.
-                read = transient(path, || f.read_to_end(&mut buf))
-                    .map(|_| ())
-                    .map_err(SyncError::io(path));
+                let pending = stamp.0.saturating_sub(src.offset);
+                read = if self.live.is_some() && pending >= LOG_READ_CHUNK {
+                    read_through(&mut f, path, pending, &mut buf)
+                } else {
+                    transient(path, || f.read_to_end(&mut buf)).map(|_| ())
+                }
+                .map_err(SyncError::io(path));
                 let (payloads, consumed) = parse_records(&buf);
                 src.offset += consumed as u64;
                 src.proof.advance(&buf[..consumed]);
@@ -1793,7 +1796,7 @@ impl DirTransport {
                 // SMB client, #1242). Not data and not damage: read from
                 // there again on the next poll, even if the file looks the
                 // same then.
-                if read.is_ok() && consumed == buf.len() {
+                if read.is_ok() && consumed == buf.len() && src.offset >= stamp.0 {
                     src.seen = Some(stamp);
                 } else {
                     src.seen = None;
@@ -2103,9 +2106,7 @@ impl DirTransport {
             .max(own.compacted_len.saturating_mul(self.config.compact_ratio));
         // On a slow share, replacing a growing log would force every peer
         // catching up to start over. Repair and takeover are independent.
-        if self.write_window.is_zero()
-            && own.len > threshold
-            && own.len <= self.config.compact_max_bytes as u64
+        if !self.slow_scan && own.len > threshold && own.len <= self.config.compact_max_bytes as u64
         {
             self.request_snapshot(doc);
         }
@@ -3689,7 +3690,9 @@ impl Transport for DirTransport {
             let hold = self.last_poll.is_some_and(|t| {
                 let age = since(t);
                 (age < WHILE_DRAGGING && self.live.as_ref().is_some_and(|l| l.drags(now)))
-                    || (age < self.write_window && (writing || age < Duration::from_secs(1)))
+                    || (self.slow_scan
+                        && age < Duration::from_secs(30)
+                        && (writing || age < Duration::from_secs(1)))
             });
             let look = !hold && !writing && self.last_look.is_none_or(|t| since(t) >= every);
             // What somebody wrote is with their live file already.
@@ -4404,6 +4407,30 @@ pub(crate) fn open_log_to_read(path: &Path) -> io::Result<File> {
     {
         bae_model::durable::open_uncached(path)
     }
+}
+
+// A growing log may never reach EOF on a slow share. Stop at this scan's
+// observed end. Bound each read too: a CIFS request interrupted after
+// several seconds should not cost the entire outstanding transfer.
+const LOG_READ_CHUNK: u64 = 4 << 20;
+
+fn read_through(
+    file: &mut impl Read,
+    path: &Path,
+    mut remaining: u64,
+    out: &mut Vec<u8>,
+) -> io::Result<()> {
+    while remaining > 0 {
+        let size = remaining.min(LOG_READ_CHUNK);
+        out.reserve(size as usize);
+        let mut part = file.by_ref().take(size);
+        transient(path, || part.read_to_end(out))?;
+        if part.limit() != 0 {
+            break;
+        }
+        remaining -= size;
+    }
+    Ok(())
 }
 
 fn checksum(payload: &[u8]) -> [u8; 8] {
@@ -5930,6 +5957,29 @@ mod tests {
     }
 
     #[test]
+    fn a_growing_log_stops_at_the_observed_end_and_keeps_complete_records() {
+        let b = blobs();
+        let first = record(snapshot(&b.v1, &vec![7; LOG_READ_CHUNK as usize]));
+        let last = record(updates(&b.v2, &b.update));
+        let observed = first.len() + last.len() / 2;
+        let file = [first.as_slice(), last.as_slice()].concat();
+        let mut reader = file.as_slice();
+        let mut buf = Vec::new();
+        read_through(&mut reader, Path::new("log"), observed as u64, &mut buf).unwrap();
+        assert_eq!(buf.len(), observed);
+        assert_eq!(reader, &file[observed..]);
+        let (records, used) = parse_records(&buf);
+        assert_eq!(records.len(), 1);
+        assert_eq!(used, first.len());
+        let mut rest = &file[used..];
+        buf.clear();
+        // A shorter file must terminate the read even with a stale length.
+        read_through(&mut rest, Path::new("log"), observed as u64, &mut buf).unwrap();
+        assert_eq!(buf, last);
+        assert_eq!(parse_records(&buf).1, last.len());
+    }
+
+    #[test]
     fn a_slow_scan_yields_to_writes_then_services_the_pending_wake() {
         let tmp = tempfile::tempdir().unwrap();
         let b = blobs();
@@ -5943,7 +5993,7 @@ mod tests {
         let _front = t.start_live(Arc::new(|| {})).unwrap();
         drain(&mut t);
         let polls = t.stats().polls;
-        t.finish_scan(Duration::from_secs(45));
+        t.finish_scan(Duration::from_secs(3));
         t.poll_soon();
         assert!(t.recv().unwrap().is_none());
         assert_eq!(t.stats().polls, polls);
