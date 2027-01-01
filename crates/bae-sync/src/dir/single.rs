@@ -23,7 +23,8 @@ use crate::transport::FileNotes;
 use bae_model::project::inode_of;
 #[cfg(windows)]
 fn inode_of(path: &Path) -> Option<Inode> {
-    bae_model::durable::file_identity(&File::open(path).ok()?)
+    let file = File::open(path).ok()?;
+    bae_model::durable::file_identity(&file)
 }
 
 /// Names the project a team folder is of ([`file_id`]).
