@@ -43,6 +43,14 @@ field	PF_FixedSliderDef	value_str	aex-compat 3.16: slider fields and FPU
 field	PF_FloatSliderDef	exponent	aex-compat 3.16: slider fields and FPU
 field	PF_FloatSliderDef	useExponent	aex-compat 3.16: slider fields and FPU
 field	PF_FloatSliderDef	value_desc	aex-compat 3.16: slider fields and FPU
+field	PF_GPUDeviceInfo	command_queuePV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	compatibleB	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	contextPV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	devicePV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	device_framework	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	offscreen_opengl_contextPV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	offscreen_opengl_devicePV	aex-compat 3.16: Metal device zero, handle presence only
+field	PF_GPUDeviceInfo	platformPV	aex-compat 3.16: Metal device zero, handle presence only
 field	PF_InData	current_time	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	downsample_x	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	downsample_y	20-aex-compat: a frame's clock, resolution and rows

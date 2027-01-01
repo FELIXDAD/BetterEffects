@@ -1609,14 +1609,14 @@
 结构字段	PF_GPUDeviceSetdownInput		gpu_data	做了			有	
 结构字段	PF_GPUDeviceSetdownInput		what_gpu	做了				
 结构字段	PF_GPUDeviceSetdownInput		device_index	做了				
-结构字段	PF_GPUDeviceInfo		device_framework	做了				
-结构字段	PF_GPUDeviceInfo		compatibleB	做了				
-结构字段	PF_GPUDeviceInfo		platformPV	没做	不填、不读			
-结构字段	PF_GPUDeviceInfo		devicePV	做了				
-结构字段	PF_GPUDeviceInfo		contextPV	做了				
-结构字段	PF_GPUDeviceInfo		command_queuePV	做了				
-结构字段	PF_GPUDeviceInfo		offscreen_opengl_contextPV	没做	不填、不读			
-结构字段	PF_GPUDeviceInfo		offscreen_opengl_devicePV	没做	不填、不读			
+结构字段	PF_GPUDeviceInfo		device_framework	做了				量过
+结构字段	PF_GPUDeviceInfo		compatibleB	做了				量过
+结构字段	PF_GPUDeviceInfo		platformPV	一半	Metal 设备 0 为空。其他后端待测			量过
+结构字段	PF_GPUDeviceInfo		devicePV	做了				量过
+结构字段	PF_GPUDeviceInfo		contextPV	做了				量过
+结构字段	PF_GPUDeviceInfo		command_queuePV	做了				量过
+结构字段	PF_GPUDeviceInfo		offscreen_opengl_contextPV	一半	Metal 设备 0 借出独立的离屏 CGL 上下文，查询不改变当前上下文。其他后端待测			量过
+结构字段	PF_GPUDeviceInfo		offscreen_opengl_devicePV	一半	Metal 设备 0 为空。其他后端待测			量过
 结构字段	PF_ExtDependenciesExtra		check_type	做了			有	
 结构字段	PF_ExtDependenciesExtra		dependencies_strH	做了			有	
 结构字段	PF_TranslateParamsToPrefsExtra		prefsPC	没做	不填、不读			
