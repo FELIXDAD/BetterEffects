@@ -2481,7 +2481,7 @@ impl Runner {
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
         let mut set = vec![
-            ("BAE_AEX_PROGRESS", "1"),
+            ("BAE_AEX_PROGRESS", "2"),
             ("BAE_AEX_PANELS", "1"),
             ("BAE_AEX_AREAS", "1"),
         ];
