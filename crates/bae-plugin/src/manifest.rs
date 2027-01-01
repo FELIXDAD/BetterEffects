@@ -1257,9 +1257,14 @@ impl PluginManifest {
     pub fn shelves(&self) -> Vec<(&str, Option<String>)> {
         let mut all: Vec<(&str, Option<String>)> = Vec::new();
         let market = self.market.as_ref();
-        let kinds = self.kinds();
+        let mut kinds = self.kinds();
         let main = market.and_then(|m| m.kind.as_deref());
         let main = main.or_else(|| kinds.first().copied());
+        // Move the one main kind before expanding its categories, retaining
+        // the order of the other kinds and of each kind's contributions.
+        if let Some(at) = kinds.iter().position(|kind| Some(*kind) == main) {
+            kinds[..=at].rotate_right(1);
+        }
         // (The categories of API 1.0 are others.)
         let given = market.filter(|_| is_1_1(self.plugin.api));
         if let (Some(main), Some(market)) = (main, given) {
@@ -1278,7 +1283,6 @@ impl PluginManifest {
             files.iter().map(|f| (kind, f.category.clone())).collect()
         };
         all.extend(kinds.into_iter().flat_map(of));
-        all.sort_by_key(|(kind, _)| Some(*kind) != main);
         let mut places: Vec<(&str, Option<String>)> = Vec::new();
         for place in &all {
             // (Where a category of a kind is known, the kind alone says nothing.)

@@ -6468,3 +6468,143 @@ fn blend_mode_numbers_round_trip_without_changing_the_project_schema() {
         Some(Value::Enum("multiply".into()))
     );
 }
+
+#[test]
+fn a_curve_panel_reads_and_eases_the_selected_time_remap_keys() {
+    let mut fx = Fx::new();
+    let result = fx.ok(r#"
+        var sub = app.project.items.addComp("Source", 128, 128, 1, 4, 25);
+        var c = app.project.items.addComp("Outer", 128, 128, 1, 4, 25);
+        var layer = c.layers.add(sub);
+        layer.timeRemapEnabled = true;
+        layer.selected = false;
+        layer.timeRemap.setSelectedAtKey(1, true);
+        layer.timeRemap.setSelectedAtKey(2, true);
+        var layers = c.selectedLayers, props = c.selectedProperties;
+        var found = [layers.length, props.length], bez = KeyframeInterpolationType.BEZIER;
+        for (var i = 0; i < props.length; i++) {
+            var p = props[i];
+            if (p.propertyType !== PropertyType.PROPERTY || p.propertyValueType !== PropertyValueType.OneD ||
+                !p.canVaryOverTime || p.numKeys < 2 || !p.isInterpolationTypeValid(bez)) continue;
+            var keys = p.selectedKeys;
+            if (keys.length !== 2) continue;
+            found.push(p.matchName, keys, p.keyTime(keys[0]), p.keyTime(keys[1]),
+                        p.keyValue(keys[0]), p.keyValue(keys[1]), p.keyInTemporalEase(keys[1])[0].speed);
+            for (var j = 0; j < keys.length; j++) {
+                p.setInterpolationTypeAtKey(keys[j], bez, bez);
+                p.setTemporalEaseAtKey(keys[j], [new KeyframeEase(0, 100 / 3)]);
+            }
+            found.push(p.keyInTemporalEase(keys[1])[0].speed, p.valueAtTime(1, true));
+        }
+        found
+    "#);
+    assert_eq!(
+        result,
+        norm(json!([
+            1,
+            1,
+            "ADBE Time Remapping",
+            [1, 2],
+            0,
+            4,
+            0,
+            4,
+            1,
+            0,
+            0.625
+        ]))
+    );
+    let outer = fx
+        .comps()
+        .into_iter()
+        .find(|p| query::display_name_of(&fx.stage, p) == "Outer")
+        .unwrap();
+    let evaluated = bae_anim::evaluate_comp(&fx.stage, &outer, Time(SEC)).unwrap();
+    let layer = &query::comp_layers(&fx.stage, &outer)[0];
+    let bae_anim::LayerSource::Comp { time, .. } = &evaluated.layer(layer).unwrap().source else {
+        panic!("missing precomp");
+    };
+    assert_eq!(*time, Time::from_seconds(0.625));
+}
+
+fn register_integer_slider(fx: &Fx, fixed: bool) {
+    let echo = EffectDef {
+        match_name: "ADBE Echo".into(),
+        name: "Echo".into(),
+        category: "Time".into(),
+        plugin: None,
+        params: vec![bae_model::EffectParamDef {
+            id: 2,
+            name: "Number Of Echoes".into(),
+            match_name: Some("ADBE Echo-0002".into()),
+            kind: ParamKind::Slider {
+                valid_min: 0.0,
+                valid_max: 30000.0,
+                slider_min: 0.0,
+                slider_max: 30000.0,
+                precision: 0,
+                integer: true,
+                display: "none".into(),
+            },
+            default: Some(Value::Int(1)),
+            flags: bae_model::effect::ParamFlags {
+                cannot_animate: fixed,
+                ..Default::default()
+            },
+        }],
+        thread_safe: true,
+        gpu: false,
+    };
+    fx.defs.register(Owner::Core, "ADBE%20Echo", echo).unwrap();
+}
+
+#[test]
+fn integer_effect_sliders_accept_easing_while_menus_are_hold_only() {
+    let mut fx = Fx::new();
+    register_integer_slider(&fx, false);
+    register_dropdown(&fx);
+    register_controls(&fx);
+    let result = fx.ok(r#"
+        var c = app.project.items.addComp("Sliders", 128, 128, 1, 4, 25);
+        var fx = c.layers.addSolid([1,0,0], "Base", 128, 128, 1, 4).property("ADBE Effect Parade");
+        var I = KeyframeInterpolationType;
+        function probe(name, a, b) {
+            var p = fx.addProperty(name).property(1);
+            p.setValueAtTime(0, a);
+            p.setValueAtTime(2, b);
+            var row = [p.isInterpolationTypeValid(I.LINEAR), p.isInterpolationTypeValid(I.BEZIER),
+                p.isInterpolationTypeValid(I.HOLD)];
+            try {
+                p.setInterpolationTypeAtKey(1, I.LINEAR, I.LINEAR);
+                p.setInterpolationTypeAtKey(2, I.BEZIER, I.BEZIER);
+                p.setTemporalEaseAtKey(2, [new KeyframeEase(0, 40)]);
+                row.push(p.keyOutInterpolationType(1) === I.LINEAR,
+                    p.keyInInterpolationType(2) === I.BEZIER, p.keyInTemporalEase(2)[0].influence);
+            } catch (e) { row.push("refused"); }
+            return row;
+        }
+        [probe("ADBE Echo", 0, 80), probe("ADBE Dropdown Control", 1, 2),
+            probe("ADBE Checkbox Control", 0, 1)]
+    "#);
+    assert_eq!(
+        result,
+        norm(json!([
+            [true, true, true, true, true, 40],
+            [false, false, true, "refused"],
+            [false, false, true, "refused"]
+        ]))
+    );
+}
+
+#[test]
+fn integer_sliders_without_a_stopwatch_stay_fixed() {
+    let mut fx = Fx::new();
+    register_integer_slider(&fx, true);
+    let result = fx.ok(r#"
+        var c = app.project.items.addComp("Fixed", 128, 128, 1, 4, 25);
+        var fx = c.layers.addSolid([1,0,0], "Base", 128, 128, 1, 4).property("ADBE Effect Parade");
+        var p = fx.addProperty("ADBE Echo").property(1), I = KeyframeInterpolationType;
+        [p.canVaryOverTime, p.isInterpolationTypeValid(I.LINEAR), p.isInterpolationTypeValid(I.BEZIER)]
+    "#);
+    assert_eq!(result, json!([false, false, false]));
+}

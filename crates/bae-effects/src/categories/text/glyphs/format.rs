@@ -78,7 +78,7 @@ pub(super) fn numbers(v: Params<'_>) -> String {
         value = (if value == 0. { 30000. } else { value }) * ((hash ^ (hash >> 31)) >> 11) as f64
             / (1u64 << 53) as f64;
     }
-    let places = v.f(4).round().clamp(0., 9.) as usize;
+    let places = v.f(4).round().clamp(0., 10.) as usize;
     match v.popup(1) {
         2 => {
             let width = 5 + if places > 0 { 1 + places } else { 0 };

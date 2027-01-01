@@ -15,8 +15,9 @@ fn changing_numbers_changes_only_the_stamp() {
             builtin("ADBE Numbers2"),
             vec![
                 (3, Value::Float(n)),
-                (6, Value::Vec2([5., 3.])),
-                (11, Value::Float(30.)),
+                (9, Value::Bool(true)),
+                (7, Value::Vec2([5., 3.])),
+                (6, Value::Float(30.)),
             ],
             &src,
             rect,
@@ -390,4 +391,53 @@ fn letters_that_grow_are_blurred() {
         let near = has.iter().zip(&ae).all(|(a, b)| (a - b).abs() <= 14);
         assert!(near, "{has:?}, AE {ae:?}");
     }
+}
+
+#[test]
+fn numbers_keep_ae_stream_ids_independent_of_panel_order() {
+    let def = builtin("ADBE Numbers2").registered_def();
+    for (id, name) in [
+        (6, "Size"),
+        (7, "Position"),
+        (8, "Fill Color"),
+        (9, "Composite On Original"),
+        (10, "Tracking"),
+        (11, "Proportional Spacing"),
+        (12, "Display Options"),
+        (13, "Stroke Width"),
+        (14, "Stroke Color"),
+    ] {
+        let p = def.param(id).unwrap();
+        assert_eq!(p.name, name);
+        assert_eq!(p.match_name, Some(format!("ADBE Numbers2-{id:04}")));
+    }
+    let Some(gpu) = context() else { return };
+    let rect = IRect::from_size(128, 72);
+    let src = Pixels::new(rect, |_, _| [0., 0., 0.25, 1.]);
+    let render = |size, composite| {
+        run(
+            &gpu,
+            F32,
+            builtin("ADBE Numbers2"),
+            vec![
+                (3, Value::Float(18.)),
+                (6, Value::Float(size)),
+                (7, Value::Vec2([8., 10.])),
+                (8, Value::Color([1., 0., 0., 0.])),
+                (9, Value::Bool(composite)),
+                (11, Value::Bool(false)),
+                (12, Value::Int(1)),
+                (14, Value::Color([0., 1., 0., 1.])),
+            ],
+            &src,
+            rect,
+            1.,
+        )
+    };
+    let small = render(20., true);
+    let large = render(55., false);
+    assert_eq!(small.get(127, 71), src.get(127, 71));
+    assert_eq!(large.get(127, 71), [0.; 4]);
+    let red = |p: &Pixels| p.data.iter().filter(|c| c[0] > 0.5).count();
+    assert!(red(&small) > 0 && red(&large) > red(&small));
 }

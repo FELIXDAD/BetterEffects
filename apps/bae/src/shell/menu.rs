@@ -264,6 +264,15 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
             "shell.file.collaborate.version_history",
             collab_panel("version_history", "Version History", 3),
         ),
+        (
+            "shell.file.collaborate.retention",
+            collab(
+                bae_ui_motion::dialogs::retention::TITLE,
+                bae_ui_motion::dialogs::retention::OPEN,
+                1,
+                1,
+            ),
+        ),
         ("shell.window.history", panel("history", "History", 1)),
         (
             "shell.window.plugin_market",

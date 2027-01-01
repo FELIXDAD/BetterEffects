@@ -33,7 +33,7 @@ pub(crate) fn timecode() -> Builtin {
 }
 
 pub(crate) fn numbers() -> Builtin {
-    // AE's modal font dialog prevents its parameter table from being exported.
+    // AE's display order differs from the persistent IDs in the parameter match names.
     let (def, names) = DefBuilder::stored("ADBE Numbers2").build();
     let mut fx = rust_builtin(
         (
@@ -66,7 +66,7 @@ pub(crate) fn numbers() -> Builtin {
             .to_vec(),
         ),
         (
-            7,
+            12,
             ["仅填充", "仅描边", "在描边上填充", "在填充上描边"]
                 .map(str::to_owned)
                 .to_vec(),
