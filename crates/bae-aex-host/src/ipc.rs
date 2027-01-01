@@ -1759,9 +1759,21 @@ impl TrackFrame {
     }
 }
 
+/// One arbitrary parameter's key values, converted together on copy or paste.
+/// Opaque handles never cross the process boundary.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum ArbitraryKeys {
+    /// Each value is in the plug-in's own flattened format.
+    Data(Vec<bae_model::Bytes>),
+    /// The plug-in's text for each key, without the terminal zero.
+    Text(Vec<String>),
+}
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Parameter index and all its copied keyframes.
+    Arbitrary(u32, ArbitraryKeys),
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
@@ -1926,6 +1938,8 @@ pub enum Request {
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    /// All values converted. A declined conversion is local to the clipboard.
+    Arbitrary(Option<ArbitraryKeys>),
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
     /// The result of file verification, distinct from a failed call.
@@ -3286,6 +3300,18 @@ impl Runner {
         match self.loads(&request)? {
             Reply::Described(e) => Ok(e),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Ask the loaded effect to convert all keys of an arbitrary parameter.
+    pub fn arbitrary_keys(
+        &mut self,
+        index: u32,
+        keys: ArbitraryKeys,
+    ) -> Result<Option<ArbitraryKeys>, RunnerError> {
+        match self.exchange(&Request::Arbitrary(index, keys), self.load_timeout)? {
+            Reply::Arbitrary(result) => Ok(result),
+            _ => Err(RunnerError::Failed("invalid clipboard reply".into())),
         }
     }
 
