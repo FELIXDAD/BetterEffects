@@ -30,17 +30,20 @@ pub(super) fn project(m: DMat3, p: DVec2) -> DVec2 {
 }
 
 pub(super) fn hit(marks: &[Mark], m: DMat3, mouse: DVec2, ppp: f32) -> Option<&str> {
-    marks.iter().rev().find_map(|mark| {
-        let id = mark.id.as_deref()?;
-        let delta = project(m, mark.points[0].into()) - mouse;
-        let radius = f64::from((mark.size.unwrap_or(8.0) * 0.5).max(overlay::VERTEX_PICK * ppp));
-        let inside = match mark.kind {
-            Kind::Square => delta.abs().max_element() <= radius,
-            Kind::Point | Kind::Circle => delta.length_squared() <= radius * radius,
-            _ => false,
-        };
-        inside.then_some(id)
-    })
+    marks
+        .iter()
+        .rev()
+        .find(|mark| {
+            let delta = project(m, mark.points[0].into()) - mouse;
+            let radius =
+                f64::from((mark.size.unwrap_or(8.0) * 0.5).max(overlay::VERTEX_PICK * ppp));
+            match mark.kind {
+                Kind::Square => delta.abs().max_element() <= radius,
+                Kind::Point | Kind::Circle => delta.length_squared() <= radius * radius,
+                _ => false,
+            }
+        })
+        .and_then(|mark| mark.id.as_deref())
 }
 
 pub(super) fn paint(p: &Painter, marks: &[Mark], m: DMat3, color: Color32) {
@@ -119,10 +122,20 @@ pub(super) fn guides(
     );
     let tools = crate::tools::shared(resources);
     let list = tools.lock();
+    let mut shown = false;
     for (_, guide) in &list.extensions.guides {
         if guide.enabled {
-            paint(painter, &guide.draw, m, color)
+            paint(painter, &guide.draw, m, color);
+            shown = true;
         }
+    }
+    if !shown {
+        // The last checked guide was removed or its package was disabled.
+        drop(list);
+        crate::common::session(resources)
+            .lock()
+            .view_options
+            .extension_guides = false;
     }
 }
 

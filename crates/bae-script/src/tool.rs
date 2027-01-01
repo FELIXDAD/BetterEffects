@@ -299,7 +299,7 @@ fn process(
             };
             e.data["type"] = Value::from(e.kind);
             let invoke = || -> rquickjs::Result<Option<String>> {
-                let result: rquickjs::Value =
+                let result: rquickjs::Value<'_> =
                     on_event.call((ctx.json_parse(e.data.to_string())?,))?;
                 if !result.is_object() || result.is_array() || result.is_promise() {
                     return Ok(None);

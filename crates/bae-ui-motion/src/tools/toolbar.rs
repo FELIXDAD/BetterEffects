@@ -195,13 +195,22 @@ impl Toolbar for AeToolbar {
 
 impl AeToolbar {
     fn group_button(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, keymap: &Keymap, group: Group) {
-        let (shown, selected) = {
+        let (shown, selected, replacement) = {
             let t = self.tools.lock();
-            (t.shown(group), t.current().group() == group)
+            let shown = t.shown(group);
+            let pen = if shown == Tool::Pen {
+                t.extensions.active.clone()
+            } else {
+                None
+            };
+            (shown, t.current().group() == group, pen)
         };
+        let name = tr(replacement
+            .as_ref()
+            .map_or_else(|| shown.name(), |pen| pen.name.as_str()));
         let resp = icons::tool_button(ui, shown.icon(), BUTTON, selected).labeled_toggle(
             egui::WidgetType::RadioButton,
-            tr(shown.name()),
+            name,
             selected,
         );
         let several = group.members().len() > 1;
@@ -224,8 +233,8 @@ impl AeToolbar {
             ));
         }
         let tip = match shortcut_text(keymap, group) {
-            Some(k) => format!("{} ({k})", tr(shown.name())),
-            None => tr(shown.name()).to_owned(),
+            Some(k) => format!("{name} ({k})"),
+            None => name.to_owned(),
         };
         let resp = resp.on_hover_text(tip);
 

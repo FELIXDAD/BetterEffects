@@ -399,6 +399,9 @@ pub(super) fn frame(
     painter: &Painter,
     on: Option<&PrimPath>,
 ) -> Option<pen_tool::PenCursor> {
+    if active.is_none() && !resp.hovered() && !resp.is_pointer_button_down_on() && !resp.clicked() {
+        return None;
+    }
     let tools = tools::shared(cx.resources);
     let mask = tools.lock().options.creates_mask;
     if ui.input(|i| i.key_pressed(Key::Escape)) {

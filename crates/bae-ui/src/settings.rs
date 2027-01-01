@@ -1148,16 +1148,18 @@ impl SettingsDialog {
                 ui.add_space(8.0);
             }
             Item::Preview("path.pen") => {
+                let mut selected = self.pen_index;
                 let names: Vec<_> = std::iter::once(tr("BAE's Pen"))
                     .chain(self.pen_choices.iter().map(|(_, name)| tr(name)))
                     .collect();
                 line(ui, true, |ui| {
                     self.label(ui, tr("Pen Tool:"));
                     tall(ui, |ui| {
-                        widgets::dropdown(ui, "path.pen", &mut self.pen_index, &names, CHOICE_W)
+                        widgets::dropdown(ui, "path.pen", &mut selected, &names, CHOICE_W)
                     })
                     .on_hover_text(tr("Choose which tool draws mask and shape paths."));
                 });
+                self.pen_index = selected;
             }
             Item::Preview("about") => {
                 let pressed = self.about.as_mut().and_then(|draw| draw(ui));

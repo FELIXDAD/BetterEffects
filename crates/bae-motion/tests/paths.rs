@@ -304,3 +304,69 @@ fn viewer_tool_denied_storage_or_exhausted_quota_leaves_no_partial_path() {
         assert_eq!(fx.path(&mask), before);
     }
 }
+
+#[test]
+fn viewer_tool_reopens_controls_in_bae_and_exports_an_ordinary_mask_to_aep() {
+    use bae_motion::tool_path::{Edit, Pen};
+    use std::sync::Arc;
+    let mut fx = Fx::new();
+    let mask = fx.mask();
+    let tool = Arc::new(Pen::new("org.bae.bspline", "bspline", true));
+    fx.reg.register_dyn(tool.clone()).unwrap();
+    let mut shape = fx.path(&mask);
+    shape.out_tangents[0] = [24., -16.];
+    shape.in_tangents[1] = [-18., 12.];
+    let controls = json!([[120, 75], [192, 199], [300, 116]]);
+    let (params, receipt) = tool.queue(
+        &fx.stage,
+        Time::ZERO,
+        Edit::Replace {
+            path: mask.clone(),
+            shape: shape.clone(),
+        },
+        Some(controls.clone()),
+    );
+    fx.run(tool.id(), params);
+    assert_eq!(receipt.try_recv().unwrap(), mask);
+
+    let dir = tempfile::tempdir().unwrap();
+    let bae = dir.path().join("curve.bae");
+    bae_model::Project::from_stage(fx.stage)
+        .save_as(&bae)
+        .unwrap();
+    let reopened = bae_model::Project::open(&bae).unwrap();
+    assert_eq!(
+        tool.controls(&reopened.stage, &mask, Time::ZERO),
+        Some(controls)
+    );
+    let doc = bae_interop_ae::export::export(&reopened.stage, &Default::default());
+    let bytes = bae_interop_ae::aep::encode(&doc, &|_: &str| None).unwrap();
+    let aep = dir.path().join("curve.aep");
+    std::fs::write(&aep, bytes).unwrap();
+    // A fresh importer has no extension command or JS module.
+    let mut back = Fx::new();
+    bae_interop_ae::register_commands(&mut back.reg, Arc::new(|_: &str| None)).unwrap();
+    back.run("ae.import", json!({"file":aep}));
+    let restored = back
+        .stage
+        .traverse()
+        .into_iter()
+        .find(|p| {
+            back.stage
+                .prim(p)
+                .is_some_and(|v| v.is_a(&bae_model::PrimType::MASK))
+        })
+        .unwrap();
+    let result = back.path(&restored);
+    assert_eq!(shape.closed, result.closed);
+    assert_eq!(shape.vertices.len(), result.vertices.len());
+    for (before, after) in [
+        (&shape.vertices, result.vertices),
+        (&shape.in_tangents, result.in_tangents),
+        (&shape.out_tangents, result.out_tangents),
+    ] {
+        for (a, b) in before.iter().zip(after) {
+            assert!((a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4);
+        }
+    }
+}
