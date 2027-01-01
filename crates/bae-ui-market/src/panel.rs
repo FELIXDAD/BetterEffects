@@ -37,6 +37,7 @@ pub(crate) enum Page {
 }
 
 pub(crate) struct MarketPanel {
+    pub(crate) ae: crate::scanned::View,
     pub(crate) page: Page,
     /// Where the way back from [`Page::One`] leads.
     pub(crate) before: Page,
@@ -54,6 +55,7 @@ pub(crate) struct MarketPanel {
     pub(crate) closed: BTreeSet<String>,
     pub(crate) entries: Option<Arc<Entries>>,
     /// By what is in them, and whether it is the small one.
+    opened: bool,
     textures: HashMap<(String, bool), egui::TextureHandle>,
 }
 
@@ -76,6 +78,8 @@ impl MarketPanel {
             .filter_map(|id| Some(id.as_str()?.to_owned()))
             .collect();
         Self {
+            opened: false,
+            ae: Default::default(),
             before: page.clone(),
             page,
             search: String::new(),
@@ -171,7 +175,24 @@ impl Panel for MarketPanel {
         let Some(service) = cx.resources.get::<Arc<Service>>().cloned() else {
             return;
         };
-        service.shown();
+        if std::mem::take(&mut service.state().show_ae) {
+            self.page = Page::Installed(Mine::AfterEffects(0));
+            self.mine = Some(Mine::AfterEffects(0));
+            self.search.clear();
+        }
+        let installed = matches!(self.page, Page::Installed(_));
+        if installed && !self.ae.open {
+            service.check_ae();
+        }
+        if !matches!(self.page, Page::Installed(Mine::AfterEffects(_)))
+            && std::mem::take(&mut self.ae.acknowledged)
+            && let Some(s) = service.sources()
+        {
+            s.list.acknowledge();
+        }
+        self.ae.open = installed;
+        self.ae.snapshot = service.sources().map(|s| s.list.get()).unwrap_or_default();
+        service.shown(!std::mem::replace(&mut self.opened, true));
         if service.state().offline.is_some() {
             ui.ctx().request_repaint_after(crate::service::AGAIN);
         }
@@ -223,10 +244,14 @@ impl Panel for MarketPanel {
         page.set_clip_rect(page.max_rect().intersect(ui.clip_rect()));
         match self.page.clone() {
             Page::Found(on) => self.cards_ui(&mut page, &service, on),
+            Page::Installed(Mine::AfterEffects(which)) => {
+                self.ae.show(&mut page, &service, which, &self.search)
+            }
             Page::Installed(mine) => self.installed_ui(&mut page, &service, &mine),
             Page::One(id) => self.details_ui(&mut page, &service, &id),
         }
         ui.allocate_rect(whole, Sense::hover());
+        self.ae.confirm(ui.ctx(), cx.stage, &service);
         crate::ask::ui(ui.ctx(), &service);
         for Invocation { id, params } in self.wanted.drain(..) {
             cx.invoke_with(&id, params);
@@ -236,6 +261,11 @@ impl Panel for MarketPanel {
     fn on_close(&mut self, cx: &mut PanelContext<'_>) {
         // Nobody can answer any more.
         if let Some(service) = cx.resources.get::<Arc<Service>>() {
+            if self.ae.acknowledged
+                && let Some(s) = service.sources()
+            {
+                s.list.acknowledge();
+            }
             while !service.state().asked.is_empty() {
                 service.answer(false);
             }
@@ -295,6 +325,7 @@ impl MarketPanel {
             Some((all, false)),
             Page::Found(On::All),
         );
+        let updates = updates + self.ae.updates();
         let marked = (updates > 0).then_some((updates, true));
         let on = mine.is_some();
         let installed = side_entry(ui, tr("Installed"), marked, on).clicked();
@@ -304,10 +335,10 @@ impl MarketPanel {
             entry(
                 ui,
                 tr("All"),
-                Some((entries.all.len(), false)),
+                Some((entries.all.len() + self.ae.snapshot.active.len(), false)),
                 Page::Installed(Mine::On(On::All)),
             );
-            let newer = entries.all.iter().filter(|e| e.has_update).count();
+            let newer = updates;
             if newer > 0 {
                 entry(
                     ui,
@@ -325,6 +356,29 @@ impl MarketPanel {
                 Page::Found(line.on)
             };
             entry(ui, &title, Some((line.count, false)), page);
+        }
+        if on {
+            for (which, title) in [
+                "From After Effects",
+                "AE Plug-ins",
+                "Scripts & Panels",
+                "CEP Extensions",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let count = self.ae.count(which as u8);
+                if which == 0 || count != 0 {
+                    let indent = if which == 0 { "" } else { "    " };
+                    let title = format!("{indent}{}", tr(title));
+                    entry(
+                        ui,
+                        &title,
+                        Some((count, false)),
+                        Page::Installed(Mine::AfterEffects(which as u8)),
+                    );
+                }
+            }
         }
         if installed && !on {
             self.show_installed(service);

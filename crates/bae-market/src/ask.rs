@@ -142,6 +142,34 @@ pub struct Ask {
 }
 
 impl Ask {
+    /// An explicit Update click covers an already granted set of permissions
+    /// at the same source. The new fingerprint still needs its own approval.
+    pub fn covered_by(&self, before: &crate::Installed, origin: &crate::Origin) -> bool {
+        use crate::Origin;
+        let record = &before.record;
+        let same = match (&record.origin, origin) {
+            (Origin::Catalog(a), Origin::Catalog(b)) => a == b,
+            (Origin::GitHub { repository: a, .. }, Origin::GitHub { repository: b, .. }) => a == b,
+            _ => false,
+        };
+        if !same || record.approval.is_none() || record.fingerprint.is_empty() {
+            return false;
+        }
+        let Some(old) = Self::of(&before.manifest, &record.fingerprint, origin.repository()) else {
+            return false;
+        };
+        record.approval.as_ref() == Some(&old.approval)
+            && self.level <= old.level
+            && self.grants.iter().all(|grant| {
+                grant.key == "project:none"
+                    || old.grants.iter().any(|g| {
+                        g.key == grant.key
+                            || (grant.key == "project:read" && g.key == "project:write")
+                    })
+            })
+            && !before.changed()
+    }
+
     /// `None`: it carries no code, nobody has to be asked.
     pub fn of(
         manifest: &PluginManifest,

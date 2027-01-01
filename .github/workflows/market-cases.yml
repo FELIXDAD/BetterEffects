@@ -1,0 +1,45 @@
+name: Market checks linux2
+on:
+  push:
+    branches: [tmp/market018-linux2]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check oldlinux
+        if: always()
+        run: |
+          git checkout -q 763cad8091d222e154c613103b0e0cd640b66998
+          failed=0
+          (cargo test --locked --no-fail-fast -p bae-plugin -p bae-shell -p bae-ui-market --lib -- market_panels_reopen_only_the_approved_files_saved_in_the_workspace a_versioned_skin_can_inherit_the_entire_palette repository_updates_need_a_click 2>&1 | tee /tmp/before.log || true; grep -F 'market_panels_reopen_only_the_approved_files_saved_in_the_workspace ... FAILED' /tmp/before.log && grep -F 'a_versioned_skin_can_inherit_the_entire_palette ... FAILED' /tmp/before.log && grep -F 'repository_updates_need_a_click_and_ask_again_only_for_new_permissions ... FAILED' /tmp/before.log) || failed=1
+          (cargo test --locked -p bae-market --test market unchanged_catalog_uses_one_request 2>&1 | tee /tmp/oldcatalog.log || true; grep -F 'unchanged_catalog_uses_one_request_and_needs_a_verified_copy ... FAILED' /tmp/oldcatalog.log) || failed=1
+          exit $failed
+      - name: Check newlinux
+        if: always()
+        run: |
+          git checkout -q f1e33b04656769e83cfb3dfb76be00b9c04fe259
+          failed=0
+          cargo test --locked --no-fail-fast -p bae-market -p bae-platform -p bae-aex -p bae-ui-market -p bae-shell -p bae-plugin --lib -- --nocapture discovered::tests catalog::products::tests principal_shelf_identifies_new_kinds market_panels_reopen_only_the_approved_files_saved_in_the_workspace skins::tests:: repository_updates_need_a_click new_versions_come_by_themselves discovered_products_are_virtualized folders_are_listed_and_buttons_are_for_the_row_chosen || failed=1
+          cargo test --locked -p bae-market --test market unchanged_catalog_uses_one_request || failed=1
+          cargo clippy --locked -p bae-ui-market -p bae-aex -p bae-platform -p bae-aex-host -p bae-ui-motion -p bae-market -p bae-update -p bae-cep -p bae-shell --lib --tests --no-deps --message-format short -- -D warnings || failed=1
+          exit $failed

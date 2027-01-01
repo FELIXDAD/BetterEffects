@@ -35,7 +35,7 @@ pub struct Loaded {
     pub key: String,
     pub bundle: Arc<Bundle>,
     pub extension: Extension,
-    /// A market extension starts only on user request.
+    /// Market extensions ignore unsolicited start events.
     installed: bool,
     /// Whether its page may load: set once the bundle's files are checked
     /// against its signature (at once with PlayerDebugMode on); `Err` says
@@ -250,12 +250,12 @@ impl Frame {
             for panel in plugin.panels() {
                 let key = format!("{prefix}{}", panel.id);
                 let (frame, panel_key) = (self.clone(), key.clone());
-                let kind = PanelKind::new(panel.name.clone(), move |spawn| {
+                let kind = PanelKind::new(panel.name.clone(), move |_| {
                     Box::new(CepPanel {
                         key: panel_key.clone(),
                         frame: frame.clone(),
-                        restored: spawn.state.is_some(),
-                        source: PanelSource::Web(None),
+                        reopen: None,
+                        source: PanelSource::Web,
                         min_size: None,
                         max_size: None,
                     })
@@ -374,6 +374,8 @@ pub fn locale() -> &'static str {
 /// Puts the extensions that are found into the menus and the registry of panels (an app
 /// resource). Those of plug-ins come and go while BAE runs.
 pub struct Finder {
+    discovered: bae_platform::discovered::Discoveries,
+    turn: Mutex<()>,
     folders: Vec<PathBuf>,
     panels: Arc<Registry<PanelKind>>,
     menu: Arc<Registry<bae_ui::MenuItemSpec>>,
@@ -397,6 +399,11 @@ pub fn install(app: &mut AppBuilder) {
         dialogs: Mutex::default(),
     });
     let finder = Finder {
+        discovered: app
+            .resource::<bae_platform::discovered::Discoveries>()
+            .cloned()
+            .unwrap_or_default(),
+        turn: Mutex::default(),
         folders: folders(&dirs),
         panels: app.registry::<PanelKind>(),
         menu: app.registry::<bae_ui::MenuItemSpec>(),
@@ -428,14 +435,40 @@ impl Finder {
 
     /// Looks for them, and registers those there are, and no others. One that is as it was goes
     /// on, its page too. What was found, for the log.
-    fn search(&self) -> Vec<String> {
+    pub(crate) fn search(&self) -> Vec<String> {
+        use bae_platform::discovered::{CEP, Product};
+        let _turn = self.turn.lock().unwrap();
         let debug_mode = debug_mode();
         let rules = Rules {
             host_version: HOST_VERSION,
             debug_mode,
             locale: locale(),
         };
-        let mut found = bae_cep::discover::scan(&self.folders, &rules);
+        let current = self.discovered.get();
+        let mut found =
+            bae_cep::discover::scan_if(&self.folders, &rules, |path| !current.skip(CEP, path));
+        let mut rows = Vec::new();
+        found.bundles.retain(|bundle| {
+            let mut row = Product::file(CEP, &bundle.folder);
+            row.id = format!("cep:{}", bundle.id);
+            if current.excluded(&row.id) {
+                return false;
+            }
+            row.version.clone_from(&bundle.version);
+            if let Some(title) = bundle.extensions.iter().find_map(|e| e.menu.as_deref()) {
+                row.name = title.to_owned();
+            }
+            rows.push(row);
+            true
+        });
+        for skipped in &found.skipped {
+            if skipped.reason != "not an After Effects extension" {
+                let mut row = Product::file(CEP, &skipped.folder);
+                row.problem.clone_from(&skipped.reason);
+                rows.push(row);
+            }
+        }
+        self.discovered.publish(&[CEP], rows);
         // (What the market has was looked at when it was installed: the signature is Adobe's
         // affair.)
         let plugged = self.plugged.lock().unwrap().clone();
@@ -484,7 +517,7 @@ impl Finder {
             }
         }
         if !to_check.is_empty() {
-            check_signatures(to_check);
+            check_signatures(to_check, self.discovered.clone());
         }
         for loaded in &pages {
             let window = if loaded.is_background() {
@@ -565,7 +598,7 @@ impl Finder {
             let installed = loaded.installed;
             let kind = PanelKind::new(title, move |spawn| {
                 Box::new(CepPanel {
-                    restored: installed && spawn.state.is_some(),
+                    reopen: installed.then(|| bae_ui::panel::reopen::Reopen::new(spawn.state)),
                     source: PanelSource::Cep(extensions.clone(), None),
                     key: panel.clone(),
                     frame: frame.clone(),
@@ -694,7 +727,10 @@ impl bae_ui::DialogHost for Modals {
 
 /// Checks the bundles' signatures and files on a thread of its own (it
 /// reads every file) and sets their trust.
-fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
+fn check_signatures(
+    bundles: Vec<(Arc<Bundle>, Trust)>,
+    discovered: bae_platform::discovered::Discoveries,
+) {
     let spawned = std::thread::Builder::new()
         .name("bae-cep-signatures".into())
         .spawn(move || {
@@ -712,6 +748,7 @@ fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
                     "CEP extension {} is not loaded: its signature does not match ({why})",
                     bundle.folder.display()
                 );
+                discovered.issue(&bundle.folder, &why);
                 let _ = trust.set(Err(tr("This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.")
                     .replace("{}", &why)));
             }
@@ -724,7 +761,7 @@ fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
 /// Keep only a weak identity so unregistering a page can release its resources.
 enum PanelSource {
     Cep(Arc<Extensions>, Option<std::sync::Weak<Loaded>>),
-    Web(Option<std::sync::Weak<WebPage>>),
+    Web,
 }
 
 fn replaced<T>(last: &mut Option<std::sync::Weak<T>>, current: &Arc<T>) -> bool {
@@ -740,7 +777,7 @@ fn replaced<T>(last: &mut Option<std::sync::Weak<T>>, current: &Arc<T>) -> bool 
 /// A CEP panel: its area, for the WebView the shell puts over it, and its
 /// page's flyout menu at the end of its ☰ menu.
 struct CepPanel {
-    restored: bool,
+    reopen: Option<bae_ui::panel::reopen::Reopen>,
     source: PanelSource,
     key: String,
     frame: Arc<Frame>,
@@ -751,7 +788,7 @@ struct CepPanel {
 
 impl Panel for CepPanel {
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(serde_json::Value::Bool(true))
+        self.reopen.as_ref()?.save()
     }
 
     fn tab(&self, cx: &PanelContext<'_>) -> bae_ui::TabInfo {
@@ -771,28 +808,39 @@ impl Panel for CepPanel {
             return;
         }
         let trust = match &mut self.source {
-            PanelSource::Web(last) => {
-                let pages = self.frame.pages.lock().unwrap();
-                let Some(page) = pages.get(&self.key) else {
+            PanelSource::Web => {
+                if !self.frame.pages.lock().unwrap().contains_key(&self.key) {
                     ui.add(egui::Label::new(tr(GONE)).wrap());
                     return;
-                };
-                self.restored |= replaced(last, page);
+                }
                 None
             }
             PanelSource::Cep(extensions, last) => {
-                let Some(page) = extensions.by_key(&self.key) else {
+                let page = extensions.by_key(&self.key);
+                let changed = match &page {
+                    Some(page) => replaced(last, page),
+                    None => last.take().is_some(),
+                };
+                if page.as_ref().is_some_and(|page| page.installed) || self.reopen.is_some() {
+                    let gate = self.reopen.get_or_insert_with(Default::default);
+                    if changed {
+                        gate.reset();
+                    }
+                    let file = page
+                        .as_ref()
+                        .filter(|p| p.installed)
+                        .map(|p| p.bundle.folder.as_path());
+                    if !gate.ready(ui, cx.resources, file, "Open Extension") {
+                        return;
+                    }
+                }
+                let Some(page) = page else {
                     ui.add(egui::Label::new(tr(GONE)).wrap());
                     return;
                 };
-                self.restored |= replaced(last, &page) && page.installed;
                 Some(page.trust.clone())
             }
         };
-        if self.restored && !ui.button(tr("Open Extension")).clicked() {
-            return;
-        }
-        self.restored = false;
         if let Some(trust) = trust {
             match trust.get() {
                 Some(Ok(())) => {}

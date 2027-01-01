@@ -1713,9 +1713,8 @@ impl Shell {
             }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
-                if let Some(alert) = self.plugin_failures.take_alert() {
-                    self.workspace.alert(PendingAlert::new(alert));
-                }
+                self.plugin_failures = Default::default();
+                self.show_startup_choices();
             }
             crate::plugin_waits::CANCEL => {
                 if let Some(id) = inv.params.get("task").and_then(|p| p.as_u64()) {
@@ -3496,8 +3495,9 @@ impl Shell {
     }
 
     fn show_startup_choices(&mut self) {
-        if let Some(startup) = self.app.resource::<Arc<bae_aex::startup::Startup>>() {
-            self.workspace.plugin_choices = Some(crate::plugin_failures::Choices::new(startup));
+        if let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>() {
+            market.state().show_ae = true;
+            self.pending.push(bae_ui::Invocation::plugin_market());
         }
     }
 
@@ -6199,6 +6199,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::Focused(true)) {
             pointer_size::read();
+            if let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>() {
+                market.check_ae();
+            }
         }
         if let WindowEvent::Focused(front) = event
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
@@ -6375,8 +6378,8 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
-            UserEvent::Folders(crate::folders::Told::List(folders, unused)) => {
-                self.workspace.set_folders(&folders, &unused);
+            UserEvent::Folders(crate::folders::Told::List(folders)) => {
+                self.workspace.set_folders(&folders);
                 self.request_redraw();
             }
             UserEvent::Folders(crate::folders::Told::Searched(text)) => {

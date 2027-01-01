@@ -295,7 +295,7 @@ impl MarketPanel {
         };
         let about = lines(p, words, text.width(), 2, ink);
         p.galley(pos2(text.left(), row.bottom() + 5.0), about, ink);
-        let mut by = format!("{} · {}", listing.author.name, kind_title(listing));
+        let mut by = byline(service, listing);
         if listing.sealed {
             by += &format!(" · {}", tr("Source Not Public"));
         }
@@ -334,7 +334,7 @@ impl MarketPanel {
         let there = service.state().installed(&listing.id).cloned();
         let Some(there) = there else {
             let text = tr("Will be in {place}");
-            let text = text.replace("{place}", &place::of_kind(listing.kind));
+            let text = text.replace("{place}", &place::destination(listing));
             line_ui(ui, &text, color::TEXT_DIM);
             return;
         };
@@ -423,7 +423,19 @@ fn line_ui(ui: &mut Ui, text: &str, ink: Color32) {
     }
 }
 
-pub(crate) fn kind_title(listing: &Listing) -> &'static str {
+pub(crate) fn byline(service: &Service, listing: &Listing) -> String {
+    let state = service.state();
+    let kind = state
+        .catalog
+        .iter()
+        .flat_map(|c| &c.groups)
+        .flat_map(|g| &g.kinds)
+        .find(|k| k.id == listing.primary_kind());
+    let name = kind.map_or_else(|| original_title(listing), |k| k.name.get());
+    format!("{} · {name}", listing.author.name)
+}
+
+fn original_title(listing: &Listing) -> &'static str {
     use bae_market::catalog::Kind;
     tr(match listing.kind {
         Kind::Effect => "Effect",
@@ -471,7 +483,7 @@ fn away_ui(ui: &mut Ui, service: &Arc<Service>, date: &str) {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(text.font(theme::small()).color(color::TEXT_DIM));
         if widgets::link(ui, tr("Try Again")).clicked() {
-            service.look();
+            service.check_now();
         }
     });
     ui.add_space(8.0);
@@ -485,7 +497,7 @@ fn offline_ui(ui: &mut Ui, service: &Arc<Service>, problem: &str, date: Option<&
         text = format!("{text} {old}");
     }
     if strip_with_button(ui, &text, false, tr("Try Again")) {
-        service.look();
+        service.check_now();
     }
 }
 
