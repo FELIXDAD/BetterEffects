@@ -96,6 +96,19 @@ pub fn install(vm: &mut Vm) {
             Err(e) => vm.throw(ErrorKind::Syntax, &e),
         }
     });
+    // Host prototypes include non-enumerable accessors. Retirement must
+    // cover these too, without invoking any getter or exposing new JS APIs.
+    method(vm, lib, "memberNames", 1, |vm, c| {
+        let o = vm.to_object(&c.arg(0))?;
+        let keys = vm
+            .heap
+            .get(o)
+            .props
+            .iter()
+            .map(|(k, _)| vm.key_value(k))
+            .collect();
+        Ok(Value::Object(vm.new_array(keys)))
+    });
     // What scripts are told the class is of the objects with this prototype.
     method(vm, lib, "named", 2, |vm, c| {
         let (Value::Object(prototype), Value::String(name)) = (c.arg(0), c.arg(1)) else {

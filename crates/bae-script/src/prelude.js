@@ -651,6 +651,101 @@
     });
   }
 
+  // Removed items, layers and queue entries are unique wrappers. Shadow their
+  // public members only on retirement. A later Undo can reuse the path, but it
+  // cannot make the script's old reference live again (AE 26.2.1).
+  function invalid() {
+    var error = new ReferenceError(inChinese() ? "对象无效" : "Object is invalid");
+    error.number = 45;
+    throw error;
+  }
+  function publicMembers(proto, visit) {
+    var names = __lib.memberNames ? __lib.memberNames(proto) : Object.getOwnPropertyNames(proto);
+    names.forEach(function (name) {
+      if (name[0] !== "_" && name !== "constructor" && name !== "toString" && name !== "toJSON")
+        visit(name, Object.getOwnPropertyDescriptor(proto, name));
+    });
+  }
+  var retired = new Map();
+  function retire(o) {
+    var proto = Object.getPrototypeOf(o), dead = retired.get(proto);
+    if (!dead) {
+      dead = Object.create(proto);
+      hide(dead, "_removed", retired);
+      for (var p = proto; p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+        publicMembers(p, function (name) {
+          if (!Object.getOwnPropertyDescriptor(dead, name))
+            Object.defineProperty(dead, name, { get: invalid, set: invalid });
+        });
+      }
+      retired.set(proto, dead);
+    }
+    Object.setPrototypeOf(o, dead);
+  }
+  function removeOwner(owner, deleted) {
+    var path = owner._p;
+    if (deleted) deleted.forEach(function (key) {
+      var layer = wrappers.get(key);
+      if (layer instanceof Layer) removeOwner(layer);
+    });
+    if (owner instanceof Layer || owner instanceof FootageItem) {
+      retire(owner);
+      wrappers.delete(path);
+      removed(path);
+      return;
+    }
+    var gone = [];
+    wrappers.forEach(function (o, key) {
+      if (key === path || key.indexOf(path + "/") === 0) gone.push(key);
+    });
+    gone.forEach(function (key) { retire(wrappers.get(key)); wrappers.delete(key); });
+    removed(path);
+  }
+
+  // Properties are fresh views, often thousands in a script. Keep the last
+  // removal per path instead of retaining the views. A child shares the
+  // lifetime of its parent, even if it has no path of its own.
+  var generation = 0, deaths;
+  function expired(o) {
+    var view = o;
+    for (var depth = 0; o && "_parent" in o; depth++) {
+      if (depth > 256) return true;
+      var born = "_born" in o ? o._born : 0;
+      if ("_a" in o) {
+        if (deaths.get(o._p) > born || deaths.get(o._p + "\0" + o._a) > born) return true;
+      } else if ("_path" in o && deaths.get(o._path) > born) return true;
+      o = o._parent;
+    }
+    if (o && "_removed" in o) return true;
+    // One ancestry check per edit, including on long runs of value reads.
+    hide(view, "_live", generation);
+    return false;
+  }
+  function checked(f) {
+    return function () {
+      if (generation && this._live !== generation && expired(this)) invalid();
+      return f.apply(this, arguments);
+    };
+  }
+  function guard(d) {
+    if (d.get) d.get = checked(d.get);
+    if (d.set) d.set = checked(d.set);
+    if (typeof d.value === "function" && !d.value._moves) d.value = checked(d.value);
+    return d;
+  }
+  function removed(path, attr) {
+    if (!generation) {
+      deaths = new Map();
+      [Property, PropertyGroup, MaskPropertyGroup].forEach(function (Class) {
+        publicMembers(Class.prototype, function (key, d) {
+          if (Class === Property && key === "value") return;
+          if (d.configurable) Object.defineProperty(Class.prototype, key, guard(d));
+        });
+      });
+    }
+    deaths.set(attr === undefined ? path : path + "\0" + attr, ++generation);
+  }
+
   // AE's id of an item or layer: an integer that stays through renames and
   // moves (the prim's identity in the project).
   function primId(o) {
@@ -696,7 +791,7 @@
     set comment(v) { setComment(this, v); },
     get label() { return this._i().label || 0; },
     set label(v) { setLabel(this, v); },
-    remove: function () { H("deleteItem", { path: this._p }); },
+    remove: function () { removeOwner(this, H("deleteItem", { path: this._p })); },
     toJSON: function () { return { item: this._p, name: this._p === "/" ? "Root" : H("nameOf", { path: this._p }) }; },
     toString: function () { return "[object " + this.constructor.name + "]"; },
   };
@@ -1180,6 +1275,7 @@
     hide(this, "_n", name);
     hide(this, "_m", matchName || name);
     hide(this, "_parent", parent || null);
+    if (generation) hide(this, "_born", generation);
   }
   Property.prototype = {
     constructor: Property,
@@ -1201,12 +1297,16 @@
       else if (group === "ADBE Vector Stroke Dashes")
         H("invoke", { id: "attr.clear", params: { path: this._p, attr: this._a } });
       else g.__notIndexed("remove");
+      removed(this._p, this._a);
     },
     duplicate: function () { g.__notIndexed("duplicate"); },
     moveTo: function () { g.__notIndexed("moveTo"); },
     get isDropdownEffect() { return this._a === "param:0001" && !!this._parent && this._parent._m === "ADBE Dropdown Control"; },
     get enabled() { return true; },
-    get value() { return fromHost(H("sample", { path: this._p, attr: this._a })); },
+    get value() {
+      if (generation && this._live !== generation && expired(this)) invalid();
+      return fromHost(H("sample", { path: this._p, attr: this._a }));
+    },
     valueAtTime: function (t, preExpression) { return fromHost(H("sample", { path: this._p, attr: this._a, time: t, preExpression: !!preExpression })); },
     setValue: function (v) {
       writes(this, "set value");
@@ -1545,7 +1645,10 @@
   function markerProperty(owner) {
     var p = Object.create(Property.prototype);
     Property.call(p, owner._p, "marker", "Marker", "ADBE Marker", owner);
-    function rows() { return partsOf("markers", owner._p); }
+    function rows() {
+      if ("_removed" in owner) invalid();
+      return partsOf("markers", owner._p);
+    }
     function at(i) {
       var row = member(rows(), i - 1);
       if (!row) throw new RangeError("invalid marker index");
@@ -1658,13 +1761,14 @@
     hide(f, "_n", name);
     hide(f, "_m", matchName);
     hide(f, "_parent", parent || null);
+    if (generation) hide(f, "_born", generation);
     hide(f, "_children", children);
     if (extra) {
       for (var k in extra) {
         var d = Object.getOwnPropertyDescriptor(extra, k), of = Object.getOwnPropertyDescriptor(PropertyGroup.prototype, k);
         // Read only: as members.js has it for every group.
         if (d.get && !d.set && of) d.set = of.set;
-        Object.defineProperty(f, k, d);
+        Object.defineProperty(f, k, k[0] === "_" ? d : guard(d));
       }
     }
     return f;
@@ -1751,6 +1855,7 @@
     return f;
   }
 
+  hide(Property.prototype, "_live", 0);
   // AE's classes are global constructors scripts test with instanceof.
   function PropertyGroup() {}
   PropertyGroup.prototype = {
@@ -1817,6 +1922,7 @@
     moveTo: function () { g.__notIndexed("moveTo"); },
     remove: function () { g.__notIndexed("remove"); },
   };
+  hide(PropertyGroup.prototype, "_live", 0);
   __lib.missing(PropertyGroup.prototype, shortNamed);
   // The eye of a shape item, a text animator or a selector.
   function eyeOf(path) { return H("sample", { path: path, attr: "enabled" }) !== false; }
@@ -2107,7 +2213,7 @@
       get propertyType() { return g.PropertyType.NAMED_GROUP; },
       get name() { return effectInfo(e.path).name; },
       set name(v) { rename(e.path, v); },
-      remove: function () { H("removeEffect", { path: e.path }); },
+      remove: function () { H("removeEffect", { path: e.path }); removed(e.path); },
       moveTo: mover("effect.reorder", "effects", e.path),
     });
     hide(eg, "_path", e.path);
@@ -2200,7 +2306,7 @@
       get: function () { return H("nameOf", { path: this._path }); },
       set: function (v) { rename(this._path, v); },
     },
-    remove: { value: function () { H("invoke", { id: "content.delete", params: { prims: [this._path] } }); } },
+    remove: { value: function () { H("invoke", { id: "content.delete", params: { prims: [this._path] } }); removed(this._path); } },
   });
 
   var masksGroup = function (layer) {
@@ -2375,7 +2481,7 @@
       get enabled() { return eyeOf(it.path); },
       set enabled(v) { setEye(it.path, v); },
       _canSetEnabled: true,
-      remove: function () { H("invoke", { id: "content.delete", params: { prims: [it.path] } }); },
+      remove: function () { H("invoke", { id: "content.delete", params: { prims: [it.path] } }); removed(it.path); },
       moveTo: mover("content.reorder", "prims", it.path),
     });
     hide(item, "_path", it.path);
@@ -2459,7 +2565,7 @@
       get enabled() { return eyeOf(it.path); },
       set enabled(v) { setEye(it.path, v); },
       _canSetEnabled: true,
-      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); },
+      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); removed(it.path); },
       moveTo: mover("content.reorder", "prims", it.path),
     });
     hide(an, "_path", it.path);
@@ -2582,7 +2688,7 @@
       get enabled() { return eyeOf(it.path); },
       set enabled(v) { setEye(it.path, v); },
       _canSetEnabled: true,
-      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); },
+      remove: function () { H("invoke", { id: "prim.delete", params: { path: it.path } }); removed(it.path); },
       moveTo: mover("content.reorder", "prims", it.path),
     });
     hide(sel, "_path", it.path);
@@ -2865,7 +2971,7 @@
       later.selected = true;
       return later;
     },
-    remove: function () { H("deleteLayer", { path: this._p }); },
+    remove: function () { H("deleteLayer", { path: this._p }); removeOwner(this); },
     duplicate: function () { return mkLayer(H("duplicateLayer", { path: this._p })); },
     moveToBeginning: function () { H("moveLayer", { path: this._p, index: 0 }); },
     moveToEnd: function () { H("moveLayer", { path: this._p, index: 1e9 }); },
@@ -3567,6 +3673,8 @@
   // any object and no to those.
   function there(o) {
     var part = o instanceof Property || o instanceof PropertyGroup;
+    if ("_removed" in o && o._removed === retired) return false;
+    if (part && generation && o._live !== generation && expired(o)) return false;
     if (!(part || o instanceof Layer || o instanceof Item)) return true;
     var path = part && typeof o._path === "string" ? o._path : o._p;
     if (typeof path === "string" && path !== "/" && H("nameOf", { path: path }) === null) return false;
@@ -3577,6 +3685,8 @@
     if (!arguments.length)
       throw new Error("After Effects error: Unable to call \u201cisValid\u201d because the call requires 1 parameter.");
     if (!isObject(o)) return o !== null && o !== undefined;
+    // keyValue returns a plain record, valid independently of its key.
+    if (Object.getPrototypeOf(o) === markerRecord) return true;
     var own = /^\[object (Object|Array|Function|Error|Date|RegExp|Math|Boolean|Number|String|global)\]$/;
     return !own.test(Object.prototype.toString.call(o)) && there(o);
   };
@@ -3664,7 +3774,7 @@
   };
   Object.assign(__lib, {
     group: group, namedGroup: namedGroup, item: mkItem, hide: hide, cachedRead: cachedRead, rename: rename,
-    keyless: keyless, valueless: valueless,
+    keyless: keyless, valueless: valueless, retire: retire, invalid: invalid,
   });
   g.bae = {
     get version() { return H("context").version; },

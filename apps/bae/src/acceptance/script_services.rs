@@ -723,6 +723,34 @@ fn jsx_render_waits_for_all_output_modules() {
     }
 }
 
+#[test]
+fn removed_references_in_the_render_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    run(
+        &mut h,
+        r#"
+        function gone(o, key) {
+            if (isValid(o) || Object.isValid(o)) throw Error("still valid: " + key);
+            try { var read = o[key]; throw Error("read " + key); }
+            catch (e) {
+                if (e.name !== "ReferenceError" || e.number !== 45 ||
+                    (e.message !== "Object is invalid" && e.message !== "对象无效")) throw e;
+            }
+        }
+        var c = app.project.items.addComp("C", 32, 32, 1, 1, 1), q = app.project.renderQueue;
+        var item = q.items.add(c), a = item.outputModule(1), b = item.outputModules.add();
+        var copy = q.item(1).outputModule(1);
+        a.remove();
+        gone(copy, "file"); gone(a, "name");
+        if (!isValid(b) || item.outputModule(1) !== b || !b.name) throw Error("sibling lost");
+        var other = q.item(1);
+        item.remove();
+        gone(other, "status"); gone(item, "comp"); gone(item, "numOutputModules"); gone(b, "name");
+        "#,
+    );
+}
+
 /// The scripts that run or wait.
 fn scripts(h: &Ui) -> Vec<bae_script::ScriptWindow> {
     let all = h.state().app.resource::<bae_script::ScriptWindows>();
