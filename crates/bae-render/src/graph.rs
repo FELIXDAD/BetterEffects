@@ -7239,6 +7239,21 @@ impl Builder<'_, '_> {
         depth: usize,
     ) -> Result<Option<(NodeId, bool)>, RenderError> {
         self.gently(false, |b| {
+            if let LayerStage::Checkout(target) = &dep.stage {
+                let scale = if target.full { 1. } else { scale };
+                let stage = target.before.as_ref().map_or(LayerStage::Rendered, |p| {
+                    LayerStage::BeforeEffect {
+                        effect: p.clone(),
+                        native_motion_blur: true,
+                    }
+                });
+                let local = LayerDependency {
+                    stage,
+                    ..dep.clone()
+                };
+                // The caller's ROI belongs to a different comp or resolution.
+                return b.plan_layer_input(comp, &local, by, None, scale, depth + 1);
+            }
             b.plan_layer_input(comp, dep, by, region, scale, depth)
         })
     }
@@ -7399,7 +7414,9 @@ impl Builder<'_, '_> {
         let bare = match stage {
             LayerStage::Source | LayerStage::Masks => true,
             LayerStage::EffectsAndMasks => layer.effects.is_empty(),
-            LayerStage::Rendered | LayerStage::BeforeEffect { .. } => false,
+            LayerStage::Rendered | LayerStage::BeforeEffect { .. } | LayerStage::Checkout(_) => {
+                false
+            }
         };
         let placed;
         let at = if by.is_some() && bare && comp_space_effects(layer) {

@@ -2853,20 +2853,29 @@ impl AexEffect {
             .comp_layers
             .iter()
             .find(|l| l.ae_id.unwrap_or_else(|| layer_id(&l.path)) == r.layer)?;
-        let stage = match layer.effects.get(r.effects as usize) {
-            Some((effect, _)) => LayerStage::BeforeEffect {
-                effect: effect.clone(),
+        if layer.effects.is_empty()
+            && layer
+                .facts
+                .as_deref()
+                .is_some_and(|f| f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp"))
+        {
+            return None;
+        }
+        let before = layer
+            .effects
+            .get(r.effects as usize)
+            .map(|(p, _)| p.clone());
+        let stage = if r.full {
+            LayerStage::Checkout(Box::new(bae_render::effect::LayerCheckout {
+                comp: None,
+                before,
+                full: r.full,
+            }))
+        } else {
+            before.map_or(LayerStage::Rendered, |effect| LayerStage::BeforeEffect {
+                effect,
                 native_motion_blur: true,
-            },
-            None => {
-                let shows_comp = |f: &bae_render::effect::LayerFacts| {
-                    f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp")
-                };
-                if layer.effects.is_empty() && layer.facts.as_deref().is_some_and(shows_comp) {
-                    return None;
-                }
-                LayerStage::Rendered
-            }
+            })
         };
         Some(LayerDependency {
             layer: layer.path.clone(),

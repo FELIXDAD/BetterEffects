@@ -1251,6 +1251,9 @@ pub struct LayerRender {
     pub layer: u32,
     /// How many of its effects apply.
     pub effects: u32,
+    /// Draw at full resolution when the requested grid cannot be made from preview pixels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
     /// Comp time.
     pub time: LayerTime,
 }
