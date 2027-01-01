@@ -323,12 +323,14 @@ impl Service {
     }
 
     /// (A thread begins the same for all of them: once in the program.)
-    fn begin_thread(self: &Arc<Self>, name: &str, work: Work) {
+    fn begin_thread(self: &Arc<Self>, name: &str, work: Work) -> bool {
         let me = self.clone();
         let thread = std::thread::Builder::new().name(name.into());
         if let Err(error) = thread.spawn(move || work(&me)) {
             tracing::warn!("{name}: {error}");
+            return false;
         }
+        true
     }
 
     /// One initial check per panel. Painting or changing tabs never starts
@@ -575,6 +577,42 @@ impl Service {
             }
             me.load_again();
         });
+    }
+
+    /// License previews never register an installation or take its download slot.
+    pub(crate) fn read_license(
+        self: &Arc<Self>,
+        listing: &Listing,
+        release: &Release,
+        requested: bool,
+    ) -> Option<crate::details::License> {
+        let local = self
+            .state()
+            .installed(&listing.id)
+            .filter(|p| p.record.fingerprint == release.fingerprint)
+            .cloned();
+        if local.is_none() && !requested {
+            return None;
+        }
+        let file = crate::details::License::new(release);
+        let result = file.result.clone();
+        let work: Work = if let Some(local) = local {
+            Box::new(move |me| {
+                let _ = result.set(local.license_file());
+                me.told();
+            })
+        } else {
+            let id = listing.id.clone();
+            let release = release.clone();
+            Box::new(move |me| {
+                let _ = result.set(me.market.license_file(&id, &release));
+                me.told();
+            })
+        };
+        if !self.begin_thread("bae-market-license", work) {
+            let _ = file.result.set(None);
+        }
+        Some(file)
     }
 
     /// Fetches the newest version of a plug-in and installs it. With code in it, the user is
