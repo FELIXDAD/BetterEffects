@@ -3668,7 +3668,7 @@ unsafe extern "C" fn mouse(out: *mut ae::PF_Point) -> ae::PF_Err {
     ok()
 }
 
-/// Only an opaque display pixel from the originating BAE window. Other
+/// Only opaque display pixels from the originating BAE window. Other
 /// applications and the desktop are outside the editor session.
 unsafe extern "C" fn screen_color(
     point: *const ae::PF_Point,
@@ -3680,9 +3680,10 @@ unsafe extern "C" fn screen_color(
     let (Some(at), Some(out)) = (unsafe { (point.as_ref(), fresh(color)) }) else {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as _);
     };
-    if size == 1
+    if size > 0
         && (0..=2).contains(&mode)
-        && let Some([red, green, blue, alpha]) = crate::host::dialog::sample([at.h, at.v])
+        && let Some([red, green, blue, alpha]) =
+            crate::host::dialog::sample([at.h, at.v], size as u16)
     {
         *out = ae::PF_PixelFloat {
             alpha,

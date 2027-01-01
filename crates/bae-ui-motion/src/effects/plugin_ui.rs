@@ -989,6 +989,42 @@ struct ScreenPixel {
 }
 
 impl ScreenPixel {
+    /// One viewport readback per gesture, even for an area. Display pixels
+    /// are opaque, so straight and premultiplied samples agree.
+    fn area(&self, image: &ColorImage, area: drawn::ScreenArea) -> Option<Rgba> {
+        let point = area.point;
+        let center = self.at(image, point)?;
+        let side = usize::from(area.side);
+        if side == 1 {
+            return Some(center);
+        }
+        if side == 0 {
+            return None;
+        }
+        let local = pos2(point[0] as f32, point[1] as f32) - self.window.min;
+        let range = |n: f32, limit: usize| {
+            let center = (n * self.scale).floor() as usize;
+            center.saturating_sub(side / 2)..center.saturating_add(side - side / 2).min(limit)
+        };
+        let xs = range(local.x, image.width());
+        let ys = range(local.y, image.height());
+        let count = xs.len() * ys.len();
+        if count == 0 {
+            return None;
+        }
+        let mut sums = [0_u64; 3];
+        for y in ys {
+            for x in xs.clone() {
+                let c = image[(x, y)];
+                for (sum, v) in sums.iter_mut().zip([c.r(), c.g(), c.b()]) {
+                    *sum += u64::from(v);
+                }
+            }
+        }
+        let [r, g, b] = sums.map(|sum| sum as f32 / (255.0 * count as f32));
+        Some([r, g, b, 1.0])
+    }
+
     fn at(&self, image: &ColorImage, point: [i32; 2]) -> Option<Rgba> {
         let at = pos2(point[0] as f32, point[1] as f32);
         if !self.window.contains(at) {
@@ -1003,9 +1039,10 @@ impl ScreenPixel {
 /// Read only this BAE window on demand. The shell reports screenshots of
 /// floating windows in the root input as well.
 fn screen_sample(ui: &Ui, panel: u64) {
-    let Some((number, point, first)) = drawn::sampling(panel) else {
+    let Some((number, area, first)) = drawn::sampling(panel) else {
         return;
     };
+    let point = area.point;
     let Some(window) = ui.input(|i| i.viewport().inner_rect) else {
         drawn::sampled(number, None);
         return;
@@ -1043,7 +1080,7 @@ fn screen_sample(ui: &Ui, panel: u64) {
                 return None;
             }
             let valid = *viewport_id == viewport && tag.window == window && tag.scale == scale;
-            Some(if valid { tag.at(image, point) } else { None })
+            Some(if valid { tag.area(image, area) } else { None })
         })
     });
     if let Some(pixel) = reply {
@@ -1342,6 +1379,24 @@ fn line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_area_averages_physical_pixels_and_clips_at_the_window() {
+        let tag = ScreenPixel {
+            number: 42,
+            window: Rect::from_min_size(pos2(-8., 4.), vec2(2., 2.)),
+            scale: 2.,
+        };
+        let mut image = ColorImage::filled([4, 4], Color32::BLACK);
+        image[(2, 2)] = Color32::RED;
+        image[(0, 0)] = Color32::GREEN;
+        let sample = |point, side| tag.area(&image, drawn::ScreenArea { point, side });
+        assert_eq!(sample([-7, 5], 1), Some([1., 0., 0., 1.]));
+        assert_eq!(sample([-7, 5], 3), Some([1. / 9., 0., 0., 1.]));
+        assert_eq!(sample([-8, 4], 3), Some([0., 0.25, 0., 1.]));
+        assert_eq!(sample([-9, 4], 3), None);
+        assert_eq!(sample([-7, 5], 0), None);
+    }
 
     #[test]
     fn screen_sample_uses_the_window_origin_and_display_scale() {

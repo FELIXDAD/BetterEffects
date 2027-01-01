@@ -40,6 +40,15 @@ pub struct UiEvent {
     pub modifiers: Modifiers,
 }
 
+/// A square of display pixels in the BAE window receiving the event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenArea {
+    /// Center in global logical points.
+    pub point: [i32; 2],
+    /// Side in physical pixels.
+    pub side: u16,
+}
+
 /// Colours of BAE's interface, which a control is to fit into: red, green,
 /// blue. They change with the skin and the Color Theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
