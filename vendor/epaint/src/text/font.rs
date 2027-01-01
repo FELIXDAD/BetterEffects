@@ -356,6 +356,8 @@ pub struct FontFace {
     font: FontCell,
     tweak: FontTweak,
     subpixel_binning: bool,
+    #[cfg(windows)]
+    snap_small_glyphs: bool,
 
     /// The font as seen by `harfrust`, which caches its parsed GSUB/GPOS tables.
     shaper_font: harfrust::Font,
@@ -446,6 +448,8 @@ impl FontFace {
             font,
             tweak,
             subpixel_binning,
+            #[cfg(windows)]
+            snap_small_glyphs: definition.snap_small_glyphs,
             shaper_font,
             glyph_id_cache: Default::default(),
             advance_width_cache: Default::default(),
@@ -572,18 +576,30 @@ impl FontFace {
         font_size: f32,
         coords: &VariationCoords,
     ) -> StyledMetrics {
-        let pt_scale_factor = self.font.px_scale_factor(font_size * self.tweak.scale);
+        let size = font_size * self.tweak.scale;
+        let scale = size * pixels_per_point;
+        // BAE: CJK origins are already snapped. A fractional advance would
+        // alternate between two widths. Use one size for shaping, hinting and
+        // the cached vertical offset, without touching the primary line box.
+        #[cfg(windows)]
+        let on_grid = self.snap_small_glyphs && pixels_per_point < 2.0 && scale < 20.0;
+        #[cfg(windows)]
+        let (size, scale) = if on_grid {
+            let px = scale.round().max(1.0);
+            (px / pixels_per_point, px)
+        } else {
+            (size, scale)
+        };
+        let pt_scale_factor = self.font.px_scale_factor(size);
         let font_data = self.font.borrow_dependent();
         let ascent = (font_data.metrics.ascent * pt_scale_factor).round_ui();
         let descent = (font_data.metrics.descent * pt_scale_factor).round_ui();
         let line_gap = (font_data.metrics.leading * pt_scale_factor).round_ui();
 
-        let scale = font_size * self.tweak.scale * pixels_per_point;
         let px_scale_factor = self.font.px_scale_factor(scale);
 
-        let y_offset_in_points = ((font_size * self.tweak.scale * self.tweak.y_offset_factor)
-            + self.tweak.y_offset)
-            .round_ui();
+        let y_offset_in_points =
+            (size * self.tweak.y_offset_factor + self.tweak.y_offset).round_ui();
 
         let axes = font_data.skrifa.axes();
         // Override the default coordinates with ones specified via FontTweak, then the ones specified directly via the
@@ -593,6 +609,8 @@ impl FontFace {
         let location_hash = LocationHash::new(&location);
 
         StyledMetrics {
+            #[cfg(windows)]
+            on_grid,
             pixels_per_point,
             px_scale_factor,
             scale,
@@ -629,6 +647,10 @@ impl FontFace {
             return (GlyphAllocation::default(), h_pos.round() as i32);
         }
 
+        // BAE: full-width spaces and punctuation are not ideographs, but
+        // must share the same origin rounding after a fractional Latin run.
+        #[cfg(windows)]
+        let is_cjk = is_cjk || metrics.on_grid;
         let (h_pos_round, bin) = if self.subpixel_binning && !is_cjk {
             SubpixelBin::new(h_pos)
         } else {
@@ -714,14 +736,29 @@ impl Font<'_> {
 
     /// Width of this character in points, at the font's default variation location.
     pub fn glyph_width(&mut self, c: char, font_size: f32) -> f32 {
+        self.glyph_width_at_scale(c, font_size, 1.0)
+    }
+
+    pub(super) fn glyph_width_at_scale(
+        &mut self,
+        c: char,
+        font_size: f32,
+        pixels_per_point: f32,
+    ) -> f32 {
         let face_key = self.resolve_face(c);
         let Some(font_face) = self.fonts_by_id.get_mut(&face_key) else {
             return 0.0;
         };
-        let metrics = font_face.styled_metrics(1.0, font_size, &VariationCoords::default());
+        let metrics =
+            font_face.styled_metrics(pixels_per_point, font_size, &VariationCoords::default());
         let Some(glyph_info) = font_face.glyph_info(c, &metrics) else {
             return 0.0;
         };
+        #[cfg(windows)]
+        if metrics.on_grid {
+            return glyph_info.advance_width_unscaled.0 * metrics.px_scale_factor
+                / pixels_per_point;
+        }
         glyph_info.advance_width_unscaled.0 * font_face.font.px_scale_factor(font_size)
     }
 
@@ -788,6 +825,9 @@ impl Font<'_> {
 /// Metrics for a font at a specific screen-space scale.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct StyledMetrics {
+    #[cfg(windows)]
+    on_grid: bool,
+
     /// The DPI part of the screen-space scale.
     pub pixels_per_point: f32,
 

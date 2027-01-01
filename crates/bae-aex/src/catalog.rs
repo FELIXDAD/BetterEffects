@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::effect::{AexEffect, Ours, Plugin};
 
+mod products;
+
 /// Owner and plug-in id of every AE effect in the registries.
 pub const OWNER: &str = bae_aex_host::model::COMPAT_PLUGIN_ID;
 
@@ -440,6 +442,7 @@ impl Drop for SaveOnExit {
 /// What the searches found.
 #[derive(Clone, Default)]
 pub struct Known {
+    pub(crate) products: products::Index,
     pub(crate) startup: Option<Arc<crate::startup::Startup>>,
     /// The effects registered: which file each is from, and the file as it was then.
     effects: Arc<Mutex<BTreeMap<String, Source>>>,
@@ -463,7 +466,7 @@ impl Known {
             return scan(folders);
         };
         startup.begin();
-        bae_aex_host::scan::scan_if(folders, |path| startup.enabled(path))
+        self.products.scan(folders, startup)
     }
 
     fn failure(&self, unused: Unused, notices: &Notices, detail: Option<String>) {
@@ -478,8 +481,8 @@ impl Known {
         self.unused.lock().push(unused);
     }
 
-    fn source(of: &Installed) -> Source {
-        (of.path.clone(), of.effect, stamp(&of.path))
+    fn source(&self, of: &Installed) -> Source {
+        (of.path.clone(), of.effect, self.products.stamp(&of.path))
     }
 
     /// What the last search found and BAE does not use, as far as it is.
@@ -498,25 +501,46 @@ impl Known {
         let names: std::collections::HashSet<&str> = (found.iter())
             .map(|f| f.descriptor.match_name.as_str())
             .collect();
-        let mut known = self.effects.lock();
-        let before = known.len();
-        known.retain(|name, _| {
-            // (BAE's own effect is behind these.)
-            if names.contains(name.as_str()) || PLUGIN_FIRST.contains(&name.as_str()) {
-                return true;
+        let held = self.products.held();
+        let keep = |name: &String| {
+            held.contains(name)
+                || names.contains(name.as_str())
+                || PLUGIN_FIRST.contains(&name.as_str())
+        };
+        let gone: std::collections::BTreeSet<_> = self
+            .effects
+            .lock()
+            .keys()
+            .filter(|name| !keep(name))
+            .cloned()
+            .collect();
+        if gone.is_empty() {
+            return 0;
+        }
+        self.products.wait_idle();
+        let _off = OFF.lock();
+        AexEffect::retire(registries, &gone);
+        self.effects.lock().retain(|name, _| !gone.contains(name));
+        registries.definitions.batch(|tx| {
+            for name in &gone {
+                tx.unregister(&registry_id(name));
             }
-            let id = registry_id(name);
-            registries.definitions.unregister(&id);
-            registries.effects.unregister(&id);
-            false
         });
-        before - known.len()
+        registries.effects.batch(|tx| {
+            for name in &gone {
+                tx.unregister(&registry_id(name));
+            }
+        });
+        gone.len()
     }
 
     /// Whether that very effect is registered.
     fn has(&self, found: &Installed) -> bool {
-        let known = self.effects.lock();
-        known.get(found.descriptor.match_name.as_str()) == Some(&Self::source(found))
+        let source = self.source(found);
+        self.effects
+            .lock()
+            .get(found.descriptor.match_name.as_str())
+            == Some(&source)
     }
 }
 
@@ -693,7 +717,7 @@ fn register_known(
 ) -> (Registered, usize) {
     let Found {
         effects: mut found,
-        others,
+        mut others,
         skipped,
         unread,
         general,
@@ -746,9 +770,10 @@ fn register_known(
             }
         }
     };
+    known.products.upgrade(&mut cache);
     let fewer_or_more = general.len() != cache.general.len();
     let as_known = |path: PathBuf| {
-        let stamp = stamp(&path);
+        let stamp = known.products.stamp(&path);
         let known = cache.general.get(&path).filter(|f| f.stamp == stamp);
         let names = known.and_then(|f| f.names.clone());
         (known.is_some(), path, GeneralFile { stamp, names })
@@ -772,8 +797,19 @@ fn register_known(
     plugins.install();
     cache.general = general.into_iter().map(|(_, path, f)| (path, f)).cold_map();
     for (path, in_ae) in unread {
-        match says_itself(&path, in_ae, &mut cache, &describe, again) {
-            Ok(effects) => found.extend(effects),
+        match says_itself(
+            &path,
+            in_ae,
+            &mut cache,
+            &describe,
+            again,
+            known.products.stamp(&path),
+        ) {
+            Ok(effects) => {
+                for effect in effects {
+                    include_announced(&mut found, &mut others, effect);
+                }
+            }
             Err((why, new)) => {
                 done.problems.push(why.clone());
                 let unused = Unused {
@@ -786,6 +822,7 @@ fn register_known(
             }
         }
     }
+    known.products.keep(&found, &done.general, registries);
     let gone = known.drop_missing(registries, &found);
     found.retain(|f| !known.has(f));
     let mut files: BTreeMap<PathBuf, Vec<Installed>> = BTreeMap::new();
@@ -798,16 +835,16 @@ fn register_known(
     let mut files: Vec<_> = files.into_iter().collect();
     // (Those that failed last time come last, and after them those that did not answer.)
     let unread = |(path, effects): &(PathBuf, Vec<Installed>)| match cache.files.get(path) {
-        Some(file) if file.stamp != stamp(path) => 1,
+        Some(file) if file.stamp != known.products.stamp(path) => 1,
         Some(file) if !file.stands(effects, again) => 2,
         Some(_) => 0,
-        None if !again && cache.silent.get(path) == Some(&stamp(path)) => 3,
+        None if !again && cache.silent.get(path) == Some(&known.products.stamp(path)) => 3,
         None => 1,
     };
     files.sort_by_cached_key(unread);
     // (One that is not tried again, since it did not start, is none.)
     let fails = |path: &PathBuf, effects: &[Installed], effect: &Installed| {
-        let stamp = stamp(path);
+        let stamp = known.products.stamp(path);
         let crashes = cache.crashes.get(path);
         let gave_up = crashes.is_some_and(|c| {
             (c.stamp, c.runner) == (stamp, cache.runner) && c.times >= CRASHES_BEFORE_GIVING_UP
@@ -922,8 +959,8 @@ fn says_itself(
     cache: &mut Cache,
     describe: &Describe,
     again: bool,
+    stamp: (u64, u64),
 ) -> Result<Vec<Installed>, (String, bool)> {
-    let stamp = stamp(path);
     let known = cache.files.get(path).filter(|f| f.stamp == stamp);
     // (Of several one that fails takes none of the others with it.)
     let failed = |effects: &[Result<EffectInfo, String>]| {
@@ -961,18 +998,44 @@ fn says_itself(
         });
         let not = |why| tracing::info!("one of {}'s effects is not there: {why}", path.display());
         let (match_name, info) = named.map_err(not).ok()?;
+        let mut descriptor = PluginDescriptor::registered(match_name);
+        descriptor.name = info.name;
+        descriptor.category = info.category;
+        if let Some(version) = info.version {
+            descriptor.version = version;
+        }
         Some(Installed {
             path: path.to_owned(),
             effect: i as u32,
-            descriptor: PluginDescriptor {
-                name: info.name,
-                category: info.category,
-                ..PluginDescriptor::registered(match_name)
-            },
+            descriptor,
             in_ae,
         })
     };
     Ok(effects.into_iter().enumerate().filter_map(effect).collect())
+}
+
+/// A file without a readable PiPL only joins the search after global setup.
+/// Keep the first of a version and the same descending order for fallbacks
+/// as in the static scan. Do not start any additional runners to compare them.
+fn include_announced(found: &mut Vec<Installed>, others: &mut Vec<Installed>, mut new: Installed) {
+    let Some(best) = found
+        .iter_mut()
+        .find(|f| f.descriptor.match_name == new.descriptor.match_name)
+    else {
+        found.push(new);
+        return;
+    };
+    let replaced = new.descriptor.version > best.descriptor.version;
+    if replaced {
+        std::mem::swap(&mut new, best);
+    }
+    let before = others.iter().position(|f| {
+        let d = &f.descriptor;
+        d.match_name == new.descriptor.match_name
+            && (d.version < new.descriptor.version
+                || (replaced && d.version == new.descriptor.version))
+    });
+    others.insert(before.unwrap_or(others.len()), new);
 }
 
 /// `why` with the file's path before it, unless it has that.
@@ -1003,7 +1066,7 @@ struct Scan {
 impl Scan {
     /// Registers `effects`, which the file at `path` has; whether they are all there then.
     fn register_file(&self, path: PathBuf, effects: Vec<Installed>, wanted: bool) -> bool {
-        let stamp = stamp(&path);
+        let stamp = self.known.products.stamp(&path);
         let blocked = blocked_quarantine(&path);
         let mut cache = self.cache.lock();
         // Crashes of this file as it is, by this runner.
@@ -1142,6 +1205,9 @@ impl Scan {
                 None => continue,
             };
             let name = installed.descriptor.match_name.as_str();
+            if self.again && self.known.effects.lock().contains_key(name) {
+                self.known.products.wait_idle();
+            }
             match register(
                 &self.registries,
                 &self.notices,
@@ -1152,7 +1218,7 @@ impl Scan {
             ) {
                 Ok(true) => {
                     tracing::debug!("AE plug-in effect {name} registered");
-                    let source = Known::source(&installed);
+                    let source = self.known.source(&installed);
                     self.known.effects.lock().insert(name.to_owned(), source);
                     let mut done = self.done.lock();
                     done.effects += 1;
@@ -1317,19 +1383,41 @@ pub(crate) fn drawn_by_bae(
     })
 }
 
-/// Registers one effect; `false` when BAE has its own.
-fn register(
+/// The disk frame key includes the registered version. A static descriptor
+/// can predate the code version reported at GLOBAL_SETUP, including its build.
+fn registered_definition(
+    desc: &PluginDescriptor,
+    info: &EffectInfo,
+) -> Result<bae_model::EffectDef, String> {
+    let mut def = effect_def(desc, &info.caps, &info.params)
+        .map_err(|e| format!("{}: {e}", desc.match_name.as_str()))?
+        .def;
+    if let Some(reported) = info.version.filter(|v| *v != desc.version)
+        && let Some(plugin) = &mut def.plugin
+    {
+        plugin.version = bae_aex_host::model::version_string(reported);
+    }
+    Ok(def)
+}
+
+/// A complete registration without any writes to the live registries.
+struct Prepared {
+    id: String,
+    effect: Arc<AexEffect>,
+    def: Arc<bae_model::EffectDef>,
+}
+
+fn prepare(
     registries: &AppEffectRegistries,
     notices: &Notices,
     runner_exe: &Path,
     installed: &Installed,
     info: &EffectInfo,
     learned: &Arc<crate::learned::Learned>,
-) -> Result<bool, String> {
+    off: &Off,
+) -> Result<Option<Prepared>, String> {
     let name = installed.descriptor.match_name.as_str();
-    let mut def = effect_def(&installed.descriptor, &info.caps, &info.params)
-        .map_err(|e| format!("{name}: {e}"))?
-        .def;
+    let mut def = registered_definition(&installed.descriptor, info)?;
     def.category = category(&def.category).to_owned();
     let id = registry_id(name).into_owned();
     let own = PLUGIN_FIRST
@@ -1342,7 +1430,7 @@ fn register(
             .get(&id)
             .is_some_and(|d| !is_plugins(&d))
     {
-        return Ok(false);
+        return Ok(None);
     }
     let plugin = Arc::new(Plugin::new(
         installed.path.clone(),
@@ -1364,10 +1452,31 @@ fn register(
     effect.options_button = info.options_button.clone();
     effect.own = own;
     effect.registries = Some(registries.clone());
-    // (Not changed until it is registered.)
+    effect.ours = in_its_place.or_else(|| drawn_by_bae(registries, &def, off));
+    Ok(Some(Prepared {
+        id,
+        effect: Arc::new(effect),
+        def: Arc::new(def),
+    }))
+}
+
+/// Registers one effect; `false` when BAE has its own.
+fn register(
+    registries: &AppEffectRegistries,
+    notices: &Notices,
+    runner_exe: &Path,
+    installed: &Installed,
+    info: &EffectInfo,
+    learned: &Arc<crate::learned::Learned>,
+) -> Result<bool, String> {
     let off = OFF.lock();
-    effect.ours = in_its_place.or_else(|| drawn_by_bae(registries, &def, &off));
-    let effect = Arc::new(effect);
+    let Some(Prepared { id, effect, def }) = prepare(
+        registries, notices, runner_exe, installed, info, learned, &off,
+    )?
+    else {
+        return Ok(false);
+    };
+    let name = installed.descriptor.match_name.as_str();
     AexEffect::track(&effect);
     let owner = Owner::plugin(OWNER);
     // Project readers take a published definition as ready to render.
@@ -1377,8 +1486,18 @@ fn register(
         .map_err(|e| format!("{name}: {e}"))?;
     registries
         .definitions
-        .replace(owner, id.as_str(), Arc::new(def))
+        .replace(owner, id.as_str(), def)
         .map_err(|e| format!("{name}: {e}"))?;
+    // Publish only the winning, installed definition. The separate menu
+    // process is still started lazily, on the user's first command.
+    if !info.commands.is_empty() {
+        crate::stay::effect_commands(
+            &installed.path,
+            installed.effect,
+            name,
+            info.commands.clone(),
+        );
+    }
     Ok(true)
 }
 
@@ -1456,6 +1575,7 @@ mod tests {
                     return Ok(vec![Err(format!("{NOT_PROVIDED}A Suite v1"))]);
                 }
                 Ok(vec![Ok(EffectInfo {
+                    version: None,
                     match_name: format!("Vendor {name}"),
                     name,
                     category: "Test".into(),
@@ -1534,6 +1654,7 @@ mod tests {
                 asked.fetch_add(1, Ordering::Relaxed);
                 let name = path.file_stem().unwrap().to_string_lossy().into_owned();
                 Ok(vec![Ok(EffectInfo {
+                    version: None,
                     match_name: name.clone(),
                     name,
                     category: "Test".into(),
@@ -1629,6 +1750,7 @@ mod tests {
                             return Ok(Vec::new());
                         }
                         Ok(vec![Ok(EffectInfo {
+                            version: None,
                             name: "Needed".into(),
                             category: "Test".into(),
                             match_name: "Needed".into(),
@@ -1704,6 +1826,7 @@ mod tests {
                     ));
                 }
                 Ok(vec![Ok(EffectInfo {
+                    version: None,
                     match_name: format!("Vendor {name}"),
                     name,
                     category: "Test".into(),
@@ -2018,8 +2141,66 @@ mod tests {
         }
     }
 
+    #[test]
+    fn announced_versions_compete_with_static_copies_in_order() {
+        let named = |file: &str, major| {
+            let mut d = PluginDescriptor::registered(MatchName::new("One").unwrap());
+            d.version.major = major;
+            Installed {
+                path: file.into(),
+                descriptor: d,
+                effect: 0,
+                in_ae: false,
+            }
+        };
+        let mut found = vec![named("seven", 7)];
+        let mut others = vec![named("tie", 7), named("old", 2)];
+        for new in [named("last", 7), named("eight", 8), named("five", 5)] {
+            include_announced(&mut found, &mut others, new);
+        }
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, Path::new("eight"));
+        let names = others.iter().map(|f| f.path.as_path()).collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["seven", "tie", "last", "five", "old"].map(Path::new)
+        );
+        // A pre-version cache can still be read. New entries keep the reported version.
+        let mut info = described("One");
+        for version in [None, Some(found[0].descriptor.version)] {
+            info.version = version;
+            let bytes = serde_json::to_vec(&info).unwrap();
+            let got = bae_model::read_json::<EffectInfo>(&bytes).unwrap();
+            assert_eq!(got.version, version);
+        }
+    }
+
+    #[test]
+    fn reported_build_overrides_the_static_version_in_registered_frame_inputs() {
+        let d = PluginDescriptor::registered(MatchName::new("One").unwrap());
+        let mut info = described("One");
+        let version = |i: &EffectInfo| {
+            registered_definition(&d, i)
+                .unwrap()
+                .plugin
+                .unwrap()
+                .version
+        };
+        let old = version(&info);
+        assert_eq!(old, bae_aex_host::model::version_string(d.version));
+        let mut reported = d.version;
+        reported.build = reported.build.wrapping_add(1);
+        info.version = Some(reported);
+        assert_eq!(
+            version(&info),
+            bae_aex_host::model::version_string(reported)
+        );
+        assert_ne!(old, version(&info));
+    }
+
     fn described(match_name: &str) -> EffectInfo {
         EffectInfo {
+            version: None,
             name: match_name.into(),
             category: "Test".into(),
             match_name: match_name.into(),
@@ -2124,6 +2305,7 @@ mod tests {
                 Box::new(move |_, _| {
                     counted.fetch_add(1, Ordering::SeqCst);
                     Ok(vec![Ok(EffectInfo {
+                        version: None,
                         name: "Told".into(),
                         category: "Test".into(),
                         match_name: "Vendor Told".into(),
@@ -2244,6 +2426,7 @@ mod tests {
                     crash()
                 } else {
                     Ok(vec![Ok(EffectInfo {
+                        version: None,
                         name: "Fuse".into(),
                         category: "Test".into(),
                         match_name: "Vendor Fuse".into(),

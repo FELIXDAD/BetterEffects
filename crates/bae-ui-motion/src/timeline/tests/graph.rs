@@ -1,7 +1,7 @@
 //! Graph Editor: value and speed graphs, key and handle drags, the transform box, snapping, its bottom buttons and frame cost.
 
 use super::*;
-use crate::graph::BOX_MARGIN;
+use crate::graph::BOX_GRIP_HALF;
 
 #[test]
 fn shift_f3_and_the_switch_toggle_the_graph_editor() {
@@ -51,6 +51,7 @@ fn value_graph_key_drag_changes_time_and_value_in_one_undo_step() {
     assert_eq!(spec.keyframes.len(), 2);
 }
 
+mod paths;
 mod remap;
 
 /// AE has no keyframe above an Opacity of 100 %.
@@ -211,6 +212,98 @@ fn speed_graph_handle_snaps_to_zero_speed() {
     assert!(h.spec(POS).keyframes[&Time::ZERO].ease_out[0].speed > 0.0);
 }
 
+/// AE 26.2.1: one continuous drag down through zero and back up. Both
+/// endpoints are selected for the handle, the last one at zero speed.
+/// Measure displayed pixels as well as the unrounded speed in the preview.
+#[test]
+fn rotation_speed_snap_with_the_other_selected_key_at_zero() {
+    let offsets: [i32; 30] = [
+        20, 14, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1, -3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12,
+        14, 20,
+    ];
+    let mut differences = Vec::new();
+    for (snap, handle) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut h = H::new();
+        h.run("comp.set_settings", json!({"comp":h.comp, "fps":25}));
+        h.keys(ROT, &[(1., float(0.)), (4., float(300.))]);
+        let keys = [h.key(ROT, 1.), h.key(ROT, 4.)];
+        h.run("key.ease", json!({"keys":keys}));
+        h.run(
+            "key.edit",
+            json!({"edits":[{
+                "key": keys[0], "ease_out":[{"speed":200., "influence":100./3.}]
+            }]}),
+        );
+        let selection = if snap && !handle {
+            &keys[..1]
+        } else {
+            &keys[..]
+        };
+        h.session().lock().selected_keys = selection.to_vec();
+        let mut tl = h.graph();
+        tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+        tl.graph_editor().settings.snap = snap;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let va = vaxis(&mut tl, ROT);
+        let zero = va.y(0.);
+        let from = if handle {
+            handle_pos(&mut tl, &keys[0], true)
+        } else {
+            key_pos(&mut tl, &keys[0], 0)
+        };
+        assert!((from.y - va.y(200.)).abs() < 0.1);
+        assert!((key_pos(&mut tl, &keys[1], 0).y - zero).abs() < 0.1);
+        h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+        h.frame(
+            &mut tl,
+            vec![button(from, true, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        let move_to = |h: &mut H, tl: &mut TimelinePanel, y| {
+            h.frame(
+                tl,
+                vec![Event::PointerMoved(pos2(from.x, y))],
+                Modifiers::NONE,
+            )
+        };
+        move_to(&mut h, &mut tl, from.y + 15.);
+        for offset in offsets {
+            let at = zero.round() - offset as f32;
+            assert!(move_to(&mut h, &mut tl, at).invocations.is_empty());
+            let session = h.session();
+            let s = session.lock();
+            assert_eq!(s.selected_keys, selection);
+            let preview = s
+                .key_preview
+                .as_ref()
+                .expect("held drag")
+                .specs
+                .first()
+                .unwrap();
+            let frames = &preview.spec.keyframes;
+            assert_eq!(frames[&keys[1].time].ease_in[0].speed, 0.);
+            let speed = frames[&keys[0].time].ease_out[0].speed;
+            let shown = zero.round() - handle_pos(&mut tl, &keys[0], true).y.round();
+            let snapped = snap && handle && offset.abs() < 8;
+            let want = if snapped { 0. } else { offset as f32 };
+            if shown != want || (snapped && speed != 0.) {
+                differences.push((snap, handle, zero, offset, shown, speed, want));
+            }
+        }
+        let release = pos2(from.x, zero.round() - 20.);
+        let r = h.frame(
+            &mut tl,
+            vec![button(release, false, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        assert_eq!(r.invocations.len(), 1);
+    }
+    assert!(
+        differences.is_empty(),
+        "snap, handle, zero, offset, shown, speed, AE: {differences:?}"
+    );
+}
+
 #[test]
 fn dragging_one_handle_moves_the_handles_of_all_selected_keys() {
     let mut h = H::new();
@@ -296,8 +389,8 @@ fn transform_box_scales_times_about_the_opposite_edge() {
         .last
         .selection_box
         .expect("box around 3 keys");
-    // Right edge handle (drawn outside the keys): double the width.
-    let handle = pos2(b.right() + BOX_MARGIN, b.center().y);
+    // Right edge of the grip: double the width.
+    let handle = pos2(b.right() + BOX_GRIP_HALF, b.center().y);
     let r = h.drag(
         &mut tl,
         handle,
@@ -600,6 +693,7 @@ fn graph_editor_frame_cost() {
     }
     h.session().lock().selected_layers = layers.clone();
     let mut tl = TimelinePanel::default();
+    tl.graph_editor().settings.show_animated = true;
     let n = 30;
     let measure = |h: &mut H, tl: &mut TimelinePanel, label: &str, graph: bool, drag: bool| {
         h.session().lock().graph_editor = graph;
@@ -791,7 +885,7 @@ fn transform_box_corner_modifiers_and_anchor() {
     h.session().lock().selected_keys = vec![k1.clone(), k2.clone()];
     let mut tl = h.graph();
     let b = tl.graph_editor().last.selection_box.expect("box");
-    let corner = pos2(b.right() + BOX_MARGIN, b.bottom() + BOX_MARGIN);
+    let corner = pos2(b.right() + BOX_GRIP_HALF, b.bottom() + BOX_GRIP_HALF);
     let val = |h: &H, secs: f64| {
         h.spec(ROT).keyframes[&Time::from_seconds(secs)]
             .value
@@ -1018,7 +1112,7 @@ fn speed_box_yields_to_one_sided_rotation_endpoints() {
 }
 
 #[test]
-fn speed_box_leaves_room_for_flat_and_short_handles() {
+fn speed_box_short_arms_are_six_points_and_leave_both_keys_selectable() {
     let mut h = H::new();
     h.keys(ROT, &[(1., float(0.)), (3., float(45.))]);
     let keys = [h.key(ROT, 1.), h.key(ROT, 3.)];
@@ -1030,8 +1124,14 @@ fn speed_box_leaves_room_for_flat_and_short_handles() {
     for (i, key) in keys.iter().enumerate() {
         let handle = handle_pos(&mut tl, key, i == 0);
         let point = key_pos(&mut tl, key, 0);
-        assert!(handle.distance(point) > 6.);
-        let r = h.drag(&mut tl, handle, handle - vec2(0., 25.), Modifiers::NONE);
+        assert!((handle.distance(point) - 6.).abs() < 0.1);
+        h.click(&mut tl, point, Modifiers::NONE);
+        assert_eq!(h.session().lock().selected_keys, std::slice::from_ref(key));
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        // A real pointer can grab the arm slightly off center. A vertical
+        // drag still edits speed only.
+        let grab = handle + vec2(if i == 0 { 1. } else { -1. }, 0.);
+        let r = h.drag(&mut tl, grab, grab - vec2(0., 25.), Modifiers::NONE);
         h.apply(&r);
         let spec = h.spec(ROT);
         let k = &spec.keyframes[&key.time];
@@ -1039,8 +1139,44 @@ fn speed_box_leaves_room_for_flat_and_short_handles() {
         assert!(e.speed > 0.);
         assert!((e.influence - 0.1).abs() < 0.01);
         h.undo();
+        h.session().lock().selected_keys = keys.to_vec();
         h.frame(&mut tl, vec![], Modifiers::NONE);
     }
+}
+
+#[test]
+fn speed_box_sides_cross_key_centers_with_eight_point_grips() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(0.)), (4., float(180.))]);
+    let keys = [h.key(ROT, 1.), h.key(ROT, 4.)];
+    h.run(
+        "key.ease",
+        json!({"keys":[keys[1]],"mode":"ease_in","influence":0.1}),
+    );
+    h.session().lock().selected_keys = keys.to_vec();
+    let mut tl = h.graph();
+    tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let bounds = tl.graph_editor().last.selection_box.unwrap();
+    for (i, center) in [bounds.left_center(), bounds.right_center()]
+        .into_iter()
+        .enumerate()
+    {
+        let k = key_pos(&mut tl, &keys[i], 0);
+        assert!((k.x - center.x).abs() < 0.1);
+        assert!(
+            h.painted_fills.iter().any(|(r, color)| {
+                *color == bae_ui::theme::color::TEXT_STRONG
+                    && r.center().distance(center) < 0.1
+                    && (r.width() - 8.).abs() < 0.1
+            }),
+            "missing grip at {center:?}"
+        );
+    }
+    let end = key_pos(&mut tl, &keys[1], 0);
+    h.click(&mut tl, end, Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_keys, [keys[1].clone()]);
 }
 
 #[test]
@@ -1167,4 +1303,48 @@ fn direction_handles_edit_both_linear_time_endpoints_without_a_conversion_click(
             assert_eq!(h.spec(ATTR), before);
         }
     }
+}
+
+/// With no pinned graph, selecting a layer alone leaves an empty editor.
+/// A manual choice to include animated properties survives reopening the graph.
+#[test]
+fn graph_filter_defaults_to_selected_and_pinned_properties() {
+    let mut h = H::new();
+    h.keys(ROT, &[(0., float(0.)), (1., float(90.))]);
+    h.keys(POS, &[(0., vec3(0., 0.)), (1., vec3(30., 80.))]);
+    let mut tl = TimelinePanel::default();
+    let session = h.session();
+    let position = (h.layer.clone(), POS.to_owned());
+    let rotation = (h.layer.clone(), ROT.to_owned());
+    {
+        let mut s = session.lock();
+        s.graph_editor = true;
+        s.selected_layers = vec![h.layer.clone()];
+    }
+    let mut shown = |tl: &mut TimelinePanel| {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        tl.graph_editor()
+            .last
+            .vaxes
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(shown(&mut tl).is_empty());
+    session.lock().selected_props = vec![position.clone()];
+    assert_eq!(shown(&mut tl), vec![position.clone()]);
+    session.lock().graph_set = vec![rotation.clone()];
+    assert_eq!(shown(&mut tl), vec![position, rotation.clone()]);
+    session.lock().selected_props.clear();
+    assert_eq!(shown(&mut tl), vec![rotation]);
+    {
+        let settings = &mut tl.graph_editor().settings;
+        settings.show_animated = true;
+        settings.show_set = false;
+    }
+    session.lock().graph_editor = false;
+    shown(&mut tl);
+    session.lock().graph_editor = true;
+    assert_eq!(shown(&mut tl).len(), 2);
+    assert!(!tl.graph_editor().settings.show_set);
 }

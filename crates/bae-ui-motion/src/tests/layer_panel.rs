@@ -757,14 +757,23 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     let a = read(&h.stage);
     assert_eq!((a[0].start, a[0].base, a[0].end), (t(2), t(4), t(7)));
     assert!(a[0].reaches(t(6), t(7)) && !a[0].reaches(t(6), t(5)));
-    h.run("roto.stroke", stroke(10));
+    let mut quick = stroke(10);
+    quick["manual"] = json!(false);
+    quick["quick"] = json!(true);
+    h.run("roto.stroke", quick);
     let b = read(&h.stage);
     assert_eq!(b.len(), 2);
     assert_eq!(b[1].start, t(8));
     assert_eq!(b[1].base, t(10));
     assert!(!b[1].reaches(t(4), t(8)));
+    let segments = |stage: &Stage| {
+        let prim = stage.prim(&fx).unwrap();
+        bae_vision::segments(prim.value(&param_attr(STROKES))).to_vec()
+    };
+    let before = segments(&h.stage);
     h.run("roto.span", json!({"effect":fx,"base":t(4)}));
     assert_eq!(read(&h.stage), b[1..]);
+    assert_eq!(segments(&h.stage), before[2..]);
     h.stage.undo(&h.author).unwrap();
     assert_eq!(read(&h.stage), b);
     let mut split = stroke(3);
@@ -772,6 +781,22 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     h.run("roto.stroke", split);
     assert_eq!(read(&h.stage).len(), 3);
     h.stage.undo(&h.author).unwrap();
+    assert_eq!(segments(&h.stage), before);
+    let correction = json!({
+        "layer":layer, "time":t(5), "points":[[81.,39.],[82.,44.]],
+        "radius":3., "background":true
+    });
+    h.run("roto.stroke", correction.clone());
+    let corrected = segments(&h.stage);
+    assert_eq!(corrected.len(), before.len() + 2);
+    assert!(
+        corrected[before.len()..]
+            .iter()
+            .all(|s| s[0] == t(5).0 as f64 && s[1] == -3.)
+    );
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(segments(&h.stage), before);
+    h.run("roto.stroke", correction);
     let dir = tempfile::tempdir().unwrap();
     let matte = dir.path().join("matte.png");
     write_matte(&matte);
@@ -783,11 +808,16 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     Project::from_stage(h.stage).save_as(&path).unwrap();
     h.stage = Project::open(path).unwrap().stage;
     assert_eq!(read(&h.stage), b);
+    assert_eq!(segments(&h.stage), corrected);
     let prim = h.stage.prim(&fx).unwrap();
     assert_eq!(
         prim.value(&param_attr(STROKE_MODES)),
-        Some(&Value::FloatList(vec![0., 1., 1.]))
+        Some(&Value::FloatList(vec![3., 1., 2., 3., 3.]))
     );
+    for (mode, segment) in [1., 2.].into_iter().zip(&corrected[1..3]) {
+        assert!(bae_vision::carries_correction(mode, segment[1]));
+        assert_eq!(segment[1] as f32, 4.);
+    }
     assert!(
         prim.value(&param_attr(FROZEN))
             .and_then(Value::as_prim_ref)

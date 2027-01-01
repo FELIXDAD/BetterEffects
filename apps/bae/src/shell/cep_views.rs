@@ -22,7 +22,7 @@ mod web;
 
 enum Page {
     Cep(Arc<Loaded>),
-    Panel(web::Bridge),
+    Panel(Box<web::Bridge>),
 }
 
 impl Page {
@@ -153,6 +153,7 @@ impl Drop for View {
 /// The WebViews of the open CEP panels, and the menus their pages set.
 #[derive(Default)]
 pub(super) struct CepViews {
+    panel_drag: Option<crate::document::panels::Drag>,
     views: HashMap<PanelId, View>,
     /// What pages posted, in order.
     /// The context menus pages set.
@@ -166,7 +167,9 @@ pub(super) struct CepViews {
     /// Extensions without a window to start with the next sync, and whether
     /// those that start with BAE were.
     to_start: Vec<Arc<Loaded>>,
-    activated: bool,
+    /// Those that start with BAE were started, of the extensions as they were then
+    /// ([`crate::cep::Extensions::changes`]).
+    activated: Option<usize>,
     /// Background pages that closed themselves since the last sync.
     stopped: Vec<PanelId>,
     /// How often the page of each panel ended by itself, and the panels whose page did so too
@@ -202,22 +205,25 @@ impl CepViews {
         frame: &crate::cep::Frame,
         cache: &std::path::Path,
         #[cfg_attr(not(windows), expect(unused_variables))] wake: &Rc<dyn Fn()>,
+        proxy: &super::Proxy,
     ) -> Vec<PanelId> {
-        if !self.activated {
-            self.activated = true;
-            for loaded in &pages.extensions.0 {
+        let changes = pages.extensions.changes();
+        if self.activated != Some(changes) {
+            self.activated = Some(changes);
+            for loaded in pages.extensions.all() {
                 if loaded.is_background()
                     && crate::cep::APPLICATION_ACTIVATE
                         .iter()
                         .any(|e| loaded.starts_on(e))
                 {
-                    self.start(loaded.clone());
+                    self.start(loaded, &pages.extensions);
                 }
             }
         }
         #[cfg(windows)]
         self.renew();
-        for loaded in std::mem::take(&mut self.to_start) {
+        let to_start = std::mem::take(&mut self.to_start).into_iter();
+        for loaded in to_start.filter(|loaded| pages.extensions.has(loaded)) {
             match loaded.trust.get() {
                 None => {
                     self.to_start.push(loaded);
@@ -255,11 +261,13 @@ impl CepViews {
             .filter(|(panel, view)| {
                 (!view.background && !open.contains(panel))
                     || matches!(&view.loaded, Page::Panel(p) if p.revoked())
+                    || matches!(&view.loaded, Page::Cep(p) if !pages.extensions.has(p))
             })
             .map(|(panel, _)| panel.clone())
             .collect();
         closed.append(&mut self.stopped);
         for panel in &closed {
+            pages.host.set_parent(panel, None);
             self.views.remove(panel);
             self.context_menus.remove(panel);
             self.flyouts_open.remove(panel);
@@ -293,22 +301,27 @@ impl CepViews {
             }
             if !self.views.contains_key(&placement.panel) {
                 let created = if let Some(loaded) = pages.extensions.by_key(&placement.key) {
+                    pages.host.set_parent(&placement.panel, Some(&host));
                     self.create(
                         &host,
-                        loaded,
+                        &loaded,
                         pages,
                         Some(shown.bounds),
                         &placement.panel,
                         cache,
                     )
-                    .map(|w| (w, Page::Cep(loaded.clone())))
+                    .map(|w| (w, Page::Cep(loaded)))
                 } else {
                     let Some(page) = frame.pages.lock().unwrap().get(&placement.key).cloned()
                     else {
                         continue;
                     };
-                    web::create(&host, shown.bounds, page, pages.host.wake.clone(), cache)
-                        .map(|(w, p)| (w, Page::Panel(p)))
+                    let proxy = proxy.clone();
+                    let notify = Arc::new(move || {
+                        let _ = proxy.send_event(super::UserEvent::PanelMessage);
+                    });
+                    web::create(&host, shown.bounds, page, notify, cache)
+                        .map(|(w, p)| (w, Page::Panel(Box::new(p))))
                 };
                 match created {
                     Ok((webview, loaded)) => {
@@ -341,6 +354,7 @@ impl CepViews {
             if let Some(view) = self.views.get_mut(&placement.panel) {
                 // Its panel moved into another window.
                 if view.parent != placement.viewport && reparent(view, &host) {
+                    pages.host.set_parent(&placement.panel, Some(&host));
                     view.parent = placement.viewport;
                     anew(view);
                 }
@@ -503,6 +517,24 @@ impl CepViews {
         self.views.iter().find(|(_, v)| has(v)).map(|(p, _)| p)
     }
 
+    /// Only a visible, enabled page may take the keyboard back.
+    pub fn refocus(&self, panel: &PanelId) -> bool {
+        let Some(view) = self.views.get(panel).filter(|v| v.drawn) else {
+            return true;
+        };
+        let Some(shown) = view.shown.as_ref().filter(|s| s.visible) else {
+            return true;
+        };
+        // The frame which consumed Enter still has the alert's cutout.
+        if shown.inert {
+            return false;
+        }
+        if let Err(error) = view.webview.focus() {
+            tracing::debug!("cannot return the keyboard to a CEP page: {error}");
+        }
+        true
+    }
+
     /// The window `panel`'s page is in.
     pub fn viewport_of(&self, panel: &PanelId) -> Option<egui::ViewportId> {
         self.views.get(panel).map(|v| v.parent)
@@ -510,10 +542,18 @@ impl CepViews {
 
     /// A floating panel window closes: the pages in it go into `main`,
     /// hidden, until their panels are drawn again.
-    pub fn move_out(&mut self, from: egui::ViewportId, main: &winit::window::Window) {
-        for view in self.views.values_mut().filter(|v| v.parent == from) {
+    pub fn move_out(
+        &mut self,
+        from: egui::ViewportId,
+        main: &Arc<winit::window::Window>,
+        host: Option<&crate::cep::HostCalls>,
+    ) {
+        for (panel, view) in self.views.iter_mut().filter(|(_, v)| v.parent == from) {
             show(view, None);
             if reparent(view, main) {
+                if let Some(host) = host {
+                    host.set_parent(panel, Some(main));
+                }
                 view.parent = egui::ViewportId::ROOT;
                 anew(view);
             }
@@ -694,9 +734,13 @@ impl CepViews {
 
     /// Starts the page of `loaded`, an extension without a window, hidden
     /// (with the next sync), unless it runs.
-    pub fn start(&mut self, loaded: Arc<Loaded>) {
-        let running = self.views.values().any(|v| v.loaded.key() == loaded.key)
-            || self.to_start.iter().any(|l| l.key == loaded.key);
+    pub fn start(&mut self, loaded: Arc<Loaded>, there: &crate::cep::Extensions) {
+        let same = |l: &Arc<Loaded>| l.key == loaded.key && there.has(l);
+        let running = self
+            .views
+            .values()
+            .any(|v| matches!(&v.loaded, Page::Cep(p) if same(p)))
+            || self.to_start.iter().any(same);
         if !running {
             self.to_start.push(loaded);
         }
@@ -749,12 +793,14 @@ impl CepViews {
     }
 
     /// Whether there is nothing to sync: no page open or to start.
-    pub fn is_idle(&self) -> bool {
+    pub fn is_idle(&self, extensions: &crate::cep::Extensions) -> bool {
         #[cfg(windows)]
         if !self.ends.is_empty() {
             return false;
         }
-        self.views.is_empty() && self.activated && self.to_start.is_empty()
+        self.views.is_empty()
+            && self.activated == Some(extensions.changes())
+            && self.to_start.is_empty()
     }
 }
 

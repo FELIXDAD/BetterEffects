@@ -29,6 +29,13 @@ struct Folder(PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        if self
+            .0
+            .parent()
+            .is_some_and(|root| root.join(crate::store::JOURNAL).exists())
+        {
+            return;
+        }
         // (After it was installed there is none.)
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -41,8 +48,13 @@ pub(crate) const GOING: &str = ".old-";
 /// A name nobody else has.
 pub(crate) fn passing(root: &Path, kind: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    root.join(format!("{kind}{}-{n}", std::process::id()))
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("{kind}{}-{n}", std::process::id()));
+        if !path.exists() {
+            return path;
+        }
+    }
 }
 
 impl Staged {
@@ -64,11 +76,9 @@ impl Staged {
             false => files::inside(from)?,
         };
         let folder = passing(root, COMING);
-        if folder.exists() {
-            // (Of a BAE with the same number that was ended.)
-            fs::remove_dir_all(&folder).map_err(|e| Problem::from(e).at(root))?;
-        }
-        fs::create_dir_all(&folder).map_err(|e| Problem::from(e).at(root))?;
+        fs::create_dir_all(root)
+            .and_then(|()| fs::create_dir(&folder))
+            .map_err(|e| Problem::from(e).at(root))?;
         let folder = Folder(folder);
         if is_folder {
             copy(from, &folder.0)?;
@@ -83,7 +93,25 @@ impl Staged {
                 })?;
         }
         files::sweep(&folder.0, source)?;
-        Self::look(folder)
+        let staged = Self::look(folder)?;
+        if !is_folder
+            && !source
+            && staged.has_assets()
+            && fs::metadata(from)?.len() > bae_plugin::manifest::ASSET_LIMIT
+        {
+            return Err(Problem::Unreadable(
+                "asset packages are limited to 30 MB".into(),
+            ));
+        }
+        Ok(staged)
+    }
+
+    pub(crate) fn has_assets(&self) -> bool {
+        self.package
+            .manifest
+            .data
+            .iter()
+            .any(|d| d.file_limit() == bae_plugin::manifest::ASSET_LIMIT)
     }
 
     fn look(folder: Folder) -> Result<Self, Problem> {
@@ -103,12 +131,40 @@ impl Staged {
             tracing::info!("{}: {error}", manifest.display());
         }
         let package = Package::load(&source).map_err(Problem::unloadable)?;
+        let m = &package.manifest;
+        if m.ae_extensions.is_empty() && m.ae_plugins.is_empty() && m.panels.is_empty() {
+            let scripts = m.script.is_some() || !m.tools.is_empty() || !m.exports.js.is_empty();
+            for (name, _) in &files {
+                let Some((_, ext)) = name.rsplit_once('.') else {
+                    continue;
+                };
+                let is = |kind: &str| ext.eq_ignore_ascii_case(kind);
+                if is("html")
+                    || (is("jsx") || is("jsxinc")) && m.ae_scripts.is_empty()
+                    || is("mjs") && !scripts
+                    || is("js") && !scripts && m.ae_scripts.is_empty()
+                {
+                    return Err(Problem::File(name.clone()));
+                }
+            }
+        }
         // (Loading does not look for them: it is asked once, here.)
         let loops = package.check_loops();
         if !loops.is_empty() {
             return Err(Problem::Loops(loops));
         }
         let (fingerprint, size) = files::fingerprint(&files)?;
+        if size > bae_plugin::manifest::ASSET_LIMIT
+            && package
+                .manifest
+                .data
+                .iter()
+                .any(|d| d.file_limit() == bae_plugin::manifest::ASSET_LIMIT)
+        {
+            return Err(Problem::Unreadable(
+                "unpacked asset packages are limited to 30 MB".into(),
+            ));
+        }
         Ok(Self {
             folder,
             package,
@@ -157,7 +213,7 @@ impl Staged {
         if id::is_first_party(self.id()) {
             return Err(Problem::Reserved(self.id().to_owned()));
         }
-        if self.level() == Level::Native {
+        if crate::ask::has_library(self.manifest()) {
             return Err(Problem::Native);
         }
         let version = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");

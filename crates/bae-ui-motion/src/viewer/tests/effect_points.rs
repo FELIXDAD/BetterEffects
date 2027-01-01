@@ -2,6 +2,128 @@
 
 use super::*;
 
+fn ramp() -> (H, PrimPath) {
+    let (mut h, _) = point_viewer();
+    let layer = h.layer("solid");
+    h.select(&[&layer]);
+    let effect = path(
+        &h.run(
+            "effect.apply",
+            json!({"layers":[layer], "match_name":"ADBE Ramp"}),
+        )["effects"][0],
+    );
+    for (id, xy) in [(1, [120., 90.]), (3, [520., 270.])] {
+        let attr = bae_model::effect::param_attr(id);
+        h.run(
+            "attr.set",
+            json!({"path":effect, "attr":attr, "value":Value::Vec2(xy)}),
+        );
+    }
+    h.tools().lock().set(Tool::Selection);
+    (h, effect)
+}
+
+fn ramp_controls(side_first: bool) -> (H, PrimPath, String) {
+    let (mut h, fx) = ramp();
+    let def = crate::effects::registries(&h.resources)
+        .unwrap()
+        .def("ADBE Ramp")
+        .unwrap();
+    let label = crate::effects::param_label("ADBE Ramp", def.param(1).unwrap());
+    h.side = Some(Box::new(crate::EffectControlsPanel::default()));
+    h.side_first = side_first;
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    (h, fx, label)
+}
+
+fn shows_point(h: &H, x: f64, y: f64) -> bool {
+    let at = h.screen(x, y);
+    h.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Circle(c)
+        if c.center.distance(at) < 0.1 && c.radius == 4.5)
+    })
+}
+
+#[test]
+fn effect_point_timeline_property_shows_both_handles_and_allows_a_live_drag() {
+    let (mut h, fx) = ramp();
+    let attr = bae_model::effect::param_attr(1);
+    h.session().lock().selected_props = vec![(fx.clone(), attr.clone())];
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 120., 90.) && shows_point(&h, 520., 270.));
+    assert!(
+        h.session().lock().selected_effects.is_empty(),
+        "Delete still acts on the property"
+    );
+    h.session()
+        .lock()
+        .selected_props
+        .push((fx.clone(), bae_model::effect::param_attr(3)));
+    h.drag_to((120., 90.), (180., 115.), Modifiers::NONE);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_props.len(), 2);
+    assert!(shows_point(&h, 180., 115.));
+    assert_eq!(h.value(&fx, &attr), Some(Value::Vec2([120., 90.])));
+    let r = h.release((180., 115.), Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert!(close(vec2v(h.value(&fx, &attr)), [180., 115.]));
+}
+
+#[test]
+fn effect_point_controls_hide_when_two_effects_on_one_layer_are_selected() {
+    let (mut h, fx) = ramp();
+    let layer = h.session().lock().selected_layers[0].clone();
+    let blur = path(
+        &h.run(
+            "effect.apply",
+            json!({"layers":[layer], "match_name":"ADBE Radial Blur"}),
+        )["effects"][0],
+    );
+    h.session().lock().select_effects(vec![fx.clone(), blur]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(!shows_point(&h, 120., 90.) && !shows_point(&h, 520., 270.));
+    h.session().lock().select_effects(vec![fx]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 120., 90.) && shows_point(&h, 520., 270.));
+}
+
+#[test]
+fn effect_point_pick_keeps_the_start_and_end_in_view() {
+    let (mut h, fx, label) = ramp_controls(false);
+    let at = h.labeled(&label).unwrap();
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    h.pointer_button(at, true, Modifiers::NONE);
+    h.pointer_button(at, false, Modifiers::NONE);
+    assert_eq!(h.session().lock().point_pick, Some((fx, 1)));
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 120., 90.) && shows_point(&h, 520., 270.));
+    h.escape();
+    assert!(h.session().lock().point_pick.is_none());
+}
+
+#[test]
+fn effect_point_scrubbing_a_number_reveals_its_handles() {
+    let (mut h, fx, label) = ramp_controls(true);
+    let start = h.labeled(&bae_ui::a11y::context(&[&label, "X"])).unwrap();
+    let end = start + vec2(25., 0.);
+    h.move_to(start, Modifiers::NONE, Vec::new());
+    h.pointer_button(start, true, Modifiers::NONE);
+    assert!(!shows_point(&h, 520., 270.));
+    h.move_to(end, Modifiers::NONE, Vec::new());
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(shows_point(&h, 520., 270.));
+    let r = h.pointer_button(end, false, Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert!(shows_point(&h, 520., 270.));
+    assert_eq!(
+        h.session().lock().selected_props,
+        [(fx, bae_model::effect::param_attr(1))]
+    );
+}
+
 #[test]
 fn effect_point_crosshairs_drag_with_the_selection_tool() {
     let mut h = H::new();

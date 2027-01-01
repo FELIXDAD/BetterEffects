@@ -267,6 +267,9 @@ pub(crate) fn check_command(
     // Nor can a generic attribute command write an Asset's file reference
     // (`file:original` …): that would point footage at any path.
     if let Some(attr) = file_attr(params) {
+        if attr.starts_with("extension:") {
+            return Err("private extension data".into());
+        }
         return Err(format!(
             "`{attr}` is a file reference: command `{id}` cannot set it without a host-granted file handle"
         ));
@@ -278,7 +281,7 @@ pub(crate) fn check_command(
 /// `bae_model::asset::file`) that command `params` name: an `attr` string, an
 /// `attrs` list, or the keys of an `attrs` map, at any depth.
 fn file_attr(params: &Json) -> Option<&str> {
-    let file = |name: &str| name.starts_with("file:");
+    let file = |name: &str| name.starts_with("file:") || name.starts_with("extension:");
     match params {
         Json::Object(map) => map
             .iter()
@@ -1761,8 +1764,16 @@ impl RunState<'_, '_, '_> {
                 && let Some(layer) = query::owning_layer(self.stage(), &key.path)
             {
                 seen.insert(prop);
+                if layers.insert(layer.clone()) {
+                    rows.layers.push(layer.clone());
+                }
                 if !explicit.contains(&prop) {
                     rows.props.push((key.path.clone(), key.attr.clone()));
+                } else if self.selected_groups.contains(&key.path) {
+                    // The view already supplied this property's owning row.
+                    // Walking past it would add an outer shape group or turn
+                    // a pin selection into an explicit effect selection.
+                    continue;
                 }
                 // Include containing groups for a key-only selection without
                 // making those groups targets for Delete in the timeline.
@@ -1778,9 +1789,6 @@ impl RunState<'_, '_, '_> {
                     {
                         rows.groups.push(path);
                     }
-                }
-                if layers.insert(layer.clone()) {
-                    rows.layers.push(layer);
                 }
             }
         }
@@ -2276,12 +2284,16 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if s.by_agent && op == "post" && shows {
                 return Ok(Json::Null);
             }
-            if op == "photoshop" {
+            if op == "photoshop" || op == "importProject" {
+                if s.access != crate::ProjectAccess::Write {
+                    return Err("this plugin requires project write permission".into());
+                }
                 let params = desktop.call(&s.scope, s.stage(), &op, given)?;
-                let id = "item.import_photoshop";
+                let id = if op == "importProject" { "ae.import" } else { "item.import_photoshop" };
                 let cmd = (s.env.commands)(id).ok_or_else(|| format!("{id} unavailable"))?;
+                let mut out = cmd.run_json(s.tx, params).map_err(|e| e.to_string())?;
                 s.generation += 1;
-                return cmd.run_json(s.tx, params).map_err(|e| e.to_string());
+                return Ok(if op == "importProject" { out["folder"].take() } else { out });
             }
             if !matches!(op.as_str(), "import" | "replaceFile" | "setProxy") {
                 return desktop.call(&s.scope, s.stage(), &op, given);
@@ -2804,6 +2816,16 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             }
             Ok(Json::Null)
         }
+        "effectMaskSlots" => {
+            let effect = path(args, "path")?;
+            let prim = view(s.stage(), &effect)?;
+            let slots: Vec<_> = (0..)
+                .map_while(|slot| prim.value(&bae_model::effect::mask_attr(slot))?.as_prim_ref())
+                .map(|mask| mask_index(s.stage(), mask))
+                .filter(|&place| place != 0)
+                .collect();
+            Ok(json!(slots))
+        }
         "sample" => {
             let (p, attr) = (path(args, "path")?, string(args, "attr")?);
             if let Some(style) = style_value(&p, &attr).filter(|_| !s.stage().has_prim(&p)) {
@@ -3077,7 +3099,22 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let out = s.invoke("folder.create", params)?;
             Ok(out.get("path").cloned().unwrap_or(Json::Null))
         }
-        "deleteItem" => s.invoke("item.delete", json!({ "paths": [path(args, "path")?] })),
+        "deleteItem" => {
+            // The same command removes layers using this item, including
+            // footage inside the folder. Reuse its edits instead of doing a
+            // second project-wide search for those layers.
+            let mark = s.tx.changes().len();
+            s.invoke("item.delete", json!({ "paths": [path(args, "path")?] }))?;
+            Ok(Json::Array(
+                s.tx.changes()[mark..]
+                    .iter()
+                    .filter_map(|change| match change {
+                        Change::PrimRemoved { path } => Some(json!(path)),
+                        _ => None,
+                    })
+                    .collect(),
+            ))
+        }
         "deleteLayer" => {
             let layer = path(args, "path")?;
             let time = flicks(s.now(&layer));

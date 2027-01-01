@@ -9,6 +9,38 @@ use super::*;
 
 const WELCOME: &str = "Welcome to BAE";
 
+#[test]
+fn cold_start_uses_chinese_plugin_names_before_opening_a_window() {
+    if !in_child(
+        "acceptance::startup::cold_start_uses_chinese_plugin_names_before_opening_a_window",
+        &[("BAE_LANG", "zh")],
+    ) {
+        return;
+    }
+    let files = bae_plugin::MemorySource::new("studio").with_file(
+        "locales/zh-CN.toml",
+        "[data.studio]\nname = '上下两栏'\n[skin.studio]\nname = '墨色'\n[ae_script.studio]\nname = '对齐'",
+    );
+    let locale = bae_plugin::locale::Locale::read(&files).unwrap();
+    let name = |kind: &str| locale.get(&[kind, "studio", "name"]);
+
+    crate::i18n::init_for_plugins("system");
+    #[cfg(target_os = "linux")]
+    if !crate::i18n::chinese_fonts() {
+        assert_eq!(name("data"), None);
+        return;
+    }
+    assert_eq!(name("data"), Some("上下两栏"));
+    assert_eq!(name("skin"), Some("墨色"));
+    assert_eq!(name("ae_script"), Some("对齐"));
+    assert_eq!(crate::cep::locale(), "zh_CN");
+
+    crate::i18n::init_for_plugins("en");
+    assert_eq!(name("data"), None);
+    crate::i18n::init_for_plugins("zh-CN");
+    assert_eq!(name("data"), Some("上下两栏"));
+}
+
 fn first_launch() -> Ui {
     let mut g = Gui::new();
     g.workspace.start_without_project();

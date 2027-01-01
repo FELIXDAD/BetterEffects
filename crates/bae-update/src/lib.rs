@@ -18,6 +18,18 @@
 //! What is asked of the user, and when, is the interface's matter ([`Updater`]) or the
 //! command's (`bae update`). Each product has its own [`Product`].
 
+#[cfg(target_os = "linux")]
+mod appimage;
+
+/// On Linux the AppImage mount belongs to the current process. Start a fresh
+/// mount even for a restart in safe mode or after a failed update.
+#[cfg(target_os = "linux")]
+pub fn restart_program() -> std::io::Result<std::path::PathBuf> {
+    match appimage::running() {
+        Some(place) => Ok(place.root),
+        None => std::env::current_exe(),
+    }
+}
 mod command;
 pub mod fetch;
 mod go;
@@ -55,9 +67,9 @@ use std::time::{Duration, Instant};
 
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
-    bae_i18n::register(others::ZH);
-    bae_i18n::register(problem::ZH);
-    bae_i18n::register(updater::ZH);
+    bae_i18n::packed!(others::ZH).register();
+    bae_i18n::packed!(problem::ZH).register();
+    bae_i18n::packed!(updater::ZH).register();
 }
 
 /// First of all in every program that is brought up to date: whether it was started for the

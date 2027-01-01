@@ -49,6 +49,8 @@ enum News {
 
 pub struct Updates {
     updater: Arc<Updater>,
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    translated: bool,
     prefs: Arc<bae_prefs::PrefsStore>,
     /// Whether this copy can be brought up to date ([`Place::of`]).
     place: Result<Place, Problem>,
@@ -171,6 +173,8 @@ impl Updates {
         }
         Ok(Updates {
             updater,
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            translated: bae_platform::system::translated(),
             prefs,
             place,
             first: matches!(news, Some(News::Updated { .. })),
@@ -236,6 +240,17 @@ impl Updates {
         }
         self.next_look = Some(now + BETWEEN_LOOKS);
         self.next_look
+    }
+
+    /// A teammate supplies only a release number. Keep the installation's
+    /// own sources, signed packages, restart checks and replacement prompt.
+    pub(crate) fn offer_team_release(&mut self, version: &str) -> bool {
+        if self.news.is_some() || self.place.is_err() || !self.updater.offer_release(version) {
+            return false;
+        }
+        self.asked = true;
+        self.closed = None;
+        true
     }
 
     /// The user wants to know.
@@ -621,6 +636,14 @@ impl Updates {
             }
             _ => {}
         }
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        if self.translated {
+            match status {
+                Status::Newest => apple_silicon(ui, self.updater.product.version),
+                Status::Found(v) | Status::Ready(v) | Status::OwnCopy(v) => apple_silicon(ui, *v),
+                _ => {}
+            }
+        }
         answer
     }
 
@@ -659,6 +682,26 @@ fn by_hand(ui: &mut egui::Ui, version: Option<Version>) {
     crate::ui::downloads::links(ui, version.map(|v| v.to_string()).as_deref());
 }
 
+/// A manual switch only. Rosetta updates still use the Intel package and signature.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn apple_silicon(ui: &mut egui::Ui, version: Version) {
+    use bae_platform::links;
+    ui.add_space(7.0);
+    ui.add(
+        egui::Label::new(tr(
+            "Your Mac has Apple silicon. The Apple silicon version will run much faster.",
+        ))
+        .wrap(),
+    );
+    if widgets::link(ui, tr("Download for Apple silicon")).clicked() {
+        let url = links::DOWNLOADS.map_or_else(
+            || links::github_downloads(Some(&version.to_string())),
+            str::to_owned,
+        );
+        bae_platform::open(std::path::Path::new(&url));
+    }
+}
+
 fn progress(ui: &mut egui::Ui, part: f32, name: &str) {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 4.0), egui::Sense::hover());
@@ -673,6 +716,13 @@ fn progress(ui: &mut egui::Ui, part: f32, name: &str) {
 }
 
 pub const ZH: &[(&str, &str)] = &[
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    (
+        "Your Mac has Apple silicon. The Apple silicon version will run much faster.",
+        "你的 Mac 是 Apple 芯片，换成 Apple 芯片版会快很多。",
+    ),
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    ("Download for Apple silicon", "下载 Apple 芯片版"),
     ("{time}, from {place}", "{time}，来自 {place}"),
     ("Check for Updates...", "检查更新..."),
     ("Checking for updates…", "正在检查更新…"),
@@ -741,7 +791,7 @@ mod tests {
 
     use super::*;
 
-    const NEW: Version = Version(0, 2, 7);
+    const NEW: Version = Version::new(0, 2, 7);
 
     struct Shown {
         updates: Updates,
@@ -763,6 +813,8 @@ mod tests {
         dirs.create_all().unwrap();
         let updates = Updates {
             updater: Updater::new(product, folder.path().join("bae"), &dirs, || {}),
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            translated: false,
             prefs: Arc::default(),
             place,
             news: None,
@@ -824,6 +876,25 @@ mod tests {
         let mut changed = (*prefs.current()).clone();
         changed.set(key, on);
         prefs.set(changed).unwrap();
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn intel_mac_only_offers_a_manual_switch_under_rosetta() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut h = harness(place(&folder), &folder);
+        choose(&h, IN_BACKGROUND, false);
+        h.state().updates.updater.set(Status::Found(NEW));
+        let label = tr("Download for Apple silicon");
+        h.run_steps(3);
+        assert!(!says(&h, label));
+        h.state_mut().updates.translated = true;
+        h.run_steps(3);
+        assert!(says(&h, label), "{:?}", texts(&h));
+        assert_eq!(
+            h.state().updates.updater.product.package,
+            "BAE-{version}-x86_64-macos.dmg"
+        );
     }
 
     /// From “there is one” to the restart, and what each button does, for those who want to be

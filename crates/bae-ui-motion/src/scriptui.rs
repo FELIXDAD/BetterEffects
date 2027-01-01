@@ -10,18 +10,11 @@ use crate::scripts::Whose;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// `folders`: those with scripts, the first first.
-pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
+pub(crate) fn install(app: &mut AppBuilder) {
     let windows = ScriptWindows::default();
     app.insert_resource(windows.clone());
     let dialogs: Arc<dyn bae_ui::DialogHost> = Arc::new(Host(windows.clone()));
     let _ = app.register_arc("bae.scriptui", dialogs);
-    let owner = app.current_owner();
-    let panels = app.registry::<PanelKind>();
-    let menu = app.registry::<bae_ui::MenuItemSpec>();
-    for file in panel_files(folders) {
-        register_panel(&panels, &menu, &owner, &windows, &file);
-    }
 }
 
 /// Panels that come with After Effects and that BAE has itself (Window menu).
@@ -32,10 +25,25 @@ pub(crate) struct PanelFile {
     pub path: PathBuf,
     /// In the folder of After Effects itself: AE lists these before the user's own.
     pub with_ae: bool,
+    /// Of a plug-in: the id of the panel, and what it is called.
+    pub plugged: Option<(String, String)>,
+}
+
+impl PanelFile {
+    pub fn new(path: PathBuf, with_ae: bool) -> Self {
+        Self {
+            path,
+            with_ae,
+            plugged: None,
+        }
+    }
 }
 
 /// The panels in `folders`, of each name the first.
-pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PanelFile> {
+pub(crate) fn panel_files(
+    folders: &[(Whose, PathBuf)],
+    mut keep: impl FnMut(Whose, &Path) -> bool,
+) -> Vec<PanelFile> {
     let mut names = std::collections::HashSet::new();
     let all = folders.iter().flat_map(|(whose, dir)| {
         let files = super::scripts::installed_scripts(&dir.join(PANELS_FOLDER));
@@ -48,7 +56,7 @@ pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PanelFile> {
     all.filter_map(|(whose, with_ae, path)| {
         let name = path.file_name()?.to_string_lossy().into_owned();
         let own = whose == Whose::AfterEffects && BAES_OWN.contains(&name.as_str());
-        (!own && names.insert(name)).then_some(PanelFile { path, with_ae })
+        (!own && names.insert(name) && keep(whose, &path)).then(|| PanelFile::new(path, with_ae))
     })
     .collect()
 }
@@ -61,10 +69,9 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFil
     let gone = there
         .iter()
         .map(|e| e.id())
-        .filter(|id| id.starts_with(KEY));
+        .filter(|id| id.starts_with(KEY) && !id.starts_with(PLUGGED));
     for id in gone.filter(|id| !keys.iter().any(|k| k[..] == ***id)) {
-        menus.panels.unregister(id);
-        menus.menu.unregister(&format!("menu.window.{id}"));
+        remove_panel(menus, id);
     }
     for (file, key) in files.iter().zip(&keys) {
         if !menus.panels.contains(key) || !menus.windows.panel_uses(key, &file.path) {
@@ -76,6 +83,31 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFil
 
 /// How the ids of scripts' panels begin.
 const KEY: &str = "scriptui.";
+/// Those of the panels plug-ins bring. (The others go on with a file name in hexadecimal.)
+const PLUGGED: &str = "scriptui.market.";
+
+/// The panel of the script `<plug-in>/<script>`.
+pub fn plugged_key(id: &str) -> String {
+    format!("{PLUGGED}{id}")
+}
+
+/// The panel of a script that a plug-in brings, with its Window menu item.
+pub(crate) fn register_plugged(
+    menus: &crate::scripts::ScriptMenus,
+    script: &crate::scripts::Plugged,
+) {
+    let file = PanelFile {
+        plugged: Some((plugged_key(&script.id), script.name.clone())),
+        ..PanelFile::new(script.path.clone(), false)
+    };
+    let (panels, menu) = (&menus.panels, &menus.menu);
+    register_panel(panels, menu, &menus.owner, &menus.windows, &file);
+}
+
+pub(crate) fn remove_panel(menus: &crate::scripts::ScriptMenus, key: &str) {
+    menus.panels.unregister(key);
+    menus.menu.unregister(&format!("menu.window.{key}"));
+}
 
 /// The panel of the script `path`, wherever its file is.
 pub fn key(path: &Path) -> String {
@@ -98,16 +130,20 @@ pub(crate) fn register_panel(
     file: &PanelFile,
 ) {
     let path = &file.path;
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let key = key(path);
+    // As in AE: the Window menu names the file, the panel's tab its name
+    // without the extension.
+    let (key, name, title) = match &file.plugged {
+        Some((key, name)) => (key.clone(), name.into(), name.into()),
+        None => (
+            key(path),
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            path.file_stem().unwrap_or_default().to_string_lossy(),
+        ),
+    };
     let panel = key.clone();
     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
     windows.register_panel(key.clone(), program.clone());
-    let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
+    let item = bae_ui::MenuItemSpec::new(&["Window"], &*name, bae_ui::action::ids::OPEN_PANEL)
         .literal()
         .params(json!({"id": key}))
         .at(vec![crate::menus::place_of_script_panel(file.with_ae)])
@@ -115,19 +151,15 @@ pub(crate) fn register_panel(
     let _ = menu.replace(owner.clone(), format!("menu.window.{key}"), Arc::new(item));
     let windows = windows.clone();
     let file = path.to_owned();
-    // As in AE: the Window menu names the file, the panel's tab its name
-    // without the extension.
-    let title = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let kind = PanelKind::new(title, move |_| {
+    let kind = PanelKind::new(title.into_owned(), move |spawn| {
         Box::new(Dock {
             windows: windows.clone(),
             panel: panel.clone(),
             program: program.clone(),
             file: file.clone(),
+            reopen: panel
+                .starts_with(PLUGGED)
+                .then(|| bae_ui::panel::reopen::Reopen::new(spawn.state)),
             started: false,
         })
     });
@@ -136,6 +168,7 @@ pub(crate) fn register_panel(
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Confirm", "确认"),
+    ("Run Script", "运行脚本"),
     ("Prompt", "输入"),
     ("Color Picker", "拾色器"),
 ];
@@ -316,6 +349,7 @@ struct Dock {
     program: Arc<bae_script::PanelProgram>,
     /// The panel's script file (`$.fileName`).
     file: std::path::PathBuf,
+    reopen: Option<bae_ui::panel::reopen::Reopen>,
     started: bool,
 }
 
@@ -325,6 +359,25 @@ impl Panel for Dock {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+        if let Some(panel) = &mut self.reopen {
+            let present = self.windows.panel_uses(&self.panel, &self.file);
+            if !present && self.started {
+                self.started = false;
+                panel.reset();
+            }
+            if !panel.ready(
+                ui,
+                cx.resources,
+                present.then_some(self.file.as_path()),
+                "Run Script",
+            ) || !present
+            {
+                return;
+            }
+        } else if !self.windows.panel_uses(&self.panel, &self.file) {
+            ui.label(tr("This script was removed."));
+            return;
+        }
         if !self.started {
             if !self.program.ready() {
                 ui.spinner();
@@ -347,6 +400,9 @@ impl Panel for Dock {
                 }
             }
         }
+    }
+    fn save_state(&self) -> Option<Value> {
+        self.reopen.as_ref()?.save()
     }
     fn on_close(&mut self, cx: &mut PanelContext<'_>) {
         let sessions = cx.resources.get::<bae_script::ScriptSessions>();
@@ -613,7 +669,12 @@ fn image(ui: &egui::Ui, window: &ScriptWindow, n: u64) -> Option<egui::TextureHa
             (None, Some(path)) => std::fs::read(path).ok()?,
             _ => return None,
         };
-        let pixels = decode_png(&bytes)?;
+        let pixels = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            let jpeg = bae_media::small::Small::unpack(bytes, 16 * 1024 * 1024)?;
+            egui::ColorImage::from_rgba_premultiplied(jpeg.size.map(|n| n as usize), &jpeg.rgba)
+        } else {
+            decode_png(&bytes)?
+        };
         Some(ui.ctx().load_texture(
             format!("scriptui {n}"),
             pixels,
@@ -891,6 +952,8 @@ struct Pointer {
     over: bool,
     /// Its button went down over the control and is not up yet.
     held: bool,
+    /// Keep the button that started the gesture through its release.
+    button: Option<egui::PointerButton>,
     /// Where it was last, in the control.
     at: egui::Vec2,
 }
@@ -939,12 +1002,33 @@ fn follow(
     let key = ui.id().with("scriptui follow");
     let was: Pointer = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
     let over = ui.rect_contains_pointer(rect);
-    let (pressed, down, at) = ui.input(|i| {
-        let pointer = &i.pointer;
-        // (Pressed and let go between two frames is both.)
-        let down = pointer.primary_down() && !pointer.primary_released();
-        (pointer.primary_pressed(), down, pointer.interact_pos())
+    use egui::PointerButton::{Middle, Primary, Secondary};
+    let (button, pressed, down, click, at) = ui.input(|i| {
+        let p = &i.pointer;
+        let button = was.button.unwrap_or_else(|| {
+            if p.secondary_pressed() {
+                Secondary
+            } else if p.button_pressed(Middle) {
+                Middle
+            } else {
+                Primary
+            }
+        });
+        // Pressed and let go between two frames is both.
+        let down = p.button_down(button) && !p.button_released(button);
+        (
+            button,
+            p.button_pressed(button),
+            down,
+            p.button_clicked(button),
+            p.interact_pos(),
+        )
     });
+    let number = match button {
+        Secondary => 2,
+        Middle => 1,
+        _ => 0,
+    };
     let at = at.map_or(was.at, |p| (p - rect.min).round());
     let mut now = was;
     for kind in now.news((over, at), (pressed, down)) {
@@ -956,9 +1040,14 @@ fn follow(
             _ => true,
         };
         if wanted {
-            tell(kind, json!([at.x, at.y]));
+            tell(kind, json!([at.x, at.y, number]));
+            // Only onClick delivers primary clicks to the script's listeners.
+            if kind == "mouseup" && button != Primary && over && click {
+                tell("click", json!([at.x, at.y, number]));
+            }
         }
     }
+    now.button = now.held.then_some(button);
     if now != was {
         ui.ctx().data_mut(|d| d.insert_temp(key, now));
     }
@@ -1138,22 +1227,23 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             let size = pair(&node["size"]);
             let fixed = size.filter(|s| s.x > 0. && s.y > 0.);
             let mut response = None;
+            let mut activate = false;
             let place = egui::Rect::from_min_size(ui.max_rect().min, size.unwrap_or_default());
             let own = node["draw"].as_array();
             let as_usual = own.is_none_or(|all| all.iter().any(|what| what["os"] == true));
             match node["type"].as_str().unwrap_or_default() {
                 // Drawn by the script (`onDraw`), a button is no less one.
                 "button" | "iconbutton" | "image" | "statictext" if !as_usual => {
-                    let presses = node["type"] == "button" || node["type"] == "iconbutton";
+                    let presses = node["type"] == "button"
+                        || node["type"] == "iconbutton"
+                        || (node["type"] == "image" && listens.0);
                     let sense = if presses {
                         egui::Sense::click()
                     } else {
                         egui::Sense::hover()
                     };
                     let r = ui.allocate_rect(place, sense);
-                    if r.clicked() {
-                        event(cx, "onClick", Value::Null);
-                    }
+                    activate = r.clicked();
                     response = Some(r);
                 }
                 "tabbedpanel" => {
@@ -1221,9 +1311,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         Some(s) if s.x > 0. => ui.add_sized(s, button),
                         _ => ui.add(button),
                     };
-                    if r.clicked() {
-                        event(cx, "onClick", Value::Null);
-                    }
+                    activate = r.clicked();
                     response = Some(r);
                 }
                 "iconbutton" | "image" => {
@@ -1256,7 +1344,12 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     let r = match (texture, node["type"].as_str(), fixed) {
                         (Some(t), Some("image"), _) => {
                             let s = fixed.unwrap_or_else(|| t.size_vec2());
-                            let (rect, r) = ui.allocate_exact_size(s, egui::Sense::hover());
+                            let sense = if listens.0 {
+                                egui::Sense::click()
+                            } else {
+                                egui::Sense::hover()
+                            };
+                            let (rect, r) = ui.allocate_exact_size(s, sense);
                             picture(ui, rect, &t, tint);
                             r
                         }
@@ -1280,9 +1373,6 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                                 egui::StrokeKind::Inside,
                             );
                             picture(ui, rect, &t, tint);
-                            if r.clicked() {
-                                event(cx, "onClick", Value::Null);
-                            }
                             r
                         }
                         (Some(t), _, _) => {
@@ -1293,24 +1383,15 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                                 egui::Button::image_and_text(picture, rich(text))
                             };
                             let button = button.frame(node["flat"] != true).selected(selected);
-                            let r = match size {
+                            match size {
                                 Some(s) if s.x > 0. => ui.add_sized(s, button),
                                 _ => ui.add(button),
-                            };
-                            if r.clicked() {
-                                event(cx, "onClick", Value::Null);
                             }
-                            r
                         }
                         (None, Some("image"), _) => ui.label(rich(text)),
-                        (None, _, _) => {
-                            let r = ui.button(rich(text));
-                            if r.clicked() {
-                                event(cx, "onClick", Value::Null);
-                            }
-                            r
-                        }
+                        (None, _, _) => ui.button(rich(text)),
                     };
+                    activate = r.clicked();
                     ui.ctx().data_mut(|d| d.insert_temp(hover_key, r.hovered()));
                     response = Some(r);
                 }
@@ -1511,6 +1592,9 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 let clicked = response.as_ref().is_some_and(egui::Response::clicked);
                 follow(ui, rect, listens, clicked, |kind, at| event(cx, kind, at));
             }
+            if activate {
+                event(cx, "onClick", Value::Null);
+            }
             let Some(r) = response else {
                 return;
             };
@@ -1584,6 +1668,41 @@ mod tests {
             dragged(|size| size, vec2(100., 100.)),
             (0, vec2(100., 100.))
         );
+    }
+
+    #[test]
+    fn picture_reports_secondary_clicks_in_order() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(20., 20.);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::ALT,
+        };
+        let mut events = Vec::new();
+        for input in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            let input = egui::RawInput {
+                events: input,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let rect = egui::Rect::from_center_size(pos, egui::vec2(16., 16.));
+                ui.allocate_rect(rect, egui::Sense::click());
+                follow(ui, rect, (true, false), false, |kind, point| {
+                    if kind != "mouseover" {
+                        events.push((kind.to_owned(), point[2].as_u64()));
+                    }
+                });
+            });
+            output.textures_delta.clear();
+        }
+        let expected = ["mousedown", "mouseup", "click"].map(|kind| (kind.to_owned(), Some(2)));
+        assert_eq!(events, expected);
     }
 
     /// A handle dragged out of its control and let go there; one let go while the script was
@@ -1729,7 +1848,7 @@ mod tests {
             ("Motion Tools 2.jsxbin", true),
         ] {
             let path = name.into();
-            let file = PanelFile { path, with_ae };
+            let file = PanelFile::new(path, with_ae);
             register_panel(&panels, &menu, &owner, &windows, &file);
         }
         let top = bae_ui::MenuItemSpec::new(&["Window"], "A plug-in's", "plugin.command");

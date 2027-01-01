@@ -781,6 +781,7 @@ pub(crate) struct CompiledEffect {
     pub(crate) children: Vec<Arc<CompiledPrim>>,
     /// [`bae_model::effect::MASK_ATTR`].
     pub(crate) mask: Option<PrimPath>,
+    pub(crate) additional_masks: Option<Arc<[PrimPath]>>,
     /// [`bae_model::effect::OPACITY_ATTR`].
     pub(crate) opacity: Prop,
     /// What the tokens among `params` stand for stays in memory with them.
@@ -1864,6 +1865,13 @@ fn compile_layer(
         let name = ev.value(fx::NAME).and_then(Value::as_str);
         let name = name.unwrap_or(ev.name()).to_owned();
         let defaults = crate::effect_params::default_effect_names(&match_name);
+        let mask = setting_ref(&ev, bae_model::effect::MASK_ATTR);
+        let additional_masks = mask.as_ref().and_then(|_| {
+            let more: Vec<_> = (1..)
+                .map_while(|slot| setting_ref(&ev, &bae_model::effect::mask_attr(slot)))
+                .collect();
+            (!more.is_empty()).then(|| Arc::from(more))
+        });
         Some(CompiledEffect {
             elsewhere: bae_model::effect::names_elsewhere(&defaults, &name),
             fixed_params: fixed_params(&params),
@@ -1876,7 +1884,8 @@ fn compile_layer(
             enabled: setting(&ev, et, fx::ENABLED)
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
-            mask: setting_ref(&ev, bae_model::effect::MASK_ATTR),
+            mask,
+            additional_masks,
             opacity: Prop::read(
                 &ev,
                 Some(et),
@@ -3258,6 +3267,7 @@ fn sample_effect(e: &CompiledEffect, cx: &Cx<'_, '_>) -> EvaluatedEffect {
         params,
         children: e.children.iter().map(|c| sample_generic(c, cx)).collect(),
         mask: e.mask.clone(),
+        additional_masks: e.additional_masks.clone(),
         opacity: (e.opacity.f64(cx) / 100.0).clamp(0.0, 1.0),
     }
 }
@@ -4358,6 +4368,53 @@ impl Evaluator {
     ) -> Result<Value, EvalError> {
         self.attribute(stage, prim, attr, time, false)
             .map(|(v, _)| v)
+    }
+
+    /// Evaluate a series of comp times in order. A displayed expression curve
+    /// shares its compiled keyframes and its scope across all points, including
+    /// the two samples on either side of each speed point.
+    pub fn evaluate_attribute_samples(
+        &mut self,
+        stage: &Stage,
+        prim: &PrimPath,
+        attr: &str,
+        times: &[Time],
+    ) -> Result<Vec<Value>, EvalError> {
+        if self.frame_reads.is_none()
+            && let Some((layer, comp)) = enclosing_layer(stage, prim)
+            && let Ok(compiled) = self.compiled(stage, &comp)
+            && let Some((index, layer)) = compiled
+                .layers
+                .iter()
+                .enumerate()
+                .find(|(_, l)| l.path == layer)
+            && let Some(prop @ Prop::Expr(_)) = layer.find_prop(prim.as_str(), attr)
+        {
+            let (scope, id) = self.expression_scope(stage, &compiled);
+            let (samples, _) = expr::with_scope(scope, || {
+                expr::with_js(|ctx| {
+                    times
+                        .iter()
+                        .map(|&time| {
+                            let cx = Cx {
+                                comp: id,
+                                layer: index,
+                                ct: time,
+                                lt: layer.timing.layer_time(time),
+                                js: Some(ctx),
+                            };
+                            expr::from_the_far_end(ctx, || prop.sample(&cx))
+                                .unwrap_or_else(|| prop.sample(&cx))
+                        })
+                        .collect()
+                })
+            });
+            return Ok(samples);
+        }
+        times
+            .iter()
+            .map(|&time| self.evaluate_attribute(stage, prim, attr, time))
+            .collect()
     }
 
     /// [`Evaluator::evaluate_attribute`] and what the value was read from: the

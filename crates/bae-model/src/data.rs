@@ -25,6 +25,23 @@ pub const SOURCE: &str = "data:source";
 /// Asset attribute: `json`, `csv`, `tsv` or `mgjson`.
 pub const FORMAT: &str = "data:format";
 
+/// A CSV can come from Excel on another computer. Honor a Unicode mark
+/// first, then prefer valid UTF-8 over an unmarked GBK export.
+pub fn decode_csv(bytes: Vec<u8>) -> String {
+    use crate::encoding;
+    if let Some((name, skip)) = encoding::bom(&bytes) {
+        let rest = &bytes[skip..];
+        return match name {
+            "UTF-8" => String::from_utf8_lossy(rest).into_owned(),
+            _ => encoding::utf16(rest, name == "UCS-2BE"),
+        };
+    }
+    String::from_utf8(bytes).unwrap_or_else(|e| {
+        encoding::from_gbk(e.as_bytes())
+            .unwrap_or_else(|| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    })
+}
+
 /// The kinds of data file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DataFormat {

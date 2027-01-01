@@ -12,8 +12,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::tail::{self, AtEnd, ProjectZip, SavingLock, Tail};
 use super::{
-    BaezAsset, Blobs, MANIFEST, ProjectError, ProjectManifest, io_err, parse_manifest,
-    sublayer_file,
+    BaezAsset, MANIFEST, ProjectError, ProjectManifest, Sublayer, SublayerId, io_err,
+    parse_manifest, read_layers, sublayer_file,
 };
 
 /// The folders of a package that hold copied files: footage (`assets/`) and
@@ -73,7 +73,7 @@ pub fn project_zip(file: &fs::File, path: &Path) -> Result<ProjectZip, ProjectEr
 /// decoding next to the regular project reader so the CLI can share it.
 #[inline(never)]
 pub fn project_entry(zip: &mut ProjectZip, index: usize) -> Result<Vec<u8>, ProjectError> {
-    let mut entry = zip.by_index(index)?;
+    let mut entry = tail::zip_entry(zip, index)?;
     let mut bytes = Vec::with_capacity(entry.size().min(MOST_RESERVED) as usize);
     entry
         .read_to_end(&mut bytes)
@@ -128,8 +128,8 @@ pub(super) fn new_id() -> String {
 /// What is read of a project's file when it is opened.
 pub(super) struct Contents {
     pub manifest: ProjectManifest,
-    /// The sublayer snapshots the manifest lists.
-    pub blobs: Blobs,
+    pub sublayers: Vec<Sublayer>,
+    pub skipped: Vec<SublayerId>,
     pub id: Option<String>,
     /// There are footage or fonts in it.
     pub holds_files: bool,
@@ -161,17 +161,15 @@ fn read_once(path: &Path) -> Result<Contents, ProjectError> {
         &read_entry(&mut zip, MANIFEST)?
             .ok_or_else(|| ProjectError::NotAProject(path.to_owned()))?,
     )?;
-    let mut blobs = Blobs::new();
-    for id in &manifest.layer_stack {
-        if let Some(bytes) = read_entry(&mut zip, &sublayer_file(id))? {
-            blobs.insert(id.clone(), bytes);
-        }
-    }
+    let (sublayers, skipped) = read_layers(path, &manifest, |id| {
+        read_entry(&mut zip, &sublayer_file(id))
+    })?;
     let id = id_of(&zip);
     let holds_files = holds_files(&zip);
     Ok(Contents {
         manifest,
-        blobs,
+        sublayers,
+        skipped,
         id,
         holds_files,
         unfinished,

@@ -1107,6 +1107,199 @@ fn mask_motion_blur_matches_ae() {
     }
 }
 
+/// The first half of the shutter is still. Once expansion starts, those
+/// earlier samples must still count, including with the layer switch off.
+#[test]
+fn mask_motion_blur_keeps_a_still_prefix_when_only_expansion_changes() {
+    let mut b = SceneBuilder::new();
+    let fps = FrameRate::from_fps(25.);
+    let comp = b
+        .comp("main", 320, 240, fps, Time::from_seconds(2.))
+        .unwrap();
+    b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
+    let l = b
+        .solid_layer(&comp, "l", [1.; 4], [320, 240], [0., 0.])
+        .unwrap();
+    b.set(&l, "motion_blur", Value::Bool(false)).unwrap();
+    let mask = b
+        .mask(&l, "mask", rect_path(40., 40., 280., 200.), "add")
+        .unwrap();
+    b.set(&mask, "motion_blur", Value::Enum("on".into()))
+        .unwrap();
+    for (frame, value) in [(12, 0.), (13, 16.)] {
+        b.key(
+            &mask,
+            "expansion",
+            fps.frame_to_time(frame),
+            Value::Float(value),
+        )
+        .unwrap();
+    }
+    let stage = b.into_stage();
+    let mut eval = AnimEvaluator::new(None);
+    for (frame, count) in [(11, 0), (12, 16), (14, 0)] {
+        let rc = eval
+            .evaluate(&stage, &comp, fps.frame_to_time(frame))
+            .unwrap();
+        assert_eq!(rc.layers[0].masks[0].motion.len(), count, "frame {frame}");
+    }
+}
+
+/// Mask Expansion and an equivalent animated radius in AE 26.2.1, frame 12.
+/// The right-hand ramp is eight pixels wide and reverses with the shutter.
+#[test]
+fn mask_motion_blur_samples_expansion_like_a_moving_path() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = Renderer::new(gpu);
+    let fps = FrameRate::from_fps(25.0);
+    let circle = |d: f64| ellipse_path(88. - d, 48. - d, 232. + d, 192. + d);
+    let mut picture = |from: f64, to: f64, offset: bool, mode: &str| {
+        let mut b = SceneBuilder::new();
+        let comp = b
+            .comp("main", 320, 240, fps, Time::from_seconds(2.))
+            .unwrap();
+        b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
+        b.set(&comp, "motion_blur_adaptive_limit", Value::Int(64))
+            .unwrap();
+        let l = b
+            .solid_layer(&comp, "l", [1.; 4], [320, 240], [0., 0.])
+            .unwrap();
+        b.set(&l, "motion_blur", Value::Bool(true)).unwrap();
+        let m = b.mask(&l, "m", circle(0.), "add").unwrap();
+        b.set(&m, "motion_blur", Value::Enum(mode.into())).unwrap();
+        for (frame, d) in [(11, from), (13, to)] {
+            let (name, value) = if offset {
+                ("expansion", Value::Float(d))
+            } else {
+                ("path", Value::Bezier(circle(d).into()))
+            };
+            b.key(&m, name, fps.frame_to_time(frame), value).unwrap();
+        }
+        let stage = b.into_stage();
+        let rc = AnimEvaluator::new(None)
+            .evaluate(&stage, &comp, fps.frame_to_time(12))
+            .unwrap();
+        let n = rc.layers[0].masks[0].motion.len();
+        assert_eq!(n, if mode == "off" || from == to { 0 } else { 16 });
+        render(&mut r, &rc, &RenderRequest::default())
+    };
+    let forward = [231, 199, 167, 136, 104, 72, 40, 8];
+    let backward = [247, 215, 183, 152, 120, 88, 56, 24];
+    for (from, to, start, reference) in [
+        (0., 32., 244, forward),
+        (32., 0., 244, backward),
+        (0., -32., 212, backward),
+    ] {
+        let expanded = picture(from, to, true, "same_as_layer");
+        let animated = picture(from, to, false, "same_as_layer");
+        for img in [&expanded, &animated] {
+            let ramp: Vec<_> = (160..320)
+                .filter(|&x| (1..255).contains(&img.alpha(x, 120)))
+                .collect();
+            assert_eq!(
+                ramp,
+                (start..start + 8).collect::<Vec<_>>(),
+                "{from} to {to}"
+            );
+            for (x, expected) in ramp.into_iter().zip(reference) {
+                let got = i32::from(img.alpha(x, 120));
+                assert!(
+                    (got - expected).abs() <= 4,
+                    "{from} to {to} at {x}: {got} vs AE {expected}"
+                );
+            }
+        }
+        let max = expanded
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(animated.data.as_chunks::<4>().0)
+            .map(|(a, b)| a[3].abs_diff(b[3]))
+            .max()
+            .unwrap();
+        assert!(max <= 6, "{from} to {to}: max alpha difference {max}");
+    }
+    let off = picture(0., 32., true, "off");
+    let still = picture(16., 16., true, "same_as_layer");
+    assert_eq!(off.data, still.data);
+}
+
+#[test]
+fn expansion_at_corners_and_across_zero_or_a_disappearing_edge() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = Renderer::new(gpu);
+    let mut image = |shape: &BezierPath, expansion, shutter: &[f32]| {
+        let mut m = mask(MaskMode::Add, shape.clone());
+        m.expansion = expansion;
+        m.motion = shutter
+            .iter()
+            .map(|&expansion| bae_render::MaskSample {
+                shape: shape.clone(),
+                expansion,
+            })
+            .collect();
+        render(
+            &mut r,
+            &masked_comp(320, 240, vec![m]),
+            &RenderRequest::default(),
+        )
+    };
+    let mut rect = rect_path(60., 60., 260., 180.);
+    let star = BezierPath {
+        vertices: (0..10)
+            .map(|i| {
+                let a = f64::from(i) * std::f64::consts::PI / 5.;
+                let r = if i % 2 == 0 { 90. } else { 35. };
+                [160. + r * a.cos(), 120. + r * a.sin()]
+            })
+            .collect(),
+        in_tangents: vec![[0.; 2]; 10],
+        out_tangents: vec![[0.; 2]; 10],
+        closed: true,
+        feather: Vec::new(),
+    };
+    let sweep: Vec<_> = (0..16).map(|i| 15.99 + i as f32 * 0.02 / 15.).collect();
+    for mut shape in [rect.clone(), star] {
+        for _ in 0..2 {
+            shape.vertices.reverse();
+            for (samples, lo, hi, tol) in [
+                (sweep.as_slice(), 16., 16., 2),
+                (&[12., 20.][..], 12., 20., 3),
+            ] {
+                let moving = image(&shape, 16., samples);
+                let a = image(&shape, lo, &[]);
+                let b = image(&shape, hi, &[]);
+                let max = (3..moving.data.len())
+                    .step_by(4)
+                    .map(|i| {
+                        let mean = u16::from(a.data[i]).midpoint(u16::from(b.data[i]));
+                        u16::from(moving.data[i]).abs_diff(mean)
+                    })
+                    .max()
+                    .unwrap();
+                assert!(
+                    max <= tol,
+                    "{} vertices, {lo}..{hi}: max alpha difference {max}",
+                    shape.vertices.len()
+                );
+            }
+        }
+    }
+    for _ in 0..2 {
+        rect.vertices.reverse();
+        let img = image(&rect, 0., &[0., 0., 8., 16.]);
+        for (x, a) in [(160, 1.), (264, 0.5), (272, 0.25), (280, 0.)] {
+            assert_alpha(&img, x, 120, a, 2, "still prefix");
+        }
+    }
+    let thin = rect_path(60., 116., 260., 124.);
+    let img = image(&thin, -4., &[0., -2., -5., -7.]);
+    for (y, a) in [(115, 0.), (116, 0.25), (120, 0.5), (123, 0.25), (124, 0.)] {
+        assert_alpha(&img, 160, y, a, 2, "thin strip");
+    }
+}
+
 /// A renderer drawing every frame: no frame cache, no layered cache.
 fn uncached(gpu: &Arc<GpuContext>) -> Renderer {
     Renderer::with_config(
@@ -1639,6 +1832,80 @@ fn masks_that_do_not_mask_stay_for_effects_to_draw_along() {
             ("Cut".to_owned(), MaskMode::Subtract)
         ]
     );
+}
+
+#[test]
+fn effect_references_combine_in_parade_order_without_cutting_the_layer() {
+    let mut b = SceneBuilder::new();
+    let comp = b
+        .comp("Pair", 120, 40, FrameRate::FPS_30, Time::from_seconds(1.))
+        .unwrap();
+    let layer = b
+        .solid_layer(&comp, "Red", [1., 0., 0., 1.], [120, 40], [0., 0.])
+        .unwrap();
+    let right = b
+        .mask(&layer, "Right", rect_path(40., 0., 120., 40.), "intersect")
+        .unwrap();
+    let left = b
+        .mask(&layer, "Left", rect_path(0., 0., 80., 40.), "add")
+        .unwrap();
+    b.prim(&format!("{}/effects", layer.as_str()), "Folder")
+        .unwrap();
+    let fx = b
+        .prim(&format!("{}/effects/paint", layer.as_str()), "Effect")
+        .unwrap();
+    b.set(&fx, "match_name", Value::String("test.blue".into()))
+        .unwrap();
+    b.set(
+        &fx,
+        bae_model::effect::MASK_ATTR,
+        Value::PrimRef(left.clone()),
+    )
+    .unwrap();
+    b.set(
+        &fx,
+        &bae_model::effect::mask_attr(1),
+        Value::PrimRef(right.clone()),
+    )
+    .unwrap();
+    let stage = b.into_stage();
+    let rc = AnimEvaluator::new(None)
+        .evaluate(&stage, &comp, Time::ZERO)
+        .unwrap();
+    let red = &rc.layers[0];
+    assert_eq!(
+        red.effect_limits
+            .iter()
+            .filter_map(|l| l.mask.as_ref().map(|m| &m.path))
+            .collect::<Vec<_>>(),
+        [&left, &right]
+    );
+    assert!(red.masks.iter().all(|m| m.mode == MaskMode::None));
+    let Some(gpu) = gpu() else { return };
+    let mut r = Renderer::new(gpu);
+    r.effects_mut().register(Arc::new(Paint(
+        EffectDef {
+            match_name: "test.blue".into(),
+            name: "Blue".into(),
+            category: String::new(),
+            plugin: None,
+            params: Vec::new(),
+            thread_safe: true,
+            gpu: true,
+        },
+        wgpu::Color::BLUE,
+    )));
+    let frame = r.render_frame(&rc, &RenderRequest::full()).unwrap();
+    let image = r.read_rgba8(&frame, OutputAlpha::Straight).unwrap();
+    for (x, want) in [
+        (20, [255, 0, 0, 255]),
+        (60, [0, 0, 255, 255]),
+        (100, [255, 0, 0, 255]),
+    ] {
+        let i = ((20 * image.width + x) * 4) as usize;
+        assert_eq!(&image.data[i..i + 4], &want);
+    }
+    println!("red, blue, red at x = 20, 60, 100");
 }
 
 /// An effect limited to a mask of its layer (Compositing Options > Masks,

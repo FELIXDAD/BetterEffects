@@ -540,8 +540,13 @@ pub(crate) fn execute(
     // drawn on the UI thread.
     let may_wait = paced || pool.is_output();
     let shared = steps::shared_memory(gpu);
-    let spare = pool.spare(steps::gpu_limit(), may_wait, shared);
-    let budget = steps::budget(gpu, spare, pooled.bytes - pooled.bytes_in_use);
+    let compact = pool.compact_preview();
+    let spare = if compact {
+        0
+    } else {
+        pool.spare(steps::gpu_limit(), may_wait, shared)
+    };
+    let budget = steps::budget(gpu, spare, pooled.bytes - pooled.bytes_in_use, compact);
     let plan = steps::plan(
         graph,
         &needed,

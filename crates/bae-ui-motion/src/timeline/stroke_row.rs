@@ -47,7 +47,7 @@ impl TimelinePanel {
             != Some(false);
         let eye = Rect::from_min_size(
             pos2(rect.left() + cols.x(Column::Av), rect.top()),
-            vec2(SW, ROW_H),
+            vec2(SW, rect.height()),
         );
         let resp = ui
             .interact(eye, base.with("eye"), Sense::click())
@@ -115,7 +115,7 @@ impl TimelinePanel {
                 .id_salt(base.with("stroke_mode")),
         );
         child.add_enabled_ui(!locked, |ui| {
-            widgets::dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width()).labeled_value(
+            widgets::dropdown_in_row(ui, base.with("mode_dd"), &mut sel, &names, r).labeled_value(
                 egui::WidgetType::ComboBox,
                 &bae_ui::a11y::context(&[label, tr("Mode")]),
                 names.get(sel).copied().unwrap_or(""),

@@ -38,6 +38,7 @@ mod docs;
 mod error;
 mod exporter;
 pub mod history;
+pub mod http_head;
 #[cfg(feature = "hub")]
 mod hub;
 mod identity;
@@ -60,6 +61,8 @@ pub use conflicts::{
     ConflictTracker, DetachedMerge, Element, ElementValue, MergeSummary, OfflineEdit, OfflinePrim,
     OfflinePrimChange, merge_summary,
 };
+#[cfg(feature = "hub")]
+pub use connection::HubDialer;
 pub use connection::{
     Backoff, Closing, Connection, ConnectionConfig, ConnectionOutcome, ConnectionState,
     ConnectionStatus, FOLDER_SEND_INTERVAL, Failure, Target,
@@ -81,7 +84,7 @@ pub use history::{
     ProjectDocs, ProjectVersion, Retention, RetentionTier, RevertScope, VersionJson, VersionView,
 };
 #[cfg(feature = "hub")]
-pub use hub::{ACCESS_HEADER, HubLimits, HubTransport, MAX_INCOMING_HEADER};
+pub use hub::{ACCESS_HEADER, HubLimits, HubStream, HubTransport, MAX_INCOMING_HEADER};
 pub use lines::{BRANCHES_DIR, Lines, Refreshed, fork};
 pub use merge::{
     ConflictId, ConflictKind, MergeChoices, MergeConflict, MergeReport, Prefer, PreparedMerge,

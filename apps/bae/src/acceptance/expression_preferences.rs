@@ -173,6 +173,9 @@ fn expression_gutter_and_guides_follow_preferences_in_the_timeline() {
         }),
     ));
     show_expressions(&mut h);
+    let field = find_text(&h, "var x = 1;\n    [x, x]").unwrap();
+    click_at(&mut h, field.center());
+    settle(&mut h);
     let numbers = egui::Color32::from_rgb(0xc7, 0x14, 0xad);
     let guides = egui::Color32::from_rgb(0x11, 0xa6, 0xb2);
     for on in [true, false] {

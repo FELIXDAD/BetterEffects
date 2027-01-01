@@ -69,6 +69,16 @@ pub const fn layer_stage_id(layer_id: u32) -> u32 {
 /// limited to (Compositing Options > Masks): a reference to a `Mask` prim.
 pub const MASK_ATTR: &str = "compositing:mask";
 
+/// Zero-based mask reference slot. Keep the original attribute for slot zero
+/// so a single reference round-trips through older projects unchanged.
+pub fn mask_attr(slot: usize) -> std::borrow::Cow<'static, str> {
+    if slot == 0 {
+        MASK_ATTR.into()
+    } else {
+        format!("{MASK_ATTR}:{}", slot + 1).into()
+    }
+}
+
 /// Attribute of an effect instance: how much of its result shows, in percent (Compositing
 /// Options > Effect Opacity; 100 when it is not there). Named as what an AE project keeps in
 /// its `ADBE Effect Built In Params`: BAE kept it so before it drew it.

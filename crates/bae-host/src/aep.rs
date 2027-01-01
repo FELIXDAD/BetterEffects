@@ -37,6 +37,8 @@ fn proxies(stage: &Stage) -> Proxies {
 }
 
 pub struct AepSource {
+    /// An opening hint for native backup preparation only, never persisted.
+    pub defer_native_encoding: bool,
     proxies: Proxies,
     path: PathBuf,
     bytes: Vec<u8>,
@@ -152,7 +154,8 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
     let bytes = std::fs::read(path).with_context(context)?;
     let input = bae_interop_ae::read_project_bytes(path, &bytes).with_context(context)?;
     let mut project = Project::new();
-    let report = bae_interop_ae::open_document_into(&input, path, &mut project.stage, effects)
+    let found = aep::FoundFootage::record(&input);
+    let report = bae_interop_ae::open_document_into(input, path, &mut project.stage, effects)
         .with_context(context)?;
     let mut model = export::export(&project.stage, &Default::default());
     // As it is saved again (`write_aep`): their files are there.
@@ -161,12 +164,20 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
     if let Some(view) = ViewState::in_ae(&bytes, &project.stage) {
         view.save_in(&mut project.manifest);
     }
+    // A native backup encodes binary values as base64 and retains the
+    // serialized change blocks. A 505 MiB state added 1.5 GiB while idle.
+    // Keep this optional work off the opening path for large payloads.
+    // Count borrowed chunks here on the file worker, never on a UI frame.
+    const HEAVY_STATE: usize = 128 << 20;
+    let defer_native_encoding = bytes.len() >= HEAVY_STATE
+        && aep::Inventory::measure(&bytes).is_some_and(|i| i.effect_state_bytes >= HEAVY_STATE);
     let source = AepSource {
+        defer_native_encoding,
         proxies: proxies(&project.stage),
         path: path.to_owned(),
         older: aep::older(&bytes),
         saved_25: None,
-        found: aep::FoundFootage::of(&input, &model),
+        found: found(&model),
         bytes,
         model,
     };
@@ -510,6 +521,7 @@ fn commit_aep(
         .or_else(|| source.and_then(|s| s.path().file_name().map(Path::new)));
     let notes = saved_notes(notes, made.anew, old);
     let saved = AepSource {
+        defer_native_encoding: false,
         proxies: made.proxies,
         path: path.to_owned(),
         bytes: made.bytes,
@@ -640,6 +652,27 @@ fn made(
         export::export(stage, &options),
         source.map(|s| (&s.model, &s.bytes[..])),
     );
+    // AEP bypasses native save preparation. Change only the outgoing model.
+    let parent = bae_model::project::folder_of(path);
+    for asset in &mut model.assets {
+        if let Some(file) = &mut asset.path_absolute
+            && let Some(copy) = bae_package::footage::copy_beside(Path::new(file), parent)?
+        {
+            let name = bae_model::asset::name_of(&asset.prim);
+            let item = model
+                .prims
+                .iter_mut()
+                .find(|t| t.name == "assets")
+                .and_then(|assets| assets.children.iter_mut().find(|t| t.name == name))
+                .context("missing exported footage")?;
+            *file = bae_model::asset::to_slash(&copy.canonicalize()?);
+            asset.missing = false;
+            item.spec.attrs.insert(
+                "file:original".into(),
+                bae_model::AttrSpec::with_value(bae_model::Value::String(file.clone())),
+            );
+        }
+    }
     let name_fonts = |model: &mut Interchange| {
         let fonts = bae_text::system_fonts();
         let mut fonts = fonts.lock();
@@ -796,6 +829,7 @@ fn made(
     if let Some(back) = back {
         bytes = back.with_path_names(&model, bytes);
     }
+    bytes = aep::with_extensions(&model, bytes)?;
     if let Some(open) = view.and_then(|v| aep::with_open_comps(&bytes, &v.for_ae(stage, &model))) {
         bytes = open;
     }
@@ -1412,6 +1446,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn market_footage_follows_an_aep_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("grid.png");
+        std::fs::write(&original, b"grid").unwrap();
+        let staged = bae_package::footage::keep(&original, &dir.path().join("data")).unwrap();
+        let mut project = Project::new();
+        let mut commands = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        commands
+            .execute(
+                &mut project.stage,
+                &bae_model::AuthorId::system(),
+                "item.import",
+                serde_json::json!({"files":[{"path":staged,"name":"Grid"}]}),
+            )
+            .unwrap();
+        let film = dir.path().join("share/Film.aep");
+        std::fs::create_dir(film.parent().unwrap()).unwrap();
+        save_ae(&project, &mut None, &film).unwrap();
+        let copy = film
+            .with_file_name("BAE Footage")
+            .join(staged.file_name().unwrap());
+        assert!(copy.is_file(), "the AEP did not take its staged footage");
+        std::fs::remove_file(staged).unwrap();
+        let (opened, _) = load_ae(&film, &|_| None).unwrap();
+        let stage = &opened.project.stage;
+        let path = &stage.prims_of(&bae_model::PrimType::ASSET)[0];
+        let file = bae_model::AssetFile::from_prim(&stage.prim(path).unwrap()).unwrap();
+        assert_eq!(
+            file.original,
+            bae_model::asset::to_slash(&copy.canonicalize().unwrap())
+        );
+    }
+
+    #[test]
     fn a_new_effect_must_not_claim_to_have_kept_private_data() {
         let missing = plug_in_note("Probe", false);
         assert!(missing.contains("Probe"));
@@ -1999,6 +2068,7 @@ mod tests {
             bae_interop_ae::open_document_into(&input, &file, &mut project.stage, &|_| None)
                 .unwrap();
             let source = AepSource {
+                defer_native_encoding: false,
                 proxies: proxies(&project.stage),
                 older: None,
                 saved_25: None,

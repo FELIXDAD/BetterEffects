@@ -126,11 +126,21 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Swap Colors", "交换颜色"),
     ("Missing effect", "缺失效果"),
+    #[cfg(target_os = "linux")]
+    (
+        "Linux cannot run AE plug-ins. The effect and its settings are preserved.",
+        "Linux 无法运行 AE 插件，已保留效果和参数。",
+    ),
     (
         "Why: see Preferences > Plug-in & Script Folders",
         "原因见“首选项 > 插件和脚本文件夹”",
     ),
     ("BAE does not support {name}", "BAE 不支持 {name}"),
+    ("Legacy selection on the base frame", "基准帧沿用旧版选区"),
+    (
+        "Add a foreground stroke on the base frame to use the new selection method. It gives less weight to colors far from your strokes.",
+        "在基准帧上用对象遮罩补一笔前景，就会按新方法选取，减少误选远处的相似颜色。",
+    ),
     ("BAE built-in effect", "BAE 内置效果"),
     ("Not available in BAE yet", "BAE 暂不支持"),
     // AE 26 zh_CN ($$$/AE/EGG/LStr/1926).
@@ -157,6 +167,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Alphabetical", "按字母顺序"),
     ("Explorer Folders", "资源管理器文件夹"),
     ("Finder Folders", "查找程序文件夹"),
+    #[cfg(not(any(target_os = "macos", windows)))]
+    ("Folders", "文件夹"),
     ("Category", "类别"),
     ("Version", "版本"),
     ("Effect Manager", "效果管理器"),
@@ -207,6 +219,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Reorder Effects", "排列效果"),
     ("Renumber Effect Parameters", "更新效果参数的编号"),
     ("Effect On/Off", "效果开关"),
+    ("Effect Mask References", "效果蒙版引用"),
     ("Cut", "剪切"),
     ("Add Shape", "添加形状"),
     ("New Mask", "新建蒙版"),

@@ -56,7 +56,7 @@ enum Out {
 struct Backlog {
     /// About how many bytes `send` queued that the worker has not handed to
     /// the inner transport yet.
-    queued: AtomicUsize,
+    queued: Arc<AtomicUsize>,
     /// The inner transport's own backlog, as the worker last saw it.
     inner: AtomicUsize,
     /// [`Transport::backlog`] reported more than 0 since the worker last saw
@@ -194,7 +194,8 @@ impl ThreadedTransport {
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Self> {
         let live = dir.start_live(wake.clone())?;
-        let mut transport = Self::try_spawn(dir, tick, move || wake())?;
+        let queued = dir.queued_bytes();
+        let mut transport = Self::spawn_with_queue(dir, tick, move || wake(), queued)?;
         transport.live = Some(live);
         Ok(transport)
     }
@@ -216,12 +217,24 @@ impl ThreadedTransport {
     where
         T: Transport + Send + 'static,
     {
+        Self::spawn_with_queue(inner, tick, on_receive, Arc::default())
+    }
+
+    fn spawn_with_queue<T: Transport + Send + 'static>(
+        inner: T,
+        tick: Duration,
+        on_receive: impl Fn() + Send + 'static,
+        queued: Arc<AtomicUsize>,
+    ) -> std::io::Result<Self> {
         let max_message = inner.max_message_size();
         let max_update = inner.max_update_size();
         let (out_tx, out_rx) = mpsc::channel::<Out>();
         let (in_tx, in_rx) = mpsc::channel();
         let on_receive: Notify = Box::new(on_receive);
-        let backlog = Arc::new(Backlog::default());
+        let backlog = Arc::new(Backlog {
+            queued,
+            ..Default::default()
+        });
         let shared = backlog.clone();
         let worker = std::thread::Builder::new()
             .name("bae-sync-io".into())

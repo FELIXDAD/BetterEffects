@@ -2,7 +2,7 @@
 //! values and parameter order. The project stores only stable disk ids.
 
 use super::*;
-use bae_aex_host::ipc::{Dialog, DialogResult, KeptData, PluginScript};
+use bae_aex_host::ipc::{Dialog, DialogResult, ItemView, KeptData, PluginScript};
 pub use bae_aex_host::ipc::{DialogAction, ParamControls, ParamUi};
 use bae_aex_host::ui::{UiAnswer, UiEventKind};
 use bae_model::{PrimType, Stage, effect::param_attr};
@@ -468,7 +468,7 @@ pub(super) fn stays(
 
 /// The effect's input at a time and so many times smaller ([`Runner::dialog`]): plug-ins look at
 /// it in the windows they open, in their own controls and when a parameter changes.
-type Input<'a> = &'a mut dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>;
+type Input<'a> = &'a mut dyn FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>;
 
 /// Asks `plugin` a quiet question in a runner of its own: not the one that renders, which may be
 /// busy with a frame. Nobody sees the windows it opens there: one it opens for something the user
@@ -498,7 +498,7 @@ fn ask_quietly(
         }
         let (path, pick) = (plugin.path.clone(), &mut super::drawn::pick);
         let script = &mut |asked: &PluginScript| super::scripts::run(&plugin.name, asked);
-        runner.dialog(path, plugin.effect, dialog, &mut *input, pick, script)
+        runner.dialog_with_frames(path, plugin.effect, dialog, &mut *input, pick, script)
     };
     let press = match dialog.action {
         DialogAction::Event(event)
@@ -833,7 +833,7 @@ fn run_with<'r>(
         }
         _ => {}
     }
-    let mut frames = bae_render::eval::EvaluatorFrames {
+    let frames = bae_render::eval::EvaluatorFrames {
         stage,
         evaluator: &mut eval,
     };
@@ -851,11 +851,14 @@ fn run_with<'r>(
     // BeforeEffect already places text and shapes in the composition. Use
     // that same space for the host bounds, point defaults and every checkout.
     let comp_size = [scene.width, scene.height];
-    let [w, h] = if bae_render::graph::comp_space_effects(l) {
-        comp_size
-    } else {
-        l.content.known_size().unwrap_or(comp_size)
+    let size = |layer: &bae_render::RenderLayer| {
+        if bae_render::graph::comp_space_effects(layer) {
+            comp_size
+        } else {
+            layer.content.known_size().unwrap_or(comp_size)
+        }
     };
+    let [w, h] = size(l);
     let mut masks = l.masks.clone();
     bae_render::graph::place_effect_masks(&scene, l, &mut masks);
     let mut params = EffectParams::new(instance);
@@ -921,28 +924,82 @@ fn run_with<'r>(
         preview_error.get_or_insert(reason);
         None
     };
-    let mut input = |at: LayerTime, scale: u32| {
+    let mut input = |at: LayerTime, scale: u32, item: Option<ItemView>| {
         if at.scale == 0 {
             return unavailable("invalid preview time scale".into());
         }
         let Some(renderer) = std::cell::LazyCell::force_mut(&mut renderer) else {
             return unavailable("nothing to draw it with".into());
         };
-        let dep = bae_render::effect::LayerDependency::before_effect(
-            l.path.clone(),
-            Time::from_seconds(at.seconds()),
-            effect.clone(),
-        );
         let scale = scale.max(1);
-        let width = w.div_ceil(scale);
-        let height = h.div_ceil(scale);
-        let region = IRect::from_size(width, height);
         let request = bae_render::RenderRequest {
             resolution: bae_render::Resolution::Custom(scale),
             ..Default::default()
         };
+        if let Some(ItemView::Composition { draft, guides }) = item {
+            use bae_render::{CompEvaluator, anim::LayerSwitchUse};
+            let switches = LayerSwitchUse {
+                guides,
+                ..if draft {
+                    LayerSwitchUse::DRAFT
+                } else {
+                    LayerSwitchUse::BEST
+                }
+            };
+            let saved = eval.replace_layer_switches(Some(switches));
+            let result = eval
+                .evaluate(stage, &comp, Time::from_seconds(at.seconds()))
+                .and_then(|mut scene| {
+                    // Do not re-enter the effect asking for a preview of its own composition.
+                    if let Some(source) = scene.layers.iter_mut().find(|l| l.path == own) {
+                        source.effects.retain(|fx| fx.path != effect);
+                    }
+                    let mut frames = bae_render::eval::EvaluatorFrames {
+                        stage,
+                        evaluator: &mut eval,
+                    };
+                    let frame = renderer.render_frame_with(&scene, &request, Some(&mut frames))?;
+                    renderer.read_rgba8(&frame, bae_render::OutputAlpha::Premultiplied)
+                });
+            eval.replace_layer_switches(saved);
+            let image = match result {
+                Ok(image) => image,
+                Err(err) => return unavailable(err.to_string()),
+            };
+            let mut pixels = Vec::with_capacity(image.width as usize * image.height as usize * 4);
+            for row in image
+                .data
+                .chunks_exact(image.bytes_per_row as usize)
+                .take(image.height as usize)
+            {
+                for &[r, g, b, a] in row[..image.width as usize * 4].as_chunks::<4>().0 {
+                    pixels.extend_from_slice(&[a, r, g, b]);
+                }
+            }
+            return Some(([image.width, image.height], pixels));
+        }
+        let mut frames = bae_render::eval::EvaluatorFrames {
+            stage,
+            evaluator: &mut eval,
+        };
+        let param = match item {
+            Some(ItemView::Layer(index)) => index,
+            _ => 0,
+        };
+        let time = Time::from_seconds(at.seconds());
+        let dep = fx.layer_at_comp_time(&params, param, time)?;
+        let by = (param != 0).then_some(&l.path);
+        let [w, h] = if param == 0 {
+            [w, h]
+        } else {
+            size(scene.layers.iter().find(|other| other.path == dep.layer)?)
+        };
+        let width = w.div_ceil(scale);
+        let height = h.div_ceil(scale);
+        let region = IRect::from_size(width, height);
         let mut pixels = vec![0; width as usize * height as usize * 4];
-        let frame = match renderer.render_layer(&scene, &request, &mut frames, &dep, region) {
+        let frame = match renderer.render_layer_for(&scene, &request, &mut frames, &dep, by, region)
+        {
             Ok(frame) => frame,
             Err(err) => return unavailable(err.to_string()),
         };
@@ -992,7 +1049,7 @@ fn run_with<'r>(
     let mut runner = (fx.plugin.start_runner_for_user()).map_err(|e| e.to_string())?;
     foreground(runner.pid());
     let result = runner
-        .dialog(
+        .dialog_with_frames(
             fx.plugin.path.clone(),
             fx.plugin.effect,
             dialog,

@@ -39,7 +39,7 @@ enum For {
 /// A download on its thread.
 #[derive(Clone, Debug, Default)]
 struct Installing {
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     progress: Arc<component::Progress>,
     /// Whether the component is there now.
     done: Arc<OnceLock<bool>>,
@@ -143,15 +143,25 @@ impl DecoderDialog {
         }
     }
 
-    #[cfg(all(windows, target_arch = "x86_64"))]
-    fn download(&mut self, ctx: &egui::Context) {
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
+    fn download(
+        &mut self,
+        ctx: &egui::Context,
+        #[cfg(target_os = "linux")] file: Option<std::path::PathBuf>,
+    ) {
         let installing = Installing::default();
         let (progress, done) = (installing.progress.clone(), installing.done.clone());
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("bae-decoder-download".into())
             .spawn(move || {
+                #[cfg(windows)]
                 let result = component::install(&progress);
+                #[cfg(target_os = "linux")]
+                let result = match file {
+                    Some(file) => component::install_from(&progress, &file),
+                    None => component::install(&progress),
+                };
                 if let Err(error) = &result
                     && !progress.canceled()
                 {
@@ -183,12 +193,12 @@ impl DecoderDialog {
     /// False: closed.
     pub(crate) fn ui(&mut self, ctx: &egui::Context, cx: &mut PanelContext<'_>) -> bool {
         if let Some(&ok) = self.installing.as_ref().and_then(|i| i.done.get()) {
-            #[cfg(all(windows, target_arch = "x86_64"))]
+            #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
             let canceled = self
                 .installing
                 .as_ref()
                 .is_some_and(|i| i.progress.canceled());
-            #[cfg(not(all(windows, target_arch = "x86_64")))]
+            #[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
             let canceled = false;
             self.installing = None;
             if ok {
@@ -242,8 +252,34 @@ impl DecoderDialog {
                     "For H.265 alone, the “HEVC Video Extensions” from the Microsoft Store work too.",
                 ));
             }
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            if !busy {
+                if bae_ui::widgets::link(
+                    ui,
+                    tr("Download the decoder archive from rimlight.studio"),
+                )
+                .clicked()
+                {
+                    bae_platform::open(std::path::Path::new(component::ARCHIVE));
+                }
+                if dialog::pill(ui, tr("Choose downloaded file…"), false, true).clicked() {
+                    let request = bae_ui::files::OpenRequest {
+                        title: tr("Choose downloaded file…").to_owned(),
+                        filters: vec![("tar.xz".into(), vec!["xz".into()])],
+                        ..Default::default()
+                    };
+                    if let Some(file) =
+                        bae_ui::files::SharedFilePicker::open(cx.resources, &request)
+                            .into_iter()
+                            .next()
+                    {
+                        self.download(ctx, Some(file));
+                    }
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
             if let Some(path) = component::directory() {
-                #[cfg(all(windows, target_arch = "x86_64"))]
+                #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
                 if bae_ui::widgets::link(ui, tr("Download the decoder ZIP from rimlight.studio"))
                     .clicked()
                 {
@@ -304,7 +340,7 @@ impl DecoderDialog {
     }
 
     /// Download decoder component, or how far it is.
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     fn offer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         const MB: f64 = 1_000_000.0;
         let total = component::DOWNLOAD as f64;
@@ -312,7 +348,11 @@ impl DecoderDialog {
             let size = format!("{:.0}", total / MB);
             let label = tr("Download the Decoder ({size} MB)").replace("{size}", &size);
             if dialog::pill(ui, &label, true, true).clicked() {
-                self.download(ctx);
+                self.download(
+                    ctx,
+                    #[cfg(target_os = "linux")]
+                    None,
+                );
             }
             ui.label(tr("Free: FFmpeg, from the FFmpeg-Builds project on GitHub. The files appear by themselves when it is there."));
             return;
@@ -340,12 +380,12 @@ impl DecoderDialog {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
-    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
     #[allow(clippy::needless_pass_by_ref_mut)] // (Windows downloads.)
     fn offer(&mut self, _: &mut egui::Ui, _: &egui::Context) {}
 
     fn cancel(&self) {
-        #[cfg(all(windows, target_arch = "x86_64"))]
+        #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
         if let Some(installing) = &self.installing {
             installing.progress.cancel();
         }

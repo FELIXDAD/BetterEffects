@@ -1,10 +1,12 @@
 //! Frames a plug-in does not wait for: AEGP_RenderAndCheckoutLayerFrame_Async, and the frames a
 //! control of its own asks for through its context's manager (AEGP_CheckoutOrRender_…). BAE
 //! draws the first when the command or the hook that asked is over, and calls the plug-in then,
-//! on the thread AE calls it on; the others at once, as there is no later to draw them in.
+//! on the thread AE calls it on. Opted-in controls get a second DRAW after checkout.
 
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
+
+pub(crate) mod draw;
 
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -113,12 +115,24 @@ pub(crate) unsafe extern "C" fn manager(
 
 unsafe extern "C" fn item_frame(
     manager: ae::PF_AsyncManagerP,
-    _: ae::A_u_long,
+    purpose: ae::A_u_long,
     options: ae::AEGP_RenderOptionsH,
     receipt: *mut ae::AEGP_FrameReceiptH,
 ) -> E {
     if manager.is_null() {
         return bad();
+    }
+    // SAFETY: our options, alive during checkout, and a writable result.
+    let (Some(copy), Some(out)) = (unsafe {
+        (
+            options.cast::<super::pictures::Asked>().as_ref(),
+            fresh(receipt),
+        )
+    }) else {
+        return bad();
+    };
+    if let Some(result) = draw::ask(manager, purpose, draw::Frame::Item(*copy), out) {
+        return result;
     }
     // SAFETY: the plug-in's handle and out value.
     unsafe { super::pictures::render(options, None, std::ptr::null_mut(), receipt) }
@@ -126,12 +140,24 @@ unsafe extern "C" fn item_frame(
 
 unsafe extern "C" fn layer_frame(
     manager: ae::PF_AsyncManagerP,
-    _: ae::A_u_long,
+    purpose: ae::A_u_long,
     options: ae::AEGP_LayerRenderOptionsH,
     receipt: *mut ae::AEGP_FrameReceiptH,
 ) -> E {
     if manager.is_null() {
         return bad();
+    }
+    // SAFETY: our options, alive during checkout, and a writable result.
+    let (Some(copy), Some(out)) = (unsafe {
+        (
+            options.cast::<super::render::Options>().as_ref(),
+            fresh(receipt),
+        )
+    }) else {
+        return bad();
+    };
+    if let Some(result) = draw::ask(manager, purpose, draw::Frame::Layer(*copy), out) {
+        return result;
     }
     // SAFETY: the plug-in's handle and out value.
     unsafe { super::render::render_layer(options, None, std::ptr::null_mut(), receipt) }

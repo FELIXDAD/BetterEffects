@@ -45,6 +45,18 @@ pub fn added_folders() -> Vec<PathBuf> {
     ADDED.lock().clone()
 }
 
+/// The folders with AE plug-ins that BAE's own plug-ins bring.
+static PLUGGED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+/// `folders` are those that BAE's plug-ins bring now. `true`: they are others than before, and
+/// [`Again::search`] has to look.
+pub fn set_plugged_folders(folders: Vec<PathBuf>) -> bool {
+    let mut there = PLUGGED.lock();
+    let others = *there != folders;
+    *there = folders;
+    others
+}
+
 /// Whose a folder of plug-ins or scripts is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {
@@ -121,6 +133,7 @@ pub fn plugin_folders(dirs: &bae_platform::AppDirs, added: &[PathBuf]) -> Vec<(W
         folders.extend(own.into_iter().map(|f| (Whose::Bae, f)));
         folders.extend(ae.into_iter().map(|f| (Whose::AfterEffects, f)));
         folders.extend(inside(added, "Plug-ins"));
+        folders.extend(PLUGGED.lock().iter().map(|f| (Whose::Bae, f.clone())));
     }
     if let Some(extra) = std::env::var_os(PLUGIN_PATH_ENV) {
         let extra = std::env::split_paths(&extra).filter(|p| !p.as_os_str().is_empty());
@@ -197,14 +210,32 @@ pub fn ae_is_open() -> bool {
     bae_aex_host::scan::ae_is_open()
 }
 
-/// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one next to BAE.
+/// The packaged runner, or the bare executable in a development build.
+fn runner_path(bae: &std::path::Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if bae.parent().is_some_and(|p| p.ends_with("Contents/MacOS")) {
+        return bae.with_file_name("bae-aex-runner.app/Contents/MacOS/bae-aex-runner");
+    }
+    bae.with_file_name(format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// The `bae-aex-runner` executable: [`RUNNER_ENV`], or the one shipped with BAE.
 pub fn runner_exe() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(RUNNER_ENV) {
         return Some(path.into());
     }
-    let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::current_exe().ok()?.parent()?.join(name);
-    path.is_file().then_some(path)
+    let bae = std::env::current_exe().ok()?;
+    let path = runner_path(&bae);
+    if path.is_file() {
+        return Some(path);
+    }
+    // Older bundles put the runner directly beside the app.
+    #[cfg(target_os = "macos")]
+    if path.parent() != bae.parent() {
+        let old = bae.with_file_name("bae-aex-runner");
+        return old.is_file().then_some(old);
+    }
+    None
 }
 
 /// The plug-ins that were found and are not used, with the search `again` that found them;
@@ -212,7 +243,7 @@ pub fn runner_exe() -> Option<PathBuf> {
 pub fn unused(again: Option<&Again>) -> Vec<catalog::Unused> {
     match again {
         Some(again) => again.known.unused(),
-        None if runner_exe().is_none() => vec![no_runner()],
+        None if !cfg!(target_os = "linux") && runner_exe().is_none() => vec![no_runner()],
         None => Vec::new(),
     }
 }
@@ -220,7 +251,7 @@ pub fn unused(again: Option<&Again>) -> Vec<catalog::Unused> {
 /// What is said where the program that runs plug-ins is not next to BAE.
 fn no_runner() -> catalog::Unused {
     let name = format!("bae-aex-runner{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::current_exe().map(|bae| bae.with_file_name(&name));
+    let path = std::env::current_exe().map(|bae| runner_path(&bae));
     catalog::Unused {
         path: path.unwrap_or_else(|_| name.into()),
         why: format!("{}: it is not there", bae_aex_host::ipc::NO_RUNNER),
@@ -267,6 +298,7 @@ impl Again {
         let turn = self.turn.lock();
         bae_gpu::warm_up::request_redraw();
         let result = scan();
+        self.known.publish();
         drop(turn);
         bae_gpu::warm_up::request_redraw();
         result
@@ -294,6 +326,7 @@ impl Again {
         if let Some(startup) = &self.known.startup {
             startup.finish();
         }
+        self.schedule_check();
         catalog::Changes {
             found: found + changes.found,
             gone: gone + changes.gone,
@@ -317,6 +350,11 @@ pub enum Reading {
 /// Registers the installed AE effects, reading the plug-ins as `reading` says. Needs the
 /// plugin runtime and the app's folders in the resources.
 pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
+    // Linux ships no host for Windows or macOS AE binaries. Preserve the
+    // effects in the document and report them when that document is opened.
+    if cfg!(target_os = "linux") {
+        return;
+    }
     // The frame passes compile at startup, not on the first plug-in frame.
     let owner = bae_app::Owner::plugin(catalog::OWNER);
     let _ = app.registry::<dyn bae_gpu::warm_up::WarmUp>().register_arc(
@@ -355,7 +393,10 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     let startup = Arc::new(startup::Startup::new(
         dirs.config_file("plug-in-startup.json"),
     ));
-    let known = catalog::Known::with_startup(startup.clone());
+    let mut known = catalog::Known::with_startup(startup.clone());
+    if let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
+        known.products.attach(found.clone(), &dirs);
+    }
     let again = Again {
         packages: runtime.clone(),
         registries: registries.clone(),
@@ -444,6 +485,20 @@ impl bae_gpu::warm_up::WarmUp for FrameWarmUp {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_packaged_app_looks_in_the_agent_bundle() {
+        use std::path::Path;
+        assert_eq!(
+            runner_path(Path::new("/BAE.app/Contents/MacOS/bae")),
+            Path::new("/BAE.app/Contents/MacOS/bae-aex-runner.app/Contents/MacOS/bae-aex-runner")
+        );
+        assert_eq!(
+            runner_path(Path::new("/target/debug/bae")),
+            Path::new("/target/debug/bae-aex-runner")
+        );
+    }
 
     /// A folder on a server that is away holds the others up no longer than it may.
     #[test]

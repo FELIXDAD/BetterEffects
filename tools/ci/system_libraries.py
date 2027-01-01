@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which libraries programs load, and whether each comes with the system.
 
-    system_libraries.py <program>...
+    system_libraries.py <program or Mac app>...
 
 Reads the Windows and Mac programs themselves, on any computer. Ends with 1 when one of them
 needs something that a new computer does not have: it would not start there."""
@@ -57,6 +57,24 @@ def mac(data):
         place += size
 
 
+def mac_programs(app):
+    """Check all the code, including the agent, but never its resources or signature."""
+    folder = Path(app) / "Contents/MacOS"
+    for path in sorted(folder.iterdir()):
+        if path.suffix == ".app" and path.is_dir():
+            yield from mac_programs(path)
+        else:
+            yield path
+
+
+def programs(paths):
+    for path in map(Path, paths):
+        if path.suffix == ".app" and path.is_dir():
+            yield from mac_programs(path)
+        else:
+            yield path
+
+
 def needs(program):
     data = Path(program).read_bytes()
     if data[:2] == b"MZ": return sorted(set(windows(data)), key=str.lower)
@@ -73,7 +91,7 @@ def missing(program):
 
 if __name__ == "__main__":
     bad = False
-    for program in sys.argv[1:]:
+    for program in programs(sys.argv[1:]):
         lacks = missing(program)
         bad |= bool(lacks)
         print(f"{program}: {len(needs(program))} libraries" + (f", NOT part of the system: {', '.join(lacks)}" if lacks else ", all part of the system"))

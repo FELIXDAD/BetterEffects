@@ -183,6 +183,15 @@ pub struct SolidOutput {
 
 impl bae_model::Command for SetSolidSettings {
     type Params = SolidSettingsParams;
+    bae_model::read_command_params!(SolidSettingsParams {
+        target,
+        name = default,
+        width = default,
+        height = default,
+        pixel_aspect = default,
+        color = default,
+        affect_all = default,
+    });
     type Output = SolidOutput;
     const ID: &'static str = "solid.set_settings";
     const TITLE: &'static str = "Solid Settings";

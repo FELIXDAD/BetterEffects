@@ -7,9 +7,6 @@ use super::*;
 /// first and the last frame shown.
 pub(super) const RULER: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
 
-/// The ruler is in so many equal parts.
-const PARTS: u16 = 15;
-
 /// The line between the halves beside the ruler: a little darker than the panel.
 const RULER_EDGE: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
 
@@ -29,10 +26,10 @@ pub(super) fn divider(p: &egui::Painter, full: Rect, body: Rect, graph_left: f32
 
 /// The ground of the time graph `graph`, under the rows and below them: as wide as the comp
 /// lasts, from `first` to `last`. What is beside it is the panel's, or the row's.
-pub(super) fn ground(p: &egui::Painter, graph: Rect, first: f32, last: f32) {
+pub(super) fn ground(p: &egui::Painter, graph: Rect, first: f32, last: f32, fill: Color32) {
     let span = Rect::from_x_y_ranges(first..=last, graph.y_range()).intersect(graph);
     if span.is_positive() {
-        p.rect_filled(span, 0.0, color::TIMELINE_BG);
+        p.rect_filled(span, 0.0, fill);
     }
 }
 
@@ -49,7 +46,7 @@ impl TimelinePanel {
         right: f32,
     ) {
         let [head, colrow, body, foot] = bands(full);
-        self.search_ui(ui, head, cols);
+        self.search_ui(ui, head, cols, head.left());
         let p = ui.painter().clone();
         for (nth, icon) in [
             Icon::GraphEditor,
@@ -79,10 +76,11 @@ impl TimelinePanel {
         let row = head.top() + 30.0..=head.top() + 46.0;
         let row = Rect::from_x_y_ranges(ruler.x_range(), row);
         p.rect_filled(row, 0.0, RULER);
-        for i in 0..=PARTS {
-            let x = whole.left() + whole.width() * f32::from(i) / f32::from(PARTS);
+        let (parts, length) = header::empty_ticks(whole.width());
+        for i in 0..=parts {
+            let x = whole.left() + whole.width() * f32::from(i) / f32::from(parts);
             let tick = Stroke::new(1.0, color::TEXT);
-            p.vline(x, row.top()..=row.top() + 6.0, tick);
+            p.vline(x, row.top()..=row.top() + length, tick);
         }
         for (y, line) in [
             (row.bottom() + 0.5, color::APP_BG),
@@ -92,7 +90,7 @@ impl TimelinePanel {
         }
 
         let graph = Rect::from_x_y_ranges(left..=right, body.y_range());
-        ground(&p, graph, whole.left(), whole.right());
+        ground(&p, graph, whole.left(), whole.right(), color::TIMELINE_BG);
         divider(&p, full, body, left);
         self.footer(ui, foot, None, left, self.switches_x(full, cols), None);
         self.columns.scrollbar(ui, foot, cols);

@@ -444,6 +444,72 @@ impl ChangeStore {
         (stored, bytes)
     }
 
+    // BAE: an unflushed block is authoritative for its entire range. In
+    // particular, looking up its last edit must not scan the snapshot KV.
+    fn cached_tail(&self, first: ID, last: ID) -> Option<Arc<ChangesBlock>> {
+        let inner = self.inner.try_lock()?;
+        let (_, block) = inner.mem_parsed_kv.range(..=first).next_back()?;
+        (!inner.retired
+            && !block.flushed
+            && block.peer == first.peer
+            && first.peer == last.peer
+            && first.counter <= last.counter
+            && block.counter_range.0 <= first.counter
+            && last.counter < block.counter_range.1)
+            .then(|| block.clone())
+    }
+
+    /// BAE: a bounded, cache-only check for the interactive drag path.
+    /// Never traverse a nested value to decide whether it is small.
+    pub fn is_cached_scalar_edit(&self, span: IdSpan) -> bool {
+        use crate::op::InnerContent;
+        use loro_common::LoroValue;
+        let first = span.id_start();
+        let Some(block) = self.cached_tail(first, span.id_last()) else {
+            return false;
+        };
+        let Some(changes) = block.content.try_changes() else {
+            return false;
+        };
+        let Ok(start) = block.get_change_index_by_counter(first.counter) else {
+            return false;
+        };
+        let mut inspected = 0;
+        for change in &changes[start..] {
+            for op in change.ops.iter() {
+                if op.counter >= span.counter.end {
+                    return true;
+                }
+                inspected += 1;
+                if inspected > 128 {
+                    return false;
+                }
+                if op.counter < first.counter {
+                    continue;
+                }
+                let InnerContent::Map(m) = &op.content else {
+                    return false;
+                };
+                if m.key.len() > 256
+                    || !match &m.value {
+                        None
+                        | Some(
+                            LoroValue::Null
+                            | LoroValue::Bool(_)
+                            | LoroValue::I64(_)
+                            | LoroValue::Double(_),
+                        ) => true,
+                        Some(LoroValue::String(s)) => s.len() <= 1024,
+                        _ => false,
+                    }
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// BAE patch: estimate a prefix of one block without encoding it.
     /// Loro's normal block heuristic counts a map set as three bytes even
     /// when the value is a large path or binary. Count those values here.
@@ -2358,6 +2424,18 @@ mod mut_inner_kv {
             end: Bound<ID>,
             stop_on_error: bool,
         ) -> LoroResult<()> {
+            // The one-ID estimate and the subsequent bounded export both
+            // stay in memory if a single dirty block covers the whole request.
+            if let Bound::Included(first) = start {
+                let last = match end {
+                    Bound::Included(id) => Some(id),
+                    Bound::Excluded(id) if id.counter > first.counter => Some(id.inc(-1)),
+                    _ => None,
+                };
+                if last.is_some_and(|id| self.cached_tail(first, id).is_some()) {
+                    return Ok(());
+                }
+            }
             let mut whether_need_scan_backward = match start {
                 Bound::Included(id) => Some(id),
                 Bound::Excluded(id) => Some(id.inc(1)),

@@ -246,6 +246,41 @@ fn hidden_by(
     }
 }
 
+/// The base selection remains unchanged until a foreground stroke opts in.
+fn legacy_selection(ui: &mut Ui, stage: &bae_model::Stage, effect: &PrimPath) {
+    // Redrawing the live brush should not walk all previously drawn strokes.
+    let id = ui.id().with(("legacy-selection", effect));
+    let revision = stage.revision();
+    let legacy = ui.data_mut(|data| {
+        if let Some((at, legacy)) = data.get_temp::<(u64, bool)>(id)
+            && at == revision
+        {
+            return legacy;
+        }
+        let Some(prim) = stage.prim(effect) else {
+            return false;
+        };
+        let read = |id| prim.value(&param_attr(id));
+        let legacy = bae_vision::selects_as_before(
+            read(bae_vision::SPAN),
+            read(bae_vision::STROKES),
+            read(bae_vision::STROKE_MODES),
+        );
+        data.insert_temp(id, (revision, legacy));
+        legacy
+    });
+    if !legacy {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(24.0);
+        let text = tr("Legacy selection on the base frame");
+        let text = egui::RichText::new(text).color(color::TEXT_DISABLED);
+        ui.add(egui::Label::new(text).truncate())
+            .on_hover_text(tr("Add a foreground stroke on the base frame to use the new selection method. It gives less weight to colors far from your strokes."));
+    });
+}
+
 /// `id`'s value as Effect Controls shows it: a drag's, the stage's, or the
 /// default.
 fn shown_value(
@@ -542,7 +577,7 @@ fn recursive_click(ui: &Ui) -> bool {
 
 // AE 26's Effect Controls, measured at 100 % (from the panel's left edge).
 /// Row height; a 1 pt dark rule follows each parameter row (17 pt pitch).
-const ROW_H: f32 = 16.0;
+pub(super) const ROW_H: f32 = 16.0;
 /// The value column's offset from the panel's left edge: AE 26.2 starts it at
 /// half the panel's width plus 15 pt (175 at the default width; measured from
 /// 260 pt to a maximized panel).
@@ -760,9 +795,15 @@ pub(crate) fn show(
                 if bae_model::effect::left_out(&match_name).is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
+                        #[cfg(not(target_os = "linux"))]
                         let hint = tr("Why: see Preferences > Plug-in & Script Folders");
+                        #[cfg(target_os = "linux")]
+                        let hint = tr("Linux cannot run AE plug-ins. The effect and its settings are preserved.");
                         let text = egui::RichText::new(hint).color(color::TEXT_DISABLED);
+                        #[cfg(not(target_os = "linux"))]
                         ui.add(egui::Label::new(text).truncate());
+                        #[cfg(target_os = "linux")]
+                        ui.add(egui::Label::new(text).wrap());
                     });
                 }
             }
@@ -920,7 +961,10 @@ fn header(
         .unwrap_or(true);
     let name = super::instance_name(stage, effect);
     let session = common::session(cx.resources);
-    let selected = session.lock().selected_effects.contains(effect);
+    let selected = {
+        let s = session.lock();
+        s.selected_effects.contains(effect) || s.parameter_effects().any(|e| e == effect)
+    };
     // AE 26: a lighter band, no rule; selected effects are lighter still
     // (their points show in the viewer).
     let left = ui.max_rect().left();
@@ -1179,6 +1223,9 @@ fn params(
             "attr.set_at",
             json!({"path":effect,"attr":param_attr(9001),"time":local,"value":Value::Time(local)}),
         );
+    }
+    if def.match_name == bae_vision::ROTO {
+        legacy_selection(ui, cx.stage, effect);
     }
     let plugin = dialog::registered(def);
     let revision = cx.stage.revision();
@@ -1684,6 +1731,56 @@ fn param_row(
             }
             return;
         }
+        if def.match_name == "ADBE Apply Color LUT2" && param.id == 1 {
+            let entries = bae_ui::data::installed();
+            if entries.iter().any(|d| d.kind == "lut") {
+                let current = common::current_value(eval.get(cx.stage), stage, effect, &attr, now);
+                let label = match &current {
+                    Some(Value::Bytes(b)) => bae_color::lutfile::embedded_name(b),
+                    _ => None,
+                }
+                .unwrap_or_else(|| tr("Apply Color LUT"));
+                ui.add_enabled_ui(!disabled, |ui| {
+                    bae_ui::widgets::menu_button(ui, label, |ui| {
+                        use bae_ui::files::{OpenRequest, SharedFilePicker};
+                        let path = if ui.button(tr("Choose File...")).clicked() {
+                            ui.close();
+                            let request = OpenRequest {
+                                title: tr("Apply Color LUT").into(),
+                                filters: vec![(
+                                    "LUT".into(),
+                                    vec!["cube".into(), "spi1d".into(), "spi3d".into()],
+                                )],
+                                ..Default::default()
+                            };
+                            SharedFilePicker::open(cx.resources, &request)
+                                .into_iter()
+                                .next()
+                        } else {
+                            ui.separator();
+                            bae_ui::data::pick(ui, &entries, "lut").map(|d| d.path.clone())
+                        };
+                        if let Some(path) = path {
+                            match bae_color::lutfile::embed(&path) {
+                                Ok(bytes) => {
+                                    let value = Value::Bytes(bytes.into());
+                                    cx.invoke_with(
+                                        "attr.set",
+                                        json!({
+                                            "path": effect, "attr": attr, "value": value
+                                        }),
+                                    );
+                                }
+                                Err(e) => {
+                                    crate::dialogs::alert(cx, tr("Apply Color LUT"), e.to_string())
+                                }
+                            }
+                        }
+                    });
+                });
+                return;
+            }
+        }
         if def.match_name.starts_with("ADBE OCIO ") {
             if param.id == 1 && matches!(param.kind, ParamKind::Button) {
                 let is_cdl = def.match_name == "ADBE OCIO CDL Transform";
@@ -1811,6 +1908,11 @@ fn param_row(
             });
         }
     });
+    if matches!(edit, Edit::Live(_) | Edit::Commit(_))
+        && matches!(param.kind, ParamKind::Point | ParamKind::Point3d)
+    {
+        session.lock().select_effect_point(effect, &attr);
+    }
     if def.match_name == "ADBE Lumetri"
         && let Edit::Commit(Value::Color([r, g, b, a])) = &edit
         && let Some(curve) = bae_effects::LumetriCurve::from_param(param.id)
@@ -2261,12 +2363,14 @@ fn popup_well(
     let popup = id.with("popup");
     let below = rect.left_bottom();
     let selected = usize::try_from(current - 1).unwrap_or(usize::MAX);
-    egui::Popup::menu(&resp).id(popup).width(width).show(|ui| {
-        let lines = options.iter();
-        let lines = lines.map(|o| (!o.starts_with("(-")).then_some(o.as_str()));
-        let lines: Vec<Option<&str>> = lines.collect();
-        chosen = widgets::list_menu(ui, popup, below, &lines, Some(selected), |_| true);
-    });
+    bae_ui::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(popup))
+        .width(width)
+        .show(|ui| {
+            let lines = options.iter();
+            let lines = lines.map(|o| (!o.starts_with("(-")).then_some(o.as_str()));
+            let lines: Vec<Option<&str>> = lines.collect();
+            chosen = widgets::list_menu(ui, popup, below, &lines, Some(selected), |_| true);
+        });
     (chosen.map(|i| i as i64 + 1), resp)
 }
 
@@ -2541,7 +2645,11 @@ fn point_button(ui: &mut Ui, cx: &PanelContext<'_>, effect: &PrimPath, id: u32, 
         ink,
     );
     if resp.clicked() {
-        session.lock().point_pick = (!on).then(|| (effect.clone(), id));
+        let mut s = session.lock();
+        if !on {
+            s.select_effect_point(effect, &param_attr(id));
+        }
+        s.point_pick = (!on).then(|| (effect.clone(), id));
     }
     ui.add_space(9.0);
 }
@@ -2673,9 +2781,14 @@ fn angle_dial(ui: &mut Ui, v: f64) -> Option<Edit> {
     );
     let pointer = resp.interact_pointer_pos()?;
     let d = pointer - c;
-    let deg = (f64::from(d.y).atan2(f64::from(d.x)).to_degrees() + 90.0).rem_euclid(360.0);
-    let revs = (v / 360.0).floor();
-    let value = Value::Float(revs * 360.0 + deg);
+    // Unwrap each sample against the previous one, including on release.
+    // At the center there is no direction, so keep the last angle.
+    let value = if d == egui::Vec2::ZERO {
+        Value::Float(v)
+    } else {
+        let deg = f64::from(d.y).atan2(f64::from(d.x)).to_degrees() + 90.0;
+        Value::Float(deg + 360.0 * ((v - deg) / 360.0).round())
+    };
     if resp.drag_stopped_by(egui::PointerButton::Primary) || resp.clicked() {
         Some(Edit::Commit(value))
     } else if resp.dragged_by(egui::PointerButton::Primary) {
@@ -2923,6 +3036,47 @@ fn effect_menu_lines(match_name: &str, def: Option<&EffectDef>) -> Vec<bae_ui::n
 mod tests {
     use super::*;
     use egui::{Event, RawInput, Rect};
+
+    #[test]
+    fn popup_well_opens_on_press_and_waits_for_a_choice_after_a_tap() {
+        use egui::PointerButton;
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let id = egui::Id::new("ramp");
+        let at = pos2(20., 10.);
+        let frame = |events| {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (picked, _) = popup_well(
+                        ui,
+                        id,
+                        "Ramp",
+                        "Linear",
+                        &["Linear".into(), "Radial".into()],
+                        1,
+                        120.,
+                    );
+                    assert_eq!(picked, None);
+                },
+            );
+            out.textures_delta.clear();
+            egui::Popup::is_id_open(&ctx, id.with("popup"))
+        };
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        assert!(!frame(vec![Event::PointerMoved(at)]));
+        assert!(frame(vec![button(true)]));
+        assert!(frame(vec![]));
+        assert!(frame(vec![button(false)]));
+        assert!(frame(vec![]));
+    }
 
     #[test]
     fn supervised_button_click_dispatches_once_with_disk_id_and_time() {
@@ -3246,6 +3400,55 @@ mod tests {
                 drag_step(span)
             );
         }
+    }
+
+    #[test]
+    fn dragging_the_angle_dial_across_north_counts_turns_in_both_directions() {
+        let ctx = egui::Context::default();
+        let center = std::cell::Cell::new(egui::Pos2::ZERO);
+        let frame = |v, events| {
+            let mut edit = None;
+            let mut out = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    center.set(ui.cursor().min + vec2(22., 22.));
+                    edit = angle_dial(ui, v);
+                },
+            );
+            out.textures_delta.clear();
+            edit
+        };
+        frame(0., vec![]);
+        let c = center.get();
+        let north = c - vec2(0., 18.);
+        let button = |pressed| Event::PointerButton {
+            pos: north,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(0., vec![Event::PointerMoved(north), button(true)]);
+        let mut v = 0.;
+        let points = [
+            north,
+            c + vec2(18., 0.),
+            c + vec2(0., 18.),
+            c - vec2(18., 0.),
+        ];
+        for step in (1_i32..=8).chain((-4_i32..8).rev()) {
+            let at = points[step.rem_euclid(4) as usize];
+            let edit = frame(v, vec![Event::PointerMoved(at)]);
+            v = f64::from(step) * 90.;
+            assert_eq!(edit, Some(Edit::Live(Value::Float(v))));
+            assert_eq!(frame(v, vec![]), edit);
+        }
+        assert_eq!(
+            frame(v, vec![button(false)]),
+            Some(Edit::Commit(Value::Float(-360.)))
+        );
     }
 
     /// Dragging a parameter whose valid range is far wider than its slider

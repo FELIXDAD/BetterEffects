@@ -1283,6 +1283,9 @@ fn the_keys_of_fx_console_are_taken_over() {
     let is = |key: &str| Some(Chord::parse(key).unwrap());
     assert_eq!(bound(&key("Space", true), &[BESIDE]), is("Shift+Space"));
     assert_eq!(bound(&key("Tab", false), &[BESIDE]), is("Ctrl+Tab"));
+    assert_eq!(bound(&key("Slash", false), &[BESIDE]), is("Ctrl+Slash"));
+    assert_eq!(bound(&key("Pad1", true), &[BESIDE]), is("Shift+Pad1"));
+    assert_eq!(bound(&key("Pad1", true), &["Ctrl+G"]), None);
     // As they come, chosen here, taken away here, unknown.
     assert_eq!(bound(&key("Space", false), &[BESIDE]), None);
     assert_eq!(bound(&key("Space", true), &["Shift+Tab"]), None);

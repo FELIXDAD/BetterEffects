@@ -635,6 +635,7 @@ const DEEPEST: usize = 20;
 
 /// What is in a folder and those in it.
 struct Walked {
+    directories: Vec<PathBuf>,
     /// The plug-in files.
     files: Vec<PathBuf>,
     /// Folders that could not be looked into, and aliases that lead nowhere.
@@ -650,6 +651,7 @@ struct Walked {
 impl Default for Walked {
     fn default() -> Self {
         Walked {
+            directories: Vec::new(),
             files: Vec::new(),
             shut: Vec::new(),
             followed: Default::default(),
@@ -659,8 +661,16 @@ impl Default for Walked {
     }
 }
 
+/// What a plug-in made for BAE is known by. It says itself which plug-ins for After Effects are in
+/// it ([`scan`] is told their folders), and nobody loads those of one that is switched off.
+const OF_BAE: &str = "bae-plugin.toml";
+
 fn walk(dir: &Path, depth: usize, out: &mut Walked) {
     use std::io::ErrorKind::{NotADirectory, NotFound};
+    if depth > 0 && dir.join(OF_BAE).is_file() {
+        return;
+    }
+    out.directories.push(dir.to_owned());
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => {
@@ -870,9 +880,25 @@ pub fn scan(folders: &[PathBuf]) -> Found {
 }
 
 /// Exclude disabled files before resolving duplicate effects and discovering general plug-ins.
-pub fn scan_if(folders: &[PathBuf], mut enabled: impl FnMut(&Path) -> bool) -> Found {
+pub fn scan_if(folders: &[PathBuf], enabled: impl FnMut(&Path) -> bool) -> Found {
+    scan_indexed(folders, enabled, &mut Vec::new())
+}
+
+/// Keep the nested directories from this walk. A focus check can then
+/// detect newly installed files with stat alone, without a second walk.
+pub fn scan_indexed(
+    folders: &[PathBuf],
+    mut enabled: impl FnMut(&Path) -> bool,
+    directories: &mut Vec<PathBuf>,
+) -> Found {
     let installed = installed_ae();
-    let Walked { files, shut, .. } = files_in(folders, &installed);
+    let Walked {
+        files,
+        shut,
+        directories: visited,
+        ..
+    } = files_in(folders, &installed);
+    *directories = visited;
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
     let copied: Vec<PathBuf> = (folders.iter())
         .filter_map(|f| ae_in_folder(f.parent()?))
@@ -1141,6 +1167,22 @@ mod folder_tests {
             std::fs::create_dir_all(&path).unwrap();
             path
         }
+    }
+
+    /// A plug-in made for BAE says itself what of it is for After Effects: one that is switched off,
+    /// or an older version that is kept, is not found by looking.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn of_a_plug_in_for_bae_only_the_folder_it_names_counts() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let found = |folder: &Path| files_in(&[folder.to_owned()], &[]).files;
+        let beside = put(root.join("Vendor/Glow"));
+        let package = root.join("com.example.swarm/1.0.0");
+        let inside = put(package.join("plug-ins/Swarm"));
+        std::fs::write(package.join(OF_BAE), "").unwrap();
+        assert_eq!(found(root), [beside]);
+        assert_eq!(found(&package.join("plug-ins")), [inside]);
     }
 
     /// What AE 26.2.1 loaded of a plug-in put in folders of these names, and in folders in
@@ -1563,7 +1605,35 @@ mod adobe_tests {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
-    use crate::testing::{bundle, pipl_props};
+    use crate::testing::{bundle, pascal_bytes, pipl_props};
+
+    #[test]
+    fn intel_mac_and_apple_silicon_scan_only_their_own_entry_points() {
+        let root = tempfile::tempdir().unwrap();
+        let intel = root.path().join("Intel.plugin");
+        let apple = root.path().join("Apple.plugin");
+        for (path, code, name) in [(&intel, b"mi64", "Intel"), (&apple, b"ma64", "Apple")] {
+            bundle(
+                path,
+                &pipl_props(&[
+                    (b"kind", b"eFKT".to_vec()),
+                    (code, pascal_bytes("EffectMain")),
+                    (b"eMNA", pascal_bytes(name)),
+                ]),
+            );
+        }
+        let found = scan(&[root.path().to_owned()]);
+        let (ours, other) = if cfg!(target_arch = "x86_64") {
+            (intel, apple)
+        } else {
+            (apple, intel)
+        };
+        assert_eq!(found.effects.len(), 1);
+        assert_eq!(found.effects[0].path, ours);
+        assert_eq!(found.skipped.len(), 1);
+        assert_eq!(found.skipped[0].path, other);
+        assert!(found.skipped[0].why.starts_with(NO_CODE));
+    }
 
     #[test]
     fn scanning_finds_bundles_in_subfolders_and_skips_what_ae_skips() {

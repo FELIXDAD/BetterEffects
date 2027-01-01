@@ -98,9 +98,15 @@ impl Shown {
     /// The Composition panel's: the selected ones.
     pub(crate) fn selected(session: &SharedSession) -> Self {
         let s = session.lock();
+        let mut effects = s.selected_effects.clone();
+        for effect in s.parameter_effects() {
+            if !effects.contains(effect) {
+                effects.push(effect.clone());
+            }
+        }
         Shown {
             layers: s.selected_layers.clone(),
-            effects: s.selected_effects.clone(),
+            effects,
         }
     }
 }
@@ -143,6 +149,13 @@ fn handles(
     };
     let mut out = Vec::new();
     for layer in crate::common::layers_in(comp, layers) {
+        // AE 26.2.1 hides the generic handles when two effects on the
+        // same layer are selected together. Other layers stay independent.
+        let mut selected = layer.effects.iter().filter(|e| effects.contains(&e.path));
+        let Some(e) = selected.next() else { continue };
+        if effects.len() > 1 && selected.next().is_some() {
+            continue;
+        }
         let label = cx
             .stage
             .prim(&layer.path)
@@ -150,42 +163,37 @@ fn handles(
             .and_then(|v| v.as_f64())
             .map_or(8, |v| v as usize);
         let color = prefs.handle_color(theme::label_color(label));
-        for e in layer.effects.iter().filter(|e| effects.contains(&e.path)) {
-            let Some(def) = registries.def(&e.match_name) else {
+        let Some(def) = registries.def(&e.match_name) else {
+            continue;
+        };
+        for param in &def.params {
+            if param.flags.hidden || !matches!(param.kind, ParamKind::Point | ParamKind::Point3d) {
+                continue;
+            }
+            let default;
+            let point = match e.param(param.id) {
+                Some(value) => Some(value),
+                None => {
+                    default = bae_motion::effect::instance_default(cx.stage, &layer.path, param);
+                    default.as_ref()
+                }
+            };
+            let (x, y, z) = match point {
+                Some(Value::Vec2([x, y])) => (*x, *y, None),
+                Some(Value::Vec3([x, y, z])) => (*x, *y, Some(*z)),
+                _ => continue,
+            };
+            let Some(at) = in_comp(layer, view, DVec3::new(x, y, z.unwrap_or(0.0))) else {
                 continue;
             };
-            for param in &def.params {
-                if param.flags.hidden
-                    || !matches!(param.kind, ParamKind::Point | ParamKind::Point3d)
-                {
-                    continue;
-                }
-                let default;
-                let point = match e.param(param.id) {
-                    Some(value) => Some(value),
-                    None => {
-                        default =
-                            bae_motion::effect::instance_default(cx.stage, &layer.path, param);
-                        default.as_ref()
-                    }
-                };
-                let (x, y, z) = match point {
-                    Some(Value::Vec2([x, y])) => (*x, *y, None),
-                    Some(Value::Vec3([x, y, z])) => (*x, *y, Some(*z)),
-                    _ => continue,
-                };
-                let Some(at) = in_comp(layer, view, DVec3::new(x, y, z.unwrap_or(0.0))) else {
-                    continue;
-                };
-                out.push(Handle {
-                    effect: e.path.clone(),
-                    id: param.id,
-                    z,
-                    plane: Plane::of(layer),
-                    pos: view.to_screen(at),
-                    color,
-                });
-            }
+            out.push(Handle {
+                effect: e.path.clone(),
+                id: param.id,
+                z,
+                plane: Plane::of(layer),
+                pos: view.to_screen(at),
+                color,
+            });
         }
     }
     out
@@ -219,14 +227,32 @@ pub(crate) fn frame(
     now: Time,
 ) -> PointsFrame {
     // View Options ▸ Effect Controls off: no crosshairs, nothing to drag.
-    if !super::view_options::shown_controls(&session.lock()).effect_controls {
-        *state = EffectPoints::default();
-        return PointsFrame {
-            owns: false,
-            cursor: None,
-        };
-    }
-    if let Some(hit) = place_point(ui, resp, cx, session, comp, view, now) {
+    let pick = {
+        let s = session.lock();
+        if !super::view_options::shown_controls(&s).effect_controls {
+            *state = EffectPoints::default();
+            return PointsFrame {
+                owns: false,
+                cursor: None,
+            };
+        }
+        s.point_pick.clone()
+    };
+    if let Some((effect, id)) = pick
+        && let Some(hit) = place_point(ui, resp, cx, session, comp, view, now, &effect, id)
+    {
+        for h in handles(cx, shown, comp, view, prefs) {
+            paint(painter, h.pos, h.color);
+            if h.effect == effect && h.id == id {
+                let at = resp.hover_pos().unwrap_or(h.pos);
+                let area = resp.rect.intersect(painter.clip_rect());
+                for (offset, color) in [(1., Color32::BLACK), (0., Color32::from_gray(210))] {
+                    let stroke = Stroke::new(1., color);
+                    painter.hline(area.x_range(), at.y + offset, stroke);
+                    painter.vline(at.x + offset, area.y_range(), stroke);
+                }
+            }
+        }
         return hit;
     }
     if tool == Tool::Selection
@@ -263,6 +289,9 @@ pub(crate) fn frame(
         if let Some(h) = origin.filter(|_| resp.hovered()).and_then(near)
             && (pressed || resp.drag_started_by(egui::PointerButton::Primary))
         {
+            session
+                .lock()
+                .select_effect_point(&h.effect, &param_attr(h.id));
             state.drag = Some(PointDrag {
                 effect: h.effect.clone(),
                 id: h.id,
@@ -306,6 +335,7 @@ pub(crate) fn frame(
 /// A Point parameter's crosshair button is on (Effect Controls): the next
 /// click puts the point under the pointer (in effect input space); Escape
 /// turns it off.
+#[allow(clippy::too_many_arguments)]
 fn place_point(
     ui: &Ui,
     resp: &Response,
@@ -314,12 +344,13 @@ fn place_point(
     comp: &EvaluatedComp,
     view: &View,
     now: Time,
+    effect: &PrimPath,
+    id: u32,
 ) -> Option<PointsFrame> {
-    let (effect, id) = session.lock().point_pick.clone()?;
     let (layer, instance) = comp
         .layers
         .iter()
-        .find_map(|l| l.effects.iter().find(|e| e.path == effect).map(|e| (l, e)))?;
+        .find_map(|l| l.effects.iter().find(|e| e.path == *effect).map(|e| (l, e)))?;
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         session.lock().point_pick = None;
         return None;
@@ -339,7 +370,7 @@ fn place_point(
         common::apply_edit(
             cx,
             session,
-            &effect,
+            effect,
             &param_attr(id),
             now,
             Edit::Commit(value),

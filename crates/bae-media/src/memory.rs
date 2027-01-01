@@ -10,7 +10,7 @@
 //! and over. While the scale is below 1 ([`under_pressure`]), media libraries
 //! close idle movie decoders and open no extra ones.
 //!
-//! Where the GPU's memory is the system's (a Mac), the system may have nothing left
+//! Where the GPU's memory is the system's, the system may have nothing left
 //! before BAE is over its limit. Then BAE gives way in steps, and takes them back as soon
 //! as there is some again: what is only kept for later goes ([`tight`]), exports have
 //! fewer frames under way ([`still_tight`]), and only then the caches shrink.
@@ -32,7 +32,7 @@ pub struct GpuMemory {
     /// the GPU (and everything slows down).
     pub budget: u64,
     /// The graphics card's own memory (Windows: dedicated video memory;
-    /// macOS, memory shared with the CPU: the budget).
+    /// macOS: the Metal working set).
     pub total: u64,
     /// Where the GPU shares the system's memory (macOS): what else this
     /// process has of it. `None`: a graphics card's own memory.
@@ -64,7 +64,7 @@ impl GpuMemory {
     /// `small`: [`bae_gpu::small_card`].
     fn limit_with(&self, percent: u32, room: u64, small: bool) -> u64 {
         let limit = self.share(percent, small);
-        // (What else BAE has is of the same memory on a Mac, and beside it otherwise.)
+        // On a shared GPU the rest of BAE uses this same memory.
         let limit = match MOST.load(Ordering::Relaxed) {
             0 => limit,
             most => most
@@ -816,6 +816,10 @@ pub fn room_for_pictures(held: u64, uploading: u64) -> Option<u64> {
     let mut card = lately().filter(|m| m.budget > 0)?;
     card.used = card.used.saturating_sub(uploading) + room_for_uploads();
     let room = share_for_pictures(card, held);
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    if card.beside.is_none() {
+        return Some(room);
+    }
     // Memory the card shares with the system: that has to have it, too.
     let system = system::available_bytes().filter(|_| cfg!(target_vendor = "apple"));
     let reserve = system::reserve(system::total_bytes(), 0);
@@ -867,7 +871,10 @@ fn share_for_pictures(card: GpuMemory, held: u64) -> u64 {
 /// it, such decoders hold `extra` bytes; `filling` of them (or of others just
 /// opened) the system still counts as free.
 pub fn room_for_decoder(extra: u64, filling: u64) -> bool {
-    if under_pressure() || gpu_memory().is_some_and(|m| m.used + filling > m.limit()) {
+    if preview_limit() >= PreviewLimit::OneFrame
+        || under_pressure()
+        || gpu_memory().is_some_and(|m| m.used + filling > m.limit())
+    {
         return false;
     }
     let free = system::available_bytes();
@@ -956,6 +963,135 @@ fn grow() {
     }
 }
 
+/// Limits on work outside the frame caches, including on discrete cards.
+/// The watcher samples system RAM once for all viewers, never per draw.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum PreviewLimit {
+    #[default]
+    Normal,
+    NoIdle,
+    OneFrame,
+    SmallParts,
+}
+
+static PREVIEW_LIMIT: AtomicU32 = AtomicU32::new(0);
+static LOW_RAM_NOTICE: AtomicBool = AtomicBool::new(false);
+
+/// Bytes on the preview's release queue are still part of the cache.
+pub static PREVIEW_RELEASING: AtomicU64 = AtomicU64::new(0);
+
+/// Resident bytes accounted for by the RAM preview, including images and
+/// frames which the background thread has not yet given back to the OS.
+pub fn cached_preview_bytes() -> u64 {
+    preview_ram().bytes() + crate::pictures::bytes() + PREVIEW_RELEASING.load(Ordering::Relaxed)
+}
+
+/// Free memory below which speculative caching stops.
+pub fn preview_headroom(total: Option<u64>) -> u64 {
+    match total {
+        Some(bytes) if bytes >= 32 << 30 => bytes.div_ceil(20).min(3 << 30),
+        _ => 1536 << 20,
+    }
+}
+
+fn large_project_headroom(total: u64) -> u64 {
+    (4 << 30).max(total.saturating_mul(15).div_ceil(100))
+}
+
+fn needed(free: u64, total: Option<u64>, outside_cache: u64) -> PreviewLimit {
+    use PreviewLimit::*;
+    if free < 512 << 20 {
+        SmallParts
+    } else if free < 1 << 30
+        || total.is_some_and(|bytes| {
+            outside_cache > bytes.saturating_mul(2) / 5 && free < large_project_headroom(bytes)
+        })
+    {
+        OneFrame
+    } else if free < preview_headroom(total) {
+        NoIdle
+    } else {
+        Normal
+    }
+}
+
+/// How much speculative work the current system memory allows.
+pub fn preview_limit() -> PreviewLimit {
+    match PREVIEW_LIMIT.load(Ordering::Relaxed) {
+        0 => PreviewLimit::Normal,
+        1 => PreviewLimit::NoIdle,
+        2 => PreviewLimit::OneFrame,
+        _ => PreviewLimit::SmallParts,
+    }
+}
+
+/// One status message when the system runs short of memory.
+pub fn take_low_ram() -> bool {
+    LOW_RAM_NOTICE.swap(false, Ordering::Relaxed) && preview_limit() != PreviewLimit::Normal
+}
+
+#[derive(Default)]
+struct RamWatch {
+    limit: PreviewLimit,
+    recovered: Option<Instant>,
+}
+
+impl RamWatch {
+    fn sample(&mut self, free: u64, total: Option<u64>, outside_cache: u64, now: Instant) {
+        use PreviewLimit::*;
+        let wanted = needed(free, total, outside_cache);
+        if wanted >= self.limit {
+            self.limit = wanted;
+            self.recovered = None;
+        } else if needed(free.saturating_sub(512 << 20), total, outside_cache) >= self.limit {
+            self.recovered = None;
+        } else if now - *self.recovered.get_or_insert(now) >= Duration::from_secs(2) {
+            self.limit = match self.limit {
+                SmallParts => OneFrame,
+                OneFrame => NoIdle,
+                NoIdle | Normal => Normal,
+            };
+            self.recovered = (needed(free.saturating_sub(512 << 20), total, outside_cache)
+                < self.limit)
+                .then_some(now);
+        }
+    }
+
+    fn look(&mut self, total: Option<u64>) {
+        let Some(free) = system::available_bytes() else {
+            return;
+        };
+        // Query the working set only when it can change a decision, including
+        // the margin above a large project's threshold during recovery.
+        let mut outside_cache = 0;
+        if total.is_some_and(|bytes| free < large_project_headroom(bytes) + (512 << 20)) {
+            let held = if cfg!(target_os = "macos") {
+                bae_platform::process::memory_of_pid(std::process::id())
+            } else {
+                system::resident_bytes()
+            };
+            outside_cache = held
+                .unwrap_or_default()
+                .saturating_sub(cached_preview_bytes());
+        }
+        let before = self.limit;
+        self.sample(free, total, outside_cache, Instant::now());
+        if self.limit == before {
+            return;
+        }
+        PREVIEW_LIMIT.store(self.limit as u32, Ordering::Relaxed);
+        if before == PreviewLimit::Normal {
+            LOW_RAM_NOTICE.store(true, Ordering::Relaxed);
+        }
+        tracing::info!(
+            available_mib = free >> 20,
+            rest_mib = outside_cache >> 20,
+            limit = ?self.limit,
+            "system memory for preview"
+        );
+    }
+}
+
 /// Starts the watcher (once per process; it runs until the process ends).
 pub fn watch() {
     if WATCHING.swap(true, Ordering::Relaxed) {
@@ -965,9 +1101,12 @@ pub fn watch() {
         .name("bae-gpu-memory".into())
         .spawn(|| {
             let mut watcher = Watcher::default();
+            let total = system::total_bytes();
+            let mut ram = RamWatch::default();
             let mut failed = bae_gpu::out_of_memory_errors();
             let mut looks = 0_u32;
             loop {
+                ram.look(total);
                 look_at_the_card();
                 if looks.is_multiple_of(2) {
                     look_for_rendered();
@@ -1086,6 +1225,78 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_ram_limits_follow_free_bytes_and_recover_one_step_at_a_time() {
+        use PreviewLimit::*;
+        let gib = 1u64 << 30;
+        let small = Some(16 * gib);
+        let big = Some(32 * gib);
+        assert_eq!(preview_headroom(small), 1536 << 20);
+        assert_eq!(preview_headroom(big), (32 * gib).div_ceil(20));
+        assert_eq!(preview_headroom(Some(128 * gib)), 3 * gib);
+        for (free, level) in [
+            (1536, Normal),
+            (1535, NoIdle),
+            (1024, NoIdle),
+            (1023, OneFrame),
+            (512, OneFrame),
+            (511, SmallParts),
+        ] {
+            let mut ram = RamWatch::default();
+            let start = Instant::now();
+            for second in 0..=30 {
+                ram.sample(free << 20, small, gib, start + Duration::from_secs(second));
+                assert_eq!(ram.limit, level);
+            }
+        }
+        let two_fifths = 32 * gib * 2 / 5;
+        let free = large_project_headroom(32 * gib);
+        assert_eq!(needed(free - 1, big, two_fifths), Normal);
+        assert_eq!(needed(free, big, two_fifths + 1), Normal);
+        assert_eq!(needed(free - 1, big, two_fifths + 1), OneFrame);
+        assert_eq!(needed(3 * gib, small, 7 * gib), OneFrame);
+        assert_eq!(needed(4 * gib, small, 7 * gib), Normal);
+        let mut ram = RamWatch::default();
+        let start = Instant::now();
+        for (sec, mib, want) in [
+            (0, 100, SmallParts),
+            (1, 1500, SmallParts),
+            (2, 1023, SmallParts),
+            (4, 1024, SmallParts),
+            (6, 1024, OneFrame),
+            (8, 3000, OneFrame),
+            (9, 3000, OneFrame),
+            (10, 3000, NoIdle),
+            (12, 3000, Normal),
+        ] {
+            ram.sample(mib << 20, small, gib, start + Duration::from_secs(sec));
+            assert_eq!(ram.limit, want);
+        }
+    }
+
+    #[test]
+    fn filling_the_cache_to_a_three_gib_reserve_never_throttles_playback() {
+        let gib = 1u64 << 30;
+        for total in [16 * gib, 32 * gib] {
+            let mut ram = RamWatch::default();
+            let start = Instant::now();
+            let other_apps = 9 * gib;
+            let rest = gib;
+            let full = total - other_apps - rest - 3 * gib;
+            for frame in 0..1200 {
+                let cached = full.min(frame * (64 << 20));
+                let free = total - other_apps - rest - cached;
+                ram.sample(
+                    free,
+                    Some(total),
+                    rest,
+                    start + Duration::from_millis(frame * 40),
+                );
+                assert_eq!(ram.limit, PreviewLimit::Normal);
+            }
+        }
+    }
 
     /// What the limits go by is the process's: tests that set it and tests that read it run
     /// one after another.

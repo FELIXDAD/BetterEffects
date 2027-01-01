@@ -370,7 +370,7 @@ fn read_span(
             continue;
         };
         let message = (change.message.as_deref())
-            .and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok())
+            .and_then(|m| bae_model::parse_json_value(m).ok())
             .unwrap_or_default();
         let label = (message.get("label")).and_then(|l| l.as_str().map(str::to_owned));
         out.push(Commit {
@@ -557,7 +557,7 @@ pub fn node_info(stage: &Stage, sublayer: &SublayerId, node: TreeID) -> Option<N
     // A value is stored as its JSON: `{"type":"string","value":"Title"}`.
     let said = |attr: &str| match attrs.as_ref()?.get(attr)? {
         ValueOrContainer::Container(bae_model::loro::Container::Map(a)) => {
-            match serde_json::from_str(&text(a.get("value"))?).ok()? {
+            match bae_model::Value::from_stored_json(&text(a.get("value"))?)? {
                 bae_model::Value::String(s) if !s.is_empty() => Some(s),
                 _ => None,
             }

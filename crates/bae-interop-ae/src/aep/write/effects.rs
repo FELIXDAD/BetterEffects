@@ -1039,17 +1039,20 @@ impl Chunks {
         end[15] = NO_DATA;
         table.leaf(b"pard", &end);
         // Compositing Options: Effect Opacity, the GPU switch;
-        // before them the mask the effect keeps to.
+        // before them the ordered mask references.
         let mut compositing = Self::group("Compositing Options");
-        let limit = match value(effect, bae_model::effect::MASK_ATTR) {
-            Some(Value::PrimRef(mask)) => mask_id(t, mask.as_str()),
-            _ => None,
-        };
-        if let Some(id) = limit {
+        let limits = (0..)
+            .map_while(|slot| value(effect, &bae_model::effect::mask_attr(slot)))
+            .filter_map(|v| mask_id(t, v.as_prim_ref()?.as_str()));
+        let mut parade = None;
+        for id in limits {
             let mut mask = Self::group("-_0_/-");
             mask.reference("ADBE Effect Path Stream Ref", timing, b"tdli", id);
-            let mut parade = Self::group("-_0_/-");
-            parade.subgroup("ADBE Effect Mask", mask);
+            parade
+                .get_or_insert_with(|| Self::group("-_0_/-"))
+                .subgroup("ADBE Effect Mask", mask);
+        }
+        if let Some(parade) = parade {
             compositing.subgroup("ADBE Effect Mask Parade", parade);
         }
         compositing.attributes(effect, timing, &[builtin])?;

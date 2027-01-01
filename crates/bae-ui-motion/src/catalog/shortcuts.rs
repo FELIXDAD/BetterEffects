@@ -167,16 +167,13 @@ mod tests {
         assert_eq!(action(&now, "F5", None), Some(settings));
         assert_eq!(action(&now, "Cmd+K", None), Some(split));
         assert_eq!(action(&now, "Cmd+Shift+D", None), None);
-        assert_eq!(moved, 3);
-        let left: Vec<_> = left.iter().map(|l| (&*l.command, &*l.keys)).collect();
         assert_eq!(
-            left,
-            [
-                ("ToggleTransmit", "F6"),
-                ("NoSuchCommand", ""),
-                ("AddMarker", "Umlaut_A")
-            ]
+            action(&now, "F6", None).as_deref(),
+            Some(bae_ui::settings::TRANSMIT_ACTION)
         );
+        assert_eq!(moved, 4);
+        let left: Vec<_> = left.iter().map(|l| (&*l.command, &*l.keys)).collect();
+        assert_eq!(left, [("NoSuchCommand", ""), ("AddMarker", "Umlaut_A")]);
         // Without a change nothing is different.
         assert!(changes(&[], &keymap, &live).0.is_empty());
         let key = keys().iter().find(|k| k.command == "CompSettings").unwrap();

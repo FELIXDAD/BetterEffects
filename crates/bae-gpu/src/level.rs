@@ -68,6 +68,8 @@ impl Level {
     pub fn of(machine: Machine) -> Self {
         let steps = match machine.kind {
             Kind::Software => return Level::Low,
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            Kind::IntegratedSmall => return Level::Low,
             // Graphics in the processor share what the computer has.
             Kind::Integrated if !sold_as(machine.ram, 16) => return Level::Low,
             Kind::Integrated => return Level::Medium,
@@ -98,6 +100,9 @@ pub enum Kind {
     Software,
     /// Graphics in the processor, which use the computer's memory.
     Integrated,
+    /// Integrated graphics with a small Metal working set even on a large Mac.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    IntegratedSmall,
     /// A graphics card with so many bytes of its own.
     Card(u64),
     /// Apple's: processor and graphics share one fast memory.

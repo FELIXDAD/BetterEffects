@@ -64,6 +64,9 @@ pub(crate) fn begin(adapter: &wgpu::Adapter, software: bool) {
 fn kind_of(software: bool, integrated: bool, own: u64) -> Kind {
     match own {
         _ if software => Kind::Software,
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        1..SMALL_CARD if integrated => Kind::IntegratedSmall,
+        #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
         _ if cfg!(target_vendor = "apple") => Kind::Unified,
         _ if integrated => Kind::Integrated,
         0 if cfg!(windows) => Kind::Integrated,
@@ -80,9 +83,45 @@ fn is_small(kind: Kind) -> bool {
 }
 
 /// The memory of its own a graphics card has, where the system tells; 0: none.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn own_memory(adapter: &wgpu::Adapter) -> u64 {
+    // SAFETY: the guard keeps the adapter alive. No handles leave this query.
+    let Some(hal) = (unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }) else {
+        return 0;
+    };
+    // SAFETY: the physical device belongs to this instance.
+    let properties = unsafe {
+        hal.shared_instance()
+            .raw_instance()
+            .get_physical_device_memory_properties(hal.raw_physical_device())
+    };
+    properties.memory_heaps[..properties.memory_heap_count as usize]
+        .iter()
+        .filter(|heap| heap.flags.as_raw() & 1 != 0) // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
+        .map(|heap| heap.size)
+        .max()
+        .unwrap_or(0)
+        .min(pretended_card().unwrap_or(u64::MAX))
+}
+
+#[cfg(not(any(
+    windows,
+    target_os = "linux",
+    all(target_os = "macos", target_arch = "x86_64")
+)))]
 fn own_memory(_adapter: &wgpu::Adapter) -> u64 {
     0
+}
+
+/// Metal reports a working set for the selected GPU, including integrated
+/// graphics. The amount of system RAM alone can overstate what it can use.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+fn own_memory(adapter: &wgpu::Adapter) -> u64 {
+    use objc2_metal::MTLDevice as _;
+    // SAFETY: only read the device's recommendation while the adapter is borrowed.
+    let adapter = unsafe { adapter.as_hal::<wgpu::hal::api::Metal>() };
+    let budget = adapter.map_or(0, |a| a.raw_device().recommendedMaxWorkingSetSize());
+    budget.min(pretended_card().unwrap_or(u64::MAX))
 }
 
 /// The memory of its own a graphics card has; 0: none.
@@ -230,6 +269,24 @@ fn by_label(report: &wgpu::AllocatorReport) -> String {
         );
     }
     text
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "x86_64"))]
+#[test]
+fn intel_mac_uses_the_metal_working_set_and_system_memory() {
+    use crate::level::{Level, Machine};
+    let integrated = |ram, budget| {
+        Level::of(Machine {
+            kind: kind_of(false, true, budget),
+            ram,
+        })
+    };
+    assert_eq!(integrated(8 << 30, 4 << 30), Level::Low);
+    assert_eq!(integrated(16 << 30, 4 << 30), Level::Medium);
+    assert_eq!(integrated(16 << 30, 1536 << 20), Level::Low);
+    assert_eq!(integrated(16 << 30, 0), Level::Medium);
+    assert_eq!(kind_of(false, false, 6 << 30), Kind::Card(6 << 30));
+    assert_eq!(kind_of(true, true, 6 << 30), Kind::Software);
 }
 
 #[cfg(all(test, not(target_vendor = "apple")))]

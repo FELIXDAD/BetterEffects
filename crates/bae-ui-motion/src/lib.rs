@@ -33,6 +33,7 @@ mod common;
 mod comp_effects;
 mod content_aware_fill;
 mod context_menu;
+pub mod data;
 mod data_layers;
 pub mod dates;
 pub mod demo;
@@ -48,6 +49,7 @@ mod expr;
 mod expr_menu;
 mod flowchart;
 pub mod fonts_used;
+mod footage_data;
 pub mod footage_panel;
 mod footage_status;
 mod frame_cost;
@@ -72,9 +74,11 @@ mod pace_log;
 mod packed;
 mod paint_panels;
 mod panel_columns;
+pub mod panel_preview;
 mod panels;
 mod path_menu;
 mod path_nulls;
+mod path_paste;
 mod pick;
 mod playback;
 mod prefs;
@@ -123,10 +127,12 @@ mod tracker;
 #[cfg(windows)]
 pub use tracker::prepare_distribution;
 pub use tracker::{alone as alone_for_tracking, project_opened as end_tracking};
+pub mod transmit;
 mod viewer;
 mod vr_editor;
 pub mod why;
 mod workspaces;
+mod zoom_input;
 
 use bae_app::{AppBuilder, AppModule};
 use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind, tr};
@@ -248,32 +254,32 @@ impl AppModule for MotionUiModule {
     fn build(&self, app: &mut AppBuilder) {
         app.add_module(bae_motion::MotionModule);
         app.add_module(bae_script::ScriptModule);
-        bae_ui::i18n::register(scripts::ZH);
-        bae_ui::i18n::register(scriptui::ZH);
+        bae_ui::i18n::register_table!(scripts::ZH);
+        bae_ui::i18n::register_table!(scriptui::ZH);
         // Every module registers its own Chinese strings and panels.
         for register in MODULES {
             register(app);
         }
-        bae_ui::i18n::register(tools::ZH);
-        bae_ui::i18n::register(attr_names::ZH);
+        bae_ui::i18n::register_table!(tools::ZH);
+        bae_ui::i18n::register_table!(attr_names::ZH);
         bae_ui::names::set_property_names(attr_name_of);
         bae_ui::names::set_effect_names(effects::named);
         bae_ui::i18n::register(catalog::menu_zh());
-        bae_ui::i18n::register(ae_panels::ZH);
-        bae_ui::i18n::register(ae_shells::ZH);
+        bae_ui::i18n::register_table!(ae_panels::ZH);
+        bae_ui::i18n::register_table!(ae_shells::ZH);
         // The Character panel's font list, scanned before it is first opened.
         ae_panels::character::prewarm();
         effects::register_i18n();
-        bae_ui::i18n::register(text_outlines::ZH);
-        bae_ui::i18n::register(dialogs::auto_trace::ZH);
-        bae_ui::i18n::register(dialogs::photoshop_layers::ZH);
-        bae_ui::i18n::register(data_layers::ZH);
-        bae_ui::i18n::register(model_layers::ZH);
-        bae_ui::i18n::register(why::ZH);
-        bae_ui::i18n::register(unprecompose::ZH);
+        bae_ui::i18n::register_table!(text_outlines::ZH);
+        bae_ui::i18n::register_table!(dialogs::auto_trace::ZH);
+        bae_ui::i18n::register_table!(dialogs::photoshop_layers::ZH);
+        bae_ui::i18n::register_table!(data_layers::ZH);
+        bae_ui::i18n::register_table!(model_layers::ZH);
+        bae_ui::i18n::register_table!(why::ZH);
+        bae_ui::i18n::register_table!(unprecompose::ZH);
         // A shared project's other people: marks in the panels, Window ▸
         // Collaborators.
-        bae_ui::i18n::register(presence::ZH);
+        bae_ui::i18n::register_table!(presence::ZH);
         if app.resource::<bae_ui::presence::Collaborators>().is_none() {
             app.insert_resource(bae_ui::presence::Collaborators::default());
         }
@@ -399,12 +405,11 @@ impl AppModule for MotionUiModule {
         // (Those added in the preferences come once these are read.)
         let folders = dirs.map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
         let folders = folders.unwrap_or_default();
-        scriptui::install(app, &folders);
+        scriptui::install(app);
         script_services::install(app);
         // (It draws with the scripts' renderer.)
         frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
-        scripts::register_menu(&menu, &owner, &folders);
         let _ = app.register(
             scripts::REPEAT_SCRIPT,
             ActionInfo::new(scripts::REPEAT_TITLE),
@@ -425,21 +430,29 @@ impl AppModule for MotionUiModule {
             app.resource::<bae_platform::AppDirs>()
                 .map(|d| d.config_file("recent-scripts.json")),
         );
-        recent.publish(&menu, &owner);
-        recent.check_files();
+        let recent = std::sync::Arc::new(std::sync::Mutex::new(recent));
         let windows = app.resource::<bae_script::ScriptWindows>();
         let windows = windows.cloned().unwrap_or_default();
         let panels = app.registry::<PanelKind>();
-        app.insert_resource(scripts::ScriptMenus {
+        let scripts = scripts::ScriptMenus {
+            recent: recent.clone(),
+            discovered: app
+                .resource::<bae_platform::discovered::Discoveries>()
+                .cloned()
+                .unwrap_or_default(),
             menu: menu.clone(),
             panels: panels.clone(),
             owner: owner.clone(),
             windows: windows.clone(),
             turn: Default::default(),
-        });
+            plugged: Default::default(),
+        };
+        scripts.search(|| folders);
+        recent.lock().unwrap().check_files();
+        app.insert_resource(scripts);
         let script_actions: std::sync::Arc<dyn ActionHandler> =
             std::sync::Arc::new(scripts::ScriptActions {
-                recent: std::sync::Mutex::new(recent),
+                recent,
                 dir: scripts_dir,
                 menu,
                 owner: owner.clone(),

@@ -56,6 +56,25 @@ pub struct Params {
 pub struct ImportPhotoshop;
 impl Command for ImportPhotoshop {
     type Params = Params;
+    bae_model::read_command_params!(Params {
+        file,
+        document,
+        kind,
+        selection = optional,
+        parent = optional,
+        comp = optional,
+        folder = optional,
+        replace = optional,
+        keep_name = default,
+        keep_interpretation = default,
+        editable,
+        ignore_styles,
+        fps,
+        duration = optional,
+        comp_duration = optional,
+        label = optional,
+        folder_label = optional,
+    });
     type Output = PrimPath;
     const ID: &'static str = "item.import_photoshop";
     const TITLE: &'static str = "Import Photoshop File";
@@ -198,6 +217,11 @@ pub struct ReloadParams {
 pub struct ReloadPhotoshop;
 impl Command for ReloadPhotoshop {
     type Params = ReloadParams;
+    bae_model::read_command_params!(ReloadParams {
+        file,
+        document,
+        items
+    });
     type Output = ();
     const ID: &'static str = "item.reload_photoshop";
     const TITLE: &'static str = "Reload Footage";

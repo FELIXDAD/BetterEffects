@@ -8,10 +8,12 @@ system before it runs a line (#2849: a name of macOS 15 kept BAE from starting o
 Compares what the programs need when they start (`dyld_info`) with what Apple's headers say since
 when there is what, and the system each program was compiled for with the one in Info.plist. Runs
 on a Mac with the developer tools; ends with 1 where something is too new, and with 2 where it
-could not look. What the headers do not date is taken as old. What is only needed once it is
-called is listed, too: the program starts without it, and the code has to ask before it calls."""
+could not look. What the headers do not date is taken as old. Only reviewed lazy imports may be
+newer. Weak imports do not require a symbol at launch."""
 import os, plistlib, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+
+from system_libraries import mac_programs
 
 BIND = re.compile(r"\b(lazy-)?bind\s+([^/\s]+)/_(\S+)(.*)$")
 # The first system in `API_AVAILABLE(macos(15.0), …)` and its older spellings.
@@ -21,12 +23,18 @@ CLASS = re.compile(r"@interface\s+(\w+)\s*(?:<[^>]*>\s*)?:")
 DECLARED = r"\b%s\b\s*(?:/\*.*?\*/\s*)?(?:\((?:[^()]|\([^()]*\))*\)\s*)?(?:\w+\s+)*\w*(?:AVAILABLE|DEPRECATED)\w*\s*\("
 
 
+def allowed_late(name, start):
+    # cpal includes the destructor for its unused system audio loopback device.
+    # Even this symbol must not be resolved when the program starts.
+    return not start and name == "AudioHardwareDestroyProcessTap"
+
+
 def needed(said):
     """What `dyld_info -fixups` says of the frameworks: name (`@name`: a class) to whether at the start."""
     found = {}
     for line in said.splitlines():
         match = BIND.search(line)
-        if not match or match[2].startswith("lib") or "weak" in match[4]: continue
+        if not match or match[2].startswith("lib") or "[weak-import]" in match[4]: continue
         name = re.sub(r"^OBJC_(?:META)?CLASS_\$_", "@", match[3])
         found[name] = found.get(name, False) or not match[1]
     return found
@@ -56,11 +64,15 @@ def main():
     app = sys.argv[1]
     with open(os.path.join(app, "Contents/Info.plist"), "rb") as file:
         oldest = tuple(int(n) for n in plistlib.load(file)["LSMinimumSystemVersion"].split("."))[:2]
-    folder, need, bad = os.path.join(app, "Contents/MacOS"), {}, False
+    need, bad = {}, False
     said = lambda *command: subprocess.run(command, capture_output=True, text=True).stdout
-    for program in sorted(os.listdir(folder)):
-        path = os.path.join(folder, program)
-        for name, start in needed(said("dyld_info", "-fixups", path)).items(): need.setdefault(name, {})[program] = start
+    for path in mac_programs(app):
+        program = path.name
+        imports = needed(said("dyld_info", "-fixups", path))
+        if not imports:
+            print(f"could not inspect imports of {program}")
+            return 2
+        for name, start in imports.items(): need.setdefault(name, {})[program] = start
         system = built_for(said("otool", "-l", path))
         if not system or system > oldest:
             bad = True
@@ -81,8 +93,11 @@ def main():
     print(f"{len(need)} names of the frameworks, since when is known of {len(came)}; for macOS {'.'.join(map(str, oldest))}")
     for name, version in sorted(late.items()):
         for program, start in need[name].items():
-            bad |= start
-            print(f"{program}: {name.lstrip('@')} came with macOS {version[0]}.{version[1]}: " + ("IT DOES NOT START WITHOUT IT" if start else "needed when it is called"))
+            allowed = allowed_late(name, start)
+            bad |= not allowed
+            reason = "needed when it is called" if allowed else "unapproved lazy import"
+            if start: reason = "IT DOES NOT START WITHOUT IT"
+            print(f"{program}: {name.lstrip('@')} came with macOS {version[0]}.{version[1]}: {reason}")
     return int(bad)
 
 

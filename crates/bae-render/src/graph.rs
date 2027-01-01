@@ -891,6 +891,7 @@ pub fn scene_layers(
             three_d: l.matrix_3d.is_some(),
             kind: crate::effect::LayerKind::of(&l.content),
             solid_source: matches!(l.content, LayerContent::Solid { .. }) && !l.adjustment,
+            fixed_layer: false,
             sound: l.sound,
             world: layer_world(l),
             effects: l
@@ -929,6 +930,10 @@ pub fn scene_layers(
         }
         for l in &mut layers {
             l.properties = frames.layer_properties(&l.path, comp.time);
+            l.fixed_layer = !l.effects.is_empty()
+                && !l.adjustment
+                && l.track_matte.is_none()
+                && frames.fixed_layer(&l.path, l.solid_source);
             l.ae_id = frames.ae_id(&l.path);
             if detail >= LayerDetail::Facts {
                 l.facts = layer_facts(frames, &l.path);
@@ -1073,7 +1078,13 @@ pub(crate) fn project_masks<'a>(map: &Homography, masks: impl Iterator<Item = &'
             mask.feather[0] *= scale.x as f32;
             mask.feather[1] *= scale.y as f32;
         }
-        for path in std::iter::once(&mut mask.shape).chain(&mut mask.motion) {
+        let samples = mask.motion.iter_mut().map(|sample| {
+            if scale.is_finite() {
+                sample.expansion *= scale.x as f32;
+            }
+            &mut sample.shape
+        });
+        for path in std::iter::once(&mut mask.shape).chain(samples) {
             for (i, vertex) in path.vertices.iter_mut().enumerate() {
                 let point = DVec2::from(*vertex);
                 let Some(placed) = map.map(point) else {
@@ -1100,7 +1111,7 @@ fn hash_scene_layers(layers: &[crate::effect::SceneLayer], h: &mut FxHasher) {
         }
         (l.start_time, l.in_point, l.out_point).hash(h);
         l.time_scale.to_bits().hash(h);
-        (l.adjustment, l.three_d, l.kind).hash(h);
+        (l.adjustment, l.three_d, l.kind, l.fixed_layer).hash(h);
         l.world.to_cols_array().map(f64::to_bits).hash(h);
         l.effects.hash(h);
         for p in &l.properties {
@@ -1330,6 +1341,12 @@ impl SourceResolver for NoSources {
 /// The comp evaluated at other times, for effects that read other frames
 /// ([`LayerDependency::time`]); `crate::eval::EvaluatorFrames` evaluates the stage.
 pub trait CompFrames {
+    /// Whether a plug-in may disregard time for constant controls on this layer.
+    /// A frame alone cannot establish that its parents stay put.
+    fn fixed_layer(&self, _layer: &PrimPath, _solid: bool) -> bool {
+        false
+    }
+
     /// The keyframes of an effect's animated controls `ids` (all when
     /// empty), for [`Effect::parameter_keys`].
     fn parameter_keys(
@@ -1656,10 +1673,28 @@ pub fn build_layer_image(
     region: IRect,
     room: Room,
 ) -> Result<Option<RenderGraph>, RenderError> {
+    build_layer_input(
+        comp, request, sources, effects, frames, dep, None, region, room,
+    )
+}
+
+/// Give an editor the same layer as a render-time layer checkout.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_layer_input(
+    comp: &RenderComp,
+    request: &RenderRequest,
+    sources: &mut dyn SourceResolver,
+    effects: &EffectLibrary,
+    frames: Option<&mut dyn CompFrames>,
+    dep: &LayerDependency,
+    by: Option<&PrimPath>,
+    region: IRect,
+    room: Room,
+) -> Result<Option<RenderGraph>, RenderError> {
     let scale = f64::from(request.resolution.factor());
     let mut builder = Builder::new(comp, request, sources, effects, frames);
     builder.room = room;
-    let Some((layer, _)) = builder.layer_input(comp, dep, None, None, scale, 0)? else {
+    let Some((layer, _)) = builder.layer_input(comp, dep, by, None, scale, 0)? else {
         return Ok(None);
     };
     Ok(layer_image(builder, request, dep, layer, Some(region)))
@@ -7000,14 +7035,9 @@ impl Builder<'_, '_> {
                     starts: layers.len() - read,
                 })
             });
-        let limit = (layer.effect_limits.iter()).find(|limit| limit.effect == instance.path);
+        let mut limits = layer.effect_limits.iter();
+        let limit = limits.find(|limit| limit.effect == instance.path);
         let opacity = limit.map_or(1.0, |limit| limit.opacity);
-        let limit = limit
-            .and_then(|limit| limit.mask.clone())
-            .map(|mask| RenderMask {
-                mode: crate::blend::MaskMode::Add,
-                ..mask
-            });
         let settings = h.finish();
         rect.hash(&mut h);
         let read = layers[..read].iter().map(|(_, n)| n);
@@ -7048,9 +7078,24 @@ impl Builder<'_, '_> {
         });
         // Compositing Options > Masks: the effect's result inside the mask,
         // its input outside (AE 26.2.1, tests/aep t30).
-        let inside = limit.and_then(|mut limit| {
-            let limit = std::slice::from_mut(&mut limit);
-            self.coverage(comp, layer, limit, frame.layer_bounds, scale)
+        let inside = limit.and_then(|first| {
+            let mut first_mask = first.mask.clone()?;
+            let mut more = limits
+                .take_while(|next| next.effect == first.effect)
+                .filter_map(|next| next.mask.clone())
+                .peekable();
+            if more.peek().is_none() {
+                first_mask.mode = crate::blend::MaskMode::Add;
+                return self.coverage(
+                    comp,
+                    layer,
+                    std::slice::from_mut(&mut first_mask),
+                    frame.layer_bounds,
+                    scale,
+                );
+            }
+            let mut masks = std::iter::once(first_mask).chain(more).collect::<Vec<_>>();
+            self.coverage(comp, layer, &mut masks, frame.layer_bounds, scale)
         });
         let node = match inside {
             Some(inside) => self.over_input(layer, input, node, MixCoverage::Alpha(inside)),
@@ -7239,6 +7284,37 @@ impl Builder<'_, '_> {
         depth: usize,
     ) -> Result<Option<(NodeId, bool)>, RenderError> {
         self.gently(false, |b| {
+            if let LayerStage::Checkout(target) = &dep.stage {
+                let other;
+                let owner = if let Some(path) = &target.comp {
+                    match crate::sample::find_comp(comp, path, dep.time, &dep.layer) {
+                        Some(found) => found,
+                        None => {
+                            other = b.then(path, dep.time, Some(&dep.layer))?;
+                            let Some(found) = other.as_deref() else {
+                                return Ok(None);
+                            };
+                            b.time_dependent = true;
+                            found
+                        }
+                    }
+                } else {
+                    comp
+                };
+                let scale = if target.full { 1. } else { scale };
+                let stage = target.before.as_ref().map_or(LayerStage::Rendered, |p| {
+                    LayerStage::BeforeEffect {
+                        effect: p.clone(),
+                        native_motion_blur: true,
+                    }
+                });
+                let local = LayerDependency {
+                    stage,
+                    ..dep.clone()
+                };
+                // The caller's ROI belongs to a different comp or resolution.
+                return b.plan_layer_input(owner, &local, by, None, scale, depth + 1);
+            }
             b.plan_layer_input(comp, dep, by, region, scale, depth)
         })
     }
@@ -7399,7 +7475,9 @@ impl Builder<'_, '_> {
         let bare = match stage {
             LayerStage::Source | LayerStage::Masks => true,
             LayerStage::EffectsAndMasks => layer.effects.is_empty(),
-            LayerStage::Rendered | LayerStage::BeforeEffect { .. } => false,
+            LayerStage::Rendered | LayerStage::BeforeEffect { .. } | LayerStage::Checkout(_) => {
+                false
+            }
         };
         let placed;
         let at = if by.is_some() && bare && comp_space_effects(layer) {

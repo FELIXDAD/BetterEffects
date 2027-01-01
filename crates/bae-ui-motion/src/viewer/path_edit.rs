@@ -433,7 +433,13 @@ pub(super) fn paint_dots(painter: &Painter, view: &View, paths: &[EditablePath])
 
 /// Mask paths of the selected layers with their vertices (selected ones filled)
 /// and the handles of the selected vertices.
-pub(super) fn paint(painter: &Painter, view: &View, paths: &[EditablePath], sel: &VertexSelection) {
+pub(super) fn paint(
+    painter: &Painter,
+    view: &View,
+    paths: &[EditablePath],
+    sel: &VertexSelection,
+    filled: Option<&PrimPath>,
+) {
     // AE 26 with Path Point Size 5: hollow 7 pt squares, selected ones filled
     // 9 pt, the first vertex ringed by an 11 pt square.
     let square = |c: egui::Pos2, side: f32| {
@@ -445,7 +451,7 @@ pub(super) fn paint(painter: &Painter, view: &View, paths: &[EditablePath], sel:
     for p in paths {
         for i in 0..p.path.vertices.len() {
             let vs = p.screen(view, i);
-            if sel.has(&p.prim, i) {
+            if sel.has(&p.prim, i) || filled == Some(&p.prim) {
                 overlay::handle_square(painter, square(vs, view.point + 4.0), p.color);
                 let v = p.path.vertices[i];
                 for t in [p.path.in_tangents[i], p.path.out_tangents[i]] {

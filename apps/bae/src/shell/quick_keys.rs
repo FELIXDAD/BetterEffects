@@ -22,12 +22,21 @@ pub(super) fn kept(workspace: &Workspace) -> Vec<Keys> {
 
 fn keys(chord: Chord) -> Keys {
     const MAC: bool = cfg!(target_os = "macos");
+    // The shell represents keypad keys with spare egui keys. Only the
+    // shortcut name identifies them to a plug-in (e.g. Pad1, not F27).
+    let key = if chord.key >= egui::Key::F21
+        || matches!(chord.key, egui::Key::Copy | egui::Key::BrowserBack)
+    {
+        Chord::key(chord.key).to_string()
+    } else {
+        chord.key.name().to_owned()
+    };
     Keys {
         ctrl: if MAC { chord.mac_ctrl } else { chord.command },
         shift: chord.shift,
         alt: chord.alt,
         command: MAC && chord.command,
-        key: chord.key.name().to_owned(),
+        key,
     }
 }
 
@@ -114,6 +123,8 @@ mod tests {
         let is = |with, key: &str| (with, key.to_owned());
         assert_eq!(told("Ctrl+Space"), is([true, false, false, false], "Space"));
         assert_eq!(told("Shift+Tab"), is([false, true, false, false], "Tab"));
+        assert_eq!(told("Ctrl+Slash"), is([true, false, false, false], "Slash"));
+        assert_eq!(told("Shift+Pad1"), is([false, true, false, false], "Pad1"));
         let mac = cfg!(target_os = "macos");
         assert_eq!(told("Cmd+Alt+G"), is([!mac, false, true, mac], "G"));
     }

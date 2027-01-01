@@ -450,7 +450,35 @@ pub fn run_from(folder: &std::path::Path) -> Vec<(u32, std::path::PathBuf)> {
         }
         found
     };
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    let found: Vec<_> = {
+        use std::os::unix::ffi::OsStrExt as _;
+        let image = folder.is_file();
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+                if pid == me {
+                    return None;
+                }
+                let exe = std::fs::read_link(entry.path().join("exe")).ok()?;
+                if !image {
+                    return exe.starts_with(folder).then_some((pid, exe));
+                }
+                // Each AppImage launch mounts a different directory. Ignore the mount helper.
+                if exe.file_name()? != "bae" {
+                    return None;
+                }
+                let env = std::fs::read(entry.path().join("environ")).ok()?;
+                env.split(|&v| v == 0)
+                    .any(|s| s.strip_prefix(b"APPIMAGE=") == Some(folder.as_os_str().as_bytes()))
+                    .then(|| (pid, folder.to_owned()))
+            })
+            .collect()
+    };
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let found: Vec<(u32, std::path::PathBuf)> = {
         let _ = folder;
         Vec::new()
@@ -549,7 +577,26 @@ pub fn arguments(pid: u32) -> Option<Vec<String>> {
                 .collect(),
         )
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let path = format!("/proc/{pid}/cmdline");
+        let mut bytes = std::fs::read(&path).ok()?;
+        // A newly spawned child may still be setting up its argument pages in exec.
+        // Only retry an empty cmdline, never an inaccessible or vanished process.
+        if bytes.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            bytes = std::fs::read(path).ok()?;
+        }
+        let words = bytes.strip_suffix(&[0])?;
+        Some(
+            words
+                .split(|&b| b == 0)
+                .skip(1)
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                .collect(),
+        )
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = pid;
         None
@@ -752,6 +799,28 @@ mod platform {
     }
 }
 
+/// From here on the process ends without the C library's clean-up. The graphics
+/// driver takes itself down in it, under threads that still make pipelines: that
+/// is a segmentation fault in NVIDIA's (#2675), and waiting for the threads would
+/// hold up quitting. BAE leaves nothing to the clean-up.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn end_without_clean_up() {
+    use std::ffi::{c_int, c_void};
+    unsafe extern "C" {
+        /// glibc: `function` is called with the exit status, the last one first.
+        fn on_exit(
+            function: unsafe extern "C" fn(c_int, *mut c_void),
+            argument: *mut c_void,
+        ) -> c_int;
+    }
+    unsafe extern "C" fn end(status: c_int, _: *mut c_void) {
+        // SAFETY: ends the process.
+        unsafe { libc::_exit(status) }
+    }
+    // SAFETY: `end` fits what glibc calls and needs no argument.
+    unsafe { on_exit(end, std::ptr::null_mut()) };
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -836,7 +905,7 @@ pub fn thread_cpu_time() -> Option<std::time::Duration> {
     }
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod arguments_tests {
     #[test]
     fn a_process_says_what_it_was_started_with() {

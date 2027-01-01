@@ -118,3 +118,56 @@ fn the_band_precedes_the_alternating_rows_and_single_frame_labels() {
         assert!((bands[0].0.width() - width as f32).abs() < 0.1);
     }
 }
+
+#[test]
+fn skin_ruler_spacing_and_compact_labels_track_the_same_clock() {
+    use crate::timeline::{PAD, TimeAxis};
+    use bae_ui::{skin::Ruler, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut h = H::new();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    let axis = TimeAxis {
+        left: 0.,
+        width: 600. + PAD * 2.,
+        start: Time::ZERO,
+        span: info.frame_rate.frame_to_time(10),
+    };
+    assert_eq!(axis.label_step(&info), 1);
+    let mut style = theme::skin_style();
+    style.timeline.ruler = Ruler::Compact;
+    style.timeline.label_spacing = 100.;
+    theme::with_skin_style(style, || {
+        assert_eq!(axis.label_step(&info), 5);
+        assert_eq!(crate::timeline::header::empty_ticks(653.), (6, 4.));
+        h.painted_text = Some(Vec::new());
+        h.width = 1900.;
+        let tl = h.bars();
+        let x = x_of(&tl, 1.);
+        assert!(
+            h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|(s, r)| s == "1s" && (r.center().x - x).abs() < 1.)
+        );
+    });
+    assert_eq!(axis.label_step(&info), 1);
+    assert_eq!(crate::timeline::header::empty_ticks(653.), (15, 6.));
+}
+
+#[test]
+fn the_first_ruler_label_is_readable_away_from_the_playhead() {
+    let mut h = H::new();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session()
+        .lock()
+        .set_time(&info, info.frame_rate.frame_to_time(4));
+    let mut tl = h.bars();
+    tl.zoom = 1.;
+    grid(&mut h, &mut tl);
+    let axis = tl.last_axis.unwrap();
+    let labels = h.painted_text.as_ref().unwrap();
+    let rect = |name| labels.iter().find(|(t, _)| t == name).unwrap().1;
+    assert!(rect("00:00f").left() >= axis.left + 0.5);
+    assert!((rect("01f").center().x - axis.x(info.frame_duration())).abs() < 1.);
+}

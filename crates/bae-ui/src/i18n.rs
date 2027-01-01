@@ -2,14 +2,47 @@
 
 use std::sync::Once;
 
+#[test]
+fn packed_shell_and_shortcuts_preserve_every_pair() {
+    let shell = bae_i18n::packed!(ZH);
+    let shortcuts = bae_i18n::packed!(crate::workbench::SHORTCUTS_ZH);
+    assert!(
+        shell
+            .iter()
+            .chain(shortcuts.iter())
+            .eq(ZH.iter().chain(crate::workbench::SHORTCUTS_ZH).copied())
+    );
+}
+
+pub use crate::register_table;
+#[doc(hidden)]
+pub use bae_i18n::packed;
 pub use bae_i18n::{Lang, lang, lang_for_setting, set_lang, set_system_lang, system_lang};
+
+/// Register a static table. Dynamic entries still go through [`register`].
+#[macro_export]
+macro_rules! register_table {
+    ($pairs:expr) => {{
+        let table = $crate::i18n::packed!($pairs);
+        #[cfg(test)]
+        assert!(table.iter().eq(($pairs).iter().copied()));
+        $crate::i18n::register_packed(table);
+    }};
+}
+
+#[doc(hidden)]
+pub fn register_packed(table: &bae_i18n::packed::Table) {
+    with_shell_strings();
+    table.register();
+}
 
 /// Puts the shell's strings into the table, below everything registered.
 fn with_shell_strings() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let shortcuts = crate::workbench::SHORTCUTS_ZH;
-        bae_i18n::register_base(ZH.iter().chain(shortcuts).copied());
+        let shell = bae_i18n::packed!(ZH);
+        let shortcuts = bae_i18n::packed!(crate::workbench::SHORTCUTS_ZH);
+        bae_i18n::register_base(shell.iter().chain(shortcuts.iter()));
     });
 }
 
@@ -21,7 +54,7 @@ pub fn register(pairs: &[(&'static str, &'static str)]) {
 
 /// [`bae_i18n::tr`].
 pub fn tr(en: &str) -> &str {
-    if lang() == Lang::En {
+    if bae_i18n::is_english() {
         return en;
     }
     with_shell_strings();
@@ -252,6 +285,10 @@ const ZH: &[(&str, &str)] = &[
     ("Remote change", "远程更改"),
     ("Layer stack change", "工程层更改"),
     ("Change", "更改"),
+    ("Change...", "更换…"),
+    ("Response Motion", "响应动效"),
+    ("Follow Skin", "跟随皮肤"),
+    ("Default Motion", "默认动效"),
     // What has no name of its own there (`names`).
     ("Marker", "标记"),
     ("Markers", "标记"),
@@ -361,6 +398,7 @@ const ZH: &[(&str, &str)] = &[
     ("Hex Color", "十六进制颜色"),
     ("Eyedropper", "吸管"),
     ("Only Web Colors", "仅限 Web 颜色"),
+    ("Palettes", "配色"),
     ("Hue", "色相"),
     ("Saturation", "饱和度"),
     ("Brightness", "亮度"),
@@ -369,7 +407,34 @@ const ZH: &[(&str, &str)] = &[
     ("Blue", "蓝色"),
     ("Value", "值"),
     // Preferences ▸ Appearance ▸ Skin (`settings::skins`, docs/ui/skins.md).
+    (
+        "Opened with Classic for this session.",
+        "这次用经典皮肤打开",
+    ),
+    (
+        "Could not load the resources for “{skin}”. Using Classic.",
+        "无法读取“{skin}”的皮肤资源，已使用经典皮肤。",
+    ),
+    (
+        "Could not load the resources for “{skin}”.",
+        "无法读取“{skin}”的皮肤资源。",
+    ),
+    ("Suggested Layout...", "推荐布局…"),
+    ("Suggested Layout", "推荐布局"),
+    ("Try Layout", "临时使用"),
+    ("Keep Current Layout", "保留当前布局"),
+    (
+        "Try this panel and toolbar layout after clicking OK? Your saved workspace stays unchanged.",
+        "点击“确定”后，临时使用推荐的面板和工具栏布局吗？已保存的工作区会保持原样。",
+    ),
     ("Duplicate as Custom Skin", "复制为自定义皮肤"),
+    ("Skin Details", "细节"),
+    ("Corner Radius", "圆角半径"),
+    ("Spacing", "间距"),
+    ("Compact", "紧凑"),
+    ("Roomy", "宽松"),
+    ("Interface Font Size", "界面字号"),
+    ("Panel Opacity", "面板不透明度"),
     ("Import Skin...", "导入皮肤..."),
     ("Export Skin...", "导出皮肤..."),
     ("Delete Skin", "删除皮肤"),
@@ -380,10 +445,6 @@ const ZH: &[(&str, &str)] = &[
     ("Background Color", "背景颜色"),
     ("Text Color", "文本颜色"),
     ("Current Time Indicator", "当前时间指示器"),
-    (
-        "Color Theme applies to the Adobe skin.",
-        "颜色主题只用于 Adobe 皮肤。",
-    ),
     (
         "Text contrast: body {body}:1, secondary {secondary}:1",
         "文字对比度：正文 {body}:1，次要文字 {secondary}:1",

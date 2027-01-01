@@ -177,6 +177,72 @@ fn collection_loops_ask_the_host_a_few_times_and_refresh_after_edits() {
     );
 }
 
+/// Distinct placeholders in the same effect do not share an attribute.
+#[test]
+fn property_identity_needs_a_member_key() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1);
+        var e = l.effect.addProperty("ADBE Gaussian Blur 2");
+        function placeholder(key, name) { return new Property(e._path, key, name, name, e); }
+        var a = placeholder(undefined, "A"), b = placeholder(undefined, "B");
+        var x = placeholder(null, "X"), y = placeholder(null, "Y");
+        var p = e.property(1), q = e.property(1);
+        var u = l.transform, v = l.transform, w = c.layers.addNull().transform;
+        u._path = undefined; v._path = null; w._path = null;
+        [a != b, x != y, a != x, p == q, p !== q, u == v, v != w]
+    "#);
+    assert_eq!(out, json!(vec![true; 7]));
+}
+
+/// AE 26.2.1: a property read twice denotes the same stream but is a new
+/// wrapper. Renaming or moving it does not change the stream.
+#[test]
+fn property_identity_survives_renaming_and_reordering() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1), f = l.source;
+        var old = l.transform, p = old.property("ADBE Opacity"), other = c.layers.add(f);
+        var mask = l.mask.addProperty("ADBE Mask Atom"), path = mask.property(1);
+        var e = l.effect.addProperty("ADBE Gaussian Blur 2"), child = e.property(1);
+        var copy = l.effect.addProperty("ADBE Gaussian Blur 2");
+        function same(a, b) { return a == b && !(a != b) && a !== b; }
+        var result = [same(p, p.parentProperty.property(p.propertyIndex)), same(old, l.transform),
+                      same(mask, l.mask(1)), same(path, l.mask(1).property(1)), e != copy, child != copy.property(1),
+                      old != other.transform, p != other.opacity, p != l.position, {} != {}];
+        l.name = "Renamed"; l.moveToBeginning(); e.name = "Dial"; e.moveTo(2);
+        var folder = app.project.items.addFolder("Folder");
+        f.parentFolder = folder; f.name = "Source"; c.name = "Parent";
+        result.concat([l === c.layer(1), f === l.source, c === app.project.itemByID(c.id),
+                       same(e, l.effect("Dial")), same(child, l.effect(2).property(1)),
+                       same(p, c.layer(1).opacity), same(old, c.layer(1).transform)])
+    "#);
+    assert_eq!(out, json!(vec![true; 17]));
+}
+
+#[test]
+fn property_identity_loop_needs_no_host_queries() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 64, 64, 1, 1, 24), l = c.layers.addNull();
+        var a = l.opacity, b = l.transform.property(a.propertyIndex), x = l.transform, y = l.transform;
+        var bridge = typeof __hostValue === "function" ? "__hostValue" : "__host", host = $.global[bridge], calls = 0;
+        $.global[bridge] = function(k, args) { calls++; return host(k, args); };
+        function time(one, two) {
+            var t = $.hiresTimer, found;
+            for (var i = 0; i < 10000; ++i) found = one == two;
+            return [$.hiresTimer, found];
+        }
+        var p = time(a, b), group = time(x, y), ordinary = time({}, {});
+        $.global[bridge] = host;
+        [p, group, ordinary, calls]
+    "#);
+    eprintln!("10,000 comparisons in us (property, group, plain, calls): {out}");
+    assert_eq!(out[3], 0.0);
+    assert_eq!(out[2][1], false);
+    assert_eq!(out[1][1], true);
+    assert_eq!(out[0][1], true);
+}
+
 /// A script asks where the controls of its window are and how large (AE 26.2.1): there is no size
 /// before the first layout, one that is set holds, `notify` clicks as a user does.
 #[test]
@@ -496,6 +562,81 @@ fn members_are_there_under_their_names_written_together() {
             "undefined"
         ]))
     );
+}
+
+/// AE 26.2.1 raises ReferenceError 45, including for fields the wrapper already read.
+/// A marker value is a copy. Its property belongs to the layer.
+#[test]
+fn removed_references_throw_even_for_cached_fields() {
+    let out = Fx::new().ok(r#"
+        var project = app.project, f = project.items.addFolder("Empty"), cached = f.id, checks = [];
+        function gone(o, fields) {
+            if (isValid(o) || Object.isValid(o)) throw Error("still valid: " + fields);
+            for (var i = 0; i < fields.length; i++) {
+                try { var read = o[fields[i]]; throw Error("read " + fields[i]); }
+                catch (e) {
+                    if (e.name !== "ReferenceError" || e.number !== 45 || e.message !== "Object is invalid") throw e;
+                }
+            }
+            checks.push(true);
+        }
+        f.remove(); gone(f, ["id", "name", "numItems"]);
+        var c = project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "S", 10, 10, 1), src = l.source;
+        var effects = l.property("ADBE Effect Parade"), e = effects.addProperty("ADBE Gaussian Blur 2");
+        var child = e.property(1), other = effects.property(1);
+        e.remove(); gone(other, ["name", "matchName", "propertyIndex"]); gone(child, ["name", "value"]);
+        var replacement = effects.addProperty("ADBE Gaussian Blur 2");
+        gone(e, ["name"]); checks.push(isValid(replacement));
+        var m = l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"), path = m.property("ADBE Mask Shape");
+        m.remove(); gone(m, ["name", "maskMode"]); gone(path, ["name", "value"]);
+        var marker = l.property("ADBE Marker"), transform = l.property("ADBE Transform Group"), opacity = l.opacity;
+        marker.setValueAtTime(1, new MarkerValue("Mark"));
+        var mark = marker.keyValue(1);
+        marker.removeKey(1);
+        checks.push(isValid(mark) && mark.comment === "Mark" && isValid(marker) && marker.numKeys === 0);
+        cached = l.id; l.remove();
+        gone(l, ["id", "index", "name"]); gone(transform, ["matchName"]); gone(opacity, ["name", "value"]);
+        gone(marker, ["name", "numKeys"]); gone(replacement, ["name"]);
+        src.remove(); gone(src, ["id", "name"]);
+        c.remove(); gone(c, ["id", "name", "numLayers"]);
+        checks
+    "#);
+    assert_eq!(out, json!(vec![true; 15]));
+}
+
+#[test]
+fn removed_references_follow_deleted_sources() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("Parent", 64, 64, 1, 1, 24);
+        var a = c.layers.addSolid([1,0,0], "A", 64, 64, 1), src = a.source;
+        var b = c.layers.add(src), op = b.opacity;
+        var nested = app.project.items.addComp("Nested", 64, 64, 1, 1, 24);
+        var n = c.layers.add(nested), other = c.layers.addNull(), child = n.transform.opacity;
+        function gone(o, key) {
+            try { var read = o[key]; return false; }
+            catch (e) { return !isValid(o) && e.number === 45 && e.name === "ReferenceError"; }
+        }
+        src.remove();
+        var result = [gone(a, "id"), gone(b, "name"), gone(op, "value"), c.numLayers];
+        nested.remove();
+        result.concat([gone(n, "id"), gone(child, "matchName"), c.numLayers, other.index])
+    "#);
+    assert_eq!(out, norm(json!([true, true, true, 2, true, true, 1, 1])));
+}
+
+#[test]
+fn reading_properties_after_deletion() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("Loop", 64, 64, 1, 1, 24);
+        var l = c.layers.addSolid([1,0,0], "A", 64, 64, 1), p = l.opacity;
+        c.layers.addNull().remove();
+        var warm = p.value, sum = 0, t = $.hiresTimer;
+        for (var i = 0; i < 10000; ++i) sum += p.value;
+        [$.hiresTimer, sum === warm * 10000]
+    "#);
+    eprintln!("10,000 opacity reads after deletion: {} us", out[0]);
+    assert_eq!(out[1], true);
 }
 
 /// Scripts ask whether what they hold is still there (AE 26.2.1 has two functions for it, which
@@ -1857,7 +1998,7 @@ fn effect_loops_read_each_snapshot_once() {
     assert_eq!(out, norm(json!([true, 2, true])));
 }
 
-/// The parameters of an effect are made once until an edit, however often a script asks for
+/// Parameter descriptions are made once until an edit, however often a script asks for
 /// them (LaForge Editor has 2042: going through them took half a minute), and say what is true
 /// after it.
 #[test]
@@ -1867,7 +2008,7 @@ fn an_effects_parameters_are_made_once_until_an_edit() {
         var c = app.project.items.addComp('FX', 64, 64, 1, 4, 24);
         var fxs = c.layers.addSolid([1, 0, 0], "S", 64, 64, 1).property("Effects");
         var e = fxs.addProperty("ADBE Gaussian Blur 2"), other = fxs.addProperty("ADBE Gaussian Blur 2");
-        var first = e.property(1), out = [first === e.property(1), first === e("Blurriness"), first === other.property(1)];
+        var first = e.property(1), out = [first == e.property(1), first == e("Blurriness"), first == other.property(1), first === e.property(1)];
         first.setValue(7);
         out.push(first.value, e.property(1).value, other.property(1).value, e.property(1).propertyIndex, first.propertyIndex);
         e.name = "Mine"; out.push(e.property(1).parentProperty.name, e.property(1).value, e.numProperties === other.numProperties);
@@ -1875,7 +2016,7 @@ fn an_effects_parameters_are_made_once_until_an_edit() {
         out
     "#);
     let expected = json!([
-        true, true, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
+        true, true, false, false, 7, 7, 0, 1, 1, "Mine", 7, true, "Mine", 7, 0
     ]);
     assert_eq!(out, norm(expected));
 }
@@ -6607,4 +6748,49 @@ fn integer_sliders_without_a_stopwatch_stay_fixed() {
         [p.canVaryOverTime, p.isInterpolationTypeValid(I.LINEAR), p.isInterpolationTypeValid(I.BEZIER)]
     "#);
     assert_eq!(result, json!([false, false, false]));
+}
+
+#[test]
+fn effect_mask_references_append_replace_and_close_gaps() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c = app.project.items.addComp('Pair',64,64,1,4,24);
+        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
+        for (var i=0;i<3;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
+        var refs = e.property("ADBE Effect Built In Params").property(1);
+        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
+        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
+        add(3); add(1);
+        var out = [list(),refs.property(2).propertyIndex];
+        refs.property(1).property(1).setValue(2); out.push(list());
+        try { refs.property(2).property(1).setValue(7); } catch (error) { out.push(list()); }
+        refs.property(1).remove(); out.push(list(),e.__mask());
+        e.__mask(0); out.push(list()); out
+    "#);
+    assert_eq!(out, norm(json!([[3, 1], 2, [2, 1], [2, 1], [1], 1, []])));
+}
+
+#[test]
+fn removing_one_effect_mask_is_one_undo_step_even_with_duplicates() {
+    let mut fx = Fx::new();
+    fx.ok(r#"
+        var c = app.project.items.addComp('Order',64,64,1,4,24);
+        var l = c.layers.addSolid([1,0,0],"A",64,64,1);
+        for (var i=0;i<2;i++) l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom");
+        var e = l.property("Effects").addProperty("ADBE Gaussian Blur 2");
+        var refs = e.property("ADBE Effect Built In Params").property(1);
+        function add(k) { refs.addProperty("ADBE Effect Mask").property(1).setValue(k); }
+        add(2); add(1); add(2); 0
+    "#);
+    let list = r#"
+        var refs = app.project.item(1).layer(1).property("Effects").property(1).property("ADBE Effect Built In Params").property(1);
+        function list() { var a=[]; for (var i=1;i<=refs.numProperties;i++) a.push(refs.property(i).property(1).value); return a; }
+    "#;
+    assert_eq!(
+        fx.ok(&format!("{list} refs.property(1).remove(); list()")),
+        norm(json!([1, 2]))
+    );
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(fx.ok(&format!("{list} list()")), norm(json!([2, 1, 2])));
 }

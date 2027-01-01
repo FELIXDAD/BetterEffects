@@ -997,3 +997,34 @@ fn live_update_slips_the_source_inside_fixed_in_and_out_points() {
         assert_eq!(query::layer_timing(&h.stage, &pre).start_time, Time::ZERO);
     }
 }
+
+#[test]
+fn skin_rows_and_bar_hits_change_together_and_restore() {
+    use bae_ui::{skin::Bar, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}));
+    let mut tl = h.bars();
+    let original = bar_rect(&tl, &h.layer);
+    let mut style = theme::skin_style();
+    style.timeline.row_height = 25.;
+    style.timeline.bar_radius = 2.;
+    style.timeline.bar = Bar::Outline;
+    theme::with_skin_style(style, || {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let b = bar_rect(&tl, &h.layer);
+        assert_eq!(b.top(), original.top() + 8. + 2.);
+        assert_eq!(b.height(), 20.);
+        assert!(h.painted_shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.rect == b && r.corner_radius.nw == 2 && r.stroke.width > 0.
+        )));
+        let from = pos2(x_of(&tl, 2.), b.bottom() - 2.);
+        let to = pos2(x_of(&tl, 3.), from.y);
+        let moved = h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(moved.invocations[0].id, "layer.shift_time");
+    });
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert_eq!(bar_rect(&tl, &h.layer), original);
+}

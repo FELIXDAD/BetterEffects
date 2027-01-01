@@ -117,8 +117,7 @@ const BAE_ONLY: &[&str] = &[
     "shell.help.report_a_problem",
     // File ▸ Scripts ▸ Open Script Editor... (#763).
     "motion.file.script_editor",
-    // File ▸ Collaborate: who and what (a project folder is edited together
-    // by whoever opens it).
+    "shell.file.collaborate.teams",
     "shell.file.collaborate.collaborators",
     "shell.file.collaborate.activity_log",
     "shell.file.collaborate.version_history",
@@ -245,17 +244,18 @@ fn menu_enabled_state_follows_the_selection() {
         "motion.layer.new.camera",
         "motion.composition.trim",
         "motion.composition.render_queue",
+        "motion.edit.duplicate",
     ] {
         assert!(
             comp.iter().any(|e| e == id),
             "{id} disabled with a comp open"
         );
     }
-    for id in [
-        "motion.edit.duplicate",
-        "motion.layer.arrange.front",
-        "motion.animation.ease",
-    ] {
+    let revision = h.state().stage().revision();
+    assert!(native_menu(&mut h, "motion.edit.duplicate", ""));
+    settle(&mut h);
+    assert_eq!(h.state().stage().revision(), revision);
+    for id in ["motion.layer.arrange.front", "motion.animation.ease"] {
         assert!(
             !comp.iter().any(|e| e == id),
             "{id} enabled with nothing selected"
@@ -1269,6 +1269,7 @@ fn collaborate_has_no_sharing_or_disconnecting() {
         );
     }
     for here in [
+        "shell.file.collaborate.teams",
         "shell.file.collaborate.collaborators",
         "shell.file.collaborate.activity_log",
         "shell.file.collaborate.version_history",

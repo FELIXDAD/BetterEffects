@@ -603,10 +603,30 @@ fn menu_commands_by_script_do_what_they_do_in_after_effects() {
     let report = h.state_mut().run_script(params, true).1;
     assert_eq!(report["error"], serde_json::Value::Null, "{report}");
     let said = report["result"].as_str().unwrap_or_default();
+    // The fixture uses ArialMT. A substitute changes the outlines and text bounds.
+    // Keep checking layer creation, order, selection and the rest of both commands.
+    let arial = bae_text::FontSystem::new().font_file("ArialMT").is_some();
+    fn without_geometry(line: &str) -> Option<(&str, &str)> {
+        let marker = if line.starts_with("2933 Create Masks from Text @text:") {
+            ", masks Mask "
+        } else if line.starts_with("10312 Center Anchor Point @text:") {
+            "anchorPoint 0,0,0 > "
+        } else {
+            return None;
+        };
+        let (before, rest) = line.split_once(marker)?;
+        let (_, after) = rest.split_once('}')?;
+        Some((before, after))
+    }
     let other: Vec<String> = expected
         .lines()
         .zip(said.lines())
-        .filter(|(ae, ours)| ae != ours)
+        .filter(|(ae, ours)| {
+            ae != ours
+                && (arial
+                    || !matches!((without_geometry(ae), without_geometry(ours)),
+                        (Some(a), Some(b)) if a == b))
+        })
         .map(|(ae, ours)| format!("AE  {ae}\nBAE {ours}\n"))
         .collect();
     assert!(
@@ -721,6 +741,34 @@ fn jsx_render_waits_for_all_output_modules() {
         let image = std::fs::read(dir.path().join(name)).unwrap();
         assert!(image.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
+}
+
+#[test]
+fn removed_references_in_the_render_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = desktop(dir.path());
+    run(
+        &mut h,
+        r#"
+        function gone(o, key) {
+            if (isValid(o) || Object.isValid(o)) throw Error("still valid: " + key);
+            try { var read = o[key]; throw Error("read " + key); }
+            catch (e) {
+                if (e.name !== "ReferenceError" || e.number !== 45 ||
+                    (e.message !== "Object is invalid" && e.message !== "对象无效")) throw e;
+            }
+        }
+        var c = app.project.items.addComp("C", 32, 32, 1, 1, 1), q = app.project.renderQueue;
+        var item = q.items.add(c), a = item.outputModule(1), b = item.outputModules.add();
+        var copy = q.item(1).outputModule(1);
+        a.remove();
+        gone(copy, "file"); gone(a, "name");
+        if (!isValid(b) || item.outputModule(1) !== b || !b.name) throw Error("sibling lost");
+        var other = q.item(1);
+        item.remove();
+        gone(other, "status"); gone(item, "comp"); gone(item, "numOutputModules"); gone(b, "name");
+        "#,
+    );
 }
 
 /// The scripts that run or wait.
@@ -1149,6 +1197,100 @@ fn jsx_include_and_eval_file_run_other_scripts() {
             "file": dir.path().join("main.jsx"),
         }),
     );
+}
+
+/// A real docked panel through the pointer, the event queue and the script
+/// runtime. A second click listener must not undo the first one's toggle.
+#[test]
+fn scriptui_each_click_reaches_its_listener_once() {
+    use egui::{Event, Modifiers, PointerButton};
+    let mut icon = Vec::new();
+    let mut png = png::Encoder::new(&mut icon, 4, 4);
+    png.set_color(png::ColorType::Rgba);
+    let mut writer = png.write_header().unwrap();
+    writer
+        .write_image_data(&[70, 120, 200, 255].repeat(16))
+        .unwrap();
+    writer.finish().unwrap();
+    let icon: String = icon.iter().map(|b| format!("\\x{b:02x}")).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(dir.path());
+    let folder = dirs.data.join("Scripts/ScriptUI Panels");
+    std::fs::create_dir_all(&folder).unwrap();
+    let script = r#"(function(panel) {
+        var top = panel.add("statictext",[10,10,250,30],"Events");
+        var data = "PICTURE";
+        function watch(button) {
+            button.onClick = function() { top.text += "A"; };
+            button.addEventListener("click",function(e) {
+                top.text += e.altKey ? "a" : (e.shiftKey ? "s" : (e.ctrlKey ? "c" : e.button));
+            });
+        }
+        watch(panel.add("button",[10,40,58,72],"Test"));
+        watch(panel.add("iconbutton",[70,40,102,72],data));
+        watch(panel.add("image",[114,40,146,72],data));
+    })(this);"#;
+    std::fs::write(folder.join("Click.jsx"), script.replace("PICTURE", &icon)).unwrap();
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(dirs);
+    let mut h = gui_with(Gui::with_app(crate::assemble_modules(builder).build()));
+    let id = h
+        .state()
+        .menu_items()
+        .into_iter()
+        .find(|i| i.title == "Click.jsx")
+        .unwrap()
+        .id;
+    assert!(h.state_mut().menu(&id));
+    let wait = |h: &mut Ui, expected: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            let shown = find_texts(h, |text| text == expected);
+            if let Some(rect) = shown.first() {
+                return *rect;
+            }
+            assert!(std::time::Instant::now() < until, "never saw {expected}");
+            settle(h);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    };
+    let mut expected = String::from("Events");
+    let title = wait(&mut h, &expected);
+    for dx in [24., 76., 120.] {
+        let pos = egui::pos2(title.min.x + dx, title.center().y + 36.);
+        drag(&mut h, pos, pos + egui::vec2(0., 54.), Modifiers::NONE);
+        click_at(&mut h, pos);
+        expected.push_str("A0");
+        wait(&mut h, &expected);
+        for (button, digit) in [
+            (PointerButton::Secondary, '2'),
+            (PointerButton::Middle, '1'),
+        ] {
+            for pressed in [true, false] {
+                send(
+                    &mut h,
+                    Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                );
+            }
+            expected.push(digit);
+            wait(&mut h, &expected);
+        }
+    }
+    let pos = egui::pos2(title.min.x + 76., title.center().y + 36.);
+    for (keys, code) in [
+        (Modifiers::ALT, "Aa"),
+        (Modifiers::SHIFT, "As"),
+        (Modifiers::CTRL, "Ac"),
+    ] {
+        click_at_mods(&mut h, pos, keys);
+        expected.push_str(code);
+        wait(&mut h, &expected);
+    }
 }
 
 /// As in AE, a docked panel that never calls `layout.layout()` shows its

@@ -141,8 +141,20 @@ fn outline_cov(e: Edge, cell: vec2<f32>) -> f32 {
         step = length(ps * dir) / d;
         n = abs(dir) / d;
     }
-    let grown = e.xmax > 0.0;
-    var c = clamp((abs(e.xmax) - d) / step + 0.5, 0.0, 1.0);
+    let samples = vec2<u32>(edges[first].size);
+    if samples.y == 0u {
+        return distance_cov(e.xmax, d, step, n);
+    }
+    var total = 0.0;
+    for (var i = 0u; i < samples.y; i++) {
+        total += distance_cov(edges[first + samples.x + i].xmax, d, step, n);
+    }
+    return total / f32(samples.y);
+}
+
+fn distance_cov(radius: f32, d: f32, step: f32, n: vec2<f32>) -> f32 {
+    let grown = radius > 0.0;
+    var c = clamp((abs(radius) - d) / step + 0.5, 0.0, 1.0);
     if min(n.x, n.y) < 1e-4 {
         // Along the texels: on a line between cells.
         return select(floor(c * 16.0 + 1e-3), ceil(c * 16.0 - 1e-3), grown) / 16.0;

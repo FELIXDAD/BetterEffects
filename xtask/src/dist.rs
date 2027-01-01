@@ -28,11 +28,15 @@ use crate::util::{
 
 const USAGE: &str = "\
 Usage: cargo xtask dist [--target <triple>] [--no-build] [--official] [--for-trying-updates]
+                        [--baked-fxc <directory>]
 
 Builds `bae` in release mode and packages it into <target-dir>/dist/:
   macOS    BAE.app (ad-hoc signed, not notarized) and BAE-<version>-<arch>-macos.dmg
   Windows  BAE-<version>-<arch>-windows.zip (bae.exe, LICENSE, README.md)
-Both include ThirdPartyNotices/ (licenses of bundled third-party assets).
+  Linux    BAE-<version>-<arch>-linux.tar.gz (bae, install.sh, icon, list entry, file types)
+All include ThirdPartyNotices/ (licenses of bundled third-party assets).
+For a Windows --no-build package, --baked-fxc uses the output directory of this
+binary's earlier `bae.exe --bake-fxc <directory>` without launching it again.
 What is packed is written into files.json. --official says there that it is BAE's own, for whoever
 publishes it: such a copy brings itself up to date. Without it, or where somebody changed a file
 later, BAE asks first and keeps that copy.
@@ -164,9 +168,17 @@ fn takes_other_releases(binary: &[u8]) -> bool {
 pub fn run(args: Vec<String>) -> Result<()> {
     let mut build = BuildArgs::default();
     let (mut trying, mut official) = (false, false);
+    let mut baked = None;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         if build.accept(&arg, &mut it)? {
+            continue;
+        }
+        if let Some(dir) = util::option_value(&arg, "--baked-fxc", &mut it)? {
+            if baked.is_some() || dir.is_empty() || dir.starts_with("--") {
+                bail!("--baked-fxc needs exactly one directory");
+            }
+            baked = Some(PathBuf::from(dir));
             continue;
         }
         if arg == "--for-trying-updates" {
@@ -187,9 +199,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let ws = Workspace::load()?;
     let budgets = Budgets::load(&ws)?;
     let target = Target::resolve(build.target)?;
-    if !target.is_macos() && !target.is_windows() {
+    if let Some(dir) = &baked {
+        if !build.no_build || !target.is_windows() {
+            bail!("--baked-fxc requires --no-build and a Windows target");
+        }
+        check_baked_fxc(dir)?;
+    }
+    if !target.is_macos() && !target.is_windows() && !target.is_linux() {
         bail!(
-            "`dist` packages macOS and Windows targets only, not `{}`",
+            "`dist` packages macOS, Windows and Linux targets only, not `{}`",
             target.triple
         );
     }
@@ -214,24 +232,22 @@ pub fn run(args: Vec<String>) -> Result<()> {
     if !trying && takes_other_releases(&fs::read(&binary)?) {
         bail!("{} was built with them: {FOR_TRYING}", binary.display());
     }
-    let runner = ws.existing_release_binary_named(&target, AEX_RUNNER_BIN)?;
-    let binaries = Binaries {
-        app: &binary,
-        runner: &runner,
-    };
     if target.is_windows() {
         check_exe_resources(&binary)?;
     }
     let dist = ws.target_directory.join("dist");
     fs::create_dir_all(&dist).with_context(|| format!("failed to create {}", dist.display()))?;
     let (unpacked, archive) = if target.is_macos() {
+        let runner = ws.existing_release_binary_named(&target, AEX_RUNNER_BIN)?;
+        let binaries = Binaries {
+            app: &binary,
+            runner: &runner,
+        };
         let name = format!("{BUNDLE_NAME}-{version}-{}-macos", target.arch());
         let stage = dist.join(&name);
         recreate_dir(&stage)?;
         let app = assemble_macos_bundle(&ws, binaries, &version, build_time(), &stage)?;
-        // (Its signature is of that, too.)
-        write_list(&app, official)?;
-        sign_bundle_ad_hoc(&app)?;
+        sign_bundle_ad_hoc(&app, official, &target)?;
         // The disk image holds BAE.app and a link to /Applications to drag it
         // onto, as Mac installers do, in a window that says so.
         #[cfg(unix)]
@@ -260,8 +276,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 .arg(&dmg),
         )?;
         (app, dmg)
+    } else if target.is_linux() {
+        package_linux(&ws, &binary, &version, &target, &dist, official)?
     } else {
-        let shaders = if cfg!(windows) {
+        let runner = ws.existing_release_binary_named(&target, AEX_RUNNER_BIN)?;
+        let binaries = Binaries {
+            app: &binary,
+            runner: &runner,
+        };
+        let fresh = if cfg!(windows) && baked.is_none() {
             let dir = tempfile::tempdir_in(&dist)?;
             util::run(
                 Command::new(&binary)
@@ -273,6 +296,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         } else {
             None
         };
+        let shaders = baked
+            .as_deref()
+            .or_else(|| fresh.as_ref().map(tempfile::TempDir::path));
         package_windows(
             &ws,
             binaries,
@@ -280,7 +306,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             &target,
             &dist,
             dos_datetime(build_time()),
-            (shaders.as_ref().map(|dir| dir.path()), official),
+            (shaders, official),
         )?
     };
 
@@ -379,7 +405,9 @@ fn assemble_macos_bundle(
     let contents = app.join("Contents");
     let macos = contents.join("MacOS");
     let resources = contents.join("Resources");
-    for dir in [&macos, &resources] {
+    let runner = macos.join("bae-aex-runner.app/Contents");
+    let runner_bin = runner.join("MacOS");
+    for dir in [&macos, &resources, &runner_bin] {
         fs::create_dir_all(dir).with_context(|| format!("failed to create {}", dir.display()))?;
     }
     write_file(
@@ -387,7 +415,11 @@ fn assemble_macos_bundle(
         info_plist(version, built).as_bytes(),
     )?;
     copy_file(binaries.app, &macos.join(APP_BIN))?;
-    copy_file(binaries.runner, &macos.join(AEX_RUNNER_BIN))?;
+    write_file(
+        &runner.join("Info.plist"),
+        runner_plist(version, built).as_bytes(),
+    )?;
+    copy_file(binaries.runner, &runner_bin.join(AEX_RUNNER_BIN))?;
     copy_file(
         &icon::icon_file(&ws.workspace_root, "bae.icns"),
         &resources.join(format!("{ICON_NAME}.icns")),
@@ -399,6 +431,36 @@ fn assemble_macos_bundle(
     copy_third_party_notices(ws, &resources)?;
     copy_market(ws, &resources)?;
     Ok(app)
+}
+
+/// Check the v1 envelope before replacing any previous staging directory.
+/// A release record has a 32-byte checksum before its DXBC payload (fxc_cache.rs).
+fn check_baked_fxc(root: &Path) -> Result<()> {
+    let dir = root.join("v1");
+    let mut found = false;
+    for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "dxbc") {
+            continue;
+        }
+        let mut header = [0; 36];
+        if !path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            || !entry.file_type()?.is_file()
+            || File::open(&path)?.read_exact(&mut header).is_err()
+            || &header[32..] != b"DXBC"
+        {
+            bail!("invalid baked FXC record: {}", path.display());
+        }
+        found = true;
+    }
+    if !found {
+        bail!("no baked FXC records in {}", dir.display());
+    }
+    Ok(())
 }
 
 /// Builds `dist/BAE-<version>-<arch>-windows/` and zips its contents (at the archive root).
@@ -413,6 +475,15 @@ fn package_windows(
 ) -> Result<(PathBuf, PathBuf)> {
     let name = format!("{BUNDLE_NAME}-{version}-{}-windows", target.arch());
     let stage = dist.join(&name);
+    if let Some(dir) = shaders
+        && stage.try_exists()?
+        && dir
+            .join("v1")
+            .canonicalize()?
+            .starts_with(stage.canonicalize()?)
+    {
+        bail!("baked FXC input must be outside {}", stage.display());
+    }
     recreate_dir(&stage)?;
     copy_file(binaries.app, &stage.join(target.exe_name(APP_BIN)))?;
     copy_file(
@@ -450,6 +521,96 @@ fn package_windows(
     let zip = dist.join(format!("{name}.zip"));
     zip_dir(&stage, &zip, stamp)?;
     Ok((stage, zip))
+}
+
+/// What the Linux package has besides the program and its licences: from
+/// `assets/`, and where it is in the package.
+const LINUX_FILES: &[(&str, &str)] = &[
+    ("linux/install.sh", "install.sh"),
+    (
+        "linux/io.github.felixdad.bae.desktop",
+        "share/applications/io.github.felixdad.bae.desktop",
+    ),
+    (
+        "linux/io.github.felixdad.bae.xml",
+        "share/mime/packages/io.github.felixdad.bae.xml",
+    ),
+    (
+        "icons/app/bae.svg",
+        "share/icons/hicolor/scalable/apps/bae.svg",
+    ),
+];
+
+/// Builds `dist/BAE-<version>-<arch>-linux/` and archives it as `.tar.gz`.
+fn package_linux(
+    ws: &Workspace,
+    app_binary: &Path,
+    version: &str,
+    target: &Target,
+    dist: &Path,
+    official: bool,
+) -> Result<(PathBuf, PathBuf)> {
+    let name = format!("{BUNDLE_NAME}-{version}-{}-linux", target.arch());
+    let stage = dist.join(&name);
+    recreate_dir(&stage)?;
+    copy_file(app_binary, &stage.join(APP_BIN))?;
+    for doc in ["LICENSE", "README.md"] {
+        copy_file(&ws.workspace_root.join(doc), &stage.join(doc))?;
+    }
+    copy_third_party_notices(ws, &stage)?;
+    for (from, to) in LINUX_FILES {
+        let to = stage.join(to);
+        let folder = to.parent().expect("a file in the package");
+        fs::create_dir_all(folder)
+            .with_context(|| format!("failed to create {}", folder.display()))?;
+        copy_file(&ws.workspace_root.join("assets").join(from), &to)?;
+    }
+    for program in [APP_BIN, "install.sh"] {
+        make_executable(&stage.join(program))?;
+    }
+    fs::create_dir_all(stage.join("Plug-ins"))?;
+    fs::create_dir_all(stage.join("Scripts/ScriptUI Panels"))?;
+
+    copy_market(ws, &stage)?;
+    write_list(&stage, official)?;
+    let archive = dist.join(format!("{name}.tar.gz"));
+    // The local macOS builder uses GNU tar (Homebrew gnu-tar), just like Linux.
+    // Avoid AppleDouble sidecars and extended attributes in the Linux payload.
+    let tar = if cfg!(target_os = "macos") {
+        "gtar"
+    } else {
+        "tar"
+    };
+    util::run(
+        Command::new(tar)
+            .env("COPYFILE_DISABLE", "1")
+            .args([
+                "--owner=0",
+                "--group=0",
+                "--numeric-owner",
+                "--no-xattrs",
+                "--exclude=._*",
+                "--exclude=.DS_Store",
+                "-czf",
+            ])
+            .arg(&archive)
+            .arg("-C")
+            .arg(dist)
+            .arg(&name),
+    )?;
+    Ok((stage, archive))
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("failed to make {} executable", path.display()))
+}
+
+#[cfg(not(unix))]
+fn make_executable(path: &Path) -> Result<()> {
+    bail!("{} has to be packed on Linux", path.display())
 }
 
 /// In the folder beside `bae.exe` that BAE looks for plug-ins in first
@@ -548,30 +709,43 @@ fn check_exe_resources(exe: &Path) -> Result<()> {
 /// invalid ("code has no resources but signature indicates they must be present"), and
 /// Gatekeeper reports a downloaded copy as damaged with no way to open it (#105).
 ///
-/// Signs inside out without `--deep`: every executable in `Contents/MacOS` first, then the
-/// bundle itself (which re-signs the main executable with the bundle identifier and writes
-/// `Contents/_CodeSignature/CodeResources`). No hardened runtime: it would turn on library
-/// validation, and BAE loads unsigned plugin libraries. A Developer ID signature and
-/// notarization replace this once there is an Apple developer account.
-fn sign_bundle_ad_hoc(app: &Path) -> Result<()> {
+/// Seal nested code before writing the manifest. Signing the main executable
+/// can already sign its enclosing bundle, so the manifest must exist by then.
+/// No hardened runtime: library validation would prevent unsigned plug-ins.
+fn sign_bundle_ad_hoc(app: &Path, official: bool, target: &Target) -> Result<()> {
+    for code in macos_signing_order(app)? {
+        if code.ends_with(APP_BIN) {
+            write_list(app, official)?;
+        }
+        sign_ad_hoc(&code, target)?;
+    }
+    verify_bundle_signature(app)
+}
+
+fn macos_signing_order(app: &Path) -> Result<Vec<PathBuf>> {
     let macos = app.join("Contents").join("MacOS");
     let mut executables = fs::read_dir(&macos)
         .with_context(|| format!("failed to read {}", macos.display()))?
         .map(|entry| entry.map(|e| e.path()))
         .collect::<io::Result<Vec<_>>>()?;
-    executables.sort();
-    for code in executables.iter().map(PathBuf::as_path).chain([app]) {
-        sign_ad_hoc(code)?;
-    }
-    verify_bundle_signature(app)
+    // codesign can treat the main executable as its enclosing bundle. On Intel
+    // the linker leaves helpers unsigned, so they must already be sealed here.
+    executables.sort_by_key(|path| path.ends_with(APP_BIN));
+    executables.push(app.to_owned());
+    Ok(executables)
 }
 
 /// Signs one executable or bundle as a package has it.
-pub(crate) fn sign_ad_hoc(code: &Path) -> Result<()> {
+pub(crate) fn sign_ad_hoc(code: &Path, target: &Target) -> Result<()> {
     // Match the shipped arm64 bundle even on macOS 15, where codesign defaults to 4 KiB.
+    let page = if target.arch() == "aarch64" {
+        "16384"
+    } else {
+        "4096"
+    };
     util::run(
         Command::new("codesign")
-            .args(["--force", "--sign", "-", "--pagesize", "16384"])
+            .args(["--force", "--sign", "-", "--pagesize", page])
             .arg(code),
     )
 }
@@ -678,6 +852,14 @@ pub fn info_plist(version: &str, built: u64) -> String {
             Str("public.app-category.video"),
         ),
         ("NSHumanReadableCopyright", Str("Apache-2.0")),
+        (
+            "CFBundleURLTypes",
+            Array(vec![Plist::Dict(vec![
+                ("CFBundleURLName", Str("io.github.felixdad.bae.join")),
+                ("CFBundleTypeRole", Str("Viewer")),
+                ("CFBundleURLSchemes", strings(&["bae"])),
+            ])]),
+        ),
         // A `.bae` or `.baez` project is one file. A `.bae` folder of an earlier
         // version is a package: Finder shows it as one document that opens in BAE on
         // double-click too.
@@ -746,13 +928,38 @@ pub fn info_plist(version: &str, built: u64) -> String {
             ]),
         ),
     ];
+    plist_xml(entries.into())
+}
+
+// A plug-in can initialize AppKit before the host opens its first dialog.
+// The runner must be an agent from launch, but still able to show windows.
+fn runner_plist(version: &str, built: u64) -> String {
+    use Plist::{Bool, String as Str};
+    let build = bundle_build(built);
+    let id = format!("{BUNDLE_ID}.aex-runner");
+    plist_xml(vec![
+        ("CFBundleName", Str(AEX_RUNNER_BIN)),
+        ("CFBundleIdentifier", Str(&id)),
+        ("CFBundleExecutable", Str(AEX_RUNNER_BIN)),
+        ("CFBundlePackageType", Str("APPL")),
+        ("CFBundleShortVersionString", Str(bundle_version(version))),
+        ("CFBundleVersion", Str(&build)),
+        ("CFBundleInfoDictionaryVersion", Str("6.0")),
+        ("LSMinimumSystemVersion", Str(MIN_MACOS)),
+        ("NSHighResolutionCapable", Bool(true)),
+        ("NSSupportsAutomaticGraphicsSwitching", Bool(true)),
+        ("LSUIElement", Bool(true)),
+    ])
+}
+
+fn plist_xml(entries: Vec<(&str, Plist<'_>)>) -> String {
     let mut xml = String::from(concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" ",
         "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
         "<plist version=\"1.0\">\n",
     ));
-    write_plist(&mut xml, &Plist::Dict(entries.into()), 0);
+    write_plist(&mut xml, &Plist::Dict(entries), 0);
     xml.push_str("</plist>\n");
     xml
 }
@@ -923,6 +1130,21 @@ fn civil_from_days(days: u64) -> (u64, u8, u8) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn intel_mac_signs_the_helper_before_the_main_executable_and_bundle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("BAE.app");
+        let macos = app.join("Contents").join("MacOS");
+        fs::create_dir_all(&macos).unwrap();
+        let main = macos.join(APP_BIN);
+        let runner = macos.join("bae-aex-runner.app");
+        let nested = runner.join("Contents/MacOS");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(&main, b"main").unwrap();
+        fs::write(nested.join(AEX_RUNNER_BIN), b"runner").unwrap();
+        assert_eq!(macos_signing_order(&app).unwrap(), [runner, main, app]);
+    }
+
     /// Nobody gets a BAE that takes its updates from somewhere else.
     #[test]
     fn a_program_for_trying_updates_is_known() {
@@ -939,6 +1161,9 @@ mod tests {
     fn plist_has_every_required_key() {
         let xml = info_plist("0.1.0", BUILT);
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist"));
+        assert!(
+            xml.contains("<key>CFBundleURLSchemes</key>") && xml.contains("<string>bae</string>")
+        );
         assert!(xml.ends_with("</dict>\n</plist>\n"));
         for (key, value) in [
             ("CFBundleName", "<string>BAE</string>"),
@@ -1134,6 +1359,62 @@ mod tests {
             .collect()
     }
 
+    /// A plug-in may start AppKit as soon as its library is opened, before the
+    /// host gets a chance to set a policy for a dialog. Check both executables
+    /// where they ship, with the exact same first call into AppKit.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_main_app_appears_in_the_dock() {
+        let tmp = scratch_dir("dock");
+        let source = tmp.join("app.m");
+        fs::write(
+            &source,
+            r#"#import <AppKit/AppKit.h>
+int main(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        printf("%ld %s\n", (long)app.activationPolicy,
+               NSBundle.mainBundle.bundleIdentifier.UTF8String ?: "(none)");
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let probe = tmp.join("probe");
+        assert!(
+            Command::new("xcrun")
+                .args(["clang", "-framework", "AppKit", "-o"])
+                .arg(&probe)
+                .arg(&source)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let binaries = Binaries {
+            app: &probe,
+            runner: &probe,
+        };
+        let app =
+            assemble_macos_bundle(&test_workspace(&tmp), binaries, "0.1.0", BUILT, &tmp).unwrap();
+        sign_bundle_ad_hoc(&app, false, &Target::resolve(None).unwrap()).unwrap();
+        let observe = |exe: &str| {
+            let out = Command::new(app.join("Contents/MacOS").join(exe))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{exe}: {out:?}");
+            let policy = String::from_utf8(out.stdout).unwrap();
+            println!("{exe}: {policy}");
+            policy.trim().to_owned()
+        };
+        let main = observe("bae");
+        let runner = observe("bae-aex-runner.app/Contents/MacOS/bae-aex-runner");
+        assert_eq!(main, format!("0 {BUNDLE_ID}"));
+        assert_eq!(runner, format!("1 {BUNDLE_ID}.aex-runner"));
+        assert_eq!(bae_delta::Packed::read(&app).unwrap().changed(&app), None);
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
     #[test]
     fn macos_bundle_layout() {
         let tmp = scratch_dir("mac");
@@ -1150,8 +1431,14 @@ mod tests {
         assert_eq!(file_name(&app), "BAE.app");
         let contents = app.join("Contents");
         assert_eq!(fs::read(contents.join("MacOS/bae")).unwrap(), b"binary");
+        let runner = contents.join("MacOS/bae-aex-runner.app/Contents");
+        assert!(!contents.join("MacOS/bae-aex-runner").exists());
+        let agent = fs::read_to_string(runner.join("Info.plist")).unwrap();
+        assert!(agent.contains("<key>LSUIElement</key>\n\t<true/>"));
+        assert!(!agent.contains("CFBundleDocumentTypes"));
+        assert!(!info_plist("0.1.0", BUILT).contains("LSUIElement"));
         assert_eq!(
-            fs::read(contents.join("MacOS/bae-aex-runner")).unwrap(),
+            fs::read(runner.join("MacOS/bae-aex-runner")).unwrap(),
             b"runner"
         );
         assert_eq!(
@@ -1226,6 +1513,22 @@ mod tests {
         fs::write(from.join("packages/ours-1.0.0.baeplugin"), b"mine").unwrap();
         assert!(copy_market(&ws, &to).is_err());
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn prebuilt_shaders_require_v1_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v1 = tmp.path().join("v1");
+        fs::create_dir(&v1).unwrap();
+        fs::write(v1.join("writer.lock"), []).unwrap();
+        assert!(check_baked_fxc(tmp.path()).is_err());
+        let shader = v1.join(format!("{}.dxbc", "a".repeat(64)));
+        fs::write(&shader, b"DXBC").unwrap();
+        assert!(check_baked_fxc(tmp.path()).is_err());
+        fs::write(&shader, [[0; 32].as_slice(), b"DXBC"].concat()).unwrap();
+        check_baked_fxc(tmp.path()).unwrap();
+        fs::write(v1.join(format!("{}.dxbc", "b".repeat(64))), [0; 36]).unwrap();
+        assert!(check_baked_fxc(tmp.path()).is_err());
     }
 
     #[test]
@@ -1328,5 +1631,66 @@ mod tests {
                 "shaders/fxc/v1/test.dxbc",
             ]
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_package_layout() {
+        let tmp = scratch_dir("linux");
+        let binary = tmp.join("bae");
+        fs::write(&binary, "#!/bin/sh\necho it runs\n").unwrap();
+        let target = Target {
+            triple: "x86_64-unknown-linux-gnu".into(),
+            explicit: false,
+        };
+        let (stage, archive) =
+            package_linux(&test_workspace(&tmp), &binary, "0.2.5", &target, &tmp, true).unwrap();
+        crate::sign::is_official(&archive).unwrap();
+        assert_eq!(file_name(&stage), "BAE-0.2.5-x86_64-linux");
+        assert_eq!(file_name(&archive), "BAE-0.2.5-x86_64-linux.tar.gz");
+        assert!(stage.join("ThirdPartyNotices/ufbx.txt").is_file());
+
+        // As somebody gets it: unpacked, installed, started, removed.
+        let user = tmp.join("a user");
+        fs::create_dir_all(&user).unwrap();
+        let tar = |c: &mut Command| assert!(c.status().unwrap().success());
+        tar(Command::new("tar")
+            .arg("-xzf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&user));
+        let install = |arguments: &[&str]| {
+            let done = Command::new(user.join("BAE-0.2.5-x86_64-linux/install.sh"))
+                .args(arguments)
+                .env("PREFIX", user.join("prefix"))
+                .status();
+            assert!(done.unwrap().success());
+        };
+        install(&[]);
+        install(&[]);
+        crate::sign::is_official(&user.join("prefix/lib/bae")).unwrap();
+        let program = user.join("prefix/bin/bae");
+        let said = Command::new(&program).output().unwrap().stdout;
+        assert_eq!(said, b"it runs\n");
+        let entry = user.join("prefix/share/applications/io.github.felixdad.bae.desktop");
+        let entry = fs::read_to_string(entry).unwrap();
+        let exec = format!("Exec=\"{}\" %F", user.join("prefix/lib/bae/bae").display());
+        assert!(entry.contains(&exec), "{entry}");
+        assert!(entry.contains("Comment[zh_CN]="), "{entry}");
+        let types = user.join("prefix/share/mime/packages/io.github.felixdad.bae.xml");
+        let types = fs::read_to_string(types).unwrap();
+        for ending in ["*.bae\"", "*.baez\"", "*.aep\""] {
+            assert!(types.contains(ending), "{ending}");
+        }
+        let kinds = entry.lines().find_map(|l| l.strip_prefix("MimeType="));
+        for kind in kinds.unwrap().split_terminator(';') {
+            assert!(types.contains(&format!("type=\"{kind}\"")), "{kind}");
+        }
+
+        let own = user.join("prefix/lib/bae/Plug-ins/mine.txt");
+        fs::write(&own, "mine").unwrap();
+        install(&["--remove"]);
+        assert!(!program.exists() && own.is_file());
+        fs::remove_dir_all(&tmp).unwrap();
     }
 }

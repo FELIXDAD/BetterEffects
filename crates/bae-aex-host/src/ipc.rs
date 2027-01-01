@@ -432,6 +432,10 @@ impl OtherFrame {
 pub struct FrameContext {
     /// The parameters over time.
     pub animation: Animation,
+    /// The layer's own properties and its parents are constant. On a solid
+    /// this includes the source colour. Unknown on a stand-alone call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layer: bool,
     /// The effect's comp.
     pub comp: Option<CompInfo>,
     /// The masks of the effect's layer, top first.
@@ -578,6 +582,7 @@ impl FrameContext {
     pub fn silent(&self) -> Self {
         FrameContext {
             animation: self.animation.clone(),
+            fixed_layer: self.fixed_layer,
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),
@@ -1251,6 +1256,9 @@ pub struct LayerRender {
     pub layer: u32,
     /// How many of its effects apply.
     pub effects: u32,
+    /// Draw at full resolution when the requested grid cannot be made from preview pixels.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
     /// Comp time.
     pub time: LayerTime,
 }
@@ -1414,6 +1422,9 @@ pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
 /// What an effect is, after its global and parameter setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInfo {
+    /// Effect version at global setup. Older description caches omitted it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<crate::pipl::EffectVersion>,
     /// Display name.
     pub name: String,
     /// Effects-menu category.
@@ -1430,7 +1441,7 @@ pub struct EffectInfo {
     /// The plug-in asked for idle time (AEGP_RegisterIdleHook).
     #[serde(default)]
     pub idle: bool,
-    /// Commands of this effect, announced only by its own process.
+    /// Commands from this effect's setup, scoped to its index in the file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<MenuCommand>,
 }
@@ -1838,6 +1849,20 @@ pub enum Request {
     Unmap,
 }
 
+/// A checkout other than the effect's input, requested by the active editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemView {
+    /// The layer referenced by this parameter index.
+    Layer(u32),
+    /// The active composition with explicit view switches.
+    Composition {
+        /// Request draft quality for this view.
+        draft: bool,
+        /// Include guide layers in the requested image.
+        guides: bool,
+    },
+}
+
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -1853,6 +1878,8 @@ pub enum Reply {
     Loaded(EffectInfo),
     /// The editor wants its input at this comp time and downsample factor.
     DialogFrame(LayerTime, u32),
+    /// An explicit layer parameter or composition view.
+    DialogItem(LayerTime, u32, ItemView),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
         /// What the picker says it is for.
@@ -2375,7 +2402,11 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set = vec![("BAE_AEX_PROGRESS", "1")];
+        let mut set = vec![
+            ("BAE_AEX_PROGRESS", "2"),
+            ("BAE_AEX_RENDER_UI", "1"),
+            ("BAE_AEX_ITEM_VIEW", "1"),
+        ];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2616,7 +2647,31 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         dialog: Dialog,
-        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+    ) -> Result<DialogResult, RunnerError> {
+        self.dialog_with_frames(
+            plugin,
+            effect,
+            dialog,
+            |at, scale, view| match view {
+                Some(ItemView::Layer(_)) => None,
+                _ => input(at, scale),
+            },
+            pick,
+            script,
+        )
+    }
+
+    /// Like the layer preview callback, with explicit layer and composition checkouts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dialog_with_frames(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
     ) -> Result<DialogResult, RunnerError> {
@@ -2635,7 +2690,7 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<Vec<f32>, RunnerError> {
         let pick = &mut |_: &str, _| None;
-        let nothing = |_, _| None;
+        let nothing = |_, _, _| None;
         let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
         done.sound
             .map(|Pcm(sound)| sound)
@@ -2648,11 +2703,13 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         mut dialog: Dialog,
-        mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        mut input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
         before: SoundBefore<'_>,
     ) -> Result<DialogResult, RunnerError> {
+        let drawing =
+            matches!(dialog.action, DialogAction::Event(e) if e.kind == UiEventKind::Draw);
         let within = (!dialog.action.may_take_long()).then_some(self.answer_within);
         // A new instance has its own runner. Allow a normal cold start,
         // then time only its state request, even across intermediate replies.
@@ -2719,8 +2776,19 @@ impl Runner {
                     self.send(&Request::SoundIs(Pcm(sound)))?;
                 }
                 Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
-                Reply::DialogFrame(at, scale) => {
-                    let (size, shm) = if let Some((size, pixels)) = input(at, scale) {
+                Reply::DialogFrame(at, scale) | Reply::DialogItem(at, scale, _) => {
+                    let item = if let Reply::DialogItem(_, _, view) = reply {
+                        Some(view)
+                    } else {
+                        None
+                    };
+                    let mut read = || input(at, scale, item);
+                    let pixels = if drawing {
+                        crate::windows::control_input(read)
+                    } else {
+                        read()
+                    };
+                    let (size, shm) = if let Some((size, pixels)) = pixels {
                         self.frame_memory(pixels.len())?;
                         let buf = self.shm.as_mut().unwrap();
                         buf.map[..pixels.len()].copy_from_slice(&pixels);
@@ -2936,6 +3004,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if matches!(question, Asked::Refresh) {
+            crate::windows::request_refresh();
+            self.send(&Request::Answer(Answer::Noted))?;
+            return Ok(None);
+        }
         if let Asked::Progress(progress) = question {
             let tick = matches!(progress, crate::windows::Progress::Tick(..));
             let reply = crate::windows::update(self.pid(), progress);

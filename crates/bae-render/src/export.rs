@@ -856,7 +856,7 @@ impl EncoderThread {
             .spawn(move || {
                 let mut copy = Duration::ZERO;
                 let mut written: Option<bae_media::EncodeOutput> = None;
-                let borrow_rows = cfg!(target_os = "macos")
+                let borrow_rows = cfg!(any(target_os = "macos", target_os = "linux"))
                     || encoder.settings().codec == bae_media::VideoCodec::Installed;
                 for (index, mapped) in receiver.iter().enumerate() {
                     // A full movie segment: the frame starts the next file.
@@ -2039,6 +2039,8 @@ fn media_error(error: bae_media::MediaError) -> RenderError {
             codec,
             size: [width, height],
         },
+        #[cfg(target_os = "linux")]
+        bae_media::MediaError::NoEncoder(why) => RenderError::NoEncoder(why),
         error => RenderError::Other(error.to_string()),
     }
 }
@@ -3221,6 +3223,10 @@ struct Ahead<'a> {
 }
 
 impl crate::graph::CompFrames for Ahead<'_> {
+    fn fixed_layer(&self, layer: &PrimPath, solid: bool) -> bool {
+        self.inner.fixed_layer(layer, solid)
+    }
+
     fn parameter_keys(&self, effect: &PrimPath, ids: &[u32]) -> Vec<crate::effect::ParameterKeys> {
         self.inner.parameter_keys(effect, ids)
     }
@@ -3321,7 +3327,10 @@ impl crate::graph::CompFrames for Ahead<'_> {
 /// done.
 fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
     #[cfg(feature = "media")]
-    if bae_media::memory::moved_away() || bae_media::memory::borrows_much() {
+    if bae_media::memory::preview_limit() >= bae_media::memory::PreviewLimit::OneFrame
+        || bae_media::memory::moved_away()
+        || bae_media::memory::borrows_much()
+    {
         return 0;
     }
     #[cfg(feature = "media")]
