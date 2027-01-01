@@ -197,7 +197,7 @@ impl TimelinePanel {
         );
         child.add_enabled_ui(!locked, |ui| {
             let field =
-                widgets::grouped_dropdown(ui, base.with("mode_dd"), &mut sel, &names, r.width())
+                widgets::grouped_dropdown_in_row(ui, base.with("mode_dd"), &mut sel, &names, r)
                     .labeled_value(
                         egui::WidgetType::ComboBox,
                         &bae_ui::a11y::context(&[layer_ctx, tr("Mode")]),
@@ -309,7 +309,7 @@ impl TimelinePanel {
                 .id_salt(base.with("matte")),
         );
         child.add_enabled_ui(!locked, |ui| {
-            let field = widgets::dropdown(ui, base.with("matte_dd"), &mut sel, &items, dr.width())
+            let field = widgets::dropdown_in_row(ui, base.with("matte_dd"), &mut sel, &items, dr)
                 .labeled_value(
                     egui::WidgetType::ComboBox,
                     &bae_ui::a11y::context(&[layer_ctx, tr("Track Matte")]),

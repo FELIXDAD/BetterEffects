@@ -625,12 +625,12 @@ impl TimelinePanel {
                             .id_salt(rid("parent")),
                     );
                     let current = parent_items[sel];
-                    let dresp = widgets::dropdown(
+                    let dresp = widgets::dropdown_in_row(
                         &mut child,
                         rid("parent_dd"),
                         &mut sel,
                         parent_items,
-                        drop_rect.width(),
+                        drop_rect,
                     )
                     .labeled_value(
                         egui::WidgetType::ComboBox,
@@ -1719,7 +1719,13 @@ impl TimelinePanel {
                 child.set_max_width(vr.width());
                 child.shrink_clip_rect(Rect::EVERYTHING.with_max_x(vr.right()));
             }
-            let menu_width = vr.width().min(160.);
+            let menu_slot = |width| {
+                Rect::from_min_size(
+                    pos2(vr.left(), vr.top() + 1.),
+                    vec2(width, vr.height() - 2.),
+                )
+            };
+            let menu_rect = menu_slot(vr.width().min(160.));
             let dims = if common::is_3d(stage, layer) { 3 } else { 2 };
             // Choices (a text selector's Units, Based On, Mode, Shape): a dropdown.
             let options = match &value {
@@ -1748,12 +1754,12 @@ impl TimelinePanel {
                     .iter()
                     .map(|i| (!i.starts_with("(-")).then_some(i.as_str()))
                     .collect();
-                match widgets::menu_dropdown(
+                match widgets::menu_dropdown_in_row(
                     &mut child,
                     id.with("fx_popup"),
                     shown,
                     &menu,
-                    menu_width,
+                    menu_rect,
                     &prop_name,
                 ) {
                     Some(i) if i + 1 != cur => {
@@ -1776,25 +1782,26 @@ impl TimelinePanel {
                     .chain(layers.iter().map(|(_, name)| Some(name.as_str())))
                     .collect();
                 let width = ((vr.width() - child.spacing().item_spacing.x) * 0.5).clamp(0., 78.);
-                let picked = widgets::list_dropdown(
+                let slot = menu_slot(width);
+                let picked = widgets::list_dropdown_in_row(
                     &mut child,
                     id.with("fx_layer"),
                     at.map_or(none, |i| layers[i].1.as_str()),
                     Some(at.map_or(0, |i| i + 2)),
                     &items,
-                    width,
+                    slot,
                     &prop_name,
                 );
                 let set = common::current_value(self.eval.get(cx.stage), stage, path, &menu, now);
                 let read = set.map_or(first, |v| crate::effects::stage_number(Some(v))) as usize;
                 let stages = bae_model::effect::LAYER_STAGES.map(|s| Some(tr(s)));
-                let how = widgets::list_dropdown(
+                let how = widgets::list_dropdown_in_row(
                     &mut child,
                     id.with("fx_layer_stage"),
                     stages[read - 1].unwrap_or_default(),
                     Some(read - 1),
                     &stages,
-                    width,
+                    slot,
                     &prop_name,
                 );
                 if let Some(i) = how.filter(|i| i + 1 != read) {
@@ -1819,7 +1826,7 @@ impl TimelinePanel {
                 let mut sel =
                     (clips.iter().position(|c| playing.as_ref() == Some(c))).map_or(0, |i| i + 1);
                 let before = sel;
-                widgets::dropdown(&mut child, id.with("clip"), &mut sel, &names, menu_width)
+                widgets::dropdown_in_row(&mut child, id.with("clip"), &mut sel, &names, menu_rect)
                     .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
                 if sel != before {
                     // The layer becomes as long as the animation (AE).
@@ -1841,12 +1848,12 @@ impl TimelinePanel {
                 let names: Vec<&str> = choices.iter().map(|(_, n)| tr(n)).collect();
                 let mut sel = choices.iter().position(|(v, _)| *v == cur).unwrap_or(0);
                 let before = sel;
-                widgets::dropdown(
+                widgets::dropdown_in_row(
                     &mut child,
                     id.with("int_choice"),
                     &mut sel,
                     &names,
-                    menu_width,
+                    menu_rect,
                 )
                 .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
                 if sel != before {
@@ -1869,8 +1876,14 @@ impl TimelinePanel {
                 let names: Vec<&str> = options.iter().map(|o| option_label(attr, o)).collect();
                 let mut sel = options.iter().position(|o| o == cur).unwrap_or(0);
                 let before = sel;
-                widgets::dropdown(&mut child, id.with("choice"), &mut sel, &names, menu_width)
-                    .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
+                widgets::dropdown_in_row(
+                    &mut child,
+                    id.with("choice"),
+                    &mut sel,
+                    &names,
+                    menu_rect,
+                )
+                .labeled_value(egui::WidgetType::ComboBox, &prop_name, names[sel]);
                 if sel != before {
                     common::Edit::Commit(bae_model::Value::Enum(options[sel].into()))
                 } else {
