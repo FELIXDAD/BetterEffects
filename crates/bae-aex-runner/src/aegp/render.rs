@@ -477,6 +477,47 @@ fn scaled_layer(
     })
 }
 
+impl Options {
+    /// Start while the requester is still running. Editor inputs and frame-local layers
+    /// belong to this call only and must be obtained from it on the calling thread.
+    pub(super) fn begin(&self) -> Option<u32> {
+        if !self.alone || self.upstream || super::draws() {
+            return None;
+        }
+        let bits = if format_of(self.world)? == ARGB32 {
+            8
+        } else {
+            32
+        };
+        let time = f64::from(self.time.value) / f64::from(self.time.scale.max(1));
+        let every = self.downsample[0].max(self.downsample[1]).max(1);
+        let effects = if self.effects == ALL {
+            String::new()
+        } else {
+            format!(", {}", self.effects)
+        };
+        let source = format!(
+            "(function(){{var o=app.project.layerByID({});return o && o.__beginFrame ? o.__beginFrame({time}, {every}, {bits}{effects}) : 0;}})()",
+            self.layer
+        );
+        super::idle::run(&source)
+            .ok()?
+            .parse()
+            .ok()
+            .filter(|n| *n != 0)
+    }
+
+    pub(super) fn collect(&self, id: u32) -> Result<Option<ae::AEGP_FrameReceiptH>, ae::A_Err> {
+        let format = format_of(self.world).ok_or_else(bad)?;
+        let every = self.downsample[0].max(self.downsample[1]).max(1);
+        let straight = self.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+        let frame = super::pictures::from_script(format, |_, path| {
+            super::idle::run(&format!("app.__takeFrame({id}, {path})"))
+        })?;
+        Ok(frame.map(|f| f.receipt(format, every, straight, false)))
+    }
+}
+
 /// Suite 4 has one more argument before the cancellation callback. Reading
 /// its receipt from the v5 slot would dereference the cancel refcon.
 unsafe extern "C" fn render_layer_v4(
