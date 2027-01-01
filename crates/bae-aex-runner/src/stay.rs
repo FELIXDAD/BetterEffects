@@ -298,6 +298,7 @@ fn tick() -> Next {
         let now = NOW.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(now) = now {
             aegp::in_chinese(now.chinese);
+            aegp::hide_palettes(now.hidden_palettes);
             aegp::now(now.active_comp, now.stamp);
         }
         aegp::by_itself(aegp::asked);
@@ -321,7 +322,7 @@ fn tick() -> Next {
         let open = app::has_window(true);
         #[cfg(not(any(windows, target_os = "macos")))]
         let open = true;
-        general::turn().say(&Reply::MenuWindow(open));
+        general::turn().say(&Reply::MenuWindow(open || aegp::has_hidden_panels()));
     }
     let front = bae_in_front() || app::in_front();
     if FRONT.swap(front, Ordering::Relaxed) != front {

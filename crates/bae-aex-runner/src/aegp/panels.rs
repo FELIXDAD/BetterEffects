@@ -63,6 +63,7 @@ struct Panel {
     create: usize,
     refcon: usize,
     window: Option<Window>,
+    resume: bool,
 }
 
 static PANELS: Mutex<Vec<Panel>> = Mutex::new(Vec::new());
@@ -103,6 +104,7 @@ unsafe extern "C" fn register(
         create: create as usize,
         refcon: refcon as usize,
         window: None,
+        resume: false,
     });
     ok()
 }
@@ -150,6 +152,12 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
     let Some((plugin, name, create, refcon, window)) = found else {
         return bad();
     };
+    if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) && window.is_some() {
+        if let Some(panel) = all().iter_mut().find(|p| p.name == name) {
+            panel.resume ^= true;
+        }
+        return ok();
+    }
     if let Some(window) = window {
         window.show(!window.is_shown());
         return ok();
@@ -181,6 +189,11 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
         })
     };
     match e == ok() {
+        true if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) => {
+            if let Some(panel) = all().iter_mut().find(|p| p.name == name) {
+                panel.resume = true;
+            }
+        }
         true => window.show(true),
         // (Asked for again it is tried again.)
         false => {
@@ -213,6 +226,59 @@ unsafe extern "C" fn is_shown(
         }
     }
     ok()
+}
+
+/// A closed window must not be reopened by a later restore.
+fn change_visibility(hidden: bool, shown: bool, resume: &mut bool) -> Option<bool> {
+    if hidden && shown {
+        *resume = true;
+        Some(false)
+    } else if !hidden && std::mem::take(resume) {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called on the plug-in event thread. Do not call into native window code
+/// while holding the registry lock: a window can itself ask about a panel.
+pub(crate) fn hide_palettes(hidden: bool) {
+    if HIDDEN.swap(hidden, std::sync::atomic::Ordering::Relaxed) == hidden {
+        return;
+    }
+    let windows = all()
+        .iter()
+        .filter_map(|p| Some((p.name.clone(), p.window?)))
+        .collect::<Vec<_>>();
+    for (name, window) in windows {
+        let shown = window.is_shown();
+        let change = all()
+            .iter_mut()
+            .find(|p| p.name == name)
+            .and_then(|p| change_visibility(hidden, shown, &mut p.resume));
+        if let Some(show) = change {
+            window.show(show);
+        }
+    }
+}
+
+/// A temporarily invisible window still keeps its effect's process alive.
+pub(crate) fn has_hidden_panels() -> bool {
+    HIDDEN.load(std::sync::atomic::Ordering::Relaxed) && all().iter().any(|p| p.resume)
+}
+
+#[test]
+fn restoring_palettes_keeps_closed_plugin_panels_closed() {
+    let mut resume = false;
+    assert_eq!(change_visibility(true, false, &mut resume), None);
+    assert_eq!(change_visibility(false, false, &mut resume), None);
+    assert_eq!(change_visibility(true, true, &mut resume), Some(false));
+    assert!(resume);
+    assert_eq!(change_visibility(false, false, &mut resume), Some(true));
+    assert!(!resume);
+    assert_eq!(change_visibility(false, true, &mut resume), None);
 }
 
 /// Whether the panels stay above other windows: as long as BAE or the plug-in is in front.
