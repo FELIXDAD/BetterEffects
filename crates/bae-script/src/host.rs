@@ -1750,6 +1750,19 @@ impl RunState<'_, '_, '_> {
                 rows.groups.push(group.clone());
             }
         }
+        // A selected effect parameter includes its parent in the script
+        // view, even after Shift removes its last key. Keep it out of the
+        // timeline's explicit group selection (Delete and Copy targets).
+        for (path, _) in &rows.props {
+            if self
+                .stage()
+                .prim(path)
+                .is_some_and(|p| p.is_a(&PrimType::EFFECT))
+                && !rows.groups.contains(path)
+            {
+                rows.groups.push(path.clone());
+            }
+        }
         if self.selected_keys.ordered.is_empty() {
             return rows;
         }
