@@ -103,9 +103,17 @@ passed_through = {
 for struct in STRUCTS:
     for name in fields(struct):
         present = name in words or name in passed_through.get(struct, ())
+        # screen_point also belongs to clicks, keys and cursor updates.
+        # Those paths do not supply a PF_PointerEventInfo record.
+        if struct == "PF_PointerEventInfo" and struct not in words:
+            present = False
         rows.append(("field", struct.lstrip("_"), "", name, "yes" if present else "no"))
 # The suites suite_table.rs has no functions of: their structs by name.
 OTHERS = {
+    # The probe found the entire v1 prefix in the same order in v2
+    # (tests/examiner/ae-26.2.1.tsv). Do not infer slots beyond it.
+    ("AEGP Artisan Util Suite", 2): "AEGP_ArtisanUtilSuite1",
+    ("AEGP Text Layer Suite", 2): "AEGP_TextLayerSuite1",
     ("PF AE Channel Suite", 1): "PF_ChannelSuite1",
     ("PF ANSI Suite", 1): "PF_ANSICallbacksSuite1",
     ("PF Color16 Suite", 1): "PF_ColorCallbacks16Suite1",

@@ -9,10 +9,10 @@ AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	pretends	收下，这�
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	pretends	收下，这种文件导入不了
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	pretends	收下，这种文件导入不了，回调永远不会被叫
 AEGP Register Suite	AEGP_RegisterTracker	pretends	收下，跟踪器不出现（日志写一句）
-AEGP Register Suite	AEGP_RegisterVersionHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
-AEGP Register Suite	AEGP_RegisterAboutStringHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
-AEGP Register Suite	AEGP_RegisterAboutHook	nothing	收下不用；只影响“关于”里的文字和预设的译名
-AEGP Register Suite	AEGP_RegisterPresetLocalizationString	nothing	收下不用；只影响“关于”里的文字和预设的译名
+AEGP Register Suite	AEGP_RegisterVersionHook	pretends	检查回调是否有效，但未在显示版本和关于信息时调用
+AEGP Register Suite	AEGP_RegisterAboutStringHook	pretends	检查回调是否有效，但未在显示版本和关于信息时调用
+AEGP Register Suite	AEGP_RegisterAboutHook	pretends	检查回调是否有效，但未在显示版本和关于信息时调用
+AEGP Register Suite	AEGP_RegisterPresetLocalizationString	pretends	检查原名和译名指针，未用于预设显示
 AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
 AEGP Command Suite	AEGP_InsertMenuCommand	part	效果和通用插件均按指定菜单和位置插入，效果首次选择命令再启动常驻进程
 AEGP Workspace Panel Suite	AEGP_RegisterCreatePanelHook	part	通用插件的面板是浮在 BAE 上面的窗口，不能停靠；效果自己登记的不显示（日志说一次）
@@ -31,13 +31,13 @@ PF AE Adv App Suite	PF_InfoDrawColor	part	自绘交互按事件返回，其余�
 PF AE Adv App Suite	PF_InfoDrawText3	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_InfoDrawText3Plus	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_AppendInfoText	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
-PF AE Adv App Suite	PF_SetProjectDirty	nothing	BAE 自己知道工程变没变、窗口要不要重画
+PF AE Adv App Suite	PF_SetProjectDirty	part	工程变化随命令保存；插件仅调用此项时未单独标脏
 PF AE Adv App Suite	PF_RefreshAllWindows	part	面板事件返回时合并刷新，绘制控件时不重复请求。其他命令通过渲染窗口通道通知，未连接界面时不刷新
 PF AE Adv App Suite	PF_SaveBackgroundState	part	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名
 PF AE Adv App Suite	PF_ForceForeground	part	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名
 PF AE Adv App Suite	PF_RestoreBackgroundState	part	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动
 PF AE Adv App Suite	PF_SaveProject	part	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测
-PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
+PF AE Adv Item Suite	PF_TouchActiveItem	pretends	返回成功，未单独通知活动项目
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核
 PF AE App Suite	PF_CreateNewAppProgressDialog	part	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄
 PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消

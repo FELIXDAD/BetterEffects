@@ -1,11 +1,11 @@
 类	属于	AE 26 给的版本	名字	BAE	怎么回应	在哪（crates/bae-aex-runner/src）	测试	和 AE 26.2.1 比过
 接口函数	AE Plugin Helper Suite	1	PF_GetCurrentTool	一半	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具	host/events.rs:151	有	量过
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalContextFromInstanceContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromRenderContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceContextFromQueryContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetGlobalData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetInstanceData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Artisan Util Suite	1	AEGP_GetRenderData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Artisan Util Suite	1 2	AEGP_GetGlobalContextFromInstanceContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Artisan Util Suite	1 2	AEGP_GetInstanceContextFromRenderContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Artisan Util Suite	1 2	AEGP_GetInstanceContextFromQueryContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Artisan Util Suite	1 2	AEGP_GetGlobalData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Artisan Util Suite	1 2	AEGP_GetInstanceData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Artisan Util Suite	1 2	AEGP_GetRenderData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCamera	做了	不用做事：只有三维渲染器问得着，别人问 AE 也拒绝	aegp/camera.rs:338		
 接口函数	AEGP Camera Suite	1 2	AEGP_GetCameraType	做了		aegp/camera.rs:291		量过
 接口函数	AEGP Camera Suite	1 2	AEGP_GetDefaultCameraDistanceToImagePlane	做了		aegp/camera.rs:377		量过
@@ -557,15 +557,15 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态	aegp/menus.rs:134	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态	aegp/menus.rs:163	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
-接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
+接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	假装成功	检查回调是否有效，但未在显示版本和关于信息时调用	aegp/register.rs:55		
+接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	假装成功	检查回调是否有效，但未在显示版本和关于信息时调用	aegp/register.rs:55		
+接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	假装成功	检查回调是否有效，但未在显示版本和关于信息时调用	aegp/register.rs:55		
 接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
 接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	假装成功	收下，三维渲染器不出现在合成设置里（日志写一句）	aegp/register.rs:63		
-接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:114		
+接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	假装成功	检查原名和译名指针，未用于预设显示	aegp/register.rs:115		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:116	有	
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:141	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
@@ -666,10 +666,10 @@
 接口函数	AEGP Stream Suite	11	AEGP_GetUniqueStreamID	做了		aegp/streams.rs:2099		
 接口函数	AEGP Text Document Suite	1	AEGP_GetNewText	做了		aegp/text.rs:36	有	
 接口函数	AEGP Text Document Suite	1	AEGP_SetText	做了		aegp/text.rs:53	有	量过
-接口函数	AEGP Text Layer Suite	1	AEGP_GetNewTextOutlines	做了		aegp/text.rs:88	有	量过
-接口函数	AEGP Text Layer Suite	1	AEGP_DisposeTextOutlines	做了		aegp/text.rs:188	有	
-接口函数	AEGP Text Layer Suite	1	AEGP_GetNumTextOutlines	做了		aegp/text.rs:198	有	
-接口函数	AEGP Text Layer Suite	1	AEGP_GetIndexedTextOutline	做了		aegp/text.rs:211	有	
+接口函数	AEGP Text Layer Suite	1 2	AEGP_GetNewTextOutlines	做了		aegp/text.rs:88	有	量过
+接口函数	AEGP Text Layer Suite	1 2	AEGP_DisposeTextOutlines	做了		aegp/text.rs:188	有	
+接口函数	AEGP Text Layer Suite	1 2	AEGP_GetNumTextOutlines	做了		aegp/text.rs:198	有	
+接口函数	AEGP Text Layer Suite	1 2	AEGP_GetIndexedTextOutline	做了		aegp/text.rs:211	有	
 接口函数	AEGP Tracker Suite	1	AEGP_GetNumFeatures	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureRegionByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Tracker Suite	1	AEGP_GetSearchRegionByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -731,7 +731,7 @@
 接口函数	AEGP World Suite	2 3	AEGP_DisposePlatformWorld	做了			有	量过
 接口函数	AEGP World Suite	2 3	AEGP_NewReferenceFromPlatformWorld	做了			有	量过
 接口函数	AEGP World Suite	3	AEGP_GetBaseAddr32	做了				
-接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:18		
+接口函数	PF AE Adv App Suite	1 2	PF_SetProjectDirty	一半	工程变化随命令保存；插件仅调用此项时未单独标脏	aegp/adv_app.rs:18		
 接口函数	PF AE Adv App Suite	1 2	PF_SaveProject	一半	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测	aegp/adv_app.rs:24		
 接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	一半	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:24	有	量过
 接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	一半	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:62	有	量过
@@ -744,7 +744,7 @@
 接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:86	有	
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	做了		host.rs:683		
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
-接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	做了		host.rs:714		
+接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	假装成功	返回成功，未单独通知活动项目	host.rs:860		
 接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:718		
 接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	一半	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核	host.rs:862	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:117	有	量过
@@ -1584,7 +1584,7 @@
 结构字段	PF_StylusEventInfo		stylus_pressureF	没做	不填、不读			
 结构字段	PF_StylusEventInfo		stylus_wheelF	没做	不填、不读			
 结构字段	PF_PointerEventInfo		when_secondsF	没做	不填、不读			
-结构字段	PF_PointerEventInfo		screen_point	做了			有	
+结构字段	PF_PointerEventInfo		screen_point	没做	不填、不读			
 结构字段	PF_PointerEventInfo		num_clicksS	没做	不填、不读			
 结构字段	PF_PointerEventInfo		mod_keysL	没做	不填、不读			
 结构字段	PF_PointerEventInfo		stylus_tool	没做	不填、不读			
