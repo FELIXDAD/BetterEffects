@@ -621,7 +621,7 @@ fn command_readers_match_serde() {
     reader::case!(crate::text::SetTextStyle {
         layers: [],
         time: null,
-        style: {},
+        style: {"font": "Example", "font_size": 24.0},
         range: null
     });
     reader::case!(crate::text_animators::AddTextSelector {
