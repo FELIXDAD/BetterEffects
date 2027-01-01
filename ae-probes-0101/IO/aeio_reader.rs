@@ -374,7 +374,7 @@ unsafe fn source_color(data: Basic, io: &Input, spec: Spec, tag: &[u8]) -> Optio
                 let set = io.AEGP_SetInSpecEmbeddedColorProfile?;
                 let assign = io.AEGP_SetInSpecAssignedColorProfile?;
                 let free = colors.table.AEGP_DisposeColorProfile?;
-                let bytes = bae_model::icc::rgb_profile(
+                let bytes = crate::icc::rgb_profile(
                     "Source",
                     [[0.4, 0.2, 0.1], [0.3, 0.7, 0.1], [0.2, 0.1, 0.7]],
                     &[],
@@ -890,3 +890,5 @@ mod tests {
         assert_eq!((short, good, wrong), (0, 1, 0));
     }
 }
+
+mod icc;
