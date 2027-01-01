@@ -132,6 +132,30 @@ pub(crate) fn listen(
     let own_layer = own.as_ref().and_then(find);
     let mut out = Vec::new();
     for ask in asks {
+        if ask.param == SoundAsk::COMP {
+            let Some(mix) = params.comp.and_then(|comp| comp.mix.as_ref()) else {
+                if again() {
+                    return Err(RunnerError::NeedsSounds(Vec::new()));
+                }
+                return Err(RunnerError::Failed(
+                    "the enclosing comp has no audio provider".into(),
+                ));
+            };
+            let samples = ask.samples();
+            if !(0..=MOST_SAMPLES).contains(&samples) {
+                return Err(RunnerError::Failed("item sound request too large".into()));
+            }
+            let start = ask.start as f64 / f64::from(ask.scale.max(1));
+            let pcm = mix
+                .read(start, samples as usize, ask.rate)
+                .map_err(RunnerError::Failed)?;
+            out.push(Sound {
+                ask: *ask,
+                samples,
+                pcm: Pcm(pcm),
+            });
+            continue;
+        }
         let path = match ask.param {
             0 => own.clone(),
             index => layer_of(index),
