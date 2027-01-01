@@ -8,9 +8,12 @@ use super::*;
 use egui_kittest::kittest::Queryable as _;
 
 fn check_webview_notice(h: &Ui) {
-    let message =
-        bae_ui::tr("This panel needs a WebView, which BAE for Linux does not support yet.");
-    assert!(h.query_by_label(message).is_some());
+    let message = "Extension panels are not yet supported on Linux.";
+    assert_eq!(
+        bae_ui::i18n::translation(message),
+        Some("Linux 版暂不支持扩展面板")
+    );
+    assert!(h.query_by_label(bae_ui::tr(message)).is_some());
 }
 
 /// A signed AE extension with a panel, in `<home>/data/CEP/extensions`.
@@ -419,4 +422,124 @@ fn modal_dialog_extensions_open_as_modal_dialogs() {
     settle(&mut h);
     assert!(!h.state().workspace.modal_open(h.state().app.resources()));
     assert_eq!(frame.modal_panel(), None);
+}
+
+#[test]
+fn linux_market_combined_examples() {
+    use bae_market::{Done, Origin, Store};
+    use bae_plugin::{PluginRuntime, plugin_dirs};
+    use bae_ui::data::{Entry, PREFIX};
+    let temp = tempfile::tempdir().unwrap();
+    let mut dirs = bae_platform::AppDirs::under_root(temp.path());
+    dirs.bundled_plugins = None;
+    dirs.create_all().unwrap();
+    let store = Store::new(&dirs);
+    let locations = plugin_dirs(&dirs);
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(dirs);
+    let mut app = crate::assemble_modules(builder).build();
+    bae_plugin::data::set_reader(bae_ui_motion::data::read);
+    let runtime = app.resource::<PluginRuntime>().unwrap().clone();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
+    let samples = PathBuf::from(std::env::var_os("EXAMPLE_FILES").unwrap());
+    let tools = app
+        .resource::<bae_ui_motion::tools::SharedTools>()
+        .unwrap()
+        .clone();
+    let spaces = app.registry::<bae_ui::WorkspacePreset>();
+    let maps = app.registry::<bae_ui::Keymap>();
+    let install = |source: &Path| {
+        let st = store
+            .stage(source)
+            .unwrap_or_else(|e| panic!("stage {source:?}: {e:?}"));
+        let id = st.id().to_owned();
+        let ask = st.ask();
+        assert_eq!(
+            store.install(st, Origin::File, ask.as_ref().map(|a| a.approval.as_str())),
+            Ok(Done::Installed),
+            "{id}"
+        );
+        assert_eq!(
+            runtime.search_again(&locations),
+            (1, 0),
+            "{id}: {:?}",
+            runtime.problems()
+        );
+        id
+    };
+    let remove = |id: &str| {
+        store.remove(id).unwrap();
+        assert_eq!(runtime.search_again(&locations), (0, 1));
+        assert!(runtime.with_host(|h| h.get(id).is_none()));
+    };
+    let id = install(&examples.join("bspline"));
+    assert!(tools.lock().selected_pen().is_none());
+    let choices = tools.lock().pen_choices();
+    assert_eq!(choices.len(), 1);
+    let chosen = &choices[0].0;
+    tools.lock().choose_pen(Some(chosen));
+    assert_eq!(tools.lock().selected_pen(), Some(chosen.as_str()));
+    assert!(store.enable(&id, false).unwrap());
+    assert_eq!(runtime.search_again(&locations), (0, 1));
+    assert!(tools.lock().selected_pen().is_none());
+    assert!(store.enable(&id, true).unwrap());
+    assert_eq!(runtime.search_again(&locations), (1, 0));
+    assert_eq!(tools.lock().pen_choices().len(), 1);
+    remove(&id);
+    assert!(tools.lock().pen_choices().is_empty());
+    println!("PASSED replacement: install, select, disable, re-enable, remove");
+    let mut kinds = Vec::new();
+    for dir in fs::read_dir(samples).unwrap() {
+        let path = dir.unwrap().path();
+        let kind = path.file_name().unwrap().to_str().unwrap();
+        if kind == "agent-skill" {
+            continue;
+        }
+        let id = install(&path);
+        let entry = runtime.with_host(|h| {
+            let pkg = &h.get(&id).unwrap().package;
+            assert_eq!(pkg.data.len(), 1);
+            let d = &pkg.manifest.data[0];
+            assert_eq!(d.kind, kind);
+            Entry {
+                id: format!("{PREFIX}{id}.{}", d.id),
+                kind: d.kind.clone(),
+                name: d.name.clone(),
+                category: d.category.clone().unwrap_or_default(),
+                path: pkg.root.as_ref().unwrap().join(&d.file),
+                payload: pkg.data[0].clone(),
+            }
+        });
+        assert!(entry.path.is_file());
+        bae_ui_motion::data::publish(vec![entry.clone()], &spaces, &maps, "en");
+        let entries = bae_ui::data::installed();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, kind);
+        if kind == "workspace" {
+            assert!(spaces.get(&entry.id).is_some());
+        }
+        if kind == "keymap" {
+            assert!(maps.get(&entry.id).is_some());
+        }
+        remove(&id);
+        bae_ui_motion::data::publish(vec![], &spaces, &maps, "en");
+        assert!(bae_ui::data::installed().is_empty());
+        assert!(!entry.path.exists());
+        assert!(spaces.get(&entry.id).is_none() && maps.get(&entry.id).is_none());
+        println!("PASSED file: {kind} installation, reader, UI registration, removal");
+        kinds.push(kind.to_owned());
+    }
+    kinds.sort();
+    kinds.dedup();
+    assert_eq!(kinds.len(), 20, "{kinds:?}");
+    assert!(store.all().is_empty());
+    let id = install(&examples.join("panel-align"));
+    let key = format!("extension.{}.panel-align", crate::cep::key_of(&id));
+    let mut h = gui_with(Gui::with_app(app));
+    assert!(h.state_mut().menu(&format!("menu.window.{key}")));
+    settle(&mut h);
+    check_webview_notice(&h);
+    let frame = h.state().app.resource::<Arc<crate::cep::Frame>>().unwrap();
+    assert!(frame.take().placements.is_empty());
+    println!("PASSED BAE panel: opened from Window menu with no WebView placement");
 }

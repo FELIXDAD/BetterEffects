@@ -1,0 +1,90 @@
+name: Linux market panel, pen and file extensions
+on:
+  push:
+    branches: [tmp/linux-018-market]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 80
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libvulkan1 mesa-vulkan-drivers > /dev/null
+          echo "BAE_HOME=$RUNNER_TEMP/BAE" >> "$GITHUB_ENV"
+          echo "EXAMPLE_FILES=$RUNNER_TEMP/examples" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          cache-on-failure: true
+      - name: Confirm the old market fails the panel notice assertion
+        run: |
+          git restore --source=HEAD^ --worktree -- crates/bae-ui-market/src/{cards,details,place,lib,words}.rs
+          trap 'git restore --worktree -- crates/bae-ui-market/src/{cards,details,place,lib,words}.rs' EXIT
+          if cargo test --locked -p bae-ui-market --lib -- linux_panel_notice_on_the_card --nocapture > results/before.log 2>&1; then
+            exit 1
+          fi
+          tail -32 results/before.log
+          grep -F 'assertion failed: h.query_by_label(notice).is_some()' results/before.log
+      - name: Check both panel types and unchanged tools and file packages
+        if: always()
+        run: |
+          set -o pipefail
+          failed=0
+          check() {
+            local label=$1 count=$2
+            shift 2
+            cargo test --locked "$@" --nocapture --test-threads=1 2>&1 | tee "results/$label.log" || failed=1
+            grep -F "test result: ok. $count passed" "results/$label.log" || failed=1
+          }
+          check cards 1 -p bae-ui-market --lib -- linux_panel_notice_on_the_card
+          check plugin-pen 3 -p bae-plugin --test viewer_tools --
+          check plugin-data 1 -p bae-plugin --test market_data -- data_files_are_indexed
+          check viewer 3 -p bae-ui-motion --lib -- viewer_tool_adds_an_ordinary_path viewer_tool_changing_time market_data_readers_validate_the_same_payload
+          check host 4 -p bae-shell --lib -- acceptance::cep::extensions_are_window_extensions_panels acceptance::cep::modal_dialog_extensions_open_as_modal_dialogs viewer_tool_install_replace_and_disable_follow_package_scope panel_install_update_and_unload_revoke_old_pages
+          exit "$failed"
+      - name: Use the public sample generators with the installed package path
+        if: always()
+        run: |
+          set -o pipefail
+          cargo build --locked -p bae --bin bae 2>&1 | tee results/fixture-build.log
+          readelf -d target/debug/bae | grep NEEDED | tee results/elf.log
+          if grep -Ei 'libgtk|webkit|javascriptcore' results/elf.log; then exit 1; fi
+          python3 plugins/examples/data/make.py "$EXAMPLE_FILES"
+          python3 plugins/examples/footage/make.py "$EXAMPLE_FILES" "$PWD/target/debug/bae"
+          cargo test --locked -p bae-shell --lib -- linux_market_combined_examples --nocapture 2>&1 | tee results/combined.log
+          grep -F "test result: ok. 1 passed" results/combined.log
+      - name: Check edited crates
+        if: always()
+        run: |
+          set -o pipefail
+          cargo clippy --locked -p bae-ui-market -p bae-shell --lib --tests --no-deps --message-format short -- -D warnings 2>&1 | tee results/clippy.log
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-market
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
