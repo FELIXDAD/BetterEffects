@@ -3,7 +3,7 @@
 //! A [`Node::Split`] lays its children out in a row or a column with a 4pt
 //! black gap; the gaps are the drag handles. A [`Frame`] holds a group of
 //! panels shown either as tabs or, when `stacked`, as a column of headers with
-//! one panel expanded (AE's stacked panel groups). Panels are identified by a
+//! one or more panels expanded (AE's stacked panel groups). Panels use a
 //! [`PanelId`]; their titles and contents come from a [`PanelHost`].
 //!
 //! Dragging a tab moves one panel, dragging the empty part of a tab row (the
@@ -113,9 +113,12 @@ pub struct Frame {
     /// Stacked: whether every panel is collapsed.
     #[serde(default)]
     pub collapsed: bool,
-    /// Stacked: content height of the expanded panel; `None` fills the frame.
+    /// Default expanded height in presets and older workspaces.
     #[serde(default)]
     pub stack_height: Option<f32>,
+    /// Per-panel overrides, shared by frame snapshots until a handle moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack_heights: Option<std::sync::Arc<std::collections::BTreeMap<PanelId, f32>>>,
     #[serde(default)]
     pub small_tabs: bool,
     /// Expanded panels when Solo Panels in Stack is off.
@@ -147,6 +150,7 @@ impl Frame {
             stacked: false,
             collapsed: false,
             stack_height: None,
+            stack_heights: None,
             small_tabs: false,
             expanded_panels: None,
             cramped: [false; 2],
@@ -823,7 +827,7 @@ enum Action {
     ToggleSmallTabs(FrameId),
     ToggleSolo(FrameId),
     Collapse(FrameId, usize),
-    StackHeight(FrameId, f32),
+    StackHeight(FrameId, PanelId, f32),
     Drop(Dragged, Landing),
     CloseWindow(u32),
 }
@@ -2341,6 +2345,34 @@ impl Dock {
     }
 
     fn stack_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
+        if frame.stack_heights.is_none() {
+            self.stack_rows(ui, rect, frame, host);
+            return;
+        }
+
+        // A saved height is independent of the other open panels. Keep
+        // lower headers reachable even when their sum exceeds the stack.
+        let mut child = ui.new_child(UiBuilder::new().max_rect(rect).id_salt(frame.id));
+        child.set_clip_rect(rect.intersect(ui.clip_rect()));
+        egui::ScrollArea::vertical()
+            .min_scrolled_height(0.0)
+            .auto_shrink([false, false])
+            .show(&mut child, |ui| {
+                let origin = ui.max_rect().min;
+                let viewport =
+                    Rect::from_min_size(origin, vec2(ui.available_width(), rect.height()));
+                let height = self.stack_rows(ui, viewport, frame, host);
+                ui.set_min_height(height);
+            });
+    }
+
+    fn stack_rows(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        frame: &Frame,
+        host: &mut impl PanelHost,
+    ) -> f32 {
         let n = frame.tabs.len();
         let expanded = (0..n).filter(|i| frame.expanded(*i)).count();
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
@@ -2390,7 +2422,11 @@ impl Dock {
             self.stack_header(ui, header, frame, i, &info, host);
             y += h;
             if is_open {
-                let own_h = fits[i].map_or(content_h, |h| (h * fit_scale).floor());
+                let own_h = frame
+                    .stack_heights
+                    .as_ref()
+                    .and_then(|heights| heights.get(panel).copied())
+                    .unwrap_or_else(|| fits[i].map_or(content_h, |h| (h * fit_scale).floor()));
                 let content = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), own_h));
                 if fits[i].is_some() {
                     // Measure the contents with all the room they could get,
@@ -2419,8 +2455,9 @@ impl Dock {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
                 }
                 if hr.dragged() {
-                    let h = (content_h + hr.drag_delta().y).clamp(20.0_f32.min(share), share);
-                    self.actions.push(Action::StackHeight(frame.id, h));
+                    let h = (content_h + hr.drag_delta().y).max(20.0);
+                    self.actions
+                        .push(Action::StackHeight(frame.id, panel.clone(), h));
                 }
                 ui.painter()
                     .rect_filled(sep_stroke_rect(y), 0.0, color::APP_BG);
@@ -2431,6 +2468,7 @@ impl Dock {
                 y += geom::STACK_SEP;
             }
         }
+        y - rect.top()
     }
 
     fn stack_header(
@@ -3185,9 +3223,10 @@ impl Dock {
                         fr.collapse(i);
                     }
                 }
-                Action::StackHeight(f, h) => {
+                Action::StackHeight(f, panel, h) => {
                     if let Some(fr) = self.frame_mut(f) {
-                        fr.stack_height = Some(h);
+                        let heights = fr.stack_heights.get_or_insert_with(Default::default);
+                        std::sync::Arc::make_mut(heights).insert(panel, h);
                     }
                 }
                 Action::Drop(_, Landing::Document(panel, key, to)) => {
