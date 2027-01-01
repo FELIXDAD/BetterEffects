@@ -146,9 +146,59 @@ pub fn fingerprint(files: &[(String, PathBuf)]) -> io::Result<(String, u64)> {
     Ok((to_hex(&hasher.finalize()), size))
 }
 
+/// The same license file accepted by the catalog. Only show whole UTF-8 documents.
+fn license(files: &[(String, PathBuf)]) -> Option<(String, String)> {
+    use std::io::Read as _;
+    let (name, path) = files.iter().find(|(name, _)| contents::is_license(name))?;
+    const LIMIT: u64 = 1 << 20;
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(LIMIT + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > LIMIT || text.trim().is_empty() {
+        return None;
+    }
+    Some((name.clone(), text))
+}
+
+impl crate::Staged {
+    pub fn license_file(&self) -> Option<(String, String)> {
+        license(&self.files)
+    }
+}
+
+impl crate::Installed {
+    pub fn license_file(&self) -> Option<(String, String)> {
+        if !self.path.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
+        license(&list(&self.path).ok()?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn license_text_is_complete_and_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("LICENSE");
+        let files = [("LICENSE".to_owned(), path.clone())];
+        assert_eq!(license(&files), None);
+        for bytes in [vec![0xff], b" \n".to_vec(), vec![b'x'; (1 << 20) + 1]] {
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(license(&files), None);
+        }
+        let text = "使用许可\nUse these terms.\n";
+        fs::write(&path, text).unwrap();
+        assert_eq!(
+            license(&files),
+            Some(("LICENSE".to_owned(), text.to_owned()))
+        );
+    }
 
     #[test]
     fn names_are_ones_every_system_has() {

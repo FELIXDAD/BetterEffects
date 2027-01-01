@@ -396,6 +396,32 @@ impl Market {
         stop: &AtomicBool,
         at: &dyn Fn(bae_platform::download::Progress),
     ) -> Result<Staged, Problem> {
+        self.bring_for(id, release, beside, stop, at, false)
+    }
+
+    /// Check the same catalog fingerprint as an install, using a separate transfer.
+    pub fn license_file(&self, id: &str, release: &Release) -> Option<(String, String)> {
+        self.bring_for(
+            id,
+            release,
+            &self.beside(),
+            &AtomicBool::new(false),
+            &|_| {},
+            true,
+        )
+        .ok()?
+        .license_file()
+    }
+
+    fn bring_for(
+        &self,
+        id: &str,
+        release: &Release,
+        beside: &[String],
+        stop: &AtomicBool,
+        at: &dyn Fn(bae_platform::download::Progress),
+        preview: bool,
+    ) -> Result<Staged, Problem> {
         if release.package.size > crate::files::MOST_BYTES {
             return Err(Problem::TooLarge);
         }
@@ -404,9 +430,18 @@ impl Market {
             return Err(Problem::Fetching(Fetching::Damaged));
         }
         let name = format!("{id}-{}.{}", release.version, crate::pack::EXTENSION);
-        let package = self.folder.join("packages").join(&name);
+        let folder = self.folder.join("packages");
+        let package = if preview {
+            passing(&folder, COMING).with_extension(crate::pack::EXTENSION)
+        } else {
+            folder.join(&name)
+        };
         let named = format!("packages/{name}");
-        self.get(&release.package, beside, Some(&named), &package, stop, at)?;
+        let fetched = self.get(&release.package, beside, Some(&named), &package, stop, at);
+        if preview && fetched.is_err() {
+            let _ = fs::remove_file(package.with_extension("part"));
+        }
+        fetched?;
         let staged = self.store.stage(&package);
         let _ = fs::remove_file(&package);
         let staged = staged?;

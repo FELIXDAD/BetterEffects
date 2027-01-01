@@ -44,6 +44,7 @@ pub(crate) struct MarketPanel {
     pub(crate) search: String,
     /// The plug-in whose removal is being asked about.
     pub(crate) removing: Option<String>,
+    pub(crate) license: Option<crate::details::License>,
     /// What was clicked: it is done after everything was drawn.
     pub(crate) wanted: Vec<Invocation>,
     /// A layer is selected that something can be put onto.
@@ -84,6 +85,7 @@ impl MarketPanel {
             page,
             search: String::new(),
             removing: None,
+            license: None,
             mine,
             order: order.unwrap_or_default(),
             closed,
@@ -110,6 +112,7 @@ impl MarketPanel {
         if !matches!(self.page, Page::One(_)) {
             self.before = self.page.clone();
         }
+        self.license = None;
         self.page = Page::One(id.to_owned());
     }
 

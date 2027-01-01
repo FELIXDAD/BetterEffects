@@ -37,6 +37,12 @@ fn serve(folder: PathBuf) -> String {
                 .nth(1)
                 .unwrap_or("/")
                 .trim_start_matches('/');
+            if name.ends_with(".baeplugin") {
+                let began = Instant::now();
+                while folder.join("hold").exists() && began.elapsed() < Duration::from_secs(5) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
             // (`a/b.moved` says where `a/b` is.)
             let moved = fs::read_to_string(folder.join(format!("{name}.moved")));
             let (code, body) = match (moved, fs::read(folder.join(name))) {
@@ -261,6 +267,95 @@ fn click(h: &mut Harness<'static, App>, label: &str) {
     h.step();
     // (What it changed is drawn in the next one.)
     h.step();
+}
+
+#[test]
+fn motion_license_does_not_take_the_install_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let market = root.join("market");
+    let plugin = root.join("glide");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("bae-plugin.toml"),
+        r#"schema_version = 1
+[plugin]
+id = "org.example.glide"
+version = "1.0.0"
+api = "1.1"
+host = ">=0.2.18"
+name = "Glide"
+description = "Companions."
+authors = ["Example"]
+license = "LicenseRef-Glide"
+[market]
+category = "motion"
+repository = "https://github.com/example/glide"
+cover = "cover.png"
+[[skin]]
+id = "glide"
+name = "Glide"
+file = "glide.toml"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        plugin.join("glide.toml"),
+        "skin_version = 2\n[motion]\nmovement = 0.18\n",
+    )
+    .unwrap();
+    fs::write(plugin.join("cover.png"), "{}").unwrap();
+    fs::write(plugin.join("LICENSE"), "# Companion terms\nThe last line.").unwrap();
+    let author = Store::new(&AppDirs::under_root(root.join("author")));
+    let staged = author.stage(&plugin).unwrap();
+    let packed = pack(&staged, &root.join("glide.baeplugin")).unwrap();
+    enter(
+        &staged,
+        &packed.file,
+        None,
+        true,
+        &[],
+        &market,
+        "2026-12-28",
+    )
+    .unwrap();
+
+    let mut h = open(root);
+    h.state_mut().panel.search = "Glide".into();
+    until(&mut h, "the motion card", |h| {
+        h.query_by_label("Glide").is_some()
+    });
+    let place = "Will be in Preferences > Appearance > Response Motion";
+    assert!(h.query_by_label(place).is_some(), "motion card destination");
+    click(&mut h, "Glide");
+    assert!(
+        h.query_by_label(place).is_some(),
+        "motion details destination"
+    );
+    assert!(h.query_by_label_contains("LicenseRef").is_none());
+    let hold = market.join("hold");
+    fs::write(&hold, "").unwrap();
+    click(&mut h, "See license file");
+    assert!(h.query_by_label("Reading license…").is_some());
+    assert_eq!(
+        crate::cards::offer(&h.state().service, "org.example.glide"),
+        crate::cards::Offer::Install
+    );
+    click(&mut h, "Install Glide");
+    fs::remove_file(hold).unwrap();
+    until(&mut h, "both the full text and the installed skin", |h| {
+        h.query_by_label_contains("The last line.").is_some()
+            && h.state().store().get("org.example.glide").is_ok()
+    });
+    click(&mut h, "Close");
+    assert!(h.query_by_label("Companion terms").is_some());
+    click(&mut h, "Back");
+    click(&mut h, "Glide");
+    until(&mut h, "read the title from disk", |h| {
+        h.query_by_label("Companion terms").is_some()
+    });
+    click(&mut h, "Companion terms");
+    assert!(h.query_by_label_contains("The last line.").is_some());
 }
 
 #[test]
