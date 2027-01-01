@@ -118,3 +118,20 @@ fn the_band_precedes_the_alternating_rows_and_single_frame_labels() {
         assert!((bands[0].0.width() - width as f32).abs() < 0.1);
     }
 }
+
+#[test]
+fn the_first_ruler_label_is_readable_away_from_the_playhead() {
+    let mut h = H::new();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session()
+        .lock()
+        .set_time(&info, info.frame_rate.frame_to_time(4));
+    let mut tl = h.bars();
+    tl.zoom = 1.;
+    grid(&mut h, &mut tl);
+    let axis = tl.last_axis.unwrap();
+    let labels = h.painted_text.as_ref().unwrap();
+    let rect = |name| labels.iter().find(|(t, _)| t == name).unwrap().1;
+    assert!(rect("00:00f").left() >= axis.left + 0.5);
+    assert!((rect("01f").center().x - axis.x(info.frame_duration())).abs() < 1.);
+}
