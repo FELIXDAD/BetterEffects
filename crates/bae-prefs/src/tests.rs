@@ -61,8 +61,8 @@ fn keys_unique_and_defaults_valid() {
     // more of what a level decides (the size while playing, frames at once, a plug-in's
     // processes, a movie's decoders), whether floating panels are windows of their own, and whether
     // its own Quick Search takes FX Console's place. The selected After Effects
-    // version (folders.ae_version) and the effect dictionary tips are also counted.
-    assert_eq!(schema::all().len(), 243);
+    // version (folders.ae_version), dictionary tips and response motion are counted.
+    assert_eq!(schema::all().len(), 244);
     for p in schema::all() {
         assert!(seen.insert(p.key), "duplicate key {}", p.key);
         let v = defaults.get(p.key).unwrap();
@@ -413,6 +413,7 @@ fn maximum_gpu_memory_usage_is_saved_and_announced() {
 fn custom_skins_are_kept_with_the_file_and_a_reset() {
     let mut p = Preferences::default();
     assert_eq!(p.str(keys::SKIN), "adobe");
+    assert_eq!(p.str(keys::MOTION_SKIN), "follow");
     let skin = serde_json::json!({"name": "Mine", "base": "nord", "colors": {"accent": "#ff0000"}});
     assert!(p.set_custom_skin("custom-1", skin.clone()));
     assert!(!p.set_custom_skin("custom-1", skin.clone()), "unchanged");

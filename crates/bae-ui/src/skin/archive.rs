@@ -87,11 +87,9 @@ impl Skin {
     pub fn export_bytes(&self) -> Result<Vec<u8>, String> {
         let text = self.to_toml();
         if self.resources.files.is_empty() {
-            if self
-                .extension
-                .as_ref()
-                .is_some_and(|e| !e.icons.is_empty() || e.background_file.is_some())
-            {
+            if self.extension.as_ref().is_some_and(|e| {
+                !e.icons.is_empty() || e.background_file.is_some() || !e.actors.is_empty()
+            }) {
                 return Err("missing skin assets".into());
             }
             return Ok(text.into_bytes());
@@ -115,16 +113,18 @@ impl Skin {
 
     pub(super) fn from_archive(id: &str, bytes: &[u8]) -> Result<Skin, String> {
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        if archive.len() > 181 {
+        if archive.len() > 181 + 8 * 11 * 60 {
             return Err("too many assets".into());
         }
         let mut files = BTreeMap::new();
         let mut left = LIMIT;
+        let mut actor_bytes = bae_prefs::skin::ACTOR_BYTES;
         for i in 0..archive.len() {
             let entry = archive.by_index(i).map_err(|e| e.to_string())?;
             let name = entry.name().map_err(|e| e.to_string())?.into_owned();
             let max = match name.as_str() {
                 MANIFEST => 256 * 1024,
+                n if n.starts_with("actors/") && n.ends_with(".png") => actor_bytes,
                 "background.png" | "background.jpg" => 8 * 1024 * 1024,
                 n if n.starts_with("icons/") && n.ends_with(".svg") => 32 * 1024,
                 _ => return Err(format!("invalid skin file {name}")),
@@ -142,6 +142,11 @@ impl Skin {
                 .take(max as u64 + 1)
                 .read_to_end(&mut data)
                 .map_err(|e| e.to_string())?;
+            if name.starts_with("actors/") {
+                actor_bytes = actor_bytes
+                    .checked_sub(data.len())
+                    .ok_or("actors exceed 2 MiB")?;
+            }
             left = left.checked_sub(data.len()).ok_or("skin too large")?;
             if data.len() > max || files.insert(name, data).is_some() {
                 return Err("oversized or duplicate asset".into());

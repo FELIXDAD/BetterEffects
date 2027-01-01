@@ -253,6 +253,9 @@ const ZH: &[(&str, &str)] = &[
     ("Layer stack change", "工程层更改"),
     ("Change", "更改"),
     ("Change...", "更换…"),
+    ("Response Motion", "响应动效"),
+    ("Follow Skin", "跟随皮肤"),
+    ("Default Motion", "默认动效"),
     // What has no name of its own there (`names`).
     ("Marker", "标记"),
     ("Markers", "标记"),

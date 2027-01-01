@@ -530,6 +530,7 @@ pub mod keys {
     /// skin's (`custom-<n>`, [`crate::Preferences::custom_skins`]); unknown
     /// ids draw the Classic skin.
     pub const SKIN: &str = "appearance.skin";
+    pub const MOTION_SKIN: &str = "appearance.motion_skin";
     pub const LABEL_HANDLES: &str = "appearance.use_label_color_for_handles_and_paths";
     pub const MOTION_PATH_MODE: &str = "appearance.motion_path_mode";
     // Composition

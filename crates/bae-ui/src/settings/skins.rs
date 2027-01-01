@@ -31,7 +31,8 @@ const AA: f32 = 4.5;
 #[derive(Default)]
 pub(super) struct Hover {
     // Do not decode and validate the user's skin files on every repaint.
-    pub(super) cards: Option<std::sync::Arc<[Skin]>>,
+    pub(super) cards: Option<[std::sync::Arc<[Skin]>; 2]>,
+    motion: bool,
     pub(super) seen: bool,
     pub(super) open: bool,
     pending: Option<(String, f64)>,
@@ -85,33 +86,53 @@ impl SettingsDialog {
         let remaining = since + HOVER_DELAY - now;
         if remaining <= 0. && self.skin_hover.preview.is_none() {
             let mut preview = self.draft.clone();
-            preview.set(keys::SKIN, id);
+            preview.set(self.picker_key(), id);
             self.skin_hover.preview = Some(preview);
             self.display_changed = true;
         }
         remaining
     }
 
-    fn skins(&mut self) -> std::sync::Arc<[Skin]> {
-        self.skin_hover
-            .cards
-            .get_or_insert_with(|| skin::all(&self.draft).into())
-            .clone()
+    fn picker_key(&self) -> &'static str {
+        if self.skin_hover.motion {
+            keys::MOTION_SKIN
+        } else {
+            keys::SKIN
+        }
     }
 
-    pub(super) fn skin_control(&mut self, ui: &mut Ui) {
-        let skins = self.skins();
+    fn skins(&mut self, motion: bool) -> std::sync::Arc<[Skin]> {
+        self.skin_hover.cards.get_or_insert_with(|| {
+            let mut list = skin::all(&self.draft);
+            let mut profiles = Vec::new();
+            for (id, name) in [("follow", "Follow Skin"), ("default", "Default Motion")] {
+                let mut choice = list[0].clone();
+                choice.id = id.into();
+                choice.name = tr(name).to_owned();
+                choice.name_zh.clear();
+                profiles.push(choice);
+            }
+            profiles.extend(list.iter().filter(|s| s.has_motion()).cloned());
+            list.retain(|s| !s.motion_only());
+            [list.into(), profiles.into()]
+        })[usize::from(motion)]
+        .clone()
+    }
+
+    pub(super) fn skin_control(&mut self, ui: &mut Ui, key: &'static str) {
+        let motion = key == keys::MOTION_SKIN;
+        let skins = self.skins(motion);
         let current = skins
             .iter()
-            .find(|s| s.id == self.draft.str(keys::SKIN))
+            .find(|s| s.id == self.draft.str(key))
             .unwrap_or(&skins[0]);
         let height = ui.spacing().interact_size.y.max(dialog::CONTROL_H);
         dialog::line(ui, height, |ui| {
             ui.spacing_mut().interact_size.y = height;
-            self.label(ui, tr("Skin"));
+            self.label(ui, tr(if motion { "Response Motion" } else { "Skin" }));
             ui.add_space(8.);
             let (rect, _) = ui.allocate_exact_size(vec2(47., 24.), egui::Sense::hover());
-            paint_skin_thumbnail(ui, current, rect.shrink(1.));
+            thumbnail(ui, current, rect.shrink(1.), motion);
             ui.painter().rect_stroke(
                 rect,
                 3.,
@@ -139,14 +160,17 @@ impl SettingsDialog {
             response.on_hover_text(name);
             ui.add_space(16.);
             if dialog::button(ui, tr("Change..."), 0.).clicked() {
+                self.skin_hover.motion = motion;
                 self.skin_hover.open = true;
             }
         });
     }
 
     pub(super) fn skin_picker(&mut self, ctx: &egui::Context) {
-        let skins = self.skins();
-        let current = self.draft.str(keys::SKIN);
+        let motion = self.skin_hover.motion;
+        let key = self.picker_key();
+        let skins = self.skins(motion);
+        let current = self.draft.str(key);
         let mut index = skins.iter().position(|s| s.id == current).unwrap_or(0);
         let frame = egui::Frame::popup(&ctx.global_style())
             .fill(dialog::DIALOG_BG)
@@ -161,7 +185,7 @@ impl SettingsDialog {
                 let width = (ctx.content_rect().width() - 64.).clamp(360., 600.);
                 ui.set_width(width);
                 ui.label(
-                    RichText::new(tr("Skin"))
+                    RichText::new(tr(if motion { "Response Motion" } else { "Skin" }))
                         .size(16.)
                         .color(color::TEXT_STRONG),
                 );
@@ -179,7 +203,13 @@ impl SettingsDialog {
                                 for skin in group {
                                     let response = ui
                                         .push_id(&skin.id, |ui| {
-                                            card(ui, skin, skins[index].id == skin.id, card_width)
+                                            card(
+                                                ui,
+                                                skin,
+                                                skins[index].id == skin.id,
+                                                card_width,
+                                                motion,
+                                            )
                                         })
                                         .inner;
                                     if response.clicked() {
@@ -189,7 +219,7 @@ impl SettingsDialog {
                                             .iter()
                                             .position(|s| s.id == skin.id)
                                             .unwrap_or(index);
-                                        self.set(keys::SKIN, skin.id.clone());
+                                        self.set(key, skin.id.clone());
                                     } else if response.hovered()
                                         && skins[index].id != skin.id
                                         && (response.is_pointer_button_down_on()
@@ -205,7 +235,7 @@ impl SettingsDialog {
                                 }
                             });
                         }
-                        if skins[index].is_custom() {
+                        if !motion && skins[index].is_custom() {
                             ui.separator();
                             self.custom_skin_editor(ui, skins[index].clone());
                         }
@@ -225,16 +255,18 @@ impl SettingsDialog {
 
     fn skin_actions(&mut self, ui: &mut Ui, selected: &Skin) {
         ui.horizontal(|ui| {
-            if dialog::button(ui, tr("Duplicate as Custom Skin"), 0.).clicked() {
+            let motion = self.skin_hover.motion;
+            if !motion && dialog::button(ui, tr("Duplicate as Custom Skin"), 0.).clicked() {
                 self.duplicate_skin(selected);
             }
             if button_enabled(ui, self.handles(IMPORT_SKIN), tr("Import Skin...")) {
                 self.requests.push(IMPORT_SKIN.to_owned());
             }
-            if selected
-                .extension
-                .as_ref()
-                .is_some_and(|e| !e.layout.center.is_empty() || !e.layout.toolbar.is_empty())
+            if !motion
+                && selected
+                    .extension
+                    .as_ref()
+                    .is_some_and(|e| !e.layout.center.is_empty() || !e.layout.toolbar.is_empty())
             {
                 if self.use_skin_layout() {
                     if dialog::button(ui, tr("Keep Current Layout"), 0.).clicked() {
@@ -247,7 +279,8 @@ impl SettingsDialog {
             crate::widgets::menu_button(ui, "⋯", |ui| {
                 if ui
                     .add_enabled(
-                        self.handles(EXPORT_SKIN),
+                        self.handles(EXPORT_SKIN)
+                            && !matches!(selected.id.as_str(), "follow" | "default"),
                         egui::Button::new(tr("Export Skin...")),
                     )
                     .clicked()
@@ -295,7 +328,12 @@ impl SettingsDialog {
             skin::ADOBE.to_owned()
         };
         self.skin_edit = None;
-        self.set(keys::SKIN, base);
+        if self.draft.str(keys::SKIN) == skin.id {
+            self.set(keys::SKIN, base);
+        }
+        if self.draft.str(keys::MOTION_SKIN) == skin.id {
+            self.set(keys::MOTION_SKIN, "default");
+        }
         self.display_changed = true;
     }
 
@@ -531,7 +569,9 @@ impl SettingsDialog {
         let name = imported.name.clone();
         self.store_skin(&imported);
         self.skin_edit = None;
-        self.set(keys::SKIN, id);
+        self.skin_hover.motion = imported.motion_only()
+            || (self.skin_hover.motion && self.skin_hover.open && imported.has_motion());
+        self.set(self.picker_key(), id);
         name
     }
 
@@ -544,7 +584,7 @@ impl SettingsDialog {
 
     /// The selected skin including its optional package resources.
     pub fn skin_and_stem(&self) -> Option<(String, Skin)> {
-        let id = self.draft.str(keys::SKIN);
+        let id = self.draft.str(self.picker_key());
         let skin = skin::all(&self.draft).into_iter().find(|s| s.id == id)?;
         let stem: String = skin
             .display_name()
@@ -674,7 +714,33 @@ pub fn paint_skin_thumbnail(ui: &Ui, skin: &Skin, rect: egui::Rect) {
 
 /// A miniature of this skin, painted on a white texture to keep its own
 /// palette even when another skin or a brighter theme is active.
-fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32) -> egui::Response {
+fn thumbnail(ui: &Ui, skin: &Skin, rect: egui::Rect, motion: bool) {
+    if !motion {
+        return paint_skin_thumbnail(ui, skin, rect);
+    }
+    let p = ui.painter();
+    p.rect_filled(rect, 3., color::FIELD);
+    if crate::pointers::thumbnail(p, skin, rect) {
+        return;
+    }
+    let n = 6;
+    for i in 0..n {
+        let t = i as f32 / (n - 1) as f32;
+        let pos =
+            rect.min + rect.size() * vec2(0.14 + 0.72 * t, 0.68 - 0.38 * (1. - (1. - t).powi(3)));
+        p.circle_filled(
+            pos,
+            (rect.height() * 0.1).max(1.5),
+            if i + 1 == n {
+                color::ACCENT
+            } else {
+                color::TEXT_DIM
+            },
+        );
+    }
+}
+
+fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32, motion: bool) -> egui::Response {
     use egui::{Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType};
     let scale = ((width - 10.) / 112.).min(1.);
     let picture_h = (57. * scale).round();
@@ -726,7 +792,7 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32) -> egui::Response 
         rect.center_top() + vec2(0., 5. + picture_h / 2.),
         vec2(112. * scale, picture_h),
     );
-    paint_skin_thumbnail(ui, skin, thumb);
+    thumbnail(ui, skin, thumb, motion);
 
     let pos = rect.center_top() + vec2(0., picture_h + 10.);
     painter.galley(pos, label, color::TEXT_STRONG);

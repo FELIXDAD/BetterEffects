@@ -91,6 +91,7 @@ pub type Colors = BTreeMap<String, [u8; 3]>;
 /// Values not needed by drawing code stay outside the per-thread snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Extension {
+    pub motion_only: bool,
     pub actors: Vec<Actor>,
     pub style: SkinStyle,
     pub family: String,
@@ -309,6 +310,7 @@ pub fn resolve_extension(tables: Table) -> Result<Extension, String> {
     let actors = actors::parse(root.values.remove("actor"))?;
     root.done()?;
     Ok(Extension {
+        motion_only: false,
         actors,
         style,
         family,
@@ -382,7 +384,8 @@ pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
     if !strict && !root.values.is_empty() {
         issues.push("extended fields require skin_version = 2".into());
     }
-    let extension = resolve_extension(if strict { root.values } else { Table::new() })?;
+    let mut extension = resolve_extension(if strict { root.values } else { Table::new() })?;
+    extension.motion_only = strict && motion_only;
     let mut assets: Vec<_> = extension
         .icons
         .values()

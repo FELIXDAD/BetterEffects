@@ -11,6 +11,7 @@ pub struct Resources {
     pub(super) key: String,
     pub icons: BTreeMap<String, SkinIcon>,
     pub background: Option<Arc<egui::ColorImage>>,
+    pub(crate) atlas: Option<crate::pointers::Atlas>,
 }
 
 impl PartialEq for Resources {
@@ -60,13 +61,13 @@ impl Skin {
         }
         let root = path.parent().ok_or("missing skin folder")?;
         skin.load_resources(|name, max| {
-            if name.starts_with("icons/")
+            if let Some((folder, _)) = name.split_once('/')
                 && !root
-                    .join("icons")
+                    .join(folder)
                     .symlink_metadata()
                     .is_ok_and(|meta| meta.is_dir())
             {
-                return Err("expected a regular icons directory".into());
+                return Err(format!("expected a regular {folder} directory"));
             }
             read(&root.join(name), max)
         })?;
@@ -80,7 +81,22 @@ impl Skin {
         mut load: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
         let mut set = Resources::default();
+        let mut digest = blake3::Hasher::new();
         if let Some(extra) = &self.extension {
+            if let Some(atlas) = bae_prefs::skin::decode_actors(&extra.actors, |name| {
+                let bytes = load(name, bae_prefs::skin::ACTOR_BYTES)?;
+                // Bind both the slot order and tile size into the resource key.
+                digest.update(name.as_bytes());
+                set.files.insert(name.to_owned(), bytes.clone());
+                Ok(bytes)
+            })? {
+                digest.update(&[atlas.tile as u8]);
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [atlas.width, atlas.height],
+                    &atlas.rgba,
+                );
+                set.atlas = Some(crate::pointers::Atlas::new(image, atlas.tile));
+            }
             for (key, path) in &extra.icons {
                 let bytes = load(path, 32 * 1024)?;
                 set.icons.insert(key.clone(), parse_icon(&bytes)?);
@@ -97,7 +113,6 @@ impl Skin {
             }
         }
         if !set.files.is_empty() {
-            let mut digest = blake3::Hasher::new();
             for (name, bytes) in &set.files {
                 digest.update(name.as_bytes());
                 digest.update(&(bytes.len() as u64).to_le_bytes());

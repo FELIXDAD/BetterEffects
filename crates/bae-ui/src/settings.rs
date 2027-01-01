@@ -147,11 +147,19 @@ pub fn label_color(prefs: &Preferences, index: usize) -> Color32 {
 /// for it (the Classic skin: as measured on screen in AE, `theme::LABELS`); a
 /// changed one is drawn as chosen.
 pub fn apply(prefs: &Preferences) {
-    apply_with_skin(prefs, crate::skin::selected(prefs));
+    let skin = crate::skin::selected(prefs);
+    let id = prefs.str(bae_prefs::keys::MOTION_SKIN);
+    match id {
+        "follow" | "" => crate::pointers::apply_profile(skin.as_ref()),
+        "default" => crate::pointers::apply_profile(None),
+        _ => crate::pointers::apply_profile(crate::skin::by_id(prefs, id).as_ref()),
+    }
+    apply_with_skin(prefs, skin);
 }
 
 /// Use the saved color theme and labels without opening the selected skin.
 pub fn apply_classic(prefs: &Preferences) {
+    crate::pointers::apply_profile(None);
     apply_with_skin(prefs, None);
 }
 
@@ -1324,8 +1332,8 @@ impl SettingsDialog {
     }
 
     fn pref(&mut self, ui: &mut Ui, p: &'static Pref) {
-        if p.key == bae_prefs::keys::SKIN {
-            self.skin_control(ui);
+        if matches!(p.key, bae_prefs::keys::SKIN | bae_prefs::keys::MOTION_SKIN) {
+            self.skin_control(ui, p.key);
             return;
         }
         // Color Theme is the Classic skin's (other skins have their own shades).

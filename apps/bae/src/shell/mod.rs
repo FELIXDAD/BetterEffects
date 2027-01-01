@@ -1687,6 +1687,21 @@ impl Shell {
                 self.set_notice(String::new());
                 self.show_startup_choices();
             }
+            bae_ui::skin::USE_MOTION => {
+                if let Some(id) = inv.params.get("skin").and_then(|v| v.as_str()) {
+                    let mut prefs = (*self.prefs.current()).clone();
+                    if (matches!(id, "follow" | "default")
+                        || bae_ui::skin::by_id(&prefs, id).is_some_and(|s| s.has_motion()))
+                        && prefs.set(bae_prefs::keys::MOTION_SKIN, id)
+                    {
+                        if let Err(error) = self.prefs.set(prefs) {
+                            tracing::warn!("could not save motion skin: {error}");
+                        }
+                        bae_ui::settings::apply(&self.prefs.current());
+                        self.request_redraw();
+                    }
+                }
+            }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
                 if let Some(alert) = self.plugin_failures.take_alert() {

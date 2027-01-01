@@ -117,6 +117,8 @@ section!(Motion {
     disappear: f32 = 0.08 => bounded(0.08, 0.35),
     bounce: f32 = 0.0 => bounded(0., 0.25),
     tint: f32 = 0.35 => bounded(0., 1.),
+    lean: f32 = 4.0 => bounded(0., 10.),
+    pose_fade: f32 = 0.08 => bounded(0., 0.2),
 });
 section!(Background {
     opacity: f32 = 1.0 => number(0.8, 1.),

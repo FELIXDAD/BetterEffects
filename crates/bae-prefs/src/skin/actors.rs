@@ -13,6 +13,8 @@ pub struct Actor {
     /// Position on the displayed square, from the top left, before mirroring.
     pub anchor: [u8; 2],
     pub flip: bool,
+    pub color: Option<[u8; 3]>,
+    pub portrait: Option<Sequence>,
     pub actions: BTreeMap<String, Sequence>,
 }
 
@@ -137,6 +139,15 @@ pub(super) fn parse(value: Option<Value>) -> Result<Vec<Actor>, String> {
             })?
             .unwrap_or([size / 2, size]);
         let flip = s.get("flip", Value::as_bool)?.unwrap_or(false);
+        let color = s.get("color", |v| super::color(v.as_str()?))?;
+        let mut portrait = s
+            .get("portrait", super::name)?
+            .map(|path| {
+                let mut file = super::Table::new();
+                file.insert("file".into(), Value::String(path));
+                sequence(Value::Table(file))
+            })
+            .transpose()?;
         let mut actions = BTreeMap::new();
         for (key, value) in s.values {
             if !ACTIONS.split_ascii_whitespace().any(|k| k == key) {
@@ -148,7 +159,7 @@ pub(super) fn parse(value: Option<Value>) -> Result<Vec<Actor>, String> {
         if !actions.contains_key("idle") {
             return Err(format!("missing {who}.idle"));
         }
-        for clip in actions.values_mut() {
+        for clip in actions.values_mut().chain(portrait.iter_mut()) {
             for name in &clip.frames {
                 let next = slots.len() as u16;
                 clip.slots.push(*slots.entry(name.clone()).or_insert(next));
@@ -159,6 +170,8 @@ pub(super) fn parse(value: Option<Value>) -> Result<Vec<Actor>, String> {
             size,
             anchor,
             flip,
+            color,
+            portrait,
             actions,
         });
     }
@@ -168,7 +181,7 @@ pub(super) fn parse(value: Option<Value>) -> Result<Vec<Actor>, String> {
 pub(super) fn paths(actors: &[Actor]) -> impl Iterator<Item = &String> {
     actors
         .iter()
-        .flat_map(|actor| actor.actions.values())
+        .flat_map(|actor| actor.actions.values().chain(actor.portrait.iter()))
         .flat_map(|clip| &clip.frames)
 }
 
@@ -195,7 +208,12 @@ pub fn decode_actors(
         return Err("invalid actor frame count".into());
     }
     let columns = (files.len() as f32).sqrt().ceil() as usize;
-    let tile = usize::from(max).min(4096 / columns);
+    let preferred = if actors.iter().any(|a| a.portrait.is_some()) {
+        256
+    } else {
+        usize::from(max) * 4
+    };
+    let tile = preferred.min(4096 / columns);
     let width = columns * tile;
     let height = files.len().div_ceil(columns) * tile;
     let mut rgba = vec![0; width * height * 4];
@@ -247,7 +265,7 @@ mod tests {
 
     #[test]
     fn response_clamps_and_named_actors_override_aliases_and_wildcards() {
-        let config = "skin_version=2\n[motion]\nmovement=-1\nappear=99\nbounce=9\ntint=-0.5\n";
+        let config = "skin_version=2\n[motion]\nmovement=-1\nappear=99\nbounce=9\ntint=-0.5\nlean=12\npose_fade=-0.5\n";
         let names = [
             "person:*",
             "agent:*",
@@ -263,6 +281,7 @@ mod tests {
             (s.movement, s.appear, s.disappear, s.bounce, s.tint),
             (0.08, 0.35, 0.08, 0.25, 0.)
         );
+        assert_eq!((s.lean, s.pose_fade), (10., 0.));
         let actors = &skin.extension.actors;
         assert_eq!(actor_for(actors, false, "ChatGPT"), Some(0));
         for (name, index) in [
@@ -290,6 +309,8 @@ mod tests {
     fn actor_rejects_bad_names_frames_origins_and_bounds() {
         let base = format!("skin_version=2\n{}", package("agent:sample"));
         for invalid in [
+            "color='amber'",
+            "portrait='../test.png'",
             "size=15",
             "size=65",
             "anchor=[-1,4]",
@@ -348,9 +369,9 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(reads, 3);
-        assert_eq!((atlas.width, atlas.height, atlas.tile), (64, 64, 32));
+        assert_eq!((atlas.width, atlas.height, atlas.tile), (256, 256, 128));
         assert_eq!(
-            (atlas.rgba[0], atlas.rgba[128], atlas.rgba[64 * 32 * 4]),
+            (atlas.rgba[0], atlas.rgba[512], atlas.rgba[256 * 128 * 4]),
             (1, 2, 3)
         );
         assert!(decode_actors(actors, |_| Ok(png(1025, 0))).is_err());

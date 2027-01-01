@@ -3553,6 +3553,7 @@ impl Document {
                     Some((path.clone(), Some(attr.clone())))
                 }
                 bae_model::Change::PrimCreated { path }
+                | bae_model::Change::PrimRemoved {path}
                 | bae_model::Change::PrimChanged { path }
                 | bae_model::Change::PrimMoved { to: path, .. } => Some((path.clone(), None)),
                 _ => None,
