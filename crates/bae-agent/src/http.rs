@@ -347,7 +347,21 @@ pub fn read_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
     let request = bae_sync::http_head::parse(&head).ok_or_else(|| bad("malformed HTTP request"))?;
     let method = request.method.to_owned();
     let path = request.target.to_owned();
-    let headers: HashMap<_, _> = request.headers.into_iter().collect();
+    // Never let a later field replace a security or framing decision.
+    let mut headers = HashMap::new();
+    for (name, value) in request.headers {
+        if matches!(
+            name.as_str(),
+            "host" | "origin" | "authorization" | "content-length" | "transfer-encoding"
+        ) && headers.contains_key(&name)
+        {
+            return Err(bad("ambiguous request headers"));
+        }
+        headers.insert(name, value);
+    }
+    if headers.contains_key("content-length") && headers.contains_key("transfer-encoding") {
+        return Err(bad("ambiguous body length"));
+    }
     let chunked = headers
         .get("transfer-encoding")
         .is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
@@ -669,6 +683,25 @@ mod tests {
         let mut reader = bytes.as_slice();
         assert!(read_request(&mut reader).is_err());
         assert_eq!(reader.len(), 32);
+    }
+
+    #[test]
+    fn ambiguous_mcp_headers_are_rejected_before_authorization() {
+        for extra in [
+            "hOST: localhost:4100",
+            "Origin: http://localhost:4100",
+            "aUthorization: Bearer duplicate",
+            "CoNtent-Length: 0",
+            "Transfer-Encoding: chunked",
+            "Host : localhost:4100",
+        ] {
+            let input = format!(
+                "POST /mcp HTTP/1.1\r\nHost: localhost:4100\r\nOrigin: http://localhost:4100\r\nAuthorization: Bearer example\r\nContent-Length: 0\r\n{extra}\r\n\r\n0\r\n\r\n"
+            );
+            let mut reader = input.as_bytes();
+            assert!(read_request(&mut reader).is_err());
+            assert_eq!(reader, b"0\r\n\r\n");
+        }
     }
 
     #[test]
