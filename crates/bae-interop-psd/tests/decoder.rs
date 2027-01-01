@@ -311,3 +311,184 @@ fn aep_solid_fill_covers_the_document_with_or_without_a_vector_mask() {
     let raster = select(PixelMask::AfterEffects, false);
     assert_eq!(decode(&file, raster).unwrap().rgba, fallback.rgba);
 }
+
+fn wrapped_solid_preview() -> PsdFile {
+    use bae_interop_psd::format::{
+        Compression, Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
+        descriptor::Value as D,
+        layer::{ChannelData, Rect},
+    };
+
+    // The saved preview and the mask in the composition do not intersect.
+    let mut file = PsdBuilder::new(960, 540).build().unwrap();
+    let white = Descriptor::new("RGBC")
+        .with("Rd  ", D::Double(255.))
+        .with("Grn ", D::Double(255.))
+        .with("Bl  ", D::Double(255.));
+    let fill = VersionedDescriptor::new(Descriptor::new("null").with("Clr ", D::Descriptor(white)))
+        .to_bytes();
+    let wrapped = [b"SoCo".as_slice(), &fill].concat();
+    let preview = Rect::from_xywh(4, 6, 48, 32);
+    file.layers_mut().push(LayerRecord {
+        rect: preview,
+        channels: [-1, 0, 1, 2]
+            .into_iter()
+            .map(|id| ChannelData {
+                id,
+                compression: Some(Compression::Raw),
+                data: vec![255; 48 * 32],
+            })
+            .collect(),
+        blocks: vec![
+            TaggedBlock::new(*b"vscg", wrapped),
+            TaggedBlock::new(*b"vsms", vec![0, 0, 0, 3, 0, 0, 0, 0]),
+        ],
+        ..Default::default()
+    });
+    file
+}
+
+#[test]
+fn aep_vector_stroke_content_uses_its_solid_descriptor() {
+    use bae_interop_psd::format::layer::Rect;
+    let file = wrapped_solid_preview();
+    let encoded = file.to_bytes().unwrap();
+    let mut file = PsdFile::from_bytes(&encoded).unwrap();
+    let preview = file.layers()[0].rect;
+    let wrapped = file.layers()[0].blocks[0].data.clone();
+    let select = |mask, canvas| {
+        Some(LayerImage {
+            key: LayerKey::Index(0),
+            mask,
+            canvas,
+        })
+    };
+    let ae = select(PixelMask::AfterEffects, false);
+    let doc = Rect::from_xywh(0, 0, 960, 540);
+    assert_eq!(
+        bounds(&file, ae).unwrap(),
+        doc,
+        "wrapped solid should cover the document"
+    );
+    for canvas in [false, true] {
+        let sel = select(PixelMask::AfterEffects, canvas);
+        let (shown, offset) = decode_shown(&file, sel).unwrap();
+        assert_eq!((shown.width, shown.height, offset), (960, 540, [0, 0]));
+        let Samples::Eight(pixels) = shown.rgba else {
+            panic!("expected 8-bit fill")
+        };
+        assert!(pixels.iter().all(|p| *p == [255; 4]));
+        let full = decode(&file, sel).unwrap();
+        assert_eq!((full.width, full.height), (960, 540));
+        assert!(full.rgba.iter().all(|p| *p == [1.; 4]));
+    }
+    let saved = select(PixelMask::AsSaved, false);
+    assert_eq!(bounds(&file, saved).unwrap(), preview);
+    let raster = decode(&file, saved).unwrap();
+    for other in [
+        b"SoC".to_vec(),
+        b"SoCo".to_vec(),
+        [b"GdFl".as_slice(), &wrapped[4..]].concat(),
+    ] {
+        file.layers_mut()[0].blocks[0].data = other;
+        assert_eq!(bounds(&file, ae).unwrap(), preview);
+        assert_eq!(decode(&file, ae).unwrap().rgba, raster.rgba);
+    }
+    let layer = &mut file.layers_mut()[0];
+    layer.blocks[0].data = wrapped;
+    layer.rect = Rect::from_xywh(0, 0, 0, 0);
+    layer.channels.clear();
+    assert_eq!(bounds(&file, ae).unwrap(), doc);
+    assert_eq!(decode(&file, ae).unwrap().rgba[270 * 960 + 480], [1.; 4]);
+}
+
+fn stroke_preview(fill: bool, stroke: bool) -> PsdFile {
+    use bae_interop_psd::format::{
+        Descriptor, TaggedBlock, VersionedDescriptor, descriptor::Value as D,
+    };
+    let mut file = wrapped_solid_preview();
+    let layer = &mut file.layers_mut()[0];
+    let style = Descriptor::new("strokeStyle")
+        .with("strokeEnabled", D::Boolean(stroke))
+        .with("fillEnabled", D::Boolean(fill));
+    layer.blocks.push(TaggedBlock::new(
+        *b"vstk",
+        VersionedDescriptor::new(style).to_bytes(),
+    ));
+    // Opaque red outline around a white or transparent center.
+    for channel in &mut layer.channels {
+        for (i, v) in channel.data.iter_mut().enumerate() {
+            let edge = matches!(i % 48, 0 | 47) || matches!(i / 48, 0 | 31);
+            if stroke && edge {
+                *v = if channel.id <= 0 { 255 } else { 0 };
+            } else if !fill {
+                *v = 0;
+            }
+        }
+    }
+    PsdFile::from_bytes(&file.to_bytes().unwrap()).unwrap()
+}
+
+fn assert_saved_stroke(file: &PsdFile, center: [f32; 4]) {
+    let select = |canvas| {
+        Some(LayerImage {
+            key: LayerKey::Index(0),
+            mask: PixelMask::AfterEffects,
+            canvas,
+        })
+    };
+    let cropped = decode(file, select(false)).unwrap();
+    assert_eq!(
+        (cropped.width, cropped.height),
+        (48, 32),
+        "keep the saved stroke"
+    );
+    assert_eq!(cropped.rgba[0], [1., 0., 0., 1.]);
+    assert_eq!(cropped.rgba[16 * 48 + 24], center);
+    let (shown, offset) = decode_shown(file, select(true)).unwrap();
+    assert_eq!((shown.width, shown.height, offset), (50, 34, [3, 5]));
+    let Samples::Eight(pixels) = shown.rgba else {
+        panic!("expected 8-bit preview")
+    };
+    assert_eq!(pixels[51], [255, 0, 0, 255]);
+    assert_eq!(pixels[0][3], 0);
+}
+
+#[test]
+fn aep_wrapped_solid_with_disabled_fill_keeps_a_hollow_center() {
+    assert_saved_stroke(&stroke_preview(false, true), [0.; 4]);
+    let disabled = stroke_preview(false, false);
+    let ae = LayerImage {
+        key: LayerKey::Index(0),
+        canvas: false,
+        mask: PixelMask::AfterEffects,
+    };
+    assert!(
+        decode(&disabled, Some(ae))
+            .unwrap()
+            .rgba
+            .iter()
+            .all(|p| p[3] == 0.)
+    );
+}
+
+#[test]
+fn aep_wrapped_solid_with_enabled_stroke_keeps_the_outline() {
+    use bae_interop_psd::format::{TaggedBlock, layer::Rect};
+    assert_saved_stroke(&stroke_preview(true, true), [1.; 4]);
+    let mut file = stroke_preview(true, false);
+    let ae = Some(LayerImage {
+        key: LayerKey::Index(0),
+        canvas: false,
+        mask: PixelMask::AfterEffects,
+    });
+    let doc = Rect::from_xywh(0, 0, 960, 540);
+    assert_eq!(bounds(&file, ae).unwrap(), doc);
+    let layer = &mut file.layers_mut()[0];
+    layer.blocks.last_mut().unwrap().data.truncate(6);
+    assert_eq!(bounds(&file, ae).unwrap(), file.layers()[0].rect);
+    let layer = &mut file.layers_mut()[0];
+    let direct = layer.blocks[0].data[4..].to_vec();
+    layer.blocks.push(TaggedBlock::new(*b"SoCo", direct));
+    assert_eq!(bounds(&file, ae).unwrap(), doc);
+}
