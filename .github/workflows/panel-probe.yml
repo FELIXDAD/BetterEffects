@@ -1,0 +1,68 @@
+name: cjk-columns-018
+on: { push: { branches: ['tmp/feedback018-cjk-columns-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - name: Linux packages
+        if: always() && !cancelled()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Blue values have a 1.5 pt inset before
+        if: always() && !cancelled()
+        run: |
+          files='crates/bae-ui/src/settings.rs crates/bae-ui/src/widgets.rs'
+          git restore --source=HEAD~3 --worktree -- $files
+          trap 'git restore --source=HEAD --worktree -- $files' EXIT
+          if cargo test --locked -p bae-ui --lib editable_preference_numbers_start_at_the_hit_target >before.out 2>&1; then
+            tail -25 before.out
+            exit 1
+          fi
+          tail -25 before.out
+          grep 'editable_preference_numbers_start_at_the_hit_target .*FAILED' before.out
+      - name: Blue values start at the drag rectangle
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked -p bae-ui --lib editable_preference_numbers_start_at_the_hit_target
+      - name: Clippy for common UI code
+        if: always() && !cancelled()
+        run: |
+          cargo clippy --locked -p bae-ui --all-targets -- -D warnings
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Reproduce the fractional advances
+        if: always() && !cancelled()
+        run: |
+          files='crates/bae-ui/src/theme.rs vendor/epaint/src/text/font.rs vendor/epaint/src/text/fonts.rs'
+          git restore --source=HEAD~3 --worktree -- $files
+          trap 'git restore --source=HEAD --worktree -- $files' EXIT
+          if cargo test --locked -p bae-ui --lib small_chinese_ui_text_has_even_physical_advances >before.out 2>&1; then
+            tail -25 before.out
+            exit 1
+          fi
+          tail -25 before.out
+          grep 'small_chinese_ui_text_has_even_physical_advances .*FAILED' before.out
+      - name: Check snapped metrics and mixed punctuation at all affected scales
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked -p bae-ui --lib small_chinese_ui_text_has_even_physical_advances -- --nocapture
+      - name: Clippy for Windows font branches
+        if: always() && !cancelled()
+        run: |
+          cargo clippy --locked -p bae-ui --all-targets -- -D warnings
