@@ -1,0 +1,93 @@
+name: Check delayed native readback and separate the tool and eyedropper sizes
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-windows*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 92
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install || rustup show
+          cp tools/ci/measure.py "$RUNNER_TEMP/"
+          echo "FIXED=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          mkdir -p .cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir results
+          echo "TOOLS=$(git rev-parse HEAD^^)" >> "$GITHUB_ENV"
+          cp tools/windows/pixel-probe.py "$RUNNER_TEMP/"
+          git rev-parse HEAD^ >results/source.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Build our own four-event effect with an opaque swatch
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          probe=crates/bae-aex-runner/examples/asks_first.rs
+          trap 'git restore --source=HEAD --worktree -- "$probe"' EXIT
+          python tools/ci/prepare-eye.py
+          cp tools/windows/pixel-probe.py "$RUNNER_TEMP/"
+          cargo build --locked -p bae-aex-runner --example asks_first 2>&1 |tee results/probe.log
+      - name: Check the service thread and plug-in deadline
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex --lib a_slow_viewport_can_still_return_the_requested_pixel 2>&1 |tee results/late.log
+          grep -F '1 passed' results/late.log
+          cargo clippy --locked -p bae-aex -p bae-aex-runner --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+      - name: Measure the main executable and the runner on the same baseline
+        id: after
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- crates apps docs Cargo.toml .cargo/config.toml
+          python -u "$RUNNER_TEMP/measure.py" fixed "$FIXED"
+      - name: Read the orange swatch at four sizes and record each service time
+        if: always() && !cancelled() && steps.after.outcome == 'success'
+        run: |
+          set -euo pipefail
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p screenshots
+          python -c "import gzip; open('eyes.aep', 'wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          cp "$RUNNER_TEMP/pixel-probe.py" tools/windows/
+          python -u tools/windows/pixel-probe.py dist/fixed/bae.exe eyes.aep target/debug/examples/asks_first.dll screenshots/windows 2>&1 |tee results/pixels.log
+      - name: Measure the tools and queue baseline without the eyedropper
+        if: always() && !cancelled() && steps.after.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python -u "$RUNNER_TEMP/measure.py" base "$TOOLS"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewport-pair
+          path: dist/
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewport-images
+          path: screenshots/**/*.png
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewport-windows
+          path: results
+          retention-days: 3
+          if-no-files-found: error
