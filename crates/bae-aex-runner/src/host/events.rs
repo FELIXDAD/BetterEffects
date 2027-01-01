@@ -441,7 +441,12 @@ impl Module {
             // follows immediately. Coordinate callbacks still need the panel.
             let mut new = extra(ae::PF_Event_NEW_CONTEXT as _, editor);
             new.cbs.refcon = refcon;
+            // AE 26.2.1 reports this context inactive during NEW_CONTEXT
+            // even for an enabled instance. Other open editors keep their state.
+            let disabled = editor.context.disabled;
+            editor.context.mark(true);
             let _ = self.send(&mut data, &mut list, new, editor);
+            editor.context.mark(disabled);
         }
         let mut result = DialogResult::default();
         let mut answer = UiAnswer::default();
