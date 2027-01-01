@@ -216,7 +216,7 @@ impl fmt::Display for DeviceLostInfo {
 }
 
 /// Errors from GPU setup and surface management.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum GpuError {
     /// No adapter matched the descriptor.
     #[error("no usable GPU adapter found (backends: {backends}; seen: {seen})")]
@@ -262,6 +262,35 @@ pub enum GpuError {
     /// Waiting for the GPU failed.
     #[error("waiting for the GPU failed: {0}")]
     Poll(#[from] wgpu::PollError),
+}
+
+// Keep the full device error (including shader validation) in one crate.
+// Derived Debug is inline, duplicating this chain in each wrapping error.
+impl fmt::Debug for GpuError {
+    #[inline(never)]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoAdapter { backends, seen } => f
+                .debug_struct("NoAdapter")
+                .field("backends", backends)
+                .field("seen", seen)
+                .finish(),
+            Self::MissingFeatures { adapter, missing } => f
+                .debug_struct("MissingFeatures")
+                .field("adapter", adapter)
+                .field("missing", missing)
+                .finish(),
+            Self::RequestDevice(e) => f.debug_tuple("RequestDevice").field(e).finish(),
+            Self::CreateSurface(e) => f.debug_tuple("CreateSurface").field(e).finish(),
+            Self::SurfaceUnsupported(s) => f.debug_tuple("SurfaceUnsupported").field(s).finish(),
+            Self::SurfaceLost => f.write_str("SurfaceLost"),
+            Self::Unsupported(s) => f.debug_tuple("Unsupported").field(s).finish(),
+            Self::Stopped => f.write_str("Stopped"),
+            Self::DeviceLost(info) => f.debug_tuple("DeviceLost").field(info).finish(),
+            Self::Map(s) => f.debug_tuple("Map").field(s).finish(),
+            Self::Poll(e) => f.debug_tuple("Poll").field(e).finish(),
+        }
+    }
 }
 
 type LostCallback = Arc<dyn Fn(&DeviceLostInfo) + Send + Sync>;
@@ -1201,6 +1230,53 @@ pub fn device_type_name(device_type: wgpu::DeviceType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_error_debug_preserves_the_derived_text() {
+        let error = GpuError::NoAdapter {
+            backends: "Metal".into(),
+            seen: "a\n\"b\"".into(),
+        };
+        assert_eq!(
+            format!("{error:?}"),
+            r#"NoAdapter { backends: "Metal", seen: "a\n\"b\"" }"#
+        );
+        assert_eq!(
+            format!("{error:#?}"),
+            "NoAdapter {\n    backends: \"Metal\",\n    seen: \"a\\n\\\"b\\\"\",\n}"
+        );
+        let missing = wgpu::Features::empty();
+        let error = GpuError::MissingFeatures {
+            adapter: "GPU".into(),
+            missing,
+        };
+        assert_eq!(
+            format!("{error:?}"),
+            format!("MissingFeatures {{ adapter: \"GPU\", missing: {missing:?} }}")
+        );
+        let poll = GpuError::Poll(wgpu::PollError::WrongSubmissionIndex(3, 5));
+        assert_eq!(format!("{poll:?}"), "Poll(WrongSubmissionIndex(3, 5))");
+        let error = GpuError::DeviceLost(DeviceLostInfo {
+            destroyed: false,
+            message: "lost".into(),
+        });
+        assert_eq!(
+            format!("{error:#?}"),
+            "DeviceLost(\n    DeviceLostInfo {\n        destroyed: false,\n        message: \"lost\",\n    },\n)"
+        );
+        for (error, text) in [
+            (GpuError::Stopped, "Stopped"),
+            (GpuError::SurfaceLost, "SurfaceLost"),
+            (
+                GpuError::SurfaceUnsupported("a".into()),
+                r#"SurfaceUnsupported("a")"#,
+            ),
+            (GpuError::Unsupported("b".into()), r#"Unsupported("b")"#),
+            (GpuError::Map("c".into()), r#"Map("c")"#),
+        ] {
+            assert_eq!(format!("{error:?}"), text);
+        }
+    }
 
     #[test]
     fn headless_creation_future_is_send() {

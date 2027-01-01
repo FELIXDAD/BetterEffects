@@ -31,6 +31,13 @@ pub struct PasteArtworkParams {
 
 impl Command for PasteArtwork {
     type Params = PasteArtworkParams;
+    bae_model::read_command_params!(PasteArtworkParams {
+        comp,
+        layers,
+        above = default,
+        pictures = default,
+        shown = default,
+    });
     type Output = LayersOutput;
     const ID: &'static str = "layer.paste_artwork";
     const FILESYSTEM: bool = true;
@@ -96,6 +103,7 @@ pub struct ArtworkPart {
 
 impl Command for AddArtwork {
     type Params = AddArtworkParams;
+    bae_model::read_command_params!(AddArtworkParams { parts = default, show = default });
     type Output = ();
     const ID: &'static str = "layer.add_artwork";
     const TITLE: &'static str = "Paste";
