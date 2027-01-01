@@ -133,6 +133,7 @@ impl Destination {
 #[derive(Debug, Default)]
 pub(crate) struct Inputs {
     pub files: Option<Vec<Option<bae_model::asset::AssetFile>>>,
+    tables: HashMap<String, Result<String, String>>,
     styles: HashMap<PrimPath, BTreeMap<u32, Value>>,
     luts: HashMap<String, Option<AttrSpec>>,
 }
@@ -300,7 +301,7 @@ pub(crate) fn plan_for(
                 ctx.report.assets.push(new.clone());
                 let report = &mut ctx.report;
                 let file = files.next().expect("one for each asset");
-                if crate::relink::relink(&mut t, old, doc, file, report) {
+                if crate::relink::relink(&mut t, old, doc, file, report, &mut inputs.tables) {
                     report.changed_footage.push(new.clone());
                 }
                 crate::relink::mark_vector_footage(&mut t);
