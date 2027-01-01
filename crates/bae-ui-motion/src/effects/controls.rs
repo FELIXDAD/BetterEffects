@@ -2313,12 +2313,14 @@ fn popup_well(
     let popup = id.with("popup");
     let below = rect.left_bottom();
     let selected = usize::try_from(current - 1).unwrap_or(usize::MAX);
-    egui::Popup::menu(&resp).id(popup).width(width).show(|ui| {
-        let lines = options.iter();
-        let lines = lines.map(|o| (!o.starts_with("(-")).then_some(o.as_str()));
-        let lines: Vec<Option<&str>> = lines.collect();
-        chosen = widgets::list_menu(ui, popup, below, &lines, Some(selected), |_| true);
-    });
+    bae_ui::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(popup))
+        .width(width)
+        .show(|ui| {
+            let lines = options.iter();
+            let lines = lines.map(|o| (!o.starts_with("(-")).then_some(o.as_str()));
+            let lines: Vec<Option<&str>> = lines.collect();
+            chosen = widgets::list_menu(ui, popup, below, &lines, Some(selected), |_| true);
+        });
     (chosen.map(|i| i as i64 + 1), resp)
 }
 
@@ -2984,6 +2986,47 @@ fn effect_menu_lines(match_name: &str, def: Option<&EffectDef>) -> Vec<bae_ui::n
 mod tests {
     use super::*;
     use egui::{Event, RawInput, Rect};
+
+    #[test]
+    fn popup_well_opens_on_press_and_waits_for_a_choice_after_a_tap() {
+        use egui::PointerButton;
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let id = egui::Id::new("ramp");
+        let at = pos2(20., 10.);
+        let frame = |events| {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (picked, _) = popup_well(
+                        ui,
+                        id,
+                        "Ramp",
+                        "Linear",
+                        &["Linear".into(), "Radial".into()],
+                        1,
+                        120.,
+                    );
+                    assert_eq!(picked, None);
+                },
+            );
+            out.textures_delta.clear();
+            egui::Popup::is_id_open(&ctx, id.with("popup"))
+        };
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        assert!(!frame(vec![Event::PointerMoved(at)]));
+        assert!(frame(vec![button(true)]));
+        assert!(frame(vec![]));
+        assert!(frame(vec![button(false)]));
+        assert!(frame(vec![]));
+    }
 
     #[test]
     fn supervised_button_click_dispatches_once_with_disk_id_and_time() {

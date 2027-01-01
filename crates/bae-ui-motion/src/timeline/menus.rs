@@ -19,7 +19,8 @@ pub(crate) fn label_popup(
     if swatch.clicked() {
         select();
     }
-    common::popup_menu(&swatch, &mut |ui| {
+    // A drag on this swatch reorders the row underneath.
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&swatch), &mut |ui| {
         if let Some(Node::Submenu(sub)) = catalog_entry("Edit", "Label") {
             for node in sub.children {
                 match node {
@@ -659,7 +660,7 @@ fn catalog_item(
             bae_ui::widgets::paint_check(ui.painter(), mark, color);
         }
     }
-    if line.clicked() {
+    if bae_ui::native_menu::picked(&line) {
         let params = if it.params.is_empty() {
             json!({})
         } else {
