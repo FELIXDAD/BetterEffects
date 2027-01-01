@@ -10,7 +10,7 @@ bae-hub 让团队在局域网里实时协作：大家连到同一台常开的机
 |---|---|
 | **端口** | `7341`（TCP）。客户端连接 `ws://<NAS 地址>:7341/projects/<工程 ID>`。 |
 | **数据目录** | 工程和配置都在这里，容器里是 `/data`，请挂到 NAS 的一个共享文件夹上。备份这个目录就是备份全部工程。 |
-| **团队令牌** | 第一次启动时自动生成一个**可写令牌**，写进数据目录的 `hub.toml`，同时在日志里显示一次。把它发给团队成员，在 BAE 里连接 Hub 时填写。 |
+| **团队令牌** | 第一次启动时自动生成一个**可写令牌**，写进数据目录的 `hub.toml`。管理员从该文件读取令牌，在 BAE 里邀请同事。 |
 
 体积与资源：程序是一个约 5–6 MB 的静态单文件。空闲时内存只有几 MB，CPU 几乎为零；10 个人同时编辑时，局域网内的同步延迟在毫秒级。
 
@@ -40,7 +40,7 @@ deploy/scripts/build-image.sh --tar arm64     # ARM（aarch64）的 NAS、树莓
 
 ```sh
 docker compose -f deploy/docker/compose.yaml up -d
-docker logs bae-hub          # 第一次启动时这里会显示团队令牌
+docker logs bae-hub          # 仅显示运行状态，令牌见数据目录的 hub.toml
 ```
 
 或者不用 compose：
@@ -71,7 +71,7 @@ sudo install -m 755 bae-hub /usr/local/bin/bae-hub
 sudo useradd --system --home /var/lib/bae-hub --shell /usr/sbin/nologin bae-hub
 sudo cp bae-hub.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now bae-hub
-sudo journalctl -u bae-hub              # 第一次启动时这里会显示团队令牌
+sudo journalctl -u bae-hub              # 仅显示运行状态，令牌见数据目录的 hub.toml
 ```
 
 数据目录是 `/var/lib/bae-hub`。
@@ -125,7 +125,7 @@ curl -H "Authorization: Bearer <令牌>" http://<NAS 地址>:7341/v1/projects   
 - **升级**：换新镜像或新程序后重启服务。工程日志带格式版本号，以后如果有不兼容的变化，版本说明里会写明迁移方法。
 - **换回旧版本**：升级到这个版本以后，Hub 的日志里出现过 `saved but not compacted`（WARN）的数据目录，不要换回这个版本之前的 bae-hub。旧版本一般在第一次修改时就把这种工程层压缩成超过 1 GiB 的一条记录，重新加载时截掉，整个工程层就从 Hub 上没了。日志格式版本号没有变，换回去时旧版本什么提示都没有。不能只看 `/v1/projects` 的 `not_compacted`：它只列已经加载的工程，一般要这次加载后有人改过这个工程层才列出，没列出不等于没有。看日志要从升级起的都还在：升级后容器又重建过（再换镜像、改了配置后重新部署）、日志被轮换或清理过、或者日志级别（`BAE_HUB_LOG`）设成了 `error` 时，这条 WARN 可能已经看不到了。看不全时不要换回。
 - **升级 Hub 时也升级团队的 BAE**：从这个版本起，Hub 发不下给某个人的工程层（超过单条消息上限，`max_message_mib`）会跳过它，其他工程层照常同步，连接不断开。新版 BAE 的工具栏会提示“正在等待 Hub 发送修改…”。没有这个提示的旧版 BAE 连上来时，工具栏照样显示“已共享 · N 人在线”，那个工程层却一直不更新，只有 Hub 的日志里有一条 WARN。以前 Hub 会断开这个人，他会看到红色的重连提示（#1056）。
-- **迁移到另一台 NAS**：把数据目录整个拷过去，在新机器上指向它启动即可（令牌都在 `hub.toml` 里）。
+- **迁移到另一台 NAS**：把数据目录整个拷过去，在新机器上指向它启动即可（固定令牌在 `hub.toml`，邀请和成员记录在 `members.json`）。
 - **万一数据目录丢了**：
   - 每个团队成员电脑上都有完整的工程。
   - 他们重新连上新的 Hub 后，会自动把工程补传上去。

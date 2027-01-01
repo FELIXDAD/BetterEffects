@@ -1,5 +1,10 @@
 //! [`PeerLink`]: one client connection as the relay sees it.
 
+#[cfg(feature = "team")]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use bae_sync::{HubTransport, Message, SyncError, Transport};
@@ -30,15 +35,31 @@ pub(crate) struct PeerLink {
     inner: HubTransport,
     access: Access,
     dropped_writes: u64,
+    #[cfg(feature = "team")]
+    pub(crate) revoked: Option<Arc<AtomicBool>>,
 }
 
 impl PeerLink {
+    #[cfg(feature = "team")]
+    fn check_access(&self) -> Result<(), SyncError> {
+        if self
+            .revoked
+            .as_ref()
+            .is_some_and(|r| r.load(Ordering::Acquire))
+        {
+            return Err(SyncError::Hub("membership revoked".into()));
+        }
+        Ok(())
+    }
+
     pub fn new(mut inner: HubTransport, access: Access, timeout: Duration) -> Self {
         inner.set_idle_timeout(Some(timeout));
         PeerLink {
             inner,
             access,
             dropped_writes: 0,
+            #[cfg(feature = "team")]
+            revoked: None,
         }
     }
 }
@@ -50,6 +71,8 @@ fn is_write(msg: &Message) -> bool {
 
 impl Transport for PeerLink {
     fn send(&mut self, msg: Message) -> Result<(), SyncError> {
+        #[cfg(feature = "team")]
+        self.check_access()?;
         match self.inner.send(msg) {
             Err(SyncError::MessageTooLarge {
                 doc: Some(doc),
@@ -67,6 +90,8 @@ impl Transport for PeerLink {
 
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
         loop {
+            #[cfg(feature = "team")]
+            self.check_access()?;
             match self.inner.recv()? {
                 Some(msg) => {
                     if self.access == Access::Read && is_write(&msg) {
