@@ -358,3 +358,56 @@ fn a_local_agent_author_animates_without_a_user_alias() {
     let goal = tl.last_bars[0].1.center();
     assert!(tl.motion_anchor(&layer, None, goal).unwrap().x < goal.x);
 }
+
+fn after_idle(local_agent: bool) {
+    let (mut h, mut tl) = shared();
+    if local_agent {
+        h.resources.get::<Collaborators>().unwrap().set(vec![]);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    let layer = h.layer.clone();
+    let from = tl.last_bars[0].1.center();
+    let params = json!({"layers":[layer], "delta":SEC});
+    h.time += 2.;
+    if local_agent {
+        let before = h.stage.revision();
+        let _ = h.stage.changes_since(before);
+        h.run("layer.shift_time", params);
+        h.session().lock().agent_batch(before, h.stage.revision());
+    } else {
+        remote(&mut h, "layer.shift_time", params);
+    }
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let goal = tl.last_bars[0].1.center();
+    let fraction = |tl: &TimelinePanel| {
+        let at = tl.motion_anchor(&layer, None, goal).unwrap_or(goal);
+        (at.x - from.x) / (goal.x - from.x)
+    };
+    assert!(
+        (0.05..0.2).contains(&fraction(&tl)),
+        "idle start: {}",
+        fraction(&tl)
+    );
+    for _ in 0..2 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    assert!(
+        (0.45..0.60).contains(&fraction(&tl)),
+        "50ms: {}",
+        fraction(&tl)
+    );
+    h.time += 0.08 - 1. / 60.;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(tl.motion_anchor(&layer, None, goal).is_none());
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == tl.last_bars[0].1));
+}
+
+#[test]
+fn first_remote_edit_after_idle_uses_one_frame_then_honors_stalls() {
+    after_idle(false);
+}
+
+#[test]
+fn first_agent_edit_after_idle_uses_one_frame_then_honors_stalls() {
+    after_idle(true);
+}
