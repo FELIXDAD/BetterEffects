@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 
 from bae_window import Bae, until
 from guides_and_axes import comp_named, result
@@ -14,6 +15,20 @@ def read(d):
         var p = g.layer(1).timeRemap;
         JSON.stringify([p.keyTime(2), p.keyValue(2), p.keyInTemporalEase(2)[0].speed]);
     """))
+
+
+def picture(d, name):
+    # A software GPU can still be presenting an earlier drag frame after
+    # mouse-up. Read the committed source sample, then let it reach the screen.
+    sample = result(d, comp_named("Curves") + """
+        var source = g.layer(1).timeRemap.valueAtTime(g.time, true);
+        JSON.stringify([g.time, source, Math.floor(source * g.frameRate)]);
+    """)
+    print(name, "playhead, source seconds and frame", sample, flush=True)
+    d.hand.go(d.bae.at((0.42, 0.27)))
+    time.sleep(2)
+    d.settle()
+    d.bae.shot(name)
 
 
 def check(d):
@@ -37,11 +52,11 @@ def check(d):
     unit = d.bae.scale()
     y = top + 14 * unit + (bottom - top - 28 * unit) / 22
     before = read(d)
-    d.bae.shot("value")
+    picture(d, "value")
     d.hand.drag((end, y), (end - 96 * unit, y + 48 * unit))
     d.settle()
-    d.bae.shot("retimed")
     after = read(d)
+    picture(d, "retimed")
     print("Source time", before, "->", after, flush=True)
     assert 0 < after[0] < before[0] and 0 < after[1] < before[1]
     press("Ctrl+Z")
@@ -52,11 +67,11 @@ def check(d):
     d.hand.click(d.middle("^Edit Speed Graph$"))
     d.settle()
     y = (top + bottom) / 2
-    d.bae.shot("speed")
+    picture(d, "speed")
     d.hand.drag((end, y), (end, y - 25 * unit))
     d.settle()
-    d.bae.shot("changed-rate")
     after = read(d)
+    picture(d, "changed-rate")
     print("Playback rate", before, "->", after, flush=True)
     assert after[:2] == before[:2] and after[2] > 1
     press("Ctrl+Z")
