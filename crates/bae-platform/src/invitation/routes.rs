@@ -42,8 +42,9 @@ pub fn interfaces(all: &[Address]) -> (Vec<IpAddr>, Vec<IpAddr>) {
             lan.push(ip)
         }
     }
-    lan.sort_by_key(|a| a.is_ipv6());
-    vpn.sort_by_key(|a| a.is_ipv6());
+    for addresses in [&mut lan, &mut vpn] {
+        addresses.sort_by_key(IpAddr::is_ipv6);
+    }
     (lan, vpn)
 }
 
@@ -80,5 +81,20 @@ mod tests {
         all.push(adapter("utun5", "fd7a:115c:a1e0::44"));
         let (lan, vpn) = interfaces(&all);
         assert!(lan == [all[0].address] && vpn == [all[6].address, all[7].address]);
+    }
+
+    #[test]
+    fn tied_families_keep_adapter_order_on_both_routes() {
+        let all = [
+            adapter("ethernet", "fd00::7"),
+            adapter("Tailscale", "fd7a:115c:a1e0::17"),
+            adapter("ethernet", "192.168.3.8"),
+            adapter("Tailscale", "100.72.1.8"),
+            adapter("ethernet", "192.168.3.4"),
+            adapter("Tailscale", "100.72.1.4"),
+        ];
+        let (lan, vpn) = interfaces(&all);
+        assert!(lan == [all[2].address, all[4].address, all[0].address]);
+        assert!(vpn == [all[3].address, all[5].address, all[1].address]);
     }
 }

@@ -21,6 +21,13 @@ pub(crate) const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb4, 0x4b);
 pub(crate) const AMBER: Color32 = Color32::from_rgb(0xe8, 0xa5, 0x2a);
 const WIDTH: f32 = 584.;
 
+#[cfg(target_os = "macos")]
+pub(crate) fn keychain_status(ctx: &egui::Context) -> Option<&'static str> {
+    ctx.request_repaint_after(Duration::from_millis(100));
+    bae_platform::connections::keychain_waiting()
+        .then(|| tr("macOS is asking to let BAE read your keychain. Click Allow."))
+}
+
 pub(crate) fn message(e: Error) -> &'static str {
     tr(match e {
         Error::Keychain => "Cannot access the system credential store. Reconnect manually.",
@@ -482,6 +489,10 @@ impl List {
                     }
                 });
             ui.separator();
+            #[cfg(target_os = "macos")]
+            if busy && let Some(message) = keychain_status(ctx) {
+                ui.label(message);
+            }
             if self.waiting_for.is_some() {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
@@ -662,6 +673,10 @@ fn row(
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "macOS is asking to let BAE read your keychain. Click Allow.",
+        "macOS 在问是否允许 BAE 读取钥匙串，请点允许",
+    ),
     ("Teams", "团队"),
     ("Teams...", "团队…"),
     ("Share This Project", "共享这个工程"),

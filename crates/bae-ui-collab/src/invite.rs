@@ -232,7 +232,10 @@ fn run(work: Work, dirs: &AppDirs, previous: Option<(Peer, String)>) -> Response
             // Save now: cancelling a subsequent save prompt cannot lose the
             // sole copy of a redeemed credential.
             book.remember(&project, Place::Secure(peer.clone()), &project, Some(key))
-                .map_err(teams::message)?;
+                .map_err(|error| match error {
+                    bae_platform::connections::Error::Keychain => KEYCHAIN,
+                    _ => teams::message(error),
+                })?;
             Ok(Done::Open(peer, project, Some(key.to_owned()), true))
         }
     }
@@ -451,6 +454,16 @@ impl Form {
         }
     }
 
+    fn failed(&mut self, error: &'static str) {
+        self.error = Some(error);
+        if error == KEYCHAIN && self.confirmed.take().is_some() {
+            // Do not automatically retry, reuse a ticket or read the clipboard.
+            self.input.clear();
+            self.focused = false;
+            self.error = Some("Cannot access the credential store. Paste an invitation to retry.");
+        }
+    }
+
     pub(crate) fn ui(&mut self, ctx: &Context, id: Id, cx: &PanelContext<'_>) -> Answer {
         if let Some(work) = self.pending.take() {
             self.start(ctx, cx, work);
@@ -458,7 +471,7 @@ impl Form {
         if let Some(result) = self.task.as_ref().and_then(|r| r.try_recv().ok()) {
             self.task = None;
             match result {
-                Err(error) => self.error = Some(error),
+                Err(error) => self.failed(error),
                 Ok(Done::Configure) => {
                     return Some(Some((ids::SHARE_HUB_DIALOG, true.into())));
                 }
@@ -657,7 +670,10 @@ impl Form {
                 }
             }
             if busy {
-                ui.label(tr("Connecting…"));
+                let label = tr("Connecting…");
+                #[cfg(target_os = "macos")]
+                let label = teams::keychain_status(ctx).unwrap_or(label);
+                ui.label(label);
             }
             if let Some(error) = self.error {
                 ui.colored_label(ui.visuals().warn_fg_color, tr(error));
@@ -794,6 +810,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (UNAVAILABLE, "连不上。请安装 Tailscale 或填写服务器地址。"),
     (KEYCHAIN, "系统钥匙串不可用，未保存密钥。"),
     (
+        "Cannot access the credential store. Paste an invitation to retry.",
+        "无法访问系统钥匙串，请重新粘贴邀请链接。",
+    ),
+    (
         "Server key mismatch. Connection stopped.",
         "指纹不符，已停止连接。",
     ),
@@ -806,3 +826,29 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "只有工程所有者能邀请或移除成员。",
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denied_credential_access_returns_to_a_fresh_paste_field() {
+        let link = format!(
+            "bae://join#v=1&project=film&fp={}&ticket={}&via=studio.test:443",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        let mut form = Form::review(Invitation::parse(&link));
+        assert!(form.confirmed.is_some());
+        form.focused = true;
+        form.failed(UNAVAILABLE);
+        assert!(form.confirmed.is_some());
+        form.failed(KEYCHAIN);
+        assert!(!form.focused && form.confirmed.is_none());
+        assert!(form.input.is_empty() && form.task.is_none() && form.pending.is_none());
+        assert!(form.error.is_some());
+        form.input = link;
+        assert!(form.entered().is_some());
+        assert!(form.confirmed.is_none() && form.pending.is_none());
+    }
+}
