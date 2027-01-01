@@ -1,0 +1,49 @@
+name: Compare manual strokes after reopening both projects
+on:
+  push:
+    branches: [tmp/roto-018-manual016]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      BAE_LANG: en-US
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the published 0.2.16 Windows archive
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.16/BAE-0.2.16-x86_64-windows.zip -OutFile old.zip
+          $digest = (Get-FileHash old.zip -Algorithm SHA256).Hash
+          if ($digest -ne '42cd8d6b54365643fd9c3b3532e6cef4396d990b363e8c9be1573c63ccf7b298') {throw $digest}
+          Write-Host "Release 0.2.16 SHA256 $digest"
+          Expand-Archive -LiteralPath old.zip -DestinationPath program
+          if (!(Test-Path program/bae.exe)) {throw 'No release binary'}
+          python -m pip install --quiet comtypes pillow
+          New-Item -Type Directory -Force results, work/home, work/bae
+          "BAE_HOME=$pwd/work/bae" >> $env:GITHUB_ENV
+          "HOME=$pwd/work/home" >> $env:GITHUB_ENV
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 53117191890
+          name: roto-016-pixels
+          path: first
+          github-token: ${{ github.token }}
+      - name: Save and reopen the release-native manual control, compare RGBA and check archived data
+        run: python -u tools/windows/r18_reader.py first program/bae.exe results
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: roto-016-manual
+          path: |
+            results/checks.json
+            results/*/*.png
+            results/*/*.json
+            results/*/bae.txt
+          retention-days: 5
