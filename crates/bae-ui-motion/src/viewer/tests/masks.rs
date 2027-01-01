@@ -187,3 +187,54 @@ fn feather_hold_and_angle_target_only_the_right_clicked_point() {
     h.right_click(275., 125.);
     assert!(h.labeled("Hold").is_some());
 }
+
+/// GetAsyncKeyState may report up before the window receives its button-up.
+/// A genuinely lost release or a change of focus must still cancel the edit.
+#[test]
+fn feedback019_mask_release_can_follow_the_physical_sample() {
+    use bae_ui::dock::{ScreenPointer, gesture};
+    for (release, blur) in [(true, false), (false, false), (true, true)] {
+        let mut h = H::new();
+        let layer = h.solid([200., 100.], [320., 180.]);
+        h.run(
+            "mask.create",
+            json!({"layer":layer, "kind":"rect", "position":[100.,50.], "size":[100.,50.]}),
+        );
+        let mask = h.children(&layer.child("masks").unwrap())[0].clone();
+        let before = h.bezier(&mask).vertices[2];
+        let (x, y) = (before[0] + 220., before[1] + 130.);
+        let to = (x + 25., y + 15.);
+        h.select(&[&layer]);
+        h.tools().lock().set(Tool::Selection);
+        let m = Modifiers::NONE;
+        h.click(x, y, m);
+        h.drag_to((x, y), to, m);
+        assert!(h.viewer.select.path_dragging());
+        let up = Some(ScreenPointer {
+            pos: h.screen(to.0, to.1),
+            down: false,
+        });
+        assert!(gesture::sample(&h.ctx, up, true));
+        let events = if blur {
+            vec![Event::WindowFocused(false)]
+        } else {
+            Vec::new()
+        };
+        assert!(h.frame(events, m).invocations.is_empty());
+        assert!(!gesture::sample(&h.ctx, up, false));
+        if !release {
+            assert!(h.frame(Vec::new(), m).invocations.is_empty());
+        }
+        let r = h.release(to, m);
+        if release && !blur {
+            assert_eq!(r.invocations.len(), 1);
+            h.apply(&r);
+            let after = h.bezier(&mask).vertices[2];
+            assert!((after[0] - before[0] - 25.).abs() < 1e-5);
+            assert!((after[1] - before[1] - 15.).abs() < 1e-5);
+        } else {
+            assert!(r.invocations.is_empty());
+            assert_eq!(h.bezier(&mask).vertices[2], before);
+        }
+    }
+}
