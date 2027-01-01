@@ -818,16 +818,17 @@
 
 ### AE-CMP-046 · Mask motion blur (蒙版运动模糊)
 
-- **What it does:** Controls whether a mask's own path animation is motion-blurred.
+- **What it does:** Controls motion blur of the mask path and Mask Expansion (蒙版扩展).
+- **Measured in AE 26.2.1:** A 72 px radius circle with expansion keyed from 0 to 32 px, 32 to 0 px or 0 to −32 px over two frames has the same 8 px center-line alpha ramp as the equivalent radius animation on the middle frame (180° shutter, −90° phase, 16 samples). Maximum whole-image alpha difference between the two AE renders was 2 levels in 8 bpc.
 - **Exact semantics:**
   - Values (scripting `MaskMotionBlur`): Same As Layer (与图层相同, `SAME_AS_LAYER`, default), On (打开（译名待核）, `ON`), Off (关闭（译名待核）, `OFF`).
   - Same As Layer: the mask is evaluated at each motion-blur sub-sample time when the layer's Motion Blur switch and the comp's Motion Blur enable are on.
-  - On: mask path is sampled at the sub-sample times even if the layer's Motion Blur switch is off (Adobe help: "regardless of the setting of the Enable Motion Blur switch for the layer"); the comp-level Enable Motion Blur / Render Settings motion blur still gate it (UNVERIFIED for the comp-level gate).
+  - On: mask path and expansion are sampled at the sub-sample times even if the layer's Motion Blur switch is off (Adobe help: "regardless of the setting of the Enable Motion Blur switch for the layer"); the comp-level Enable Motion Blur / Render Settings motion blur still gate it (UNVERIFIED for the comp-level gate).
   - Off: mask evaluated at the frame time only, while the layer's transform is still blurred.
   - Sub-sample times and weighting come from the comp's Shutter Angle / Phase / Samples Per Frame (see transform-keyframes-expressions.md, motion-blur sampling; AE-CMP-064 Motion blur rendering).
 - **Priority:** P1
 - **Owner:** bae-render (+ bae-anim)
-- **Notes:** Layer > Mask > Motion Blur menu; scripting `MaskPropertyGroup.maskMotionBlur`. Source: https://helpx.adobe.com/after-effects/using/assorted-animation-tools.html (Motion blur). Implementation hint: for raster layers the masked source is rendered per sub-sample only when the mask path actually changes within the shutter interval; otherwise reuse one masked source for all sub-samples.
+- **Notes:** Layer > Mask > Motion Blur menu; scripting `MaskPropertyGroup.maskMotionBlur`. Source: https://helpx.adobe.com/after-effects/using/assorted-animation-tools.html (Motion blur). Implementation hint: for raster layers the masked source is rendered per sub-sample only when the mask path or expansion changes within the shutter interval; otherwise reuse one masked source for all sub-samples.
 
 ### AE-CMP-047 · RotoBezier masks (RotoBezier 蒙版（译名待核）)
 
