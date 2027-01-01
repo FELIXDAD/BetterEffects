@@ -498,9 +498,12 @@ const NEW_VERSION: &str = "the new version";
 /// Runs the GUI until the window closes. Returns the process exit code.
 pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStore>) -> ExitCode {
     // The UI's system fonts load while the window and GPU are being set up.
-    bae_ui::theme::prefetch_system_ui_fonts();
-    crate::i18n::init_from_env();
     let dirs = app.resource::<AppDirs>().cloned();
+    bae_ui::theme::prefetch_cached_system_ui_fonts(
+        dirs.as_ref().map(|d| d.cache.as_path()),
+        bae_platform::settings::write_atomic,
+    );
+    crate::i18n::init_from_env();
 
     // One GUI per user, except for smoke tests (CI, or next to a running instance).
     let mut instance = match (&dirs, global.smoke_test) {

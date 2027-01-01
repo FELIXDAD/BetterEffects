@@ -1,24 +1,90 @@
+//! A tiny, disposable cache for the chosen UI faces. Never bake font paths into it.
 use super::SystemFont;
 use fontique::SourceKind;
-use std::path::Path;
+use std::{
+    fs::File,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Read,
+    path::Path,
+};
+
+// A four-byte offset and an eight-byte fingerprint per face. Include the
+// offset itself in the fingerprint so even a partial write is a cache miss.
+// Bump the filename version if the glyphs or alignment formula change.
+const RECORD: usize = 12;
 
 #[derive(Default)]
-pub(super) struct InkCache;
+pub(super) struct InkCache {
+    enabled: bool,
+    previous: Vec<u8>,
+    current: Vec<u8>,
+}
 
 impl InkCache {
-    pub(super) fn load(_: Option<&Path>) -> Self {
-        Self
+    pub(super) fn load(path: Option<&Path>) -> Self {
+        let Some(path) = path else {
+            return Self::default();
+        };
+        let mut previous = Vec::new();
+        if let Ok(file) = File::open(path) {
+            let _ = file.take((RECORD * 8) as u64).read_to_end(&mut previous);
+        }
+        Self {
+            enabled: true,
+            previous,
+            current: Vec::new(),
+        }
     }
+
     pub(super) fn offset(
         &mut self,
-        _: &SystemFont,
-        _: &SourceKind,
+        face: &SystemFont,
+        source: &SourceKind,
         measure: impl FnOnce() -> f32,
     ) -> f32 {
-        measure()
+        if !self.enabled || face.name == "ui-symbols" {
+            return measure();
+        }
+        let SourceKind::Path(path) = source else {
+            return measure();
+        };
+        let Ok(file) = path.metadata() else {
+            return measure();
+        };
+        let Ok(time) = file.modified() else {
+            return measure();
+        };
+        let mut key = DefaultHasher::new();
+        (
+            path,
+            file.len(),
+            time,
+            face.name,
+            face.index,
+            face.weight.map(f32::to_bits),
+        )
+            .hash(&mut key);
+        let fingerprint = |value: &[u8]| {
+            let mut h = key.clone();
+            h.write(value);
+            h.finish().to_le_bytes()
+        };
+        for record in self.previous.chunks_exact(RECORD) {
+            let (value, check) = record.split_first_chunk::<4>().unwrap();
+            if check == fingerprint(value) {
+                self.current.extend_from_slice(record);
+                return f32::from_le_bytes(*value);
+            }
+        }
+        let value = measure();
+        let bytes = value.to_le_bytes();
+        self.current.extend_from_slice(&bytes);
+        self.current.extend_from_slice(&fingerprint(&bytes));
+        value
     }
+
     pub(super) fn changes(&self) -> Option<&[u8]> {
-        Some(&[])
+        (self.current != self.previous).then_some(&self.current)
     }
 }
 

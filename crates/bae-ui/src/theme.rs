@@ -684,8 +684,8 @@ pub fn system_ui_fonts() -> &'static [SystemFont] {
     &found_fonts().ui
 }
 
-#[cfg(test)]
 mod ink_cache;
+use ink_cache::InkCache;
 
 /// The fonts found on this system.
 struct Found {
@@ -695,25 +695,47 @@ struct Found {
     plain: Vec<SystemFont>,
 }
 
+static FONTS: std::sync::OnceLock<Found> = std::sync::OnceLock::new();
+
 fn found_fonts() -> &'static Found {
-    static FONTS: std::sync::OnceLock<Found> = std::sync::OnceLock::new();
-    FONTS.get_or_init(find_system_ui_fonts)
+    FONTS.get_or_init(|| find_system_ui_fonts(&mut InkCache::default()))
 }
 
 /// Starts [`system_ui_fonts`] on a background thread, so the font lookup (about 20 ms:
 /// fontique scans the installed fonts) overlaps startup work such as creating the GPU
 /// device instead of delaying the first frame.
 pub fn prefetch_system_ui_fonts() {
+    prefetch(None);
+}
+
+type WriteCache = fn(&std::path::Path, &[u8]) -> std::io::Result<()>;
+
+/// As [`prefetch_system_ui_fonts`], reusing measurements from the app's local cache.
+pub fn prefetch_cached_system_ui_fonts(dir: Option<&std::path::Path>, write_atomic: WriteCache) {
+    prefetch(dir.map(|d| (d.join("ui-ink-v1.bin"), write_atomic)));
+}
+
+fn prefetch(cache: Option<(std::path::PathBuf, WriteCache)>) {
     let _ = std::thread::Builder::new()
         .name("bae-ui-fonts".into())
-        .spawn(|| {
-            system_ui_fonts();
+        .spawn(move || {
+            let mut ink = InkCache::default();
+            FONTS.get_or_init(|| {
+                ink = InkCache::load(cache.as_ref().map(|(p, _)| p.as_path()));
+                find_system_ui_fonts(&mut ink)
+            });
+            // Publish all faces together before starting any disk write.
+            if let Some((path, write)) = cache
+                && let Some(data) = ink.changes()
+            {
+                let _ = write(&path, data);
+            }
         });
 }
 
-fn find_system_ui_fonts() -> Found {
+fn find_system_ui_fonts(ink: &mut InkCache) -> Found {
     let started = std::time::Instant::now();
-    let fonts = find_system_ui_fonts_uncached();
+    let fonts = find_system_ui_fonts_uncached(ink);
     let families: Vec<&str> = fonts.ui.iter().map(|f| f.family).collect();
     tracing::info!(
         "UI fonts: {} ({:.1} ms)",
@@ -723,7 +745,7 @@ fn find_system_ui_fonts() -> Found {
     fonts
 }
 
-fn find_system_ui_fonts_uncached() -> Found {
+fn find_system_ui_fonts_uncached(ink: &mut InkCache) -> Found {
     use fontique::{
         Collection, CollectionOptions, FallbackKey, FamilyId, GenericFamily, Language, Script,
         SourceCache,
@@ -790,6 +812,12 @@ fn find_system_ui_fonts_uncached() -> Found {
     let symbols = named(&mut collection, &["Apple Symbols", "Segoe UI Symbol"]);
 
     let mut out = Vec::new();
+    let mut add = |mut face: SystemFont, source: &fontique::SourceKind| {
+        face.y_offset_factor = ink.offset(&face, source, || {
+            ink_offset(&face, face.data).unwrap_or_default()
+        });
+        out.push(face);
+    };
     for (name, id) in [
         ("ui-text", ui),
         (CJK_TEXT, cjk),
@@ -810,14 +838,17 @@ fn find_system_ui_fonts_uncached() -> Found {
         };
         // The UI keeps its fonts for the life of the process.
         let blob: &'static fontique::Blob<u8> = Box::leak(Box::new(blob));
-        out.push(SystemFont {
-            name,
-            family: Box::leak(family.name().to_owned().into_boxed_str()),
-            data: blob.data(),
-            index: font.index(),
-            weight: None,
-            y_offset_factor: 0.0,
-        });
+        add(
+            SystemFont {
+                name,
+                family: Box::leak(family.name().to_owned().into_boxed_str()),
+                data: blob.data(),
+                index: font.index(),
+                weight: None,
+                y_offset_factor: 0.0,
+            },
+            font.source().kind(),
+        );
     }
     // The semibold faces of the UI and Chinese fonts (AE's bold labels): a
     // static Semibold / Bold face (Segoe UI Semibold, PingFang SC Semibold,
@@ -856,17 +887,17 @@ fn find_system_ui_fonts_uncached() -> Found {
             continue;
         };
         let blob: &'static fontique::Blob<u8> = Box::leak(Box::new(blob));
-        out.push(SystemFont {
-            name,
-            family: Box::leak(family.name().to_owned().into_boxed_str()),
-            data: blob.data(),
-            index: font.index(),
-            weight,
-            y_offset_factor: 0.0,
-        });
-    }
-    for face in &mut out {
-        face.y_offset_factor = ink_offset(face, face.data).unwrap_or_default();
+        add(
+            SystemFont {
+                name,
+                family: Box::leak(family.name().to_owned().into_boxed_str()),
+                data: blob.data(),
+                index: font.index(),
+                weight,
+                y_offset_factor: 0.0,
+            },
+            font.source().kind(),
+        );
     }
     let mut plain = Vec::new();
     for face in [Face::Arial, Face::Tahoma, Face::Trebuchet] {
