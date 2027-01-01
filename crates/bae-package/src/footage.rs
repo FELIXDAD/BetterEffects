@@ -85,15 +85,25 @@ fn publish(source: &Path, dest: &Path, hash: &str) -> io::Result<()> {
 /// Only a managed basename in the reserved directory opts into relocation.
 /// Verify the digest before publishing, even for a project from another host.
 pub(crate) fn relocate(file: &mut AssetFile, parent: &Path) -> Result<(), PackageError> {
-    if file.is_embedded() {
-        return Ok(());
+    if !file.is_embedded()
+        && let Some(dest) = copy_beside(Path::new(&file.original), parent)?
+    {
+        let copy = AssetFile::from_path(&dest, None, false).map_err(io_err(&dest))?;
+        file.original = copy.original;
+        file.mtime_ms = copy.mtime_ms;
+        file.size = copy.size;
     }
-    let source = Path::new(&file.original);
+    Ok(())
+}
+
+/// Carry a managed file along with a native project or an interchange export.
+/// Ordinary footage keeps its original location.
+pub fn copy_beside(source: &Path, parent: &Path) -> Result<Option<PathBuf>, PackageError> {
     let Some(dir) = source.parent().filter(|d| d.ends_with(DIR)) else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(hash) = source.file_stem().and_then(|s| s.to_str()) else {
-        return Ok(());
+        return Ok(None);
     };
     if hash.len() != 64
         || !hash.bytes().all(|b| b.is_ascii_hexdigit())
@@ -103,15 +113,11 @@ pub(crate) fn relocate(file: &mut AssetFile, parent: &Path) -> Result<(), Packag
             Some("png" | "jpg" | "mov" | "mp4" | "wav" | "mp3" | "glb")
         )
     {
-        return Ok(());
+        return Ok(None);
     }
     let dest = parent.join(DIR).join(source.file_name().unwrap());
     publish(source, &dest, hash).map_err(io_err(&dest))?;
-    let copy = AssetFile::from_path(&dest, None, false).map_err(io_err(&dest))?;
-    file.original = copy.original;
-    file.mtime_ms = copy.mtime_ms;
-    file.size = copy.size;
-    Ok(())
+    Ok(Some(dest))
 }
 
 #[cfg(test)]
