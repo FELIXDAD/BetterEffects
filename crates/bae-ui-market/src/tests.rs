@@ -320,7 +320,7 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
         h.query_by_label("Allow and Install").is_some()
     });
     assert!(
-        h.query_by_label_contains("change the open project")
+        h.query_by_label_contains("Edit the project, including writing expressions")
             .is_some()
     );
     assert!(h.state().store().get("org.bae.stagger").is_err());
