@@ -323,7 +323,11 @@ jobs:
       - name: Package
         id: package
         run: |
-          cargo xtask dist --no-build
+          if [[ "$PACKAGES_ONLY" == true ]]; then
+            cargo xtask dist --no-build --official
+          else
+            cargo xtask dist --no-build
+          fi
           version="$(jq -er .version size-report.json)"
           if [[ "$RUNNER_OS" == macOS ]]; then
             archive="target/dist/BAE-$version-aarch64-macos.dmg"
