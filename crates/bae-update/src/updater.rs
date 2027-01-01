@@ -597,8 +597,8 @@ mod team_versions {
         let dirs = bae_platform::AppDirs::under_root(folder.path());
         let build = Product::bae("0.2.18");
         let updater = Updater::new(build, folder.path().join("bae"), &dirs, || {});
-        let next = Version(0, 2, 19);
-        let latest = Version(0, 2, 20);
+        let next = Version::parse("0.2.19").unwrap();
+        let latest = Version::parse("0.2.20").unwrap();
         for invalid in [
             "0.2.17",
             "0.2.18",
