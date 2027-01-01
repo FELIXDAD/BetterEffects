@@ -1,0 +1,65 @@
+name: Linux 018 verification
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info squashfs-tools > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          cache-on-failure: true
+          save-if: true
+      - name: First key in a new composition text field
+        run: |
+          set -eo pipefail
+          file=crates/bae-ui-motion/src/viewer/type_tool.rs
+          cp "$file" "$RUNNER_TEMP/changed.rs"
+          git show 7e90891bd58:"$file" > "$file"
+          test_ime() {
+            cargo test --locked -p bae-ui-motion --lib -- wayland_enables_the_input_method_before_the_first_keystroke "$@" 2>&1
+          }
+          if test_ime | tee results/before.txt; then
+            echo "Baseline already passed, check the desktop protocol separately."
+          else
+            grep -q 'the first letter must go to the IME' results/before.txt
+          fi
+          cp "$RUNNER_TEMP/changed.rs" "$file"
+          touch "$file"
+          git diff --exit-code -- "$file"
+          test_ime type_tool_takes_input_method_composition type_tool_click_and_type_makes_point_text type_tool_drag_makes_paragraph_text | tee results/after.txt
+          grep -q 'test result: ok. 4 passed' results/after.txt
+          cargo clippy --locked -p bae-ui-motion --all-targets -- -D warnings 2>&1 | tee results/clippy.txt
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-018-results
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
