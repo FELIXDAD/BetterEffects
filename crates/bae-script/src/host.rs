@@ -1198,7 +1198,8 @@ impl RunState<'_, '_, '_> {
             // including when the instance still uses its implicit default.
             Some(Value::Int(_)) | None
                 if self.effect_param(path, attr, |p| {
-                    matches!(p.kind, bae_model::ParamKind::Slider { integer: true, .. })
+                    !p.flags.cannot_animate
+                        && matches!(p.kind, bae_model::ParamKind::Slider { integer: true, .. })
                 }) == Some(true) =>
             {
                 ("OneD", true)
@@ -1939,7 +1940,7 @@ impl RunState<'_, '_, '_> {
                         "zh": zh.map(|(_, name)| name),
                         "matchName": p.match_name,
                         "attr": bae_model::effect::param_attr(p.id),
-                        "range": param_range(&p.kind),
+                        "range": param_range(p),
                         "menu": match &p.kind {
                             bae_model::ParamKind::Popup { options } => json!(options),
                             _ => Json::Null,
@@ -1972,8 +1973,9 @@ impl RunState<'_, '_, '_> {
 
 /// What AE says of an effect parameter's least and greatest value and unit
 /// (`property_data.js` has the other properties').
-fn param_range(kind: &bae_model::ParamKind) -> Json {
+fn param_range(param: &bae_model::EffectParamDef) -> Json {
     use bae_model::ParamKind;
+    let kind = &param.kind;
     let plain = |unit: &str, expression: bool| json!({"unit": unit, "varies": expression, "expression": expression});
     let range = |unit: &str| match kind.range() {
         Some([min, max]) => {
@@ -1982,14 +1984,20 @@ fn param_range(kind: &bae_model::ParamKind) -> Json {
         None => plain(unit, true),
     };
     match kind {
-        ParamKind::Slider { display, .. } => {
+        ParamKind::Slider {
+            display, integer, ..
+        } => {
             let unit = match display.as_str() {
                 "percent" | "fraction" => "%",
                 "pixels" => "px",
                 "degrees" => "deg",
                 _ => "",
             };
-            range(unit)
+            let mut limits = range(unit);
+            if *integer && param.flags.cannot_animate {
+                limits["varies"] = json!(false);
+            }
+            limits
         }
         ParamKind::Checkbox | ParamKind::Popup { .. } | ParamKind::Color => range(""),
         ParamKind::Angle => plain("deg", true),
