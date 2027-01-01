@@ -34,21 +34,22 @@ PF AE Adv App Suite	PF_InfoDrawText3Plus	part	自绘交互按事件返回，其�
 PF AE Adv App Suite	PF_AppendInfoText	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_SetProjectDirty	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变、窗口要不要重画
-PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_SaveBackgroundState	part	每个线程分别保存焦点。窗口不可见时也为嵌套恢复保留位置，未核实此时的 AE 返回码
+PF AE Adv App Suite	PF_ForceForeground	part	请求桌面激活 BAE，窗口不存在或系统拒绝时保留兼容答复并记名。重入激活只更新原请求
+PF AE Adv App Suite	PF_RestoreBackgroundState	part	只在自己激活的宿主仍在前台时交还焦点，切换到别处或窗口关闭后不动
 PF AE Adv App Suite	PF_SaveProject	part	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
-PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
+PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	按存活的自绘上下文识别停用状态。没有事件时取当前对话实例，不认识的句柄按启用处理
 PF AE App Suite	PF_CreateNewAppProgressDialog	part	连接宿主时展示最近创建的进度及取消按钮。独立运行无窗口
 PF AE App Suite	PF_AppProgressDialogUpdate	part	更新百分比或不定长进度并返回用户取消状态。独立运行不能取消
 AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘按事件取当前工具，其他命令查询宿主工具条。旧版映射待核
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘按事件取当前工具，其他命令查询宿主工具条。旧版映射待核
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	命令期间操作宿主当前工具条，自绘时同次回读。无对应工具待核
 AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
-PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
-PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
-PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
+PF AE Channel Suite	PF_GetLayerChannelCount	part	画帧时按需枚举平面 EXR，其他素材不提供附加通道
+PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	先列原始通道，再列组合。已量的 EXR 越界返回 9997，无通道的纯色返回 9985
+PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	实测平面 EXR 按类型只命中深度，法线、运动和整数编号按索引读取
+PF AE Channel Suite	PF_CheckoutLayerChannel	part	按求值后的源时间读取平面 EXR 浮点或整数通道，17×5 半分辨率取 9×3。序列非当前帧待核
 PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
@@ -99,10 +100,10 @@ AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回�
 AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后旧流的身份待核
 AEGP Render Options Suite	AEGP_SetFieldRender	part	按缩采样后整图行号选择上下场，再裁区域，另一场透明。等待 AE 各行实测
 AEGP Render Options Suite	AEGP_GetFieldRender	part	按缩采样后整图行号选择上下场，再裁区域，另一场透明。等待 AE 各行实测
-AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
-AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	记得住，画的时候不看
-AEGP Render Options Suite	AEGP_SetRenderQuality	part	记得住，画的时候不看
-AEGP Render Options Suite	AEGP_GetRenderQuality	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	合成同步和后台取帧采用草稿或最佳质量和参考图层开关。当前编辑器独立取图，避开正在请求的效果，结果待核
+AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	合成同步和后台取帧采用草稿或最佳质量和参考图层开关。当前编辑器独立取图，避开正在请求的效果，结果待核
+AEGP Render Options Suite	AEGP_SetRenderQuality	part	合成同步和后台取帧采用草稿或最佳质量和参考图层开关。当前编辑器独立取图，避开正在请求的效果，结果待核
+AEGP Render Options Suite	AEGP_GetRenderQuality	part	合成同步和后台取帧采用草稿或最佳质量和参考图层开关。当前编辑器独立取图，避开正在请求的效果，结果待核
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。预览网格不够时另绘原始分辨率，再按请求步长采样
 event	PF_Event_KEYDOWN	part	点过插件自己画的控件或手柄以后，按键先给它，它不要的才是 BAE 的快捷键；AE 只要选中效果就给
 event	PF_Event_IDLE	part	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次
@@ -116,8 +117,8 @@ AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	宿主按当前显示变换分批转换预乘颜色，未管理时原样复制。待 AE 实测
 AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
-AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
-AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
+AEGP Render Suite	AEGP_RenderNewItemSoundData	part	合成和素材按项目编号及时间取样。帧内根据首次请求重新求值，其他项目的实机结果待核
+AEGP Item Suite	AEGP_RenderNewItemSoundData	part	合成和素材按项目编号及时间取样。帧内根据首次请求重新求值，其他项目的实机结果待核
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	常驻插件按工程快照后台取图，回到原线程交图。选项独立，支持批内取消。编辑器输入和当前帧由所在命令取图
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	自绘按用途与取图设置缓存，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器
