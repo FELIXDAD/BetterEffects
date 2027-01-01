@@ -83,47 +83,14 @@ pub enum Target {
 
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Target::Folder(path) => f.debug_tuple("Folder").field(path).finish(),
+        // A panic report must never reveal an address, share path, query,
+        // invitation or credential.
+        f.write_str(match self {
+            Self::Folder(_) => "Folder(..)",
             #[cfg(feature = "hub")]
-            Target::Hub { url, token } => f
-                .debug_struct("Hub")
-                // Never print the secret, also not the `?token=` form.
-                .field("url", &redact_token(url))
-                .field("token", &token.as_ref().map(|_| "…"))
-                .finish(),
-        }
+            Self::Hub { .. } => "Hub(..)",
+        })
     }
-}
-
-/// `url` with the value of a `token` query parameter (the hub's alternative to
-/// the header) replaced by `…`.
-#[cfg(feature = "hub")]
-fn redact_token(url: &str) -> std::borrow::Cow<'_, str> {
-    let Some((base, rest)) = url.split_once('?') else {
-        return url.into();
-    };
-    let (query, fragment) = match rest.split_once('#') {
-        Some((q, f)) => (q, Some(f)),
-        None => (rest, None),
-    };
-    let is_token = |pair: &str| {
-        let key = pair.split_once('=').map_or(pair, |(k, _)| k);
-        key.eq_ignore_ascii_case("token")
-    };
-    if !query.split('&').any(is_token) {
-        return url.into();
-    }
-    let query: Vec<&str> = query
-        .split('&')
-        .map(|pair| if is_token(pair) { "token=…" } else { pair })
-        .collect();
-    let mut out = format!("{base}?{}", query.join("&"));
-    if let Some(f) = fragment {
-        out.push('#');
-        out.push_str(f);
-    }
-    out.into()
 }
 
 impl Target {
@@ -914,7 +881,7 @@ impl std::fmt::Debug for Connection {
         f.debug_struct("Connection")
             .field("target", &self.target)
             .field("client", &self.config.client)
-            .field("status", &self.status())
+            .field("online", &self.is_online())
             .finish_non_exhaustive()
     }
 }
@@ -3657,46 +3624,25 @@ mod tests {
     }
 
     #[test]
-    fn the_token_is_not_printed() {
-        let t = Target::Folder(PathBuf::from("x"));
-        assert!(format!("{t:?}").contains('x'));
+    fn connection_debug_output_has_no_address_or_token() {
+        let folder = Target::Folder(PathBuf::from("private-share"));
+        assert!(!format!("{folder:?}").contains("private-share"));
         #[cfg(feature = "hub")]
         {
-            let t = Target::Hub {
-                url: "ws://nas/projects/a".into(),
-                token: Some("very-secret-token".into()),
+            let hub = Target::Hub {
+                url: "ws://private-host/projects/a?token=private-query#private-invite".into(),
+                token: Some("private-token".into()),
             };
-            assert!(!format!("{t:?}").contains("very-secret"));
-            // The query parameter form (spec 3.1), also in a connection.
-            for url in [
-                "ws://nas/projects/a?token=very-secret-token",
-                "ws://nas/projects/a?x=1&TOKEN=very-secret-token#top",
-                "ws://nas/projects/a?token",
-            ] {
-                let t = Target::Hub {
-                    url: url.into(),
-                    token: None,
-                };
-                let shown = format!("{t:?}");
-                assert!(!shown.contains("very-secret"), "{shown}");
-                assert!(shown.contains("token=…"), "{shown}");
-            }
-            assert!(
-                format!("{:?}", redact_token("ws://nas/projects/a?x=1&y=2#f"))
-                    .contains("x=1&y=2#f")
-            );
+            assert!(!format!("{hub:?}").contains("private"));
             let c = Connection::start(
                 Target::Hub {
-                    url: "ws://127.0.0.1:9/projects/a?token=very-secret-token&x=1".into(),
+                    url: "ws://127.0.0.1:9/projects/a?token=private-token&x=1".into(),
                     token: None,
                 },
                 ConnectionConfig::new(ClientId::new("u").unwrap(), quiet()),
             );
             let shown = format!("{c:?}");
-            assert!(
-                !shown.contains("very-secret") && shown.contains("x=1"),
-                "{shown}"
-            );
+            assert!(!shown.contains("private") && !shown.contains("127.0.0.1"));
         }
     }
 
