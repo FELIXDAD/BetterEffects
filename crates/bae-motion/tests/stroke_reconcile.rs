@@ -152,7 +152,17 @@ fn check(stage: &Stage, expected: &[i32], edge: bool) {
     assert_eq!(modes[0], 3.);
     for &n in expected {
         let x = f64::from(n);
+        let mode = match n {
+            1 => bae_vision::SELECTION_BRUSH,
+            2 => bae_vision::QUICK_SELECTION,
+            _ => bae_vision::KEEPS_NEAR,
+        };
         let r = (4. + x) * if n == 2 && !edge { -1. } else { 1. };
+        let r = if edge {
+            r
+        } else {
+            bae_vision::stroke_radius(mode, r)
+        };
         let brush = [0., r, x, 25., x, 25., 0., r, x, 25., x + 1., 26.];
         let pos = values[6..]
             .as_chunks::<12>()
@@ -161,7 +171,6 @@ fn check(stage: &Stage, expected: &[i32], edge: bool) {
             .position(|v| *v == brush)
             .expect("missing stroke");
         if !edge {
-            let mode = if n == 1 || n == 2 { x } else { 0. };
             assert_eq!(modes[1 + 2 * pos..3 + 2 * pos], [mode; 2]);
         }
     }
