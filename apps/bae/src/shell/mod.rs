@@ -6376,7 +6376,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 let mut floats = floats.borrow_mut();
                 let typing_float = floats.focused().filter(|f| f.typing);
                 if let Some(view) = self.view.as_mut()
-                    && menu::field_takes(&inv.id, bae_ui::keymap::repeats_lines(&view.egui_ctx))
+                    && menu::field_takes(
+                        &inv.id,
+                        keys.is_some() && bae_ui::keymap::repeats_lines(&view.egui_ctx),
+                    )
                     && (view.egui_ctx.text_edit_focused() || typing_float.is_some())
                 {
                     let event = menu::text_edit_event(&inv.id, || {
@@ -6400,7 +6403,11 @@ impl ApplicationHandler<UserEvent> for Shell {
                 drop(floats);
                 // Queued behind the edits the last frame produced (about_to_wait
                 // runs them in order), not ahead of them.
-                self.pending.push(inv);
+                self.pending.push(if keys.is_none() {
+                    menu::clicked(inv)
+                } else {
+                    inv
+                });
             }
             UserEvent::AexDialog(result) => self.finish_aex_dialog(event_loop, *result),
             UserEvent::AexAnswer(result, step) => self.apply_aex_answer(*result, step),

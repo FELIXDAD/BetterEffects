@@ -556,6 +556,8 @@ pub struct TimelinePanel {
     /// started from (a pick whip or the language menu changing the stored
     /// expression meanwhile replaces the text).
     expr_edit: Option<(PrimPath, String, String, String)>,
+    /// A menu click while typing finishes the draft before copying the layer.
+    duplicate_after_edit: Option<Invocation>,
     /// The field being edited: its text and selection (chars), for the pick whip
     /// and the language menu, which take its focus.
     expr_caret: Option<(PrimPath, String, String, std::ops::Range<usize>)>,
@@ -1793,6 +1795,14 @@ impl Panel for TimelinePanel {
             return true;
         }
         match action.id.as_str() {
+            actions::ids::DUPLICATE
+                if action.params["from_menu"] == true
+                    && (self.expr_edit.is_some()
+                        || self.graph_mode && self.graph.settings.show_expression_editor) =>
+            {
+                self.duplicate_after_edit = Some(action.clone());
+                true
+            }
             id @ (actions::ids::TOGGLE_SWITCHES_MODES | actions::ids::TOGGLE_PARENT_COLUMN) => {
                 self.toggle_columns(id);
                 true
@@ -1836,6 +1846,29 @@ impl Panel for TimelinePanel {
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        if let Some(action) = self.duplicate_after_edit.take() {
+            // Let the usual focus-loss handler submit the draft first. Both
+            // the timeline rows and the graph expression strip use it.
+            if bae_ui::keymap::repeats_lines(ui.ctx()) {
+                ui.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+            }
+            cx.one_step_of(&action, |cx| {
+                self.show_panel(ui, cx);
+                let session = common::session(cx.resources);
+                actions::handle(&action, cx, &session);
+            });
+        } else {
+            self.show_panel(ui, cx);
+        }
+    }
+}
+
+impl TimelinePanel {
+    fn show_panel(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         self.waveforms.cache = cx
             .resources
             .get::<std::sync::Arc<bae_media::conform::ConformedAudio>>()
