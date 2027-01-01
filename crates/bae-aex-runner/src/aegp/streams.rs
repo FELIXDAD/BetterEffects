@@ -1187,6 +1187,17 @@ unsafe extern "C" fn effect_stream(
     }
 }
 
+/// The same property names are used for idle and render-time mask handles.
+pub(super) fn mask_property(which: i32) -> Option<&'static str> {
+    Some(match which {
+        OUTLINE => "ADBE Mask Shape",
+        MASK_OPACITY => "ADBE Mask Opacity",
+        MASK_FEATHER => "ADBE Mask Feather",
+        MASK_EXPANSION => "ADBE Mask Offset",
+        _ => return None,
+    })
+}
+
 /// AEGP_GetNewMaskStream.
 unsafe extern "C" fn new_mask_stream(
     _: ae::AEGP_PluginID,
@@ -1197,12 +1208,8 @@ unsafe extern "C" fn new_mask_stream(
     // SAFETY: the plug-in's out value.
     let _ = unsafe { fresh(out) };
     if !draws() {
-        let name = match which as i32 {
-            OUTLINE => "ADBE Mask Shape",
-            MASK_OPACITY => "ADBE Mask Opacity",
-            MASK_FEATHER => "ADBE Mask Feather",
-            MASK_EXPANSION => "ADBE Mask Offset",
-            _ => return bad(),
+        let Some(name) = mask_property(which as i32) else {
+            return bad();
         };
         // SAFETY: the plug-in's mask handle and out value, in a command or an idle hook.
         return match unsafe { (super::masks::property(m, Some(name)), fresh(out)) } {

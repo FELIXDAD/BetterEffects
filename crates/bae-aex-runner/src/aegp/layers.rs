@@ -41,7 +41,7 @@ pub(super) fn sent(layer: ae::AEGP_LayerH) -> Option<(u32, LayerFacts)> {
     let frame = unsafe { running() }?.frame.as_mut()?;
     // SAFETY: frame layer handles are `When`s.
     let id = unsafe { layer.cast::<When>().as_ref() }?.layer.id;
-    let facts = frame.slot(id)?.facts.clone();
+    let facts = frame.slot(id).and_then(|slot| slot.facts.clone());
     if facts.is_none() {
         frame.want_layers(LayerDetail::Facts);
     }
@@ -759,6 +759,13 @@ unsafe extern "C" fn video_really_on(layer: ae::AEGP_LayerH, on: *mut ae::A_Bool
     if let Some((id, f)) = sent(layer) {
         // SAFETY: the plug-in's out value.
         return unsafe { put(on, ae::A_Boolean::from(f.enabled && active(id, &f))) };
+    }
+    if draws() {
+        // sent() requested the missing facts for the retry. An idle script
+        // cannot answer on this thread, and missing facts do not mean off.
+        // SAFETY: clear the plug-in's out value on failure.
+        let _ = unsafe { fresh(on) };
+        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
     }
     let body = "var solo = false; for (var i = 1; i <= c.numLayers; i++) \
                 if (c.layer(i).solo && c.layer(i).hasVideo) solo = true; \
@@ -1671,6 +1678,18 @@ pub(super) mod tests {
             origin: [0, 0],
             pixels: &mut pixels,
         };
+        // A pre-render can start with just the effect layer and no comp slots.
+        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
+            let layer = std::ptr::from_mut(&mut call.frame.as_mut().unwrap().when).cast();
+            let mut active = 1;
+            // SAFETY: the effect layer and a local out value.
+            assert_ne!(unsafe { video_really_on(layer, &mut active) }, ok());
+            assert_eq!(active, 0);
+            assert_eq!(
+                call.frame.as_ref().unwrap().layers_wanted,
+                Some(LayerDetail::Facts)
+            );
+        });
         let comp = comp_layers();
         Call::running_frame(when, &mut input, &mut [], &comp, true, |call| {
             let frame = call.frame.as_mut().unwrap();
