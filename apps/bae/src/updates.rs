@@ -674,7 +674,7 @@ fn by_hand(ui: &mut egui::Ui, version: Option<Version>) {
 /// A manual switch only. Rosetta updates still use the Intel package and signature.
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 fn apple_silicon(ui: &mut egui::Ui, version: Version) {
-    use bae_platform::links::REPOSITORY;
+    use bae_platform::links;
     ui.add_space(7.0);
     ui.add(
         egui::Label::new(tr(
@@ -683,8 +683,10 @@ fn apple_silicon(ui: &mut egui::Ui, version: Version) {
         .wrap(),
     );
     if widgets::link(ui, tr("Download for Apple silicon")).clicked() {
-        let url =
-            format!("{REPOSITORY}/releases/download/v{version}/BAE-{version}-aarch64-macos.dmg");
+        let url = links::DOWNLOADS.map_or_else(
+            || links::github_downloads(Some(&version.to_string())),
+            str::to_owned,
+        );
         bae_platform::open(std::path::Path::new(&url));
     }
 }
