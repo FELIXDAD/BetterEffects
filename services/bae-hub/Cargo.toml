@@ -18,7 +18,9 @@ required-features = ["standalone"]
 
 [features]
 default = ["standalone"]
-standalone = ["dep:anyhow", "dep:clap", "dep:libc", "dep:toml", "dep:tracing-subscriber"]
+# An embedded transport can serve fixed tokens without invite management.
+team = []
+standalone = ["team", "dep:anyhow", "dep:clap", "dep:libc", "dep:toml", "dep:tracing-subscriber"]
 
 [dependencies]
 # Reuse the text JSON parser already used by the desktop and sync.

@@ -22,6 +22,7 @@ pub mod auth;
 pub mod config;
 mod error;
 mod link;
+#[cfg(feature = "team")]
 mod members;
 #[cfg(feature = "standalone")]
 pub mod probe;
@@ -130,6 +131,7 @@ pub fn start(mut config: HubConfig) -> Result<RunningHub, HubError> {
     let config = Arc::new(config);
     let shared = Arc::new(Shared {
         auth,
+        #[cfg(feature = "team")]
         members: members::Membership::load(&config.data_dir)?,
         registry: Registry::new(config.clone())?,
         stopping: AtomicBool::new(false),

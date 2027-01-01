@@ -1,4 +1,5 @@
 //! Team management through the public HTTP and WebSocket protocols.
+#![cfg(feature = "team")]
 mod common;
 
 use bae_sync::Transport;

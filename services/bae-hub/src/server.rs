@@ -37,6 +37,7 @@ const MAX_PENDING: usize = 128;
 pub(crate) struct Shared {
     pub config: Arc<HubConfig>,
     pub auth: Auth,
+    #[cfg(feature = "team")]
     pub members: crate::members::Membership,
     pub registry: Registry,
     pub stopping: AtomicBool,
@@ -288,6 +289,7 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
     let Some(req) = Request::parse(&head) else {
         return answer(stream, head.len(), Reply::error(400, "malformed request"));
     };
+    #[cfg(feature = "team")]
     if req.method == "POST" && req.path == "/v1/team" {
         return team(stream, addr, req, shared);
     }
@@ -316,6 +318,7 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
 
 /// Management requests never use the query string or a cookie. A single
 /// bounded HTTP body is consumed and the socket is always closed.
+#[cfg(feature = "team")]
 fn team(mut stream: TcpStream, addr: SocketAddr, req: Request, shared: &Shared) {
     use crate::members::Error;
     let length = req
@@ -378,6 +381,7 @@ fn answer(mut stream: TcpStream, head_len: usize, reply: Reply) {
 
 fn authenticate(req: &Request, shared: &Shared) -> Result<Grant, Reply> {
     let token = token_from_request(req.header("authorization"), req.query("token"));
+    #[cfg(feature = "team")]
     if let Some(t) = token_from_request(req.header("authorization"), None)
         && let Some(grant) = shared.members.authenticate(t)
     {
@@ -492,8 +496,13 @@ fn sync(
         }
     };
     let max_incoming = transport.peer_max_incoming();
-    let mut link = PeerLink::new(transport, access, shared.config.peer_timeout);
-    link.revoked = grant.revoked;
+    let link = PeerLink::new(transport, access, shared.config.peer_timeout);
+    #[cfg(feature = "team")]
+    let link = {
+        let mut link = link;
+        link.revoked = grant.revoked;
+        link
+    };
     let info = PeerInfo {
         token: grant.name.clone(),
         access,

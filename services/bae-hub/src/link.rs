@@ -1,5 +1,6 @@
 //! [`PeerLink`]: one client connection as the relay sees it.
 
+#[cfg(feature = "team")]
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -34,10 +35,12 @@ pub(crate) struct PeerLink {
     inner: HubTransport,
     access: Access,
     dropped_writes: u64,
+    #[cfg(feature = "team")]
     pub(crate) revoked: Option<Arc<AtomicBool>>,
 }
 
 impl PeerLink {
+    #[cfg(feature = "team")]
     fn check_access(&self) -> Result<(), SyncError> {
         if self
             .revoked
@@ -55,6 +58,7 @@ impl PeerLink {
             inner,
             access,
             dropped_writes: 0,
+            #[cfg(feature = "team")]
             revoked: None,
         }
     }
@@ -67,6 +71,7 @@ fn is_write(msg: &Message) -> bool {
 
 impl Transport for PeerLink {
     fn send(&mut self, msg: Message) -> Result<(), SyncError> {
+        #[cfg(feature = "team")]
         self.check_access()?;
         match self.inner.send(msg) {
             Err(SyncError::MessageTooLarge {
@@ -85,6 +90,7 @@ impl Transport for PeerLink {
 
     fn recv(&mut self) -> Result<Option<Message>, SyncError> {
         loop {
+            #[cfg(feature = "team")]
             self.check_access()?;
             match self.inner.recv()? {
                 Some(msg) => {

@@ -5,7 +5,9 @@
 //! constant-time equality, so response timing does not leak how much of a guess
 //! was right.
 
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::Arc;
+#[cfg(feature = "team")]
+use std::sync::atomic::AtomicBool;
 
 use crate::config::{Access, Anonymous, TokenConfig};
 use crate::project::ProjectId;
@@ -50,11 +52,13 @@ pub struct Grant {
     /// The token's name (never the secret).
     pub name: Arc<str>,
     pub access: Access,
+    #[cfg(feature = "team")]
     pub(crate) revoked: Option<Arc<AtomicBool>>,
     projects: Option<Arc<[String]>>,
 }
 
 impl Grant {
+    #[cfg(feature = "team")]
     pub(crate) fn member(
         id: uuid::Uuid,
         access: Access,
@@ -104,6 +108,7 @@ impl Auth {
 
     /// The first configured writer of this project is its administrator.
     /// No anonymous, read-only or invited key can administer another grant.
+    #[cfg(feature = "team")]
     pub(crate) fn can_manage(&self, token: Option<&str>, id: &ProjectId) -> bool {
         let Some(token) = token.filter(|t| !t.is_empty()) else {
             return false;
@@ -129,6 +134,7 @@ impl Auth {
                 .map(|access| Grant {
                     name: Arc::from(ANONYMOUS),
                     access,
+                    #[cfg(feature = "team")]
                     revoked: None,
                     projects: None,
                 })
@@ -146,6 +152,7 @@ impl Auth {
             .map(|e| Grant {
                 name: e.name.clone(),
                 access: e.access,
+                #[cfg(feature = "team")]
                 revoked: None,
                 projects: e.projects.clone(),
             })
