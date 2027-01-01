@@ -106,12 +106,21 @@ fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
     choice as _
 }
 
+fn active_tool() -> i32 {
+    if !CAPTURING.load(Ordering::Relaxed)
+        && let Some(id) = crate::general::tool(None)
+    {
+        return id.into();
+    }
+    TOOL.load(Ordering::Relaxed)
+}
+
 unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
     // SAFETY: the plug-in's output for this call.
     let Some(out) = (unsafe { out.as_mut() }) else {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     };
-    *out = legacy_tool(TOOL.load(Ordering::Relaxed));
+    *out = legacy_tool(active_tool());
     0
 }
 
@@ -120,17 +129,21 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
     let Some(out) = (unsafe { out.as_mut() }) else {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     };
-    *out = TOOL.load(Ordering::Relaxed) as _;
+    *out = active_tool() as _;
     0
 }
 
 unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
     let id = id as i32;
-    if !matches!(id, 1..=15 | 17..=27 | 29..=44) || !CAPTURING.load(Ordering::Relaxed) {
+    if !matches!(id, 1..=15 | 17..=27 | 29..=44) {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    if CAPTURING.load(Ordering::Relaxed) {
+        CHOSEN_TOOL.store(id, Ordering::Relaxed);
+    } else if crate::general::tool(Some(id as u8)) != Some(id as u8) {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
     TOOL.store(id, Ordering::Relaxed);
-    CHOSEN_TOOL.store(id, Ordering::Relaxed);
     0
 }
 

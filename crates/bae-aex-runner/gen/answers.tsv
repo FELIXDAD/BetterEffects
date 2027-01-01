@@ -42,9 +42,9 @@ PF AE Adv Item Suite	PF_TouchActiveItem	nothing
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
 PF AE App Suite	PF_CreateNewAppProgressDialog	part	连接宿主时展示最近创建的进度及取消按钮。独立运行无窗口
 PF AE App Suite	PF_AppProgressDialogUpdate	part	更新百分比或不定长进度并返回用户取消状态。独立运行不能取消
-AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘事件取当前工具，事件外及旧版映射待核
-AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘事件取当前工具，事件外及旧版映射待核
-AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	自绘时切换工具，同次查询立即可见，事件外和无对应项待核
+AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘按事件取当前工具，其他命令查询宿主工具条。旧版映射待核
+AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘按事件取当前工具，其他命令查询宿主工具条。旧版映射待核
+AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	命令期间操作宿主当前工具条，自绘时同次回读。无对应工具待核
 AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
 PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
