@@ -44,6 +44,7 @@ pub struct SetProxyParams {
 
 impl Command for SetProxy {
     type Params = SetProxyParams;
+    bae_model::read_command_params!(SetProxyParams { items, file = default });
     type Output = ();
     const ID: &'static str = "item.set_proxy";
     const FILESYSTEM: bool = true;
@@ -115,6 +116,7 @@ pub struct SetProxyEnabledParams {
 
 impl Command for SetProxyEnabled {
     type Params = SetProxyEnabledParams;
+    bae_model::read_command_params!(SetProxyEnabledParams { items, enabled = default });
     type Output = ();
     const ID: &'static str = "item.set_proxy_enabled";
     const TITLE: &'static str = "Use Proxy";
