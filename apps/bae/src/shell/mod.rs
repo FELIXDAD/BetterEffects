@@ -502,44 +502,50 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
 
     // One GUI per user, except for smoke tests (CI, or next to a running instance).
     let mut instance = match (&dirs, global.smoke_test) {
-        (Some(dirs), None) => match SingleInstance::acquire(&dirs.state, INSTANCE) {
-            Ok(guard) => {
-                tracing::info!("GUI instance acquired");
-                Some(guard)
+        (Some(dirs), None) => {
+            let paths = match global
+                .open
+                .iter()
+                .map(std::path::absolute)
+                .collect::<std::io::Result<Vec<_>>>()
+            {
+                Ok(paths) => paths,
+                Err(error) => {
+                    eprintln!("cannot resolve the project path: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match SingleInstance::acquire_or_forward(
+                &dirs.state,
+                INSTANCE,
+                &paths,
+                Duration::from_secs(10),
+            ) {
+                Ok(Some(guard)) => {
+                    tracing::info!("GUI instance acquired");
+                    Some(guard)
+                }
+                Ok(None) => {
+                    tracing::info!("launch forwarded to the running instance");
+                    return ExitCode::SUCCESS;
+                }
+                Err(SingleInstanceError::AlreadyRunning { pid }) => {
+                    tracing::warn!(?pid, "previous instance still holds the lock");
+                    let message =
+                        tr("The previous BAE instance is still saving. Please try again shortly.");
+                    eprintln!("{message}");
+                    rfd::MessageDialog::new()
+                        .set_title(bae_platform::APP_NAME)
+                        .set_description(message)
+                        .show();
+                    return ExitCode::FAILURE;
+                }
+                Err(error) => {
+                    tracing::warn!("single-instance check skipped: {error}");
+                    None
+                }
             }
-            Err(SingleInstanceError::AlreadyRunning { pid }) => {
-                // AE's single instance: the running one opens the projects
-                // (asking about its unsaved changes) and comes forward.
-                let forwarded = global
-                    .open
-                    .iter()
-                    .map(std::path::absolute)
-                    .collect::<std::io::Result<Vec<_>>>()
-                    .and_then(|paths| {
-                        bae_platform::single_instance::forward(&dirs.state, INSTANCE, &paths)
-                    });
-                tracing::info!(
-                    ?pid,
-                    delivered = forwarded.is_ok(),
-                    "launch forwarded to the running instance"
-                );
-                return match forwarded {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(error) => {
-                        let pid = pid.map(|p| format!(" (pid {p})")).unwrap_or_default();
-                        eprintln!(
-                            "{} is already running{pid} and did not answer: {error}",
-                            bae_platform::APP_NAME
-                        );
-                        ExitCode::FAILURE
-                    }
-                };
-            }
-            Err(error) => {
-                tracing::warn!("single-instance check skipped: {error}");
-                None
-            }
-        },
+        }
         _ => None,
     };
 
@@ -809,6 +815,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         });
     }
     let mut shell = Shell {
+        instance,
         aex_dialog: false,
         aex_added: Default::default(),
         folders,
@@ -960,6 +967,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     }
     leaving::step("the list of recent files", CLEANUP);
     crate::recent::finish();
+    let instance = shell.instance.take();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();
     if shell.restart_updated
@@ -967,6 +975,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     {
         let project = shell.document.location().map(std::path::Path::to_owned);
         release_shell(shell);
+        leaving::wait_put_away();
         // (It waits until this process has ended, with all it still writes.)
         leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
         drop(leaving::rest());
@@ -981,13 +990,13 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 tracing::error!("cannot start again: {error}");
             }
         }
-        leaving::wait_put_away();
         return ExitCode::from(exit_code);
     }
     if shell.restart || shell.restart_safe {
         let safe = shell.restart_safe;
         let project = shell.document.location().map(std::path::Path::to_owned);
         release_shell(shell);
+        leaving::wait_put_away();
         leaving::step(OTHER_STARTS, CLEANUP);
         drop(instance);
         let launched = std::env::current_exe().and_then(|exe| {
@@ -1010,19 +1019,12 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 .show();
             return ExitCode::FAILURE;
         }
-        leaving::wait_put_away();
         return ExitCode::from(exit_code);
     }
-    // The windows are gone and BAE can be started again; the edits still go
-    // into the project's file, so it holds all of them wherever it is copied
-    // to. (A process ended before that leaves them next to the file, for the
-    // next one to open it.)
+    // Keep exclusive access through all resource drops and pending edits.
     let last_words = shell.last_words.take();
-    // The event loop is gone. Stop forwarding launches to an invisible
-    // window before releasing the potentially large preview and project.
-    leaving::step(OTHER_STARTS, CLEANUP);
-    drop(instance);
     release_shell(shell);
+    leaving::wait_put_away();
     if let Some(words) = last_words {
         leaving::writes("the user reads why");
         rfd::MessageDialog::new()
@@ -1031,10 +1033,14 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             .set_description(words)
             .show();
     }
-    leaving::wait_put_away();
     leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
     drop(leaving::rest());
     install_waiting(updates);
+    // Detached cache and recent-project workers can still be finishing.
+    // The OS releases this lock together with the process, even on a crash.
+    if let Some(instance) = instance {
+        instance.hold_until_exit();
+    }
     ExitCode::from(exit_code)
 }
 
@@ -1103,6 +1109,7 @@ impl SmokeTest {
 }
 
 struct Shell {
+    instance: Option<SingleInstance>,
     aex_dialog: bool,
     aex_added: aex_dialog::Added,
     /// Preferences ▸ Plug-in & Script Folders.
@@ -1425,7 +1432,7 @@ impl Shell {
         }
         #[cfg(windows)]
         crate::view_state::prepare_project_effects(&self.app, || {
-            Arc::new(self.document.stage().reading_copy())
+            self.document.stage().shared_reading_copy()
         });
         if let Some(frames) = self.app.resource::<Arc<crate::agent_render::GpuFrames>>() {
             frames.set_gpu(gpu.clone());
@@ -6688,6 +6695,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(instance) = &mut self.instance {
+            instance.stop_serving();
+        }
         #[cfg(any(target_os = "macos", windows))]
         bae_aex::effect::scripts::shutdown();
         self.save_window_state();

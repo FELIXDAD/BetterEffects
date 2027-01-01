@@ -105,7 +105,8 @@ fn quitting_waits_for_the_auto_save_even_after_a_project_change() {
     assert!(auto.tick(due, &prefs, &doc, None).is_none());
     assert!(auto.running.is_some());
     // Simulate an earlier folder write that outlived the fallback timeout.
-    let folder = auto.writers.0.clone();
+    let (folder, done) = mpsc::channel();
+    auto.writers.push(FolderWrite { done, local: false });
     auto.reset();
     let complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
     std::thread::scope(|scope| {
@@ -121,6 +122,52 @@ fn quitting_waits_for_the_auto_save_even_after_a_project_change() {
     assert!(auto.running.is_none());
     assert!(auto.copied.is_some());
     assert!(doc.is_dirty());
+}
+
+#[test]
+fn a_local_auto_save_only_limits_the_wait_for_its_own_folder_write() {
+    // An expired deadline never discards the only write of another generation.
+    let (slow, done) = mpsc::channel();
+    let safe = FolderWrite { done, local: true };
+    safe.wait(Instant::now());
+    assert!(slow.send(()).is_err());
+    let (only, done) = mpsc::channel();
+    let unsafe_to_leave = FolderWrite { done, local: false };
+    let join = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        only.send(()).unwrap();
+    });
+    unsafe_to_leave.wait(Instant::now());
+    join.join().unwrap();
+}
+
+#[test]
+fn an_auto_save_publishes_only_a_complete_temporary_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, _) = dirty_project(dir.path(), "Spot.bae");
+    let slots = Slots::of(doc.location(), "", &Preferences::default(), None).unwrap();
+    let final_path = slots.next().unwrap();
+    let folder = slots.dir.clone();
+    let before = Arc::new(std::sync::Mutex::new(None));
+    let seen = before.clone();
+    fault::check_each_step(move |_| {
+        if final_path.exists() || !folder.is_dir() {
+            return;
+        }
+        for item in fs::read_dir(&folder).unwrap().flatten() {
+            if item
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".bae.saving-")
+            {
+                *seen.lock().unwrap() = Some(fs::read(item.path()).unwrap());
+            }
+        }
+    });
+    let copy = slots.save(&doc).unwrap();
+    fault::stop_checking();
+    assert_eq!(*before.lock().unwrap(), Some(fs::read(&copy).unwrap()));
+    assert!(holds(&copy, "/Comp1"));
 }
 
 #[test]

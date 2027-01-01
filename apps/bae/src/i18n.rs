@@ -361,6 +361,10 @@ const ZH: &[(&str, &str)] = &[
     ("Less than {b} GB of memory", "内存不到 {b} GB"),
     ("{a} to {b} GB", "{a} 到 {b} GB"),
     ("{a} GB and more", "{a} GB 以上"),
+    (
+        "The previous BAE instance is still saving. Please try again shortly.",
+        "上一个 BAE 还在保存，请稍后再开。",
+    ),
     ("No graphics card was found", "没有找到显卡"),
     ("{card}, {n} GB", "{card}，{n} GB"),
     ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),

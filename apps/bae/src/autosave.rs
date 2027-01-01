@@ -45,6 +45,7 @@
 //! ([`left`]), and it stays until the user has opened it or does not want it.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -90,6 +91,37 @@ struct Of {
     state: ProjectState,
     project: Option<PathBuf>,
     generation: u64,
+    folder: mpsc::Receiver<()>,
+}
+
+/// A folder write that was still going when its local fallback finished.
+/// The fallback belongs to this exact write, even across project changes.
+struct FolderWrite {
+    done: mpsc::Receiver<()>,
+    local: bool,
+}
+
+impl FolderWrite {
+    fn pending(&self) -> bool {
+        matches!(self.done.try_recv(), Err(mpsc::TryRecvError::Empty))
+    }
+
+    fn wait(self, deadline: Instant) {
+        if !self.pending() {
+            return;
+        }
+        if self.local {
+            tracing::info!(
+                "quitting: auto-save is safe locally, waiting briefly for the project folder"
+            );
+            let _ = self
+                .done
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        } else {
+            tracing::info!("quitting: no local copy, waiting for auto-save in the project folder");
+            let _ = self.done.recv();
+        }
+    }
 }
 
 /// A copy, and why it had to go to the application's folder instead of the
@@ -133,9 +165,8 @@ pub struct AutoSave {
     untitled_name: (u64, Arc<OnceLock<String>>),
     /// Held as well by a thread that writes to a project's folder.
     writing: Arc<()>,
-    /// A folder writer may outlive its timeout, and even a project change.
-    /// Each holds a sender until the actual write has finished.
-    writers: (mpsc::Sender<()>, mpsc::Receiver<()>),
+    writers: Vec<FolderWrite>,
+    quitting: Arc<AtomicBool>,
 }
 
 impl Default for AutoSave {
@@ -159,7 +190,8 @@ impl AutoSave {
             left: LeftCopies::default(),
             untitled_name: Default::default(),
             writing: Arc::new(()),
-            writers: mpsc::channel(),
+            writers: Vec::new(),
+            quitting: Arc::default(),
         }
     }
 
@@ -225,8 +257,10 @@ impl AutoSave {
         self.away.as_deref()
     }
 
-    /// Called only on exit, after the last tick. No time limit applies to a save.
+    /// Never leave the only copy behind. A redundant, atomic folder write
+    /// gets at most three seconds once a local copy has been published.
     pub fn finish(&mut self, doc: &Document) {
+        self.quitting.store(true, Ordering::Release);
         if let Some(running) = self.running.take() {
             tracing::info!("quitting: waiting for the auto-save copy");
             let result = running
@@ -237,11 +271,9 @@ impl AutoSave {
                 tracing::warn!("auto-save on exit: {error:#}");
             }
         }
-        let (sender, writers) = std::mem::replace(&mut self.writers, mpsc::channel());
-        drop(sender);
-        if matches!(writers.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-            tracing::info!("quitting: waiting for auto-save in the project folder");
-            let _ = writers.recv();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        for writer in self.writers.drain(..) {
+            writer.wait(deadline);
         }
         self.settle(doc);
     }
@@ -382,16 +414,18 @@ impl AutoSave {
         let local = local.map(|(dir, at)| Slots::local(dir, at, slots.max));
         let job = Arc::new(doc.copy_job());
         let writing = self.writing.clone();
-        let writer = self.writers.0.clone();
+        let (writer, folder) = mpsc::channel();
+        let quitting = self.quitting.clone();
         let kept = self.left.kept();
         let copy = move || {
-            let written = write(slots, local, &job, writing, writer)?;
+            let written = write(slots, local, &job, writing, writer, &quitting)?;
             if let Some(dir) = old {
                 remove_old(&dir, &kept);
             }
             Ok(written)
         };
         let of = Of {
+            folder,
             state,
             project,
             generation: doc.generation(),
@@ -420,6 +454,14 @@ impl AutoSave {
     }
 
     fn done(&mut self, result: anyhow::Result<Written>, of: Of) -> anyhow::Result<PathBuf> {
+        self.writers.retain(FolderWrite::pending);
+        let folder = FolderWrite {
+            done: of.folder,
+            local: result.as_ref().is_ok_and(|written| written.away.is_some()),
+        };
+        if folder.pending() {
+            self.writers.push(folder);
+        }
         let written = match result {
             Ok(written) => written,
             Err(error) => {
@@ -460,6 +502,7 @@ fn write(
     job: &Arc<CopyJob>,
     writing: Arc<()>,
     writer: mpsc::Sender<()>,
+    quitting: &AtomicBool,
 ) -> anyhow::Result<Written> {
     let Some(local) = local else {
         let copy = slots.write(job)?;
@@ -480,8 +523,17 @@ fn write(
                 drop(writer);
                 let _ = tx.send(result);
             })?;
-        rx.recv_timeout(NO_ANSWER)
-            .unwrap_or_else(|_| Err(anyhow::anyhow!(crate::i18n::tr(SILENT))))
+        // A disconnected share should not delay starting the local copy
+        // for the whole retry interval while the window is already gone.
+        let until = Instant::now() + NO_ANSWER;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(result) => break result,
+                Err(mpsc::RecvTimeoutError::Timeout)
+                    if Instant::now() < until && !quitting.load(Ordering::Acquire) => {}
+                Err(_) => break Err(anyhow::anyhow!(crate::i18n::tr(SILENT))),
+            }
+        }
     };
     let error = match there {
         Ok(copy) => return Ok(Written { copy, away: None }),
