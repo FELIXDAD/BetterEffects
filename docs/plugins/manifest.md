@@ -37,7 +37,7 @@ replaces = ["com.example.old-vignette"]           # 可选：取代的旧插件 
 icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 ```
 
-`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。现在的宿主是 API 1.0（M1 起稳定）；按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。原生插件的 `abi_required` 必须等于这里的值。
+`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。字体、皮肤和 AE 类内容需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
 
 ## `[[effect]]`
 
@@ -222,9 +222,47 @@ description = "..."
 id = "lower-third"
 name = "Lower Third"
 file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 .baez
+
+[[ae_script]]                       # AE 脚本（API 1.1）：出现在“文件 ▸ 脚本”里
+id = "number-layers"
+name = "Number Layers"              # 菜单里显示这个名字
+file = "scripts/number-layers.jsx"  # .jsx 或 .js；看不到源码的 .jsxbin 不收
+panel = false                       # true：脚本面板，出现在“窗口”菜单最下面
+
+[[ae_plugin]]                       # AE 插件（API 1.1）：出现在“效果”菜单里它自己的分类
+id = "swarm"
+name = "Swarm"
+windows = "windows"                 # Windows 的文件夹，里面放 .aex 和它要用的文件
+macos = "macos"                     # Mac 的文件夹，里面放 .plugin
+
+[[ae_extension]]                    # AE 扩展面板，CEP（API 1.1）：出现在“窗口 ▸ 扩展”里
+id = "toolbox"
+name = "Toolbox"
+folder = "extension"                # 里面有 CSXS/manifest.xml，和放在 Adobe 的扩展文件夹里的一样
+
+[[font]]                            # 字体（API 1.1）：出现在字符面板的字体列表里
+id = "signal-dots"
+name = "Signal Dots"
+files = ["fonts/SignalDots-Regular.ttf", "fonts/SignalDots-Bold.ttf"]   # .otf .ttf .ttc .otc，每个字重一个
+languages = ["en"]                  # 能写哪些语言：en、zh-CN、ja……
+
+[[skin]]                            # 界面皮肤（API 1.1）：出现在 首选项 ▸ 外观 ▸ 皮肤 里
+id = "night-harbor"
+name = "Night Harbor"
+file = "skins/night-harbor.toml"    # 格式见 docs/ui/skins.md，和“导出皮肤…”存出来的一样
 ```
 
-只有效果、预设、模板的插件不带代码，安装时不用问用户。
+安装后在“首选项 ▸ 外观 ▸ 皮肤”里选择，卸载正在使用的皮肤会恢复经典外观。
+
+只有效果、预设、模板、字体、皮肤的插件不带代码，安装时不用问用户。
+
+AE 脚本没有权限表：它能读这台电脑上的文件；首选项里“允许脚本写入文件和访问网络”开着时，还能写文件、上网、启动别的程序。所以安装前一定会问用户，换一个版本再问一次。`#include` 的文件和图片放在插件文件夹里，用相对路径。
+
+AE 插件是只有作者看得到源码的程序，它能做用户能做的一切。所以市场里的由人放行，安装前一定会问用户，换一个版本再问一次，市场里一直标着“源码不公开”。两个系统的文件夹至少写一个；只写一个时，`[plugin]` 的 `platforms` 也要写明。文件夹里不能有安装程序和脚本（`.exe`、`.msi`、`.bat`、`.sh`、`.pkg`……）。Adobe 的文件夹里已经有同一个效果时，用版本高的那一个。
+
+AE 扩展面板也一样，安装前一定会问用户。它不用签名，市场和你的同意代替签名；它只给 BAE 用，不会放进 Adobe 的文件夹。Adobe 的文件夹里已经有同一个编号的扩展时，用版本高的那一个。文件夹里可以有网页要用的文件（`.html`、`.css`、图片、网页字体、声音、视频……），不能有程序（`.exe`、`.dll`、`.node`……）和 `.jsxbin`。
+
+字体只给 BAE 用，不装进系统。系统里已经有同名的字体时，用系统的。字体文件必须写在 `files` 里，别的插件不能带字体文件。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 

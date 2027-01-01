@@ -4,9 +4,16 @@ import os
 import subprocess
 
 
+def check_environment(home):
+    """Only what BAE needs to start in a disposable home. No CI or user credentials."""
+    allowed = {"PATH", "TEMP", "TMP", "TMPDIR", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"}
+    env = {name: value for name, value in os.environ.items() if name.upper() in allowed}
+    return dict(env, BAE_HOME=str(home), BAE_LANG="en")
+
+
 class Mcp:
     def __init__(self, bae, home, *options):
-        env = dict(os.environ, BAE_HOME=str(home))
+        env = check_environment(home)
         self.process = subprocess.Popen(
             [bae, "mcp", *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8")

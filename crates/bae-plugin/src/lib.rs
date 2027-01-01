@@ -33,11 +33,13 @@
 #![warn(missing_docs)]
 
 pub mod advice;
+mod ae_plugin;
 pub mod contents;
 pub mod declarative;
 pub mod diag;
 pub mod effect_def;
 pub mod expr;
+pub mod extension;
 pub mod host;
 pub mod id;
 pub mod locale;
@@ -48,6 +50,7 @@ pub mod native;
 pub mod package;
 pub mod scripts;
 pub mod settings;
+pub mod skins;
 pub mod trial;
 pub mod wgsl;
 
