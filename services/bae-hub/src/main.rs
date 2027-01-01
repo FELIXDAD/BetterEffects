@@ -1,5 +1,6 @@
 //! `bae-hub`: the BAE collaboration hub. See `deploy/README.md` for deployment.
 
+mod options;
 use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -127,7 +128,7 @@ fn init_logging(level: LevelFilter) {
 }
 
 fn serve(args: ServeArgs) -> anyhow::Result<()> {
-    let (mut config, report) = config::load(&args.data, args.config.as_deref(), |k| {
+    let (mut config, report) = options::load(&args.data, args.config.as_deref(), |k| {
         std::env::var(k).ok()
     })?;
     if let Some(listen) = args.listen {

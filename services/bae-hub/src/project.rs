@@ -1341,12 +1341,10 @@ mod tests {
     fn the_too_large_warning_says_what_helps() {
         let check = |hub_max_mib: u64| {
             let mut c = HubConfig::new(".");
-            c.apply_file(
-                crate::config::FileConfig::parse(&format!(
-                    "[limits]\nmax_message_mib = {hub_max_mib}"
-                ))
-                .unwrap(),
-            );
+            c.limits.max_message = (hub_max_mib as usize) << 20;
+            c.limits.max_incoming = c.limits.max_message;
+            c.limits.max_unsent =
+                HubLimits::max_unsent_for(c.limits.max_message, c.limits.max_backlog);
             c.validate().is_ok()
         };
         let layer = DocKey::parse("anim/a").unwrap();

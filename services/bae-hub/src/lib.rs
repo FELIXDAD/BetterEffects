@@ -23,6 +23,7 @@ pub mod config;
 mod error;
 mod link;
 mod members;
+#[cfg(feature = "standalone")]
 pub mod probe;
 mod project;
 mod registry;
@@ -62,9 +63,7 @@ pub struct RunningHub {
 
 impl std::fmt::Debug for RunningHub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RunningHub")
-            .field("addr", &self.addr)
-            .finish_non_exhaustive()
+        f.debug_struct("RunningHub").finish_non_exhaustive()
     }
 }
 
