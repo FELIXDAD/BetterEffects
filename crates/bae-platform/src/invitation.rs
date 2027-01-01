@@ -4,6 +4,8 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, target_os = "macos"))]
+pub mod host;
 pub mod routes;
 #[cfg(any(windows, target_os = "macos"))]
 pub mod tls;

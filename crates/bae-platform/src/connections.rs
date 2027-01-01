@@ -214,7 +214,7 @@ impl Book {
         let Some(key) = team.account() else {
             return Ok(None);
         };
-        let bytes = self.keys.read(&key)?;
+        let bytes = self.keys.read(&key).map_err(|_| Error::Keychain)?;
         if bytes.is_empty() {
             return Err(Error::Keychain);
         }
@@ -367,6 +367,30 @@ pub fn valid_address(address: &str) -> bool {
 }
 
 struct SystemKeys;
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn identity(
+    id: &str,
+    generate: impl FnOnce() -> Option<Vec<u8>>,
+) -> Result<Vec<u8>, Error> {
+    let account = format!("identity/{id}");
+    match SystemKeys.read(&account) {
+        Ok(data) => Ok(data),
+        Err(Error::Missing) => {
+            let bytes = generate().ok_or(Error::Keychain)?;
+            SystemKeys.insert(&account, &bytes)?;
+            Ok(bytes)
+        }
+        // Never rotate a key just because access is temporarily denied.
+        Err(_) => Err(Error::Keychain),
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+pub(crate) fn forget_identity(id: &str) -> Result<(), Error> {
+    SystemKeys.delete(&format!("identity/{id}"))
+}
+
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
