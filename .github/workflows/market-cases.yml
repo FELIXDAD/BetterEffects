@@ -1,0 +1,39 @@
+name: Market checks rc018
+on:
+  push:
+    branches: [tmp/market018-rc018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check rc018
+        if: always()
+        run: |
+          git checkout -q e9e17606290b5320ddda60fe9af89ef5aabd8626
+          failed=0
+          cargo clippy --locked -p bae-market -p bae-ui-market -p bae-plugin --all-targets --no-deps -- -D warnings || failed=1
+          cargo test --locked -p bae-ui-market --lib -- mine::tests one_click_installs_and_what_carries_code_is_asked_about a_skin_is_checked_for_the_colors || failed=1
+          cargo test --locked -p bae-plugin --lib resolved_skins || failed=1
+          cargo test --locked -p bae-ui --lib a_skin_of_a_plug_in || failed=1
+          cargo test --locked -p bae-market --lib market_skin || failed=1
+          python3 -m unittest tools.market.test_skin_previews.SkinPreview.test_fixed_clock_and_demo_for_the_requested_skin || failed=1
+          exit $failed
