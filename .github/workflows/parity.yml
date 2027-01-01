@@ -1,0 +1,67 @@
+name: Output folder confirmation and alignment
+on:
+  push:
+    branches: ['tmp/ae-parity0218-win04']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  folder:
+    runs-on: windows-latest
+    timeout-minutes: 46
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          echo "RUSTUP_TOOLCHAIN=1.100" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Save callback regression
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/desktop-review"
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-shell --lib output_folder_field_follows_the_checkbox_and_keeps_its_text -- --nocapture 2>&1 | tee results/candidate.log
+      - name: Desktop
+        if: success() || failure()
+        id: build
+        run: |
+          set -eo pipefail
+          python tools/ci/inspect_output.py
+          cargo --config 'profile.dev.package."*".opt-level=0' build --locked -p bae --bin bae 2>&1 | tee results/desktop.log
+      - name: Confirm, decode a single frame and reopen; inspect both locales and scales
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes --quiet
+          python -u tools/ci/review_folder.py target/debug/bae.exe results/review folder 2>&1 | Tee-Object results/review.log
+          exit $LASTEXITCODE
+      - name: Windows host lint
+        if: (success() || failure()) && steps.build.outcome == 'success'
+        run: |
+          set -eo pipefail
+          git restore -- apps/bae/src/shell/win_save.rs
+          cargo fmt -p bae-shell -- --check --config newline_style=Auto 2>&1 | tee results/format.log
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee results/clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: parity-windows
+          path: |
+            results/*.log
+            results/review/*/*.png
+            results/review/*/bae.txt
+            results/review/*/OutputParent/Delivery/*.gif
+          retention-days: 7
