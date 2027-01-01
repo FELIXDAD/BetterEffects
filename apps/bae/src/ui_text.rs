@@ -373,6 +373,21 @@ fn ui_source_literals() -> Vec<(String, String)> {
 }
 
 #[test]
+fn glyph_scan_keeps_the_type_tool_but_excludes_its_editing_samples() {
+    let literals = ui_source_literals();
+    assert!(
+        literals
+            .iter()
+            .any(|(at, _)| at.starts_with("crates/bae-ui-motion/src/viewer/type_tool.rs:"))
+    );
+    assert!(
+        !literals
+            .iter()
+            .any(|(at, _)| at.starts_with("crates/bae-ui-motion/src/viewer/tests/"))
+    );
+}
+
+#[test]
 fn ui_text_glyphs_are_in_the_ui_fonts() {
     let a = assemble();
     let mut texts: Vec<(String, String)> = Vec::new();
