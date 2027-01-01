@@ -421,6 +421,10 @@ fn skin_picker_stays_on_one_line_then_opens_four_columns() {
     assert!(h.get_by_label("Light").rect().top() > change.bottom());
     h.query_all_by_label("Change...").next().unwrap().click();
     h.run();
+    assert_eq!(
+        h.state_mut().dialog.take_requests(),
+        [crate::skin::LOAD_PLUGGED]
+    );
     let cards: Vec<_> = crate::skin::presets()
         .iter()
         .map(|s| h.get_by_label(s.display_name()).rect())

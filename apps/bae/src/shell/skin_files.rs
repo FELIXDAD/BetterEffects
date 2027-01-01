@@ -66,13 +66,15 @@ pub(super) struct Card {
 }
 
 impl Shell {
-    pub(super) fn load_skin_cards(&mut self) {
+    pub(super) fn load_skin_cards(&mut self, picker: bool) {
         let Some(dirs) = self.app.resource::<AppDirs>().cloned() else {
             return;
         };
-        if self.loading_skins {
+        if let Some(requested) = &mut self.loading_skins {
+            *requested |= picker;
             return;
         }
+        let plugins = picker.then(bae_ui::skin::pending_plugged).flatten();
         let prefs = self.prefs.current();
         let mut pending = std::collections::BTreeMap::new();
         for (id, value) in prefs.custom_skins() {
@@ -84,13 +86,16 @@ impl Shell {
                     .or_insert_with(|| id.to_owned());
             }
         }
-        if pending.is_empty() {
+        if pending.is_empty() && plugins.is_none() {
             return;
         }
         let proxy = self.proxy.clone();
         match std::thread::Builder::new()
             .name("skin cards".into())
             .spawn(move || {
+                if let Some(load) = plugins {
+                    load();
+                }
                 let mut cards = Vec::new();
                 for (key, id) in pending {
                     let skin = load(&dirs, &id, &key);
@@ -98,13 +103,13 @@ impl Shell {
                 }
                 let _ = proxy.send_event(UserEvent::SkinCards(cards));
             }) {
-            Ok(_) => self.loading_skins = true,
+            Ok(_) => self.loading_skins = Some(false),
             Err(error) => self.skin_error(&error.to_string()),
         }
     }
 
     pub(super) fn accept_skin_cards(&mut self, cards: Vec<Card>) {
-        self.loading_skins = false;
+        let picker_pending = self.loading_skins.take().unwrap_or_default();
         let saved = self.prefs.current();
         let mut notice = None;
         for card in cards {
@@ -121,6 +126,9 @@ impl Shell {
         }
         if self.workspace.preferences_open() {
             self.workspace.settings_dialog().refresh_skin_cards();
+            if picker_pending {
+                self.load_skin_cards(true);
+            }
             if let Some(text) = notice {
                 self.set_notice(text);
             }
