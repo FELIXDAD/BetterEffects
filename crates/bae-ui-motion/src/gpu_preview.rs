@@ -128,6 +128,13 @@ pub(super) struct PlaybackGraph {
     pub(super) key: Option<u64>,
 }
 
+impl PlaybackGraph {
+    pub(super) fn retimed_key(&self) -> Option<u64> {
+        self.key
+            .filter(|_| !self.temporal && self.frame.can_retime())
+    }
+}
+
 pub(super) struct RenderEngine {
     files: Option<u64>,
     pub(super) channels: Option<Arc<ChannelFrame>>,
