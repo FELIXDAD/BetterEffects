@@ -6332,9 +6332,27 @@ mod tests {
                 Ok(input.clone())
             }
         }
-        let Some(gpu) = bae_gpu::testing::shared_context() else {
-            return;
-        };
+        // Another test polling a shared device can take our completion
+        // callback and still hold the frame while our own wait returns.
+        // Reserve one queue for this group, not one per renderer. The
+        // three-client case still submits concurrently on that queue.
+        static DEVICE: Mutex<Option<Arc<bae_gpu::GpuContext>>> = Mutex::new(None);
+        let mut device = DEVICE.lock();
+        if device.is_none() {
+            let desc = bae_gpu::GpuContextDescriptor::default().with_env();
+            match bae_gpu::GpuContext::new_headless(desc) {
+                Ok(gpu) => *device = Some(gpu),
+                Err(e @ bae_gpu::GpuError::NoAdapter { .. })
+                    if std::env::var_os(bae_gpu::testing::REQUIRE_GPU_ENV)
+                        .is_none_or(|v| v != "1") =>
+                {
+                    eprintln!("skipping GPU test: {e}");
+                    return;
+                }
+                Err(e) => panic!("GPU context creation failed: {e}"),
+            }
+        }
+        let gpu = device.as_ref().unwrap().clone();
         let plugin = unstartable("Slots");
         plugin.state.lock().runner = Some(stand_in());
         let effect = Arc::new(Slow(slot_def(), plugin, Default::default(), clients == 1));
