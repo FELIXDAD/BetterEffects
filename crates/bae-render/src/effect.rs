@@ -221,6 +221,8 @@ pub struct LayerFacts {
     pub null: bool,
     /// Per-character 3D on a text layer.
     pub per_char_3d: bool,
+    /// Authored camera film axis (horizontal, vertical, diagonal) and size in millimeters.
+    pub film: Option<(u8, f64)>,
     /// `off`, `frame_mix`, `pixel_motion`.
     pub frame_blending: String,
     /// `off`, `along_path`, `towards_point_of_interest`.
@@ -267,6 +269,9 @@ impl LayerFacts {
             &self.light,
         )
             .hash(h);
+        if let Some((axis, mm)) = self.film {
+            ("camera:film_size", axis, mm.to_bits()).hash(h);
+        }
         if self.per_char_3d {
             "text:per_char_3d".hash(h);
         }
