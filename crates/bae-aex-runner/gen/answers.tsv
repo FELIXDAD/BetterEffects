@@ -58,7 +58,7 @@ PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程�
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	unused	Premiere 源设置效果与导入器之间的命令，AE 效果宿主不发
 command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、释放、复制、展平、还原、插值、比较和关键帧文本转换已调用，剪贴板格式待 AE 核对
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
-command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
+command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 和 OpenCL，DirectX 需插件声明，未接受设备或本帧不支持时用处理器
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
 out_flags	PF_OutFlag_SEQUENCE_DATA_NEEDS_FLATTENING	nothing	不看也对：BAE 总是按“要压平”处理
@@ -130,7 +130,7 @@ field	flat_sdata_size	unused	AE 用自身分配器记录的句柄大小，手册
 field	what_fpu	none	Windows 未定义，Mac 手册仍列旧硬件查询值，现代 Mac 缺实测
 field	offscreen_opengl_devicePV	none	现有 GPU 后端未提供离屏 OpenGL 对象，保持为空
 field	offscreen_opengl_contextPV	none	现有 GPU 后端未提供离屏 OpenGL 对象，保持为空
-field	platformPV	none	现有 Metal、CUDA 和 DirectX 设备未提供平台指针，保持为空
+field	platformPV	part	OpenCL 返回所选设备的真实平台，其余后端保持空，AE 实测待核
 field	preview_ui_width	none	未收到独立预览自绘事件，不把合成或图层区域当预览区域
 field	preview_ui_height	none	未收到独立预览自绘事件，不把合成或图层区域当预览区域
 field	mask0	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
