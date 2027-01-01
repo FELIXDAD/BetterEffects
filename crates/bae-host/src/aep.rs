@@ -754,26 +754,36 @@ fn made(
                 })
             });
             // What no AE file can have; a new file more than a changed one.
+            let mut omitted = Vec::new();
             if !without {
                 let mut lines = not_exported(&model);
                 if edited.is_none() || left_out {
-                    lines.extend(not_writable(&aep::unwritable(&model, effects)));
+                    let problems = aep::unwritable(&model, effects);
+                    if problems
+                        .iter()
+                        .all(|i| matches!(i.what, aep::Unwritable::EffectParameter { .. }))
+                    {
+                        omitted = not_writable(&problems);
+                    } else {
+                        lines.extend(not_writable(&problems));
+                    }
                 }
                 if edited.is_none() {
                     lines.extend(not_writable(&aep::unread(&model)));
                 }
                 if !lines.is_empty() {
+                    lines.extend(omitted);
                     return Err(refused(lines).into());
                 }
             }
-            match edited {
+            let bytes = match edited {
                 Some((bytes, read)) => {
                     back = Some(read);
                     bytes
                 }
                 None => {
                     anew = source.is_some();
-                    if without {
+                    if without || !omitted.is_empty() {
                         written = Some(aep::without_unwritable(&model, effects));
                     }
                     let model = written.as_ref().unwrap_or(&model);
@@ -798,7 +808,23 @@ fn made(
                     }
                     bytes
                 }
+            };
+            // Only a parameter may be omitted without a question. Check the
+            // original structure too, in case the effect needed that parameter.
+            if !omitted.is_empty() {
+                if back
+                    .as_ref()
+                    .is_none_or(|b| b.missing(&model, false).is_some())
+                {
+                    return Err(refused(omitted).into());
+                }
+                let items = grouped_lines(omitted, REFUSED_LINES, REFUSED_PLACES);
+                notes.push(
+                    tr("Saved without {items}, which may change the picture in After Effects.")
+                        .replace("{items}", &items.join(", ")),
+                );
             }
+            bytes
         }
     };
     phase(3);
@@ -1271,7 +1297,7 @@ fn not_exported(model: &Interchange) -> Vec<(String, String)> {
 fn refused(lines: Vec<(String, String)>) -> AeRefused {
     let text = format!(
         "{}\n{}",
-        tr("This project cannot be saved as an AE project yet. Not supported:"),
+        tr("Leaving out the following items may change the picture in After Effects."),
         grouped_lines(lines.iter().cloned(), REFUSED_LINES, REFUSED_PLACES).join("\n")
     );
     AeRefused {
@@ -1481,6 +1507,102 @@ mod tests {
         assert_eq!(
             file.original,
             bae_model::asset::to_slash(&copy.canonicalize().unwrap())
+        );
+    }
+
+    #[test]
+    fn only_the_unwritable_parameter_is_reported_when_saving_a_fill() {
+        use bae_model::{EffectDef, EffectParamDef, ParamKind, PrimType, Value};
+        use serde_json::json;
+        let definitions = std::sync::Arc::new(bae_app::Registry::<EffectDef>::new());
+        let def = EffectDef {
+            match_name: "Test Aperture".into(),
+            name: "Test Aperture".into(),
+            params: vec![EffectParamDef {
+                id: 10_158_086,
+                name: String::new(),
+                match_name: None,
+                kind: ParamKind::Point,
+                default: Some(Value::Vec2([0., 0.])),
+                flags: Default::default(),
+            }],
+            ..bae_effects::get("ADBE Point Control")
+                .unwrap()
+                .registered_def()
+        };
+        definitions
+            .register(bae_app::Owner::plugin("test"), "probe", def.clone())
+            .unwrap();
+        let mut commands = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        bae_motion::effect::register_effect_commands(&mut commands, definitions);
+        let mut project = Project::new();
+        let mut run = |cmd: &str, data| {
+            commands
+                .execute(
+                    &mut project.stage,
+                    &bae_model::AuthorId::system(),
+                    cmd,
+                    data,
+                )
+                .unwrap()
+                .output
+        };
+        let comp = run("comp.create", json!({"width":256,"height":128,"fps":25}))["path"].clone();
+        let layer = run(
+            "layer.create",
+            json!({"comp":comp,"kind":"solid","name":"Card"}),
+        )["path"]
+            .clone();
+        let effect = run(
+            "effect.apply",
+            json!({"layers":[layer], "match_name":def.match_name}),
+        )["effects"][0]
+            .clone();
+        run(
+            "attr.set",
+            json!({"path":layer,"attr":"vision:fill_expansion","value":Value::Int(7)}),
+        );
+        // A plug-in with a two-dimensional point reads just x and y.
+        run(
+            "attr.set",
+            json!({"path":effect,"attr":"param:10158086","value":Value::Vec3([48.,32.,0.])}),
+        );
+        // Another version of this plug-in used to declare one more control.
+        run(
+            "attr.set",
+            json!({"path":effect,"attr":"param:10158087","value":Value::Float(42.)}),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Card.aep");
+        let lookup = |mn: &str| (mn == def.match_name).then(|| def.clone());
+        let (_, notes) = write_aep_with(
+            Saving::of(&project, None),
+            None,
+            false,
+            &path,
+            lookup,
+            &|_| {},
+        )
+        .unwrap();
+        let note = notes
+            .iter()
+            .find(|s| s.contains("10158087"))
+            .expect("missing parameter");
+        assert!(
+            note.contains("Test Aperture") && !note.contains("10158086"),
+            "{notes:?}"
+        );
+        assert!(!notes.iter().any(|s| s.contains("vision:")));
+        let (opened, _) = load_ae(&path, &lookup).unwrap();
+        let stage = &opened.project.stage;
+        let effect = &stage.prims_of(&PrimType::EFFECT)[0];
+        let value = stage.prim(effect).unwrap().value("param:10158086").cloned();
+        assert_eq!(value, Some(Value::Vec2([48., 32.])));
+        let layer = &stage.prims_of(&PrimType::LAYER)[0];
+        assert_eq!(
+            stage.prim(layer).unwrap().value("vision:fill_expansion"),
+            Some(&Value::Int(7))
         );
     }
 

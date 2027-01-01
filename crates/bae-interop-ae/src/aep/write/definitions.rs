@@ -95,7 +95,7 @@ impl<'a> Definitions<'a> {
         // One with a longer name than AE opens is written anew where that can be.
         let anew = mn != bae_model::effect::ae_name(mn) && self.app.def(mn).is_some();
         if let Some(kept) = self.kept.get(mn).filter(|_| !anew)
-            && effects::misfit(effect, mn, &kept.def).is_none()
+            && effects::misfit(effect, mn, &kept.def, true).is_none()
         {
             return Definition {
                 def: Some(Cow::Borrowed(&kept.def)),

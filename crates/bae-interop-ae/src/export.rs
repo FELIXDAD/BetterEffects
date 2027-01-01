@@ -1401,6 +1401,9 @@ impl Exporter {
         if name.starts_with("mesh:") && matches!(layout, Layout::Mesh(_)) {
             return None;
         }
+        if crate::aep::editing(prim_type, name, spec) {
+            return Some((name.to_owned(), spec.clone()));
+        }
         self.unsupported(
             "no_ae_equivalent",
             path,

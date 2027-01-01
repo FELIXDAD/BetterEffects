@@ -48,7 +48,7 @@ fn lost(h: &mut Ui, theirs: &[String], file: &Path) -> Vec<String> {
     if let Err(e) = doc.save_a_copy(file) {
         // Said, and nothing is lost.
         let e = format!("{e:#}");
-        assert!(e.contains("cannot be saved as an AE project yet"), "{e}");
+        assert!(e.contains("Leaving out the following items"), "{e}");
         return Vec::new();
     }
     // For After Effects to open (`tools/ae/open_all.jsx`).

@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use bae_model::{PrimPath, PrimTree, PrimType, Value};
+use bae_model::{AttrSpec, PrimPath, PrimTree, PrimType, Value};
 
 use super::settings::FILE_RATE;
 use super::write::{children, id_in, sequence_length, string, value};
@@ -29,11 +29,82 @@ const CLOSE: &str = "</bae:paths>";
 /// prim, or one renamed in AE since.)
 type Named = (String, String, String);
 
-// An '@' address in the BAE XMP list is a private string attribute at a
-// restored prim path, never a path replacement or an arbitrary model edit.
+// An '@' address names a restored prim path. Extension data is a string;
+// editing state is typed and limited to the attributes below.
 fn extension(path: &str, name: &str) -> bool {
     name.starts_with("extension:data:")
         || (path == "/project" && name.starts_with("extension:effect:"))
+}
+
+/// BAE editing state. The pictures (including generated footage, masks and
+/// camera keyframes) must still pass the ordinary AE writer and read-back.
+/// Do not exempt a namespace: a new setting could change the picture.
+pub(crate) fn editing(ty: &str, name: &str, a: &AttrSpec) -> bool {
+    if a.expression.is_some() {
+        return false;
+    }
+    if (ty, name) == ("Layer", "vision:fill_expansion") {
+        let valid = |v: &Value| v.as_f64().is_some_and(|x| (0.0..=64.0).contains(&x));
+        return !a.is_empty()
+            && a.value.as_ref().is_none_or(valid)
+            && a.keyframes.values().all(|k| valid(&k.value));
+    }
+    if a.is_animated() {
+        return false;
+    }
+    let Some(value) = &a.value else { return false };
+    match (ty, name, value) {
+        ("Asset", "vision:fill_footage" | "timecode:drop_frame", Value::Bool(_))
+        | ("Asset", "timecode:start_frame", Value::Int(_))
+        | ("Layer", "vision:reference_frame", Value::Bool(_))
+        | ("Layer", "roto:owner", Value::PrimRef(_))
+        | ("Comp" | "Layer", "vr:role", Value::String(_))
+        | ("Comp", "vr:master" | "vr:atlas", Value::PrimRef(_))
+        | ("Layer", "vr:master", Value::PrimRef(_))
+        | ("Comp", "vr:face", Value::String(_))
+        | ("Comp", "vr:format" | "vr:aspect", Value::Int(_))
+        | ("Comp", "vr:pan" | "vr:tilt", Value::Float(_))
+        | ("Effect", "tracker:camera", Value::PrimRef(_))
+        | ("Effect", "tracker:solution", Value::Bytes(_))
+        | ("Effect", "tracker:ground" | "tracker:timing", Value::FloatList(_))
+        | ("Effect", "tracker:needs_solve", Value::Bool(_))
+        | ("Effect", "tracker:average_error", Value::Float(_))
+        | ("Effect", "tracker:settings" | "tracker:method" | "tracker:points", Value::String(_)) => {
+            true
+        }
+        ("Effect", key, Value::Bytes(_)) => key.starts_with("tracker:measured:"),
+        _ => false,
+    }
+}
+
+// Asset paths depend on the project folders. Use AE's item id and the file
+// name so replacing the footage in AE does not tag the replacement as a fill.
+fn item_key(t: &PrimTree) -> Option<String> {
+    let file = string(t, "file:original")?.rsplit(['/', '\\']).next()?;
+    Some(format!("!{}:{}", asset_id(t)?, file))
+}
+
+fn restore_edit(t: &mut PrimTree, name: &str, text: &str) {
+    // A fill can be offered for deletion. Only BAE's generated PNGs qualify.
+    if name == "vision:fill_footage" {
+        let Some(file) = string(t, "file:original") else {
+            return;
+        };
+        let mut parts = file.rsplit(['/', '\\']);
+        if parts.next() != Some("frame_00000000.png")
+            || !parts.next().is_some_and(|s| s.starts_with("sequence-"))
+            || parts.next() != Some("BAE Generated")
+        {
+            return;
+        }
+    }
+    if let Some(ty) = &t.spec.prim_type
+        && text.len() <= 64 << 20
+        && let Ok(a) = serde_json::from_str(text)
+        && editing(ty.as_str(), name, &a)
+    {
+        t.spec.attrs.insert(name.into(), a);
+    }
 }
 
 #[derive(Default)]
@@ -77,7 +148,7 @@ impl<'a> ExtensionLimits<'a> {
     }
 }
 
-/// Keep extension data alongside the existing path names, independently of
+/// Keep editing state and extension data alongside path names, independently of
 /// whether the writer reused a body or encoded it from scratch.
 pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crate::Error> {
     fn collect<'a>(
@@ -96,6 +167,17 @@ pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crat
             {
                 limits.add(attr, data.len())?;
                 list.push((format!("@{path}"), attr.to_string(), data.clone()));
+            } else if let Some(ty) = &tree.spec.prim_type
+                && editing(ty.as_str(), attr, spec)
+            {
+                let key = if ty == &PrimType::ASSET {
+                    let Some(key) = item_key(tree) else { continue };
+                    key
+                } else {
+                    format!("@{path}")
+                };
+                let text = serde_json::to_string(spec).expect("editing attribute");
+                list.push((key, attr.to_string(), text));
             }
         }
         for child in &tree.children {
@@ -106,7 +188,7 @@ pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crat
     }
     let mut list = listed(&file).unwrap_or_default();
     let before = list.len();
-    list.retain(|(key, _, _)| !key.starts_with("@/"));
+    list.retain(|(key, _, _)| !key.starts_with("@/") && !key.starts_with('!'));
     let old = list.len() != before;
     let kept = list.len();
     let mut path = String::new();
@@ -133,7 +215,7 @@ fn restore_extensions(doc: &mut Interchange, data: Vec<Named>) {
         let Some(path) = key.strip_prefix('@') else {
             continue;
         };
-        if !extension(path, &attr) || attr.len() > 256 || text.len() > 256 << 10 {
+        if attr.len() > 256 || (extension(path, &attr) && text.len() > 256 << 10) {
             continue;
         }
         let mut trees = doc.prims.as_mut_slice();
@@ -142,11 +224,18 @@ fn restore_extensions(doc: &mut Interchange, data: Vec<Named>) {
             let Some(tree) = trees.iter_mut().find(|t| t.name == name) else {
                 break;
             };
-            if tree.spec.prim_type.as_ref().is_some_and(|ty| {
-                ty == &PrimType::PROJECT || ty == &PrimType::LAYER || ty == &PrimType::EFFECT
-            }) && parts.peek().is_none()
-            {
-                super::set(&mut tree.spec, &attr, Value::String(text));
+            if parts.peek().is_none() {
+                if extension(path, &attr) {
+                    if tree.spec.prim_type.as_ref().is_some_and(|ty| {
+                        ty == &PrimType::PROJECT
+                            || ty == &PrimType::LAYER
+                            || ty == &PrimType::EFFECT
+                    }) {
+                        super::set(&mut tree.spec, &attr, Value::String(text));
+                    }
+                } else if tree.spec.prim_type.as_ref() != Some(&PrimType::ASSET) {
+                    restore_edit(tree, &attr, &text);
+                }
                 break;
             }
             trees = tree.children.as_mut_slice();
@@ -273,7 +362,15 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     let (data, list): (Vec<_>, Vec<_>) = list
         .into_iter()
         .partition(|(key, _, _)| key.starts_with("@/"));
-    let names = list.into_iter();
+    let mut items = HashMap::<_, Vec<_>>::new();
+    let names = list.into_iter().filter_map(|(key, name, text)| {
+        if key.starts_with('!') {
+            items.entry(key).or_default().push((name, text));
+            None
+        } else {
+            Some((key, name, text))
+        }
+    });
     let names = names.filter(|(_, _, path)| bae_model::validate_name(path).is_ok());
     let mut names = Names {
         of: names
@@ -284,6 +381,13 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     };
     if let Some(assets) = doc.prims.iter_mut().find(|t| t.name == "assets") {
         for t in &mut assets.children {
+            if !items.is_empty()
+                && let Some(data) = item_key(t).and_then(|key| items.remove(&key))
+            {
+                for (attr, text) in data {
+                    restore_edit(t, &attr, &text);
+                }
+            }
             if let Some(id) = asset_id(t)
                 && let Some((saved, original)) = names.of.get(&format!("s{id}"))
                 && sequence(t).as_ref() == Some(saved)
@@ -308,10 +412,9 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     if let Some(comps) = doc.prims.iter_mut().find(|t| t.name == "comps") {
         names.give(&mut comps.children, "/comps", "/comps", &Of::Ids("c"));
     }
-    restore_extensions(doc, data);
     let moved = names.moved;
     if moved.is_empty() {
-        return;
+        return restore_extensions(doc, data);
     }
     // (What refers to something in a renamed prim refers to it by its path too.)
     let to = |p: &PrimPath| {
@@ -325,6 +428,8 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
         None
     };
     doc.prims.iter_mut().for_each(|t| retarget(t, &to));
+    // References in editing state already use the restored names.
+    restore_extensions(doc, data);
 }
 
 /// How the prims of a list are told apart: by their ids, or by their places in it.
@@ -497,6 +602,58 @@ mod tests {
         let mut file = b"RIFX\0\0\0\x04Egg!".to_vec();
         file.extend(xmp.as_bytes());
         file
+    }
+
+    #[test]
+    fn only_typed_editing_state_follows_its_owner() {
+        let path = PrimPath::new("/comps/Main/layers/Card/effects/Brush").unwrap();
+        for (ty, key, v) in [
+            (PrimType::LAYER, "roto:owner", Value::PrimRef(path)),
+            (PrimType::LAYER, "vision:reference_frame", Value::Bool(true)),
+            (
+                PrimType::EFFECT,
+                "tracker:measured:abc",
+                Value::Bytes(vec![0, 1, 255].into()),
+            ),
+            (PrimType::COMP, "vr:role", Value::String("edit2d".into())),
+            (PrimType::ASSET, "timecode:start_frame", Value::Int(1800)),
+        ] {
+            let mut item = PrimTree {
+                name: "item".into(),
+                spec: bae_model::PrimSpec::def(ty),
+                children: Vec::new(),
+            };
+            super::super::set(&mut item.spec, bae_model::AE_ID, Value::Int(7));
+            super::super::set(
+                &mut item.spec,
+                "file:original",
+                Value::String("card.png".into()),
+            );
+            let mut doc = Interchange::new(crate::format::Generator {
+                name: "test".into(),
+                version: "1".into(),
+            });
+            doc.prims.push(PrimTree {
+                name: "assets".into(),
+                spec: Default::default(),
+                children: vec![item],
+            });
+            let mut before = doc.clone();
+            let item = &mut before.prims[0].children[0];
+            super::super::set(&mut item.spec, key, v.clone());
+            let bytes = with_extensions(&before, file("")).unwrap();
+            let bare = with_extensions(&doc, bytes.clone()).unwrap();
+            assert!(listed(&bare).is_none());
+            restore(&mut doc, &bytes);
+            let item = &mut doc.prims[0].children[0];
+            assert_eq!(value(item, key), Some(&v));
+            // No arbitrary model edits or cleanup permission for ordinary footage.
+            let text = serde_json::to_string(&AttrSpec::with_value(Value::Bool(true))).unwrap();
+            for name in ["enabled", "vision:fill_expansion", "vision:fill_footage"] {
+                restore_edit(item, name, &text);
+                assert!(value(item, name).is_none());
+            }
+        }
     }
 
     #[test]

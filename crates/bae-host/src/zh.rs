@@ -166,8 +166,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     // "Save as AE project": what a new .aep cannot carry yet.
     (
-        "This project cannot be saved as an AE project yet. Not supported:",
-        "这个项目暂时不能另存为 AE 项目。以下内容还不支持：",
+        "Leaving out the following items may change the picture in After Effects.",
+        "以下内容无法写入 AE 项目，保存后画面可能会变。",
+    ),
+    (
+        "Saved without {items}, which may change the picture in After Effects.",
+        "已保存，但未写入{items}，在 AE 中画面可能会变。",
     ),
     (
         "Saved. An AE project has no place for these, they are only in the open project:",
@@ -287,10 +291,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Saved. The AE project was written anew this time: what BAE does not know of the old file is only in “{file}”.",
         "已保存。这次是整份重写的：原来文件里 BAE 不认识的内容只在“{file}”里。",
     ),
-    (
-        crate::files::WITHOUT_QUESTION,
-        "仍然保存（这些内容不写进去）吗？关闭项目之前，它们还在打开的项目里。",
-    ),
+    (crate::files::WITHOUT_QUESTION, "要略过这些内容并保存吗？"),
     (
         "BAE did not read these from the AE project. They will not be in the saved project, only in the .aep file:",
         "以下内容 BAE 没能从 AE 项目里读出来。存下来的项目里不会有，只在原来的 .aep 文件里：",
