@@ -211,6 +211,57 @@ fn a_registered_point_tracker_does_not_need_an_idle_loop() {
 }
 
 #[test]
+fn tracker_preserves_fractional_bounds_and_ignores_disabled_points() {
+    use bae_aex_host::ipc::{TrackFrame, TrackPoint};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    runner
+        .open_tracker(&plugin, "BAE Test Tracker".into())
+        .unwrap();
+    let point = TrackPoint {
+        feature: [-1.25, 1.25, 2.75, 4.25],
+        search: [-3., -2., 8., 12.],
+        reference: 0,
+        enabled: true,
+    };
+    let frame = TrackFrame {
+        pictures: vec![[6, 4]],
+        current: 0,
+        points: vec![
+            point,
+            TrackPoint {
+                enabled: false,
+                ..point
+            },
+        ],
+    };
+    let located = runner
+        .track(frame, |memory, ranges, _| {
+            memory[ranges[0].clone()].fill(0);
+            let first = ranges[0].start + 6 * 4;
+            memory[first..first + 4].copy_from_slice(&[255, 11, 22, 33]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(located, [[1.75, 2.75, 0.875], [0.75, 2.75, 0.]]);
+    runner.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(
+        text.contains("feature\tworld\ttrack\t0\t3 3 Some([255, 11, 22, 33])"),
+        "{text}"
+    );
+    assert!(text.contains("enabled\t1\ttrack\t0\t0"), "{text}");
+    assert!(text.contains("cancelled\tvalue\ttracker\t0\t0"), "{text}");
+}
+
+#[test]
 fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
     use bae_aex_host::ipc::{TrackFrame, TrackPoint};
     let _one = alone();

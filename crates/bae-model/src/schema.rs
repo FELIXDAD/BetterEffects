@@ -1064,6 +1064,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
         doc: "A feature and its search window in source-layer pixels.",
         attrs: &[
             string("name"),
+            boolean("enabled", true).fixed(),
             vec2("feature_center", [0.0; 2]),
             vec2("feature_size", [16.0; 2]),
             vec2("search_offset", [0.0; 2]),
