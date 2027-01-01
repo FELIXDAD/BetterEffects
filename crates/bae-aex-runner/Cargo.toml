@@ -171,5 +171,9 @@ crate-type = ["cdylib"]
 name = "sampling_answers"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "slider_answers"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

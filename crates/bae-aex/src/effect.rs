@@ -6110,6 +6110,7 @@ mod tests {
             flags: Default::default(),
             ui: Default::default(),
             custom_ui_size: None,
+            slider_info: None,
         };
         let told = |value: Option<Value>| AexEffect::value(&params, &param, value.as_ref(), 1.0);
         // (What goes to the runner with every frame.)
@@ -6156,6 +6157,7 @@ mod tests {
             },
             ui: Default::default(),
             custom_ui_size: None,
+            slider_info: None,
         };
         let instance = bae_render::RenderEffect {
             path: PrimPath::new("/comp/layers/solid/effects/data").unwrap(),
@@ -6307,6 +6309,7 @@ mod tests {
             flags: Default::default(),
             ui: Default::default(),
             custom_ui_size: None,
+            slider_info: None,
         };
         let def = EffectDef {
             match_name: "TEST Twice".into(),
@@ -6359,6 +6362,7 @@ mod tests {
             flags: Default::default(),
             ui: Default::default(),
             custom_ui_size: None,
+            slider_info: None,
         };
         let def = EffectDef {
             match_name: "TEST Slots".into(),
