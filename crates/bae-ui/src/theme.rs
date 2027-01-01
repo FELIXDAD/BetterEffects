@@ -919,11 +919,13 @@ fn ink_offset(face: &SystemFont) -> Option<f32> {
     // Preserve a body face already within one pixel at 1x. Leave the
     // subpixel correction in place for larger sizes and higher DPI.
     let limit = (0.5 - egui::emath::GUI_ROUNDING) / metrics::FONT_SIZE;
-    Some(if shift.abs() * metrics::FONT_SIZE <= 1.0 {
-        shift.clamp(-limit, limit)
-    } else {
-        shift
-    })
+    Some(
+        if !matches!(face.name, BOLD_TEXT | BOLD_CJK) && shift.abs() * metrics::FONT_SIZE <= 1.0 {
+            shift.clamp(-limit, limit)
+        } else {
+            shift
+        },
+    )
 }
 
 const BOLD_TEXT: &str = "ui-text-bold";
