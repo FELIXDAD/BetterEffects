@@ -1381,7 +1381,7 @@ struct WindowView {
     /// Screenshot replies for the next frame's input (the eyedropper).
     screenshots: Vec<egui::Event>,
     held: numpad::Held,
-    /// Floating panels are OS windows (`floating::enabled`); everything
+    /// Floating panels are OS windows; everything
     /// below that only they need runs only then.
     native: bool,
     /// Floating windows on: the window was covered as of the last event about
@@ -1597,9 +1597,9 @@ impl Shell {
         // A click shorter than a pass still is a press, then a release.
         bae_ui::clicks::split_passes(&egui_ctx);
         pointer_size::read();
-        // Floating panels: OS windows of their own (`floating`), or drawn in
-        // the main window.
-        let native_floating = self.smoke.is_none() && floating::enabled(&self.prefs.current());
+        // Hidden smoke runs stay in one window. A desktop that cannot open
+        // a native window falls back in Floats::finish.
+        let native_floating = self.smoke.is_none();
         egui_ctx.set_embed_viewports(!native_floating);
         if native_floating {
             floating::Floats::install(&self.floats);
@@ -5504,6 +5504,7 @@ impl Shell {
                 event_loop,
                 &output.viewport_output,
                 floating::NewWindows {
+                    native: &mut view.native,
                     gpu: &view.gpu,
                     options,
                     owner: &view.window,
