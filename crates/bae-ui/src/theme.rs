@@ -10,6 +10,7 @@
 
 use crate::skin::SkinStyle;
 pub use crate::skin::background::{paint_backdrop, paint_panel};
+pub use crate::skin::metrics::finish_skin;
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Galley, TextStyle};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -487,10 +488,19 @@ pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32
 }
 
 pub fn sync_skin(ui: &mut egui::Ui) {
-    let (fill, ink) = selection_colors(appearance(), active_skin().is_some());
+    let (fill, ink) = match active_skin() {
+        Some(active) => {
+            crate::skin::metrics::sync(ui, Some(&active.skin));
+            selection_colors(appearance(), true)
+        }
+        None => selection_colors(appearance(), false),
+    };
     let selection = ui.visuals().selection;
     if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
+    }
+    if fill == color::ACCENT {
+        crate::skin::metrics::sync(ui, None);
     }
     let apply = |v: &mut egui::Visuals| {
         v.selection.bg_fill = fill;
@@ -727,11 +737,11 @@ pub fn baseline_offset(galley: &Galley) -> f32 {
 }
 
 pub fn body() -> FontId {
-    font(metrics::FONT_SIZE)
+    font(skin_style().font.size)
 }
 
 pub fn small() -> FontId {
-    font(metrics::SMALL_FONT_SIZE)
+    font(skin_style().font.small)
 }
 
 /// One UI font found on the system: the egui font name, the file's bytes (memory
