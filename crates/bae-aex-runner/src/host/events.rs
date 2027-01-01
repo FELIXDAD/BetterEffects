@@ -1324,12 +1324,18 @@ pub(super) mod tests {
                     if status != 0 {
                         break;
                     }
+                    if receipt.is_null() {
+                        STEPS.lock().unwrap().push("empty");
+                        continue;
+                    }
                     status = render.AEGP_GetReceiptWorld.unwrap()(receipt, &mut world);
                     STEPS
                         .lock()
                         .unwrap()
-                        .push(if world.is_null() { "empty" } else { "ready" });
-                    render.AEGP_CheckinFrame.unwrap()(receipt);
+                        .push(if world.is_null() { "missing" } else { "ready" });
+                    if render.AEGP_CheckinFrame.unwrap()(receipt) != 0 {
+                        status = 3;
+                    }
                     if status != 0 {
                         break;
                     }

@@ -1609,6 +1609,10 @@ mod tests {
                     );
                     assert_eq!(get(handle.cast(), purpose, opts, &mut receipt), ok());
                     assert_eq!(ro.AEGP_Dispose.unwrap()(opts), ok());
+                    assert_eq!(!receipt.is_null(), draw.redraw());
+                    if receipt.is_null() {
+                        return None;
+                    }
                     assert_eq!(receipt_world(receipt, &mut world), ok());
                     let pixel =
                         world_ref(world).map(|w| (load_pixel(w, 0, 0)[1] * 255.).round() as u8);

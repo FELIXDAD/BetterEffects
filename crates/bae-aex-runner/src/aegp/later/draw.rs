@@ -12,7 +12,7 @@ pub(super) enum Frame {
     Layer(render::Options),
 }
 
-// AE 26.2.1 returned pending receipts for five distinct purposes and
+// AE 26.2.1 returned null receipts for five distinct purposes and
 // a repeated first purpose in the same DRAW. Keep the byte limit below.
 const MAX_PURPOSES: usize = 5;
 
@@ -209,16 +209,9 @@ pub(super) fn ask(
                 error: ok(),
             });
         }
-        // A pending checkout is still a receipt the plug-in must check in.
-        *out = render::Receipt::give(
-            null_mut(),
-            ae::A_LRect {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-        );
+        // A pending request gives the caller nothing to check in. A non-null
+        // receipt with no world would be mistaken for a completed render.
+        *out = null_mut();
         Some(ok())
     });
     if begin {
@@ -275,9 +268,11 @@ fn the_first_checkout_starts_one_job_before_the_control_returns() {
         let checkout = || {
             let mut receipt = null_mut();
             assert_eq!(ask(context.cast(), 44, frame, &mut receipt), Some(ok()));
-            assert!(!receipt.is_null());
-            // SAFETY: each pending or delivered receipt belongs to this caller.
-            unsafe { render::checkin(receipt) };
+            assert_eq!(!receipt.is_null(), scoped.redraw());
+            if !receipt.is_null() {
+                // SAFETY: the completed receipt belongs to this caller.
+                assert_eq!(unsafe { render::checkin(receipt) }, ok());
+            }
         };
         checkout();
         checkout();
