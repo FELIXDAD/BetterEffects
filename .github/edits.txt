@@ -1,0 +1,124 @@
++++ b/crates/bae-aex-host/src/canvas.rs
+@@ -10,0 +11,2 @@ pub struct Scene {
+@@ -24,0 +27,2 @@ pub struct Scene {
+@@ -55,0 +60,104 @@ pub struct Progress {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1368,0 +1369,8 @@ impl FrameLayout {
+@@ -1375,3 +1383,3 @@ impl FrameLayout {
+@@ -1815,0 +1824,9 @@ pub enum Request {
+@@ -1977,0 +1995,2 @@ pub enum Reply {
+@@ -2963,0 +2983 @@ impl Runner {
+@@ -3172 +3192,4 @@ impl Runner {
+@@ -3179 +3202 @@ impl Runner {
+@@ -3326,0 +3350,42 @@ impl Runner {
++++ b/crates/bae-aex-runner/examples/artisan.rs
+@@ -427,0 +428,12 @@ unsafe extern "C" fn query(
+@@ -487,0 +500 @@ unsafe extern "C" fn draw(
+@@ -512,0 +526,25 @@ unsafe extern "C" fn draw(
+@@ -516,0 +555,75 @@ unsafe extern "C" fn draw(
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -165,0 +166,31 @@ AEGP Canvas Suite	AEGP_GetCompShutterTime	part	按当前组和合成读层数、
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1152 +1152,6 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
++++ b/crates/bae-aex-runner/src/aegp/artisan.rs
+@@ -266,0 +267,24 @@ impl Session {
+@@ -271 +295 @@ impl Session {
+@@ -349,0 +374 @@ impl Drop for Session {
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas.rs
+@@ -14,0 +15,10 @@ use super::{ACTIVE, Render, bad, fresh, ok};
+@@ -15,0 +26,3 @@ struct Canvas {
+@@ -29 +42 @@ impl Scope {
+@@ -30,0 +44,3 @@ impl Scope {
+@@ -134 +150 @@ pub(in crate::aegp) fn comp_info(id: u32) -> Option<bae_aex_host::ipc::CompInfo>
+@@ -277,0 +294,113 @@ pub(crate) fn suite(version: i32) -> Option<*const c_void> {
+@@ -336,0 +466,304 @@ mod tests {
+@@ -359 +792 @@ mod tests {
+@@ -410 +843 @@ mod tests {
+@@ -423 +856 @@ mod tests {
+@@ -433 +866 @@ mod tests {
+@@ -475 +908 @@ mod tests {
+@@ -488 +921 @@ mod tests {
+@@ -505 +938 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/layers.rs
+@@ -0,0 +1,223 @@
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/pictures.rs
+@@ -0,0 +1,157 @@
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/query.rs
+@@ -0,0 +1,149 @@
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/receipts.rs
+@@ -0,0 +1,201 @@
++++ b/crates/bae-aex-runner/src/aegp/idle.rs
+@@ -293,2 +293,5 @@ fn idle_handle(comp: Option<u32>, layer: &str) -> Result<ae::AEGP_LayerH, ae::A_
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -630 +630 @@ unsafe extern "C" fn dispose_world(world: ae::AEGP_WorldH) -> ae::A_Err {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -894,0 +895,27 @@ impl State {
++++ b/crates/bae-aex-runner/tests/artisan.rs
+@@ -91,0 +92,72 @@ fn guest_can_offer_a_suite_after_registering_both_renderers() {
++++ b/crates/bae-aex/src/artisan.rs
+@@ -14 +14 @@ pub fn scene(segments: &[Segment], first_layer: usize, current: usize) -> Option
+@@ -73,0 +74,413 @@ fn bins_follow_the_existing_partial_stack_including_single_layer_groups() {
++++ b/crates/bae-aex/src/effect.rs
+@@ -149 +149 @@ pub struct Plugin {
+@@ -3909 +3909 @@ fn ms_between(a: Instant, b: Instant) -> String {
+@@ -3972 +3972 @@ fn too_large(len: usize, free: Option<u64>) -> Option<String> {
+@@ -3993 +3993 @@ fn memory_buffer(
+@@ -4521 +4521 @@ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
++++ b/crates/bae-aex/src/stay.rs
+@@ -671,0 +672,2 @@ fn readers(runner_exe: &Path, order: &[PathBuf], known: &BTreeMap<PathBuf, Known
++++ b/crates/bae-anim/src/eval.rs
+@@ -555,0 +556 @@ pub(crate) struct CompiledComp {
+@@ -1180,0 +1182,12 @@ fn compile_settings(stage: &Stage, path: &PrimPath) -> Result<CompiledComp, Eval
+@@ -1387,0 +1401 @@ fn recompile_layers(stage: &Stage, comp: &CompiledComp, dirty: &[Dirty]) -> Opti
+@@ -2832,0 +2847 @@ impl CompiledComp {
++++ b/crates/bae-anim/src/evaluated.rs
+@@ -34,0 +35,33 @@ pub enum Pace {
+@@ -54,0 +88,3 @@ pub struct EvaluatedComp {
++++ b/crates/bae-anim/src/lib.rs
+@@ -60,3 +60,4 @@ pub use evaluated::{
++++ b/crates/bae-render/src/anim.rs
+@@ -584,0 +585 @@ impl AnimEvaluator {
++++ b/crates/bae-render/src/collapse.rs
+@@ -469,0 +470 @@ fn group(comp: &mut RenderComp, i: usize, fades: bool) -> RenderComp {
++++ b/crates/bae-render/src/eval.rs
+@@ -447,0 +448 @@ impl<'a> MockPass<'a> {
++++ b/crates/bae-render/src/exec.rs
+@@ -651 +651,6 @@ pub(crate) fn execute(
+@@ -742,0 +748,32 @@ pub(crate) fn execute(
++++ b/crates/bae-render/src/exec/steps.rs
+@@ -171 +171 @@ fn schedule(graph: &RenderGraph) -> Vec<usize> {
+@@ -358 +358 @@ impl Planner<'_> {
++++ b/crates/bae-render/src/gpu/mod.rs
+@@ -648,0 +649 @@ impl Part {
++++ b/crates/bae-render/src/graph.rs
+@@ -55,0 +56 @@ mod cover;
+@@ -250,0 +252,2 @@ pub enum NodeKind {
+@@ -447,0 +451 @@ impl NodeKind {
+@@ -465,0 +470 @@ impl NodeKind {
+@@ -863,10 +868,16 @@ pub struct EffectFrame {
+@@ -2999 +3010,14 @@ impl Builder<'_, '_> {
+@@ -3002,0 +3027,9 @@ impl Builder<'_, '_> {
+@@ -8551,0 +8585,28 @@ mod tests {
++++ b/crates/bae-render/src/graph/external.rs
+@@ -0,0 +1,166 @@
++++ b/crates/bae-render/src/graph/room.rs
+@@ -63 +63 @@ impl Room {
++++ b/crates/bae-render/src/input.rs
+@@ -80,0 +81,2 @@ pub struct RenderComp {
+@@ -142,0 +145 @@ impl RenderComp {
+@@ -202,0 +206,4 @@ impl RenderComp {
++++ b/crates/bae-render/src/layer_cache.rs
+@@ -110 +110,2 @@ pub(crate) fn content_keys(graph: &RenderGraph, salt: u64) -> Vec<Option<u64>> {
++++ b/crates/bae-render/src/three_d.rs
+@@ -33,0 +34,3 @@ pub enum Segment {
++++ b/crates/bae-script/src/host.rs
+@@ -2623 +2623 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
+@@ -2626 +2626,2 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
+@@ -2630,6 +2631,9 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
++++ b/docs/reference/ae/plugin-interface.tsv
+@@ -14,7 +14,7 @@
+@@ -22,23 +22,23 @@
+@@ -55 +55 @@
+@@ -57,3 +57,3 @@
+@@ -62,2 +62,2 @@
+@@ -539,9 +539,9 @@
