@@ -30,6 +30,8 @@ const AA: f32 = 4.5;
 /// changing pages or confirming another setting cannot save a transient skin.
 #[derive(Default)]
 pub(super) struct Hover {
+    // Do not decode and validate the user's skin files on every repaint.
+    pub(super) cards: Option<std::sync::Arc<[Skin]>>,
     pub(super) seen: bool,
     pending: Option<(String, f64)>,
     pub(super) preview: Option<bae_prefs::Preferences>,
@@ -66,7 +68,11 @@ impl SettingsDialog {
     }
 
     pub(super) fn skin_control(&mut self, ui: &mut Ui) {
-        let skins = skin::all(&self.draft);
+        let skins = self
+            .skin_hover
+            .cards
+            .get_or_insert_with(|| skin::all(&self.draft).into())
+            .clone();
         let current = self.draft.str(keys::SKIN).to_owned();
         let mut index = skins.iter().position(|s| s.id == current).unwrap_or(0);
         ui.label(tr("Skin"));
@@ -86,7 +92,8 @@ impl SettingsDialog {
                             self.set(keys::SKIN, skin.id.clone());
                         } else if response.hovered()
                             && index != i
-                            && !ui.input(|i| i.pointer.any_down())
+                            && (response.is_pointer_button_down_on()
+                                || !ui.input(|i| i.pointer.any_down()))
                         {
                             let delay = self.hover_skin(ui.input(|i| i.time), &skin.id);
                             if delay > 0. {
@@ -160,6 +167,7 @@ impl SettingsDialog {
 
     fn delete_skin(&mut self, skin: &Skin) {
         self.draft.remove_custom_skin(&skin.id);
+        self.skin_hover.cards = None;
         let base = if skin::preset(&skin.base).is_some() {
             skin.base.clone()
         } else {
@@ -172,6 +180,7 @@ impl SettingsDialog {
 
     fn store_skin(&mut self, skin: &Skin) {
         if self.draft.set_custom_skin(&skin.id, skin.to_json()) {
+            self.skin_hover.cards = None;
             self.display_changed = true;
         }
     }
