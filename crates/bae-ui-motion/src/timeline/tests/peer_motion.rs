@@ -112,6 +112,10 @@ fn key_halves_follow_the_bar_without_moving_the_hit_target() {
     assert!(tl.last_keys[0].1.x > at.x + 10.);
     let dx = (tl.last_keys[0].1.x - at.x)
         * (1. - (1. + std::f32::consts::TAU / 10.8) * (-std::f32::consts::TAU / 10.8).exp());
+    let grip = tl
+        .motion_anchor(&layer, Some(ROT), tl.last_keys[0].1)
+        .unwrap();
+    assert!(grip.distance(at + vec2(dx, 0.)) < 0.1);
     let halves = h
         .painted_shapes
         .iter()
@@ -157,6 +161,16 @@ fn new_bar_expands_and_a_removed_bar_has_no_hit_box() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(short(&h));
     assert!(tl.last_bars.iter().all(|(l, _)| l != &layer));
+    let grip = tl.motion_anchor(&layer, None, bar.center()).unwrap();
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| r.center_top().distance(grip) < 0.01)
+    );
+    for _ in 0..10 {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    assert!(tl.motion_anchor(&layer, None, bar.center()).is_none());
 }
 
 #[test]
@@ -299,7 +313,7 @@ fn local_agent_using_the_undo_author_does_not_capture_the_next_human_edit() {
     assert!(
         h.painted_fills
             .iter()
-            .any(|(r, _)| r.center().distance(grip) < 0.01)
+            .any(|(r, _)| r.center_top().distance(grip) < 0.01)
     );
     h.run("layer.shift_time", params);
     h.frame(&mut tl, vec![], Modifiers::NONE);

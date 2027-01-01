@@ -114,8 +114,8 @@ fn folded(rect: Rect, y: f32) -> Rect {
 }
 
 impl TimelinePanel {
-    /// Painted location of an active bar or key under an actor's grip. When
-    /// this returns a position it already includes the spring's movement.
+    /// The painted bar's top edge (also during removal) or the nearest key center.
+    /// The result already includes the spring's movement.
     pub fn motion_anchor(&self, path: &PrimPath, attr: Option<&str>, target: Pos2) -> Option<Pos2> {
         let tracks = &self.peer_motion.as_ref()?.tracks;
         if let Some(attr) = attr
@@ -135,7 +135,7 @@ impl TimelinePanel {
             .find(|r| r.path == *path && r.attr.is_empty() && r.edit.is_some())?;
         let (bar, goal) = (row.bar?, row.target?);
         let fraction = ((target.x - goal.left()) / goal.width().max(1.)).clamp(0., 1.);
-        Some(pos2(bar.left() + fraction * bar.width(), bar.center().y))
+        Some(pos2(bar.left() + fraction * bar.width(), bar.top()))
     }
 }
 
