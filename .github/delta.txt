@@ -1,0 +1,41 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1144,0 +1145,3 @@ pub struct LayerFacts {
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -116,0 +117,3 @@ pub struct Stays {
+@@ -127 +130 @@ impl Stays {
+@@ -129 +132 @@ impl Stays {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -4 +4 @@ AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件和已选命令的
+@@ -57 +56,0 @@ AEGP Layer Suite	AEGP_SetLayerFlag	part	可改空对象和文字逐字三维。
+@@ -115 +114 @@ out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也
++++ b/crates/bae-aex-runner/gen/beside.tsv
+@@ -10 +10 @@
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1090 +1090 @@ pub(crate) use idle_effects::answers_for_several;
++++ b/crates/bae-aex-runner/src/aegp/camera.rs
+@@ -309,3 +308,0 @@ unsafe extern "C" fn camera_type(
+@@ -340,3 +336,0 @@ unsafe extern "C" fn set_film_size(
+@@ -383,9 +377,13 @@ unsafe extern "C" fn film_size(
+@@ -702,0 +701,25 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -72,0 +73,8 @@ pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
+@@ -349,0 +358,12 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/profiles.rs
+@@ -100 +100,3 @@ pub(super) unsafe extern "C" fn working(
+@@ -377,0 +380,43 @@ mod tests {
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -258,0 +259 @@ pub fn stay(
++++ b/crates/bae-aex/src/effect.rs
+@@ -4526,0 +4527 @@ fn layer_facts(
++++ b/crates/bae-aex/src/stay.rs
+@@ -2 +2 @@
+@@ -4 +3,0 @@
+@@ -9 +8 @@
+@@ -85 +84,2 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
+@@ -1014,0 +1015,24 @@ mod tests {
+@@ -1029,0 +1054 @@ mod tests {
++++ b/crates/bae-render/src/effect.rs
+@@ -220,0 +221,2 @@ pub struct LayerFacts {
+@@ -266,0 +269,3 @@ impl LayerFacts {
++++ b/crates/bae-render/src/eval.rs
+@@ -1270,0 +1271,14 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay

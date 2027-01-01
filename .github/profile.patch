@@ -1,0 +1,65 @@
+diff --git a/crates/bae-aex-runner/src/aegp/profiles.rs b/crates/bae-aex-runner/src/aegp/profiles.rs
+index 03dcfd6c9a9..61d3423593d 100644
+--- a/crates/bae-aex-runner/src/aegp/profiles.rs
++++ b/crates/bae-aex-runner/src/aegp/profiles.rs
+@@ -97,7 +97,9 @@ pub(super) unsafe extern "C" fn working(
+         let frame = unsafe { running() }.and_then(|c| c.frame.as_ref());
+         // (AE's profile of an OCIO project is that of Rec. 709, whatever it works in.)
+         let ocio = frame.is_some_and(|f| f.ocio.is_some());
+-        let colors = frame.and_then(|f| f.comp_info.as_ref()?.colors.clone());
++        let colors = frame
++            .filter(|_| !ocio)
++            .and_then(|f| f.comp_info.as_ref()?.colors.clone());
+         (colors, when.linear && !ocio)
+     };
+     let linear = linear && known.is_none();
+@@ -375,6 +377,49 @@ fn is_srgb(points: &[u16]) -> bool {
+ mod tests {
+     use super::*;
+ 
++    /// AE 26.2.1 reports the Rec.709 ICC fallback for OCIO even when the working
++    /// space is linear. Switching the engine must not reuse the previous ICC profile.
++    #[test]
++    fn ocio_working_profile_takes_precedence_over_the_comp_icc_snapshot() {
++        use crate::host::{Call, World};
++        use bae_aex_host::ipc::{Depth, OcioNames};
++        let mut pixels = [0; 16];
++        let mut input = World {
++            width: 2,
++            height: 2,
++            depth: Depth::Eight,
++            origin: [0; 2],
++            pixels: &mut pixels,
++        };
++        let mut when = crate::host::tests::still_frame();
++        when.linear = true;
++        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
++            let frame = call.frame.as_mut().unwrap();
++            let mut comp = super::super::comp::alone(&when);
++            comp.colors = Some(WorkingColors {
++                name: "Test RGB".into(),
++                curve: ToneCurve::Power(1.),
++                ..rec709()
++            });
++            frame.comp_info = Some(comp);
++            frame.ocio = Some(OcioNames {
++                working: "ACEScg".into(),
++                ..OcioNames::default()
++            });
++            let mut h = std::ptr::null_mut();
++            // SAFETY: the live comp and profile output belong to this call.
++            assert_eq!(
++                unsafe { working(1, std::ptr::from_mut(&mut when).cast(), &mut h) },
++                ok()
++            );
++            let profile = of(h).unwrap();
++            let result = (profile.name.clone(), profile.gamma);
++            // SAFETY: this test owns the only live handle.
++            assert_eq!(unsafe { dispose(h) }, ok());
++            assert_eq!(result, ("Rec.709 Gamma 2.4".into(), 2.399_993_7));
++        });
++    }
++
+     /// A profile that is written is read as what it was.
+     #[test]
+     fn a_profile_and_back() {

@@ -1,0 +1,89 @@
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index e283d269346..a8b234aee3c 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -114,6 +114,9 @@ pub struct Stays {
+     /// There is a queue listener, even if the plug-in has no idle hook.
+     #[serde(default)]
+     pub monitors: Option<bool>,
++    /// Update-menu callbacks can run before the first command. Missing in older scans.
++    #[serde(default)]
++    pub menu_updates: Option<bool>,
+     /// Idle time.
+     pub idle: bool,
+     /// Its commands in the menus.
+@@ -124,9 +127,9 @@ pub struct Stays {
+ }
+ 
+ impl Stays {
+-    /// An idle hook or a listener keeps the general plug-in alive.
++    /// An idle hook, menu update hook or queue listener keeps the general plug-in alive.
+     pub fn resident(&self) -> bool {
+-        self.idle || self.monitors == Some(true)
++        self.idle || self.monitors == Some(true) || self.menu_updates == Some(true)
+     }
+ }
+ 
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index 7097809a2eb..68000f40fd2 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1087,7 +1087,7 @@ pub mod tracker;
+ pub use application::wants_idle_time;
+ pub(crate) use comp::step;
+ pub(crate) use idle_effects::answers_for_several;
+-pub(crate) use menus::{asked, changed, chosen};
++pub(crate) use menus::{asked, changed, chosen, updates_menus};
+ pub use menus::{commands, described_commands};
+ pub(crate) use panels::{float, has_hidden_panels, hide_palettes};
+ pub use register::over;
+diff --git a/crates/bae-aex-runner/src/aegp/menus.rs b/crates/bae-aex-runner/src/aegp/menus.rs
+index 54ab05a8a51..5692996406a 100644
+--- a/crates/bae-aex-runner/src/aegp/menus.rs
++++ b/crates/bae-aex-runner/src/aegp/menus.rs
+@@ -70,6 +70,14 @@ pub(crate) fn changed() -> Option<Vec<MenuCommand>> {
+     CHANGED.load(Ordering::Relaxed).then(commands)
+ }
+ 
++/// Only the owner runs these hooks. Copies loaded for a suite register no menu hooks.
++pub(crate) fn updates_menus() -> bool {
++    !MENU_HOOKS
++        .lock()
++        .unwrap_or_else(PoisonError::into_inner)
++        .is_empty()
++}
++
+ /// Asks the plug-in what of its own can be chosen now.
+ pub(crate) fn asked() {
+     let hooks = MENU_HOOKS
+@@ -347,6 +355,18 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn registering_an_update_hook_keeps_the_menu_owner_available() {
++        let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
++        assert!(!updates_menus());
++        // SAFETY: local test callback, never invoked with a foreign refcon.
++        let result = unsafe { menu_hook(0, Some(menus), std::ptr::null_mut()) };
++        let updates = updates_menus();
++        MENU_HOOKS.lock().unwrap().clear();
++        assert_eq!(result, ok());
++        assert!(updates);
++    }
++
+     #[test]
+     fn commands_are_shown_and_run() {
+         let _menu = MENU_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index c229b0f1ba0..b78556166a3 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -256,6 +256,7 @@ pub fn stay(
+             monitors: Some(aegp::monitor::listening()),
+             trackers: Some(aegp::tracker::registered()),
+             idle: effect.is_none() && aegp::has_idle_hooks(),
++            menu_updates: Some(effect.is_none() && aegp::updates_menus()),
+             commands: aegp::commands(),
+             formats: Some(crate::aeio::registered().descriptions()),
+         }),
