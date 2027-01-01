@@ -50,17 +50,28 @@ impl Bar {
         };
         bae_ui::clicks::configure(&bar.h.ctx, None);
         bar.h.ctx.enable_accesskit();
-        let frame = bar.frame(Pos2::ZERO, None);
-        let tree = frame.platform_output.accesskit_update.unwrap();
-        let label = tr(group.members()[0].name());
-        let b = tree
-            .nodes
-            .iter()
-            .find(|(_, n)| n.label() == Some(label))
-            .unwrap()
-            .1
-            .bounds()
-            .unwrap();
+        let first = group.members()[0];
+        let button = |bar: &mut Self| {
+            let frame = bar.frame(Pos2::ZERO, None);
+            let tree = frame.platform_output.accesskit_update.unwrap();
+            let label = tr(first.name());
+            tree.nodes
+                .into_iter()
+                .find(|(_, n)| n.label() == Some(label))
+                .unwrap()
+                .1
+        };
+        if first.is_camera() {
+            let (_, solid, _) = bar.h.comp_with_layers();
+            assert!(button(&mut bar).is_disabled(), "{group:?} in a 2D comp");
+            bar.h.run(
+                "attr.set",
+                json!({"path":solid, "attr":"three_d", "value":Value::Bool(true)}),
+            );
+        }
+        let tool = button(&mut bar);
+        assert!(!tool.is_disabled(), "{group:?} must allow a long press");
+        let b = tool.bounds().unwrap();
         let start = pos2((b.x0 + b.x1) as f32 * 0.5, (b.y0 + b.y1) as f32 * 0.5);
         bar.frame(start, Some(true));
         bar.time += 0.4;
