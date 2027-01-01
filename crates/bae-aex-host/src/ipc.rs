@@ -1710,9 +1710,13 @@ pub enum FileRead {
 /// One reference rectangle and its search window in the current picture.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct TrackPoint {
+    /// Feature box in layer pixels.
     pub feature: [f64; 4],
+    /// Search box in layer pixels.
     pub search: [f64; 4],
+    /// Index of the reference picture.
     pub reference: usize,
+    /// Whether the tracker should analyze this point.
     pub enabled: bool,
 }
 
@@ -1720,12 +1724,16 @@ pub struct TrackPoint {
 /// reference without being read back or copied again.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TrackFrame {
+    /// Dimensions of the distinct pictures.
     pub pictures: Vec<[u32; 2]>,
+    /// Index of the current frame.
     pub current: usize,
+    /// Track points in layer order.
     pub points: Vec<TrackPoint>,
 }
 
 impl TrackFrame {
+    /// Checked, aligned pixel ranges inside shared frame memory.
     pub fn layout(&self) -> Option<Vec<std::ops::Range<usize>>> {
         if self.current >= self.pictures.len()
             || self.points.len() > i32::MAX as usize
@@ -1777,12 +1785,18 @@ pub enum Request {
     CloseFile(usize),
     /// One analysis in a dedicated general plug-in runner.
     OpenTracker {
+        /// Plug-in binary.
         plugin: PathBuf,
+        /// Stable identifier.
         match_name: String,
     },
+    /// Finish the active analysis and release its instance.
     CloseTracker,
+    /// Analyze one frame and return each point and its confidence.
     Track {
+        /// Picture layout and search regions.
         frame: TrackFrame,
+        /// New mapping, if the previous one cannot be reused.
         shm: Option<ShmSpec>,
     },
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
@@ -3394,6 +3408,7 @@ impl Runner {
         }
     }
 
+    /// Load a point tracker in a separate analysis process.
     pub fn open_tracker(&mut self, plugin: &Path, match_name: String) -> Result<(), RunnerError> {
         match self.loads(&Request::OpenTracker {
             plugin: plugin.to_owned(),
@@ -3433,6 +3448,7 @@ impl Runner {
         }
     }
 
+    /// Release the context, instance and global data in that order.
     pub fn close_tracker(&mut self) -> Result<(), RunnerError> {
         match self.exchange(&Request::CloseTracker, self.load_timeout)? {
             Reply::Done => Ok(()),
