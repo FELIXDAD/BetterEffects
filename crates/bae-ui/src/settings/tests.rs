@@ -10,15 +10,14 @@ struct State {
 }
 
 fn harness(page: &str, prefs: &Preferences) -> Harness<'static, State> {
-    harness_in(700.0, page, prefs)
+    harness_in(vec2(1000.0, 700.0), page, prefs)
 }
 
-/// In a window `high` points high.
-fn harness_in(high: f32, page: &str, prefs: &Preferences) -> Harness<'static, State> {
+fn harness_in(size: egui::Vec2, page: &str, prefs: &Preferences) -> Harness<'static, State> {
     let mut dialog = SettingsDialog::default();
     dialog.open(Some(page), prefs);
     let mut h = Harness::builder()
-        .with_size(vec2(1000.0, high))
+        .with_size(size)
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(
             |ui, s: &mut State| {
@@ -177,7 +176,7 @@ fn ok_returns_the_edits_cancel_drops_them() {
 fn the_list_shows_the_page_that_is_open() {
     const HIGH: f32 = 420.0;
     let (first, last) = (PAGES[0], PAGES[PAGES.len() - 1]);
-    let mut h = harness_in(HIGH, last.id, &Preferences::default());
+    let mut h = harness_in(vec2(1000.0, HIGH), last.id, &Preferences::default());
     let in_sight = |h: &Harness<'_, State>, title: &str| {
         let top = h.get_by_label("OK").rect().top();
         let rows = h.query_all_by_label(title).map(|n| n.rect());
@@ -188,6 +187,25 @@ fn the_list_shows_the_page_that_is_open() {
     h.get_by_label("Next").click();
     h.run();
     assert!(in_sight(&h, first.title) && !in_sight(&h, last.title));
+}
+
+/// The Preferences work area on a scaled Windows desktop can be just
+/// narrower than the dialog with its usual margins.
+#[test]
+fn plugin_folders_keep_the_right_buttons_inside_a_narrow_desktop() {
+    let size = vec2(912., 566.);
+    let mut h = harness_in(size, "folders", &Preferences::default());
+    let work = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for label in ["OK", "Cancel", "Previous", "Next"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(
+            work.contains_rect(rect) && rect.width() >= BUTTON_W,
+            "{label} clipped: {rect:?} in {work:?}"
+        );
+    }
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(h.state().outcomes, [Outcome::Cancel]);
 }
 
 #[test]
