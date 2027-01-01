@@ -8585,6 +8585,69 @@ pub(crate) mod tests {
     static PART: std::sync::Mutex<([i32; 4], [i32; 4], [i32; 2])> =
         std::sync::Mutex::new(([0; 4], [0; 4], [0; 2]));
 
+    /// Inspect what a SmartFX plug-in actually receives, without calling a null slot.
+    #[test]
+    fn pre_render_receives_complete_callback_tables() {
+        static SEEN: std::sync::Mutex<Option<Vec<usize>>> = std::sync::Mutex::new(None);
+
+        unsafe extern "C" fn inspect(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            _: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the test host supplies each selector's data. Only the
+            // function pointers preceding the reserved integer are inspected.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+                    (*output).out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                } else if cmd as u32 == ae::PF_Cmd_SMART_PRE_RENDER as u32 {
+                    let input = &*input;
+                    let pre = &*extra.cast::<ae::PF_PreRenderExtra>();
+                    let callbacks = &*pre.cb;
+                    const END: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved);
+                    let mut absent = Vec::new();
+                    for i in 0..END / size_of::<usize>() {
+                        if input.utils.cast::<usize>().add(i).read_unaligned() == 0 {
+                            absent.push(i);
+                        }
+                    }
+                    if callbacks.checkout_layer.is_none() || callbacks.GuidMixInPtr.is_none() {
+                        absent.push(END);
+                    }
+                    *SEEN.lock().unwrap() = Some(absent);
+                    (*pre.output).result_rect = (*pre.input).output_request.rect;
+                    (*pre.output).max_result_rect = (*pre.output).result_rect;
+                }
+            }
+            0
+        }
+
+        let module = super::dialog::tests::set_up("Inspect callbacks", inspect);
+        let mut when = still_frame();
+        let kept = bae_aex_host::ipc::Kept::default();
+        let mut instance = module.instance(1, &when, [4, 2], &kept).unwrap();
+        for draft in [false, true] {
+            when.layer.draft = draft;
+            module
+                .bounds(
+                    &mut instance,
+                    &when,
+                    &[],
+                    Rect::sized(4, 2),
+                    None,
+                    Depth::Eight,
+                    &[],
+                    &FrameContext::default(),
+                )
+                .unwrap();
+            assert_eq!(SEEN.lock().unwrap().take(), Some(Vec::new()));
+        }
+        module.forget(instance);
+    }
+
     /// A SmartFX effect that asks for more of its input than there is.
     unsafe extern "C" fn takes_a_part(
         cmd: ae::PF_Cmd,
