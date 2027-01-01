@@ -17,6 +17,20 @@ use crate::i18n::tr;
 use crate::icons::{self, Icon};
 use crate::theme::{self, color};
 
+/// Speed after the amount downloaded. The rate is in decimal bytes per second.
+pub fn download_speed(rate: u64, switched: bool) -> String {
+    let mut text = if rate >= 1_000_000 {
+        format!("{:.1} MB/s", rate as f64 / 1_000_000.0)
+    } else {
+        format!("{} KB/s", rate / 1000)
+    };
+    if switched {
+        text.push_str(" · ");
+        text.push_str(tr("Switched to the backup server"));
+    }
+    text
+}
+
 /// Reads typed text as a value ([`HotNumber::text`]).
 type ParseText<'a> = &'a dyn Fn(&str) -> Option<f64>;
 
