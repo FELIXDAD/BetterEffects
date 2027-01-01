@@ -1584,7 +1584,7 @@
 结构字段	PF_StylusEventInfo		stylus_pressureF	没做	不填、不读			
 结构字段	PF_StylusEventInfo		stylus_wheelF	没做	不填、不读			
 结构字段	PF_PointerEventInfo		when_secondsF	没做	不填、不读			
-结构字段	PF_PointerEventInfo		screen_point	做了			有	
+结构字段	PF_PointerEventInfo		screen_point	没做	不填、不读			
 结构字段	PF_PointerEventInfo		num_clicksS	没做	不填、不读			
 结构字段	PF_PointerEventInfo		mod_keysL	没做	不填、不读			
 结构字段	PF_PointerEventInfo		stylus_tool	没做	不填、不读			

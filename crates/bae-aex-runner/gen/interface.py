@@ -103,6 +103,10 @@ passed_through = {
 for struct in STRUCTS:
     for name in fields(struct):
         present = name in words or name in passed_through.get(struct, ())
+        # screen_point also belongs to clicks, keys and cursor updates.
+        # Those paths do not supply a PF_PointerEventInfo record.
+        if struct == "PF_PointerEventInfo" and struct not in words:
+            present = False
         rows.append(("field", struct.lstrip("_"), "", name, "yes" if present else "no"))
 # The suites suite_table.rs has no functions of: their structs by name.
 OTHERS = {
