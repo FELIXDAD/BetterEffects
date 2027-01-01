@@ -49,35 +49,51 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-          persist-credentials: false
+      # Cargo must never see a contributor's source tree, build scripts or .cargo config.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          path: before
-          sparse-checkout: |
-            market
-            tools/market
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          path: incoming
+          sparse-checkout: /market/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: The newest BAE
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bae=$(bash before/tools/market/bae.sh "$RUNNER_TEMP/official")
+          bae=$(bash tools/market/bae.sh "$RUNNER_TEMP/official")
           unset GH_TOKEN
           "$bae" --version
           echo "BAE=$bae" >> "$GITHUB_ENV"
       - name: What is new
         run: |
           python=$(command -v python3 || command -v python)
-          "$python" -m unittest tools/market/test_follow.py
-          files=$(git diff --name-only --diff-filter=AM HEAD^1 HEAD -- 'market/entries/*.json')
-          "$python" tools/market/check.py --bae "$BAE" --before before/market --out pictures $files
+          "$python" -I -m unittest discover -s tools/market -p 'test_*.py'
+          files=()
+          git -C incoming diff --name-only -z --diff-filter=AM HEAD^1 HEAD -- 'market/entries/*.json' > "$RUNNER_TEMP/entries"
+          while IFS= read -r -d '' path; do files+=("incoming/$path"); done < "$RUNNER_TEMP/entries"
+          mkdir -p "$RUNNER_TEMP/market-pictures"
+          if (( ${#files[@]} )); then
+            skins=$("$python" -I tools/market/skin_previews.py "${files[@]}")
+            if [[ "$skins" == yes ]]; then
+              rustup toolchain install || rustup show
+              cargo build --locked -p xtask --features market-skin-review,bae-prefs/skin
+              export BAE_SKIN_REVIEW=target/debug/xtask
+              if [[ "$RUNNER_OS" == Windows ]]; then export BAE_SKIN_REVIEW=target/debug/xtask.exe; fi
+            fi
+            "$python" -I tools/market/check.py --bae "$BAE" --before market \
+              --market incoming/market --out "$RUNNER_TEMP/market-pictures" "${files[@]}"
+          fi
       - if: '!cancelled()'
         uses: actions/upload-artifact@v4
         with:
           name: pictures-${{ matrix.os }}
-          path: pictures
+          path: ${{ runner.temp }}/market-pictures
           if-no-files-found: ignore

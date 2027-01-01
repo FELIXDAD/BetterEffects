@@ -10,6 +10,7 @@ Ends with 1 when something has to be mended. What a person has to look at is sai
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mcp import Mcp, check_environment, first, read_json  # noqa: E402
+from skin_previews import generate as skin_previews, listed_as_skin  # noqa: E402
 
 HOSTS = ("https://github.com/", "https://raw.githubusercontent.com/")
 OURS = "https://github.com/FELIXDAD/BetterEffects/"
@@ -137,7 +139,11 @@ def says(entry, name, others, before, f):
     for shelf in entry.get("shelves", []):
         if shelf not in there:
             f.wrong.append(f"`shelves`: there is no place {shelf} (docs/plugins/market-kinds.md)")
+    if before and listed_as_skin(before) and not listed_as_skin(entry):
+        f.wrong.append("a skin cannot switch kinds")
     if site:
+        if listed_as_skin(entry):
+            f.wrong.append("a skin needs a package for review")
         return
     if entry["license"] not in LICENSES:
         f.look.append(f"licence {entry['license']}: may it be given away?")
@@ -273,7 +279,10 @@ def package(bae, entry, version, market, out, f):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         file, home = folder / "a.baeplugin", folder / "home"
-        fetch(version["package"], market, file)
+        remote = version["package"]
+        data = fetch(remote, market, file)
+        if len(data) != remote["size"] or hashlib.sha256(data).hexdigest() != remote["sha256"]:
+            raise ValueError("the package differs from the listed size or digest")
         code, info = run(bae, home, "info", str(file))
         if code:
             f.wrong.append(info.get("message", "the package is not one"))
@@ -307,6 +316,7 @@ def package(bae, entry, version, market, out, f):
             f.wrong.append(done.get("message", "it cannot be installed"))
             return
         f.fine.append("installs")
+        skin_previews(Path(bae).resolve(), home, entry, info, out / "skins")
         if "ae_plugin" in asks:
             code, done = run(bae, home, "enable", entry["id"])
             if code:
