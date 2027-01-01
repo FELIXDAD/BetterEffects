@@ -94,7 +94,7 @@ impl Skin {
         Ok(out.finish().map_err(|e| e.to_string())?.into_inner())
     }
 
-    fn from_archive(id: &str, bytes: &[u8]) -> Result<Skin, String> {
+    pub(super) fn from_archive(id: &str, bytes: &[u8]) -> Result<Skin, String> {
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
         if archive.len() > 181 {
             return Err("too many assets".into());
