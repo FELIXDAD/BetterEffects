@@ -563,6 +563,18 @@ fn what_is_selected_is_what_is_saved() {
     fx.apply("effects", &[&solid]);
     let masks = fx.stage.children(&solid.child("masks").unwrap());
     let effects = fx.stage.children(&solid.child("effects").unwrap());
+    let reversed = [
+        (&effects[1], "effect"),
+        (&masks[1], "second"),
+        (&masks[0], "first"),
+    ]
+    .map(|(item, name)| Selected {
+        what: What::Item(item.clone()),
+        name: name.into(),
+    });
+    let ordered = to_write(&fx.stage, &solid, &reversed).unwrap();
+    let names: Vec<_> = ordered.parts.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["first", "second", "effect"]);
     let save = |what: Vec<What>| {
         let name = String::from("Part");
         let selected: Vec<_> = what
