@@ -453,3 +453,33 @@ fn panel_schema_property_types_and_expression_only_source_text() {
         true
     ));
 }
+
+// Frozen output of the match arms at 7bb23b4c833, independent of the lookup table.
+#[test]
+fn panel_command_decisions_and_messages_match_the_snapshot() {
+    let sorted = |names: &[&str]| names.windows(2).all(|pair| pair[0] < pair[1]);
+    assert!(sorted(COMMANDS));
+    assert!(!sorted(&["b", "a"]));
+    assert!(!sorted(&["a", "a"]));
+    let mut keys = std::collections::BTreeSet::new();
+    for row in include_str!("permissions.tsv").lines() {
+        let (id, output) = row.split_once('\t').unwrap();
+        assert!(keys.insert(id), "{id}");
+        let expected = if output == "Ok" { Ok(()) } else { Err(output) };
+        assert_eq!(classify(id), Some(expected), "{id}");
+        assert_eq!(classify(&id.to_ascii_uppercase()), None);
+        assert_eq!(classify(&format!("{id} ")), None);
+        assert_eq!(classify(&format!("{id}.unknown")), None);
+    }
+    assert_eq!(keys.len(), 200);
+    assert_eq!(keys.into_iter().collect::<Vec<_>>(), COMMANDS);
+    for unknown in [
+        "",
+        "script",
+        "layer.unknown",
+        "user.command",
+        "text.set_style\0",
+    ] {
+        assert_eq!(classify(unknown), None);
+    }
+}

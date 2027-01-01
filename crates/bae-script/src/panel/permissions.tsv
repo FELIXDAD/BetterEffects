@@ -1,0 +1,200 @@
+attr.bake_expression	Ok
+attr.clear	Ok
+attr.constrain	Ok
+attr.set	Ok
+attr.set_animated	Ok
+attr.set_at	Ok
+attr.set_expression	Ok
+attr.set_expressions	Ok
+attr.set_many	Ok
+camera.create_orbit_null	Ok
+camera.create_stereo_rig	Ok
+camera.set_settings	Ok
+comp.create	Ok
+comp.create_from_items	Ok
+comp.crop	Ok
+comp.insert_time	Ok
+comp.lift_work_area	Ok
+comp.set_poster_time	Ok
+comp.set_settings	Ok
+comp.set_switch	Ok
+comp.set_work_area	Ok
+comp.trim_to_work_area	Ok
+content.delete	Ok
+content.duplicate	Ok
+content.reorder	Ok
+effect.apply	Ok
+effect.duplicate	Ok
+effect.remove	Ok
+effect.remove_all	Ok
+effect.reorder	Ok
+effect.reset	Ok
+effect.set_enabled	Ok
+effect.set_masks	Ok
+folder.create	Ok
+item.delete	Ok
+item.duplicate	Ok
+item.move	Ok
+key.delete	Ok
+key.ease	Ok
+key.edit	Ok
+key.exponential_scale	Ok
+key.move	Ok
+key.paste	Ok
+key.paste_many	Ok
+key.remove	Ok
+key.reverse	Ok
+key.set	Ok
+key.set_interpolation	Ok
+layer.apply_scene_edits	Ok
+layer.auto_orient	Ok
+layer.create	Ok
+layer.create_3d_instance	Ok
+layer.create_many	Ok
+layer.delete	Ok
+layer.duplicate	Ok
+layer.freeze_frame	Ok
+layer.freeze_on_last_frame	Ok
+layer.null_controllers	Ok
+layer.precompose	Ok
+layer.reorder	Ok
+layer.replace_source	Ok
+layer.sequence	Ok
+layer.set_attr	Ok
+layer.set_name	Ok
+layer.set_parent	Ok
+layer.set_track_matte	Ok
+layer.shift_time	Ok
+layer.slip	Ok
+layer.solo_only	Ok
+layer.split	Ok
+layer.styles	Ok
+layer.time_remap	Ok
+layer.time_reverse	Ok
+layer.time_stretch	Ok
+layer.trim	Ok
+layer.unprecompose	Ok
+light.control_with_camera	Ok
+light.set_settings	Ok
+marker.add	Ok
+marker.delete	Ok
+marker.edit	Ok
+marker.lock	Ok
+marker.move	Ok
+marker.update_from_source	Ok
+mask.create	Ok
+path.delete_vertex	Ok
+path.edit_whole	Ok
+path.insert_vertex	Ok
+path.set_vertices	Ok
+shape.add	Ok
+shape.add_dash	Ok
+shape.add_item	Ok
+shape.convert_to_path	Ok
+shape.group	Ok
+shape.remove_dash	Ok
+shape.set_paint	Ok
+shape.ungroup	Ok
+solid.set_settings	Ok
+text.add_selector	Ok
+text.animate	Ok
+text.convert_kind	Ok
+text.convert_orientation	Ok
+text.create	Ok
+text.create_animator	Ok
+text.create_masks	Ok
+text.create_shapes	Ok
+text.per_character_3d	Ok
+text.remove_animators	Ok
+text.set_box	Ok
+text.set_path	Ok
+text.set_style	Ok
+text.set_text	Ok
+transform.separate_dimensions	Ok
+script.run	A script may request resources outside panel permissions
+ae.import	Requires files, footage, a proxy or a render
+ai.import	Requires files, footage, a proxy or a render
+asset.relink	Requires files, footage, a proxy or a render
+asset.set_file	Requires files, footage, a proxy or a render
+asset.set_files	Requires files, footage, a proxy or a render
+audio.create_amplitude_layer	Requires files, footage, a proxy or a render
+data.create_keyframes	Requires files, footage, a proxy or a render
+effect.apply_preset	Requires files, footage, a proxy or a render
+essential.replace_media	Requires files, footage, a proxy or a render
+footage.interpret	Requires files, footage, a proxy or a render
+item.import	Requires files, footage, a proxy or a render
+item.import_photoshop	Requires files, footage, a proxy or a render
+item.import_replace_usage	Requires files, footage, a proxy or a render
+item.new	Requires files, footage, a proxy or a render
+item.reload_files	Requires files, footage, a proxy or a render
+item.reload_photoshop	Requires files, footage, a proxy or a render
+item.replace_file	Requires files, footage, a proxy or a render
+item.set_proxy	Requires files, footage, a proxy or a render
+item.set_proxy_enabled	Requires files, footage, a proxy or a render
+layer.add_artwork	Requires files, footage, a proxy or a render
+layer.create_mesh	Requires files, footage, a proxy or a render
+layer.create_shapes_from_vector	Requires files, footage, a proxy or a render
+layer.paste_artwork	Requires files, footage, a proxy or a render
+layer.set_model_clip	Requires files, footage, a proxy or a render
+package.collect	Requires files, footage, a proxy or a render
+package.pack	Requires files, footage, a proxy or a render
+package.scan	Requires files, footage, a proxy or a render
+package.unpack	Requires files, footage, a proxy or a render
+roto.freeze	Requires files, footage, a proxy or a render
+vision.delete_unused_fills	Requires files, footage, a proxy or a render
+vision.fill_layer	Requires files, footage, a proxy or a render
+vision.reference_frame	Requires files, footage, a proxy or a render
+layer.convert_to_editable_text	May supply fonts, text documents or other resources
+text.paste_formatting	May supply fonts, text documents or other resources
+content.paste	Can import arbitrary attributes or serialized state
+effect.paste	Can import arbitrary attributes or serialized state
+item.paste	Can import arbitrary attributes or serialized state
+item.set_metadata	Can import arbitrary attributes or serialized state
+layer.paste	Can import arbitrary attributes or serialized state
+prim.create	Can import arbitrary attributes or serialized state
+prim.set_references	Can import arbitrary attributes or serialized state
+project.set_settings	Can import arbitrary attributes or serialized state
+project.solids_folder	Changes the project-wide destination of new solids
+opinion.move	Changes edit authority, versions or the layer stack
+opinion.move_up	Changes edit authority, versions or the layer stack
+proposal.accept	Changes edit authority, versions or the layer stack
+proposal.reject	Changes edit authority, versions or the layer stack
+proposal.use_proposed	Changes edit authority, versions or the layer stack
+sublayer.create	Changes edit authority, versions or the layer stack
+sublayer.merge	Changes edit authority, versions or the layer stack
+sublayer.set_edit_target	Changes edit authority, versions or the layer stack
+version.revert	Changes edit authority, versions or the layer stack
+effect.renumber_params	Requires unrestricted property, effect or expression access
+essential.add	Requires unrestricted property, effect or expression access
+essential.add_comment	Requires unrestricted property, effect or expression access
+essential.add_group	Requires unrestricted property, effect or expression access
+essential.move	Requires unrestricted property, effect or expression access
+essential.remove	Requires unrestricted property, effect or expression access
+essential.rename	Requires unrestricted property, effect or expression access
+light.create_environment_background	Requires unrestricted property, effect or expression access
+tracker.apply	Requires unrestricted property, effect or expression access
+camera_tracker.attach	May carry external tracking, brush or mask data
+camera_tracker.record	May carry external tracking, brush or mask data
+mask.auto_trace	May carry external tracking, brush or mask data
+paint.add_stroke	May carry external tracking, brush or mask data
+paint.extend_stroke	May carry external tracking, brush or mask data
+paint.set_span	May carry external tracking, brush or mask data
+puppet.add_pin	May carry external tracking, brush or mask data
+puppet.delete_pins	May carry external tracking, brush or mask data
+puppet.set_mesh	May carry external tracking, brush or mask data
+roto.span	May carry external tracking, brush or mask data
+roto.stroke	May carry external tracking, brush or mask data
+tracker.add_point	May carry external tracking, brush or mask data
+tracker.configure	May carry external tracking, brush or mask data
+tracker.create	May carry external tracking, brush or mask data
+tracker.record	May carry external tracking, brush or mask data
+tracker.record_stabilization	May carry external tracking, brush or mask data
+tracker.reset	May carry external tracking, brush or mask data
+item.consolidate	Project-wide cleanup or low-level model operations
+item.reduce	Project-wide cleanup or low-level model operations
+item.remove_unused	Project-wide cleanup or low-level model operations
+item.replace_usage	Project-wide cleanup or low-level model operations
+item.replace_with_precomp	Project-wide cleanup or low-level model operations
+prim.delete	Project-wide cleanup or low-level model operations
+prim.move	Project-wide cleanup or low-level model operations
+prim.rename	Project-wide cleanup or low-level model operations

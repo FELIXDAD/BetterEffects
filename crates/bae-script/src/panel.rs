@@ -10,211 +10,233 @@ use std::sync::Arc;
 #[cfg(test)]
 mod tests;
 
+// Keep each decision next to its name in the source, without pointer-sized
+// padding per decision in the binary. Zero means allowed, the rest index errors.
+macro_rules! panel_commands {
+    ($($name:literal => $code:literal,)*) => {
+        static COMMANDS: &[&str] = &[$($name),*];
+        static DECISIONS: &[u8] = &[$($code),*];
+    };
+}
+
+panel_commands! {
+    "ae.import" => 2,
+    "ai.import" => 2,
+    "asset.relink" => 2,
+    "asset.set_file" => 2,
+    "asset.set_files" => 2,
+    "attr.bake_expression" => 0,
+    "attr.clear" => 0,
+    "attr.constrain" => 0,
+    "attr.set" => 0,
+    "attr.set_animated" => 0,
+    "attr.set_at" => 0,
+    "attr.set_expression" => 0,
+    "attr.set_expressions" => 0,
+    "attr.set_many" => 0,
+    "audio.create_amplitude_layer" => 2,
+    "camera.create_orbit_null" => 0,
+    "camera.create_stereo_rig" => 0,
+    "camera.set_settings" => 0,
+    "camera_tracker.attach" => 8,
+    "camera_tracker.record" => 8,
+    "comp.create" => 0,
+    "comp.create_from_items" => 0,
+    "comp.crop" => 0,
+    "comp.insert_time" => 0,
+    "comp.lift_work_area" => 0,
+    "comp.set_poster_time" => 0,
+    "comp.set_settings" => 0,
+    "comp.set_switch" => 0,
+    "comp.set_work_area" => 0,
+    "comp.trim_to_work_area" => 0,
+    "content.delete" => 0,
+    "content.duplicate" => 0,
+    "content.paste" => 4,
+    "content.reorder" => 0,
+    "data.create_keyframes" => 2,
+    "effect.apply" => 0,
+    "effect.apply_preset" => 2,
+    "effect.duplicate" => 0,
+    "effect.paste" => 4,
+    "effect.remove" => 0,
+    "effect.remove_all" => 0,
+    "effect.renumber_params" => 7,
+    "effect.reorder" => 0,
+    "effect.reset" => 0,
+    "effect.set_enabled" => 0,
+    "effect.set_masks" => 0,
+    "essential.add" => 7,
+    "essential.add_comment" => 7,
+    "essential.add_group" => 7,
+    "essential.move" => 7,
+    "essential.remove" => 7,
+    "essential.rename" => 7,
+    "essential.replace_media" => 2,
+    "folder.create" => 0,
+    "footage.interpret" => 2,
+    "item.consolidate" => 9,
+    "item.delete" => 0,
+    "item.duplicate" => 0,
+    "item.import" => 2,
+    "item.import_photoshop" => 2,
+    "item.import_replace_usage" => 2,
+    "item.move" => 0,
+    "item.new" => 2,
+    "item.paste" => 4,
+    "item.reduce" => 9,
+    "item.reload_files" => 2,
+    "item.reload_photoshop" => 2,
+    "item.remove_unused" => 9,
+    "item.replace_file" => 2,
+    "item.replace_usage" => 9,
+    "item.replace_with_precomp" => 9,
+    "item.set_metadata" => 4,
+    "item.set_proxy" => 2,
+    "item.set_proxy_enabled" => 2,
+    "key.delete" => 0,
+    "key.ease" => 0,
+    "key.edit" => 0,
+    "key.exponential_scale" => 0,
+    "key.move" => 0,
+    "key.paste" => 0,
+    "key.paste_many" => 0,
+    "key.remove" => 0,
+    "key.reverse" => 0,
+    "key.set" => 0,
+    "key.set_interpolation" => 0,
+    "layer.add_artwork" => 2,
+    "layer.apply_scene_edits" => 0,
+    "layer.auto_orient" => 0,
+    "layer.convert_to_editable_text" => 3,
+    "layer.create" => 0,
+    "layer.create_3d_instance" => 0,
+    "layer.create_many" => 0,
+    "layer.create_mesh" => 2,
+    "layer.create_shapes_from_vector" => 2,
+    "layer.delete" => 0,
+    "layer.duplicate" => 0,
+    "layer.freeze_frame" => 0,
+    "layer.freeze_on_last_frame" => 0,
+    "layer.null_controllers" => 0,
+    "layer.paste" => 4,
+    "layer.paste_artwork" => 2,
+    "layer.precompose" => 0,
+    "layer.reorder" => 0,
+    "layer.replace_source" => 0,
+    "layer.sequence" => 0,
+    "layer.set_attr" => 0,
+    "layer.set_model_clip" => 2,
+    "layer.set_name" => 0,
+    "layer.set_parent" => 0,
+    "layer.set_track_matte" => 0,
+    "layer.shift_time" => 0,
+    "layer.slip" => 0,
+    "layer.solo_only" => 0,
+    "layer.split" => 0,
+    "layer.styles" => 0,
+    "layer.time_remap" => 0,
+    "layer.time_reverse" => 0,
+    "layer.time_stretch" => 0,
+    "layer.trim" => 0,
+    "layer.unprecompose" => 0,
+    "light.control_with_camera" => 0,
+    "light.create_environment_background" => 7,
+    "light.set_settings" => 0,
+    "marker.add" => 0,
+    "marker.delete" => 0,
+    "marker.edit" => 0,
+    "marker.lock" => 0,
+    "marker.move" => 0,
+    "marker.update_from_source" => 0,
+    "mask.auto_trace" => 8,
+    "mask.create" => 0,
+    "opinion.move" => 6,
+    "opinion.move_up" => 6,
+    "package.collect" => 2,
+    "package.pack" => 2,
+    "package.scan" => 2,
+    "package.unpack" => 2,
+    "paint.add_stroke" => 8,
+    "paint.extend_stroke" => 8,
+    "paint.set_span" => 8,
+    "path.delete_vertex" => 0,
+    "path.edit_whole" => 0,
+    "path.insert_vertex" => 0,
+    "path.set_vertices" => 0,
+    "prim.create" => 4,
+    "prim.delete" => 9,
+    "prim.move" => 9,
+    "prim.rename" => 9,
+    "prim.set_references" => 4,
+    "project.set_settings" => 4,
+    "project.solids_folder" => 5,
+    "proposal.accept" => 6,
+    "proposal.reject" => 6,
+    "proposal.use_proposed" => 6,
+    "puppet.add_pin" => 8,
+    "puppet.delete_pins" => 8,
+    "puppet.set_mesh" => 8,
+    "roto.freeze" => 2,
+    "roto.span" => 8,
+    "roto.stroke" => 8,
+    "script.run" => 1,
+    "shape.add" => 0,
+    "shape.add_dash" => 0,
+    "shape.add_item" => 0,
+    "shape.convert_to_path" => 0,
+    "shape.group" => 0,
+    "shape.remove_dash" => 0,
+    "shape.set_paint" => 0,
+    "shape.ungroup" => 0,
+    "solid.set_settings" => 0,
+    "sublayer.create" => 6,
+    "sublayer.merge" => 6,
+    "sublayer.set_edit_target" => 6,
+    "text.add_selector" => 0,
+    "text.animate" => 0,
+    "text.convert_kind" => 0,
+    "text.convert_orientation" => 0,
+    "text.create" => 0,
+    "text.create_animator" => 0,
+    "text.create_masks" => 0,
+    "text.create_shapes" => 0,
+    "text.paste_formatting" => 3,
+    "text.per_character_3d" => 0,
+    "text.remove_animators" => 0,
+    "text.set_box" => 0,
+    "text.set_path" => 0,
+    "text.set_style" => 0,
+    "text.set_text" => 0,
+    "tracker.add_point" => 8,
+    "tracker.apply" => 7,
+    "tracker.configure" => 8,
+    "tracker.create" => 8,
+    "tracker.record" => 8,
+    "tracker.record_stabilization" => 8,
+    "tracker.reset" => 8,
+    "transform.separate_dimensions" => 0,
+    "version.revert" => 6,
+    "vision.delete_unused_fills" => 2,
+    "vision.fill_layer" => 2,
+    "vision.reference_frame" => 2,
+}
+
 /// Every built-in command has an explicit decision. Unknown commands are
 /// refused; the registry test reports the ones still needing a review.
 pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
-    Some(match id {
-        "attr.bake_expression"
-        | "attr.clear"
-        | "attr.constrain"
-        | "attr.set"
-        | "attr.set_animated"
-        | "attr.set_at"
-        | "attr.set_expression"
-        | "attr.set_expressions"
-        | "attr.set_many"
-        | "camera.create_orbit_null"
-        | "camera.create_stereo_rig"
-        | "camera.set_settings"
-        | "comp.create"
-        | "comp.create_from_items"
-        | "comp.crop"
-        | "comp.insert_time"
-        | "comp.lift_work_area"
-        | "comp.set_poster_time"
-        | "comp.set_settings"
-        | "comp.set_switch"
-        | "comp.set_work_area"
-        | "comp.trim_to_work_area"
-        | "content.delete"
-        | "content.duplicate"
-        | "content.reorder"
-        | "effect.apply"
-        | "effect.duplicate"
-        | "effect.remove"
-        | "effect.remove_all"
-        | "effect.reorder"
-        | "effect.reset"
-        | "effect.set_enabled"
-        | "effect.set_masks"
-        | "folder.create"
-        | "item.delete"
-        | "item.duplicate"
-        | "item.move"
-        | "key.delete"
-        | "key.ease"
-        | "key.edit"
-        | "key.exponential_scale"
-        | "key.move"
-        | "key.paste"
-        | "key.paste_many"
-        | "key.remove"
-        | "key.reverse"
-        | "key.set"
-        | "key.set_interpolation"
-        | "layer.apply_scene_edits"
-        | "layer.auto_orient"
-        | "layer.create"
-        | "layer.create_3d_instance"
-        | "layer.create_many"
-        | "layer.delete"
-        | "layer.duplicate"
-        | "layer.freeze_frame"
-        | "layer.freeze_on_last_frame"
-        | "layer.null_controllers"
-        | "layer.precompose"
-        | "layer.reorder"
-        | "layer.replace_source"
-        | "layer.sequence"
-        | "layer.set_attr"
-        | "layer.set_name"
-        | "layer.set_parent"
-        | "layer.set_track_matte"
-        | "layer.shift_time"
-        | "layer.slip"
-        | "layer.solo_only"
-        | "layer.split"
-        | "layer.styles"
-        | "layer.time_remap"
-        | "layer.time_reverse"
-        | "layer.time_stretch"
-        | "layer.trim"
-        | "layer.unprecompose"
-        | "light.control_with_camera"
-        | "light.set_settings"
-        | "marker.add"
-        | "marker.delete"
-        | "marker.edit"
-        | "marker.lock"
-        | "marker.move"
-        | "marker.update_from_source"
-        | "mask.create"
-        | "path.delete_vertex"
-        | "path.edit_whole"
-        | "path.insert_vertex"
-        | "path.set_vertices"
-        | "shape.add"
-        | "shape.add_dash"
-        | "shape.add_item"
-        | "shape.convert_to_path"
-        | "shape.group"
-        | "shape.remove_dash"
-        | "shape.set_paint"
-        | "shape.ungroup"
-        | "solid.set_settings"
-        | "text.add_selector"
-        | "text.animate"
-        | "text.convert_kind"
-        | "text.convert_orientation"
-        | "text.create"
-        | "text.create_animator"
-        | "text.create_masks"
-        | "text.create_shapes"
-        | "text.per_character_3d"
-        | "text.remove_animators"
-        | "text.set_box"
-        | "text.set_path"
-        | "text.set_style"
-        | "text.set_text"
-        | "transform.separate_dimensions" => Ok(()),
-        "script.run" => Err("A script may request resources outside panel permissions"),
-        "ae.import"
-        | "ai.import"
-        | "asset.relink"
-        | "asset.set_file"
-        | "asset.set_files"
-        | "audio.create_amplitude_layer"
-        | "data.create_keyframes"
-        | "effect.apply_preset"
-        | "essential.replace_media"
-        | "footage.interpret"
-        | "item.import"
-        | "item.import_photoshop"
-        | "item.import_replace_usage"
-        | "item.new"
-        | "item.reload_files"
-        | "item.reload_photoshop"
-        | "item.replace_file"
-        | "item.set_proxy"
-        | "item.set_proxy_enabled"
-        | "layer.add_artwork"
-        | "layer.create_mesh"
-        | "layer.create_shapes_from_vector"
-        | "layer.paste_artwork"
-        | "layer.set_model_clip"
-        | "package.collect"
-        | "package.pack"
-        | "package.scan"
-        | "package.unpack"
-        | "roto.freeze"
-        | "vision.delete_unused_fills"
-        | "vision.fill_layer"
-        | "vision.reference_frame" => Err("Requires files, footage, a proxy or a render"),
-        "layer.convert_to_editable_text" | "text.paste_formatting" => {
-            Err("May supply fonts, text documents or other resources")
-        }
-        "content.paste"
-        | "effect.paste"
-        | "item.paste"
-        | "item.set_metadata"
-        | "layer.paste"
-        | "prim.create"
-        | "prim.set_references"
-        | "project.set_settings" => Err("Can import arbitrary attributes or serialized state"),
-        "project.solids_folder" => Err("Changes the project-wide destination of new solids"),
-        "opinion.move"
-        | "opinion.move_up"
-        | "proposal.accept"
-        | "proposal.reject"
-        | "proposal.use_proposed"
-        | "sublayer.create"
-        | "sublayer.merge"
-        | "sublayer.set_edit_target"
-        | "version.revert" => Err("Changes edit authority, versions or the layer stack"),
-        "effect.renumber_params"
-        | "essential.add"
-        | "essential.add_comment"
-        | "essential.add_group"
-        | "essential.move"
-        | "essential.remove"
-        | "essential.rename"
-        | "light.create_environment_background"
-        | "tracker.apply" => Err("Requires unrestricted property, effect or expression access"),
-        "camera_tracker.attach"
-        | "camera_tracker.record"
-        | "mask.auto_trace"
-        | "paint.add_stroke"
-        | "paint.extend_stroke"
-        | "paint.set_span"
-        | "puppet.add_pin"
-        | "puppet.delete_pins"
-        | "puppet.set_mesh"
-        | "roto.span"
-        | "roto.stroke"
-        | "tracker.add_point"
-        | "tracker.configure"
-        | "tracker.create"
-        | "tracker.record"
-        | "tracker.record_stabilization"
-        | "tracker.reset" => Err("May carry external tracking, brush or mask data"),
-        "item.consolidate"
-        | "item.reduce"
-        | "item.remove_unused"
-        | "item.replace_usage"
-        | "item.replace_with_precomp"
-        | "prim.delete"
-        | "prim.move"
-        | "prim.rename" => Err("Project-wide cleanup or low-level model operations"),
+    let index = COMMANDS.binary_search(&id).ok()?;
+    Some(match DECISIONS[index] {
+        0 => Ok(()),
+        1 => Err("A script may request resources outside panel permissions"),
+        2 => Err("Requires files, footage, a proxy or a render"),
+        3 => Err("May supply fonts, text documents or other resources"),
+        4 => Err("Can import arbitrary attributes or serialized state"),
+        5 => Err("Changes the project-wide destination of new solids"),
+        6 => Err("Changes edit authority, versions or the layer stack"),
+        7 => Err("Requires unrestricted property, effect or expression access"),
+        8 => Err("May carry external tracking, brush or mask data"),
+        9 => Err("Project-wide cleanup or low-level model operations"),
         _ => return None,
     })
 }

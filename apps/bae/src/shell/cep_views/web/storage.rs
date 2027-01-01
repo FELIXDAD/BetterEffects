@@ -156,6 +156,54 @@ fn unpack(bytes: &[u8]) -> Option<(&str, &[u8])> {
 
 // Check both the suggestion and the user's final name. Windows strips
 // trailing dots/spaces and treats a colon as a stream separator.
+static BLOCKED_SUFFIXES: &[&str] = &[
+    "app",
+    "applescript",
+    "appx",
+    "bash",
+    "bat",
+    "bundle",
+    "cmd",
+    "com",
+    "command",
+    "cpl",
+    "desktop",
+    "dll",
+    "dmg",
+    "dylib",
+    "exe",
+    "fish",
+    "hta",
+    "jar",
+    "js",
+    "jse",
+    "jsx",
+    "jsxbin",
+    "lnk",
+    "msi",
+    "msix",
+    "msp",
+    "pif",
+    "pkg",
+    "pl",
+    "ps1",
+    "psm1",
+    "py",
+    "rb",
+    "reg",
+    "scpt",
+    "scr",
+    "sh",
+    "so",
+    "url",
+    "vbe",
+    "vbs",
+    "workflow",
+    "wsf",
+    "wsh",
+    "zsh",
+];
+
 fn safe_name(path: &Path) -> Result<(), String> {
     let name = path
         .file_name()
@@ -167,56 +215,7 @@ fn safe_name(path: &Path) -> Result<(), String> {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    if name.contains(':')
-        || matches!(
-            suffix.as_str(),
-            "exe"
-                | "bat"
-                | "cmd"
-                | "com"
-                | "scr"
-                | "ps1"
-                | "psm1"
-                | "vbs"
-                | "vbe"
-                | "lnk"
-                | "msi"
-                | "msp"
-                | "msix"
-                | "appx"
-                | "app"
-                | "command"
-                | "sh"
-                | "bash"
-                | "zsh"
-                | "fish"
-                | "pkg"
-                | "dmg"
-                | "dll"
-                | "cpl"
-                | "hta"
-                | "pif"
-                | "reg"
-                | "url"
-                | "js"
-                | "jse"
-                | "jsx"
-                | "jsxbin"
-                | "wsf"
-                | "wsh"
-                | "jar"
-                | "py"
-                | "pl"
-                | "rb"
-                | "scpt"
-                | "applescript"
-                | "workflow"
-                | "dylib"
-                | "bundle"
-                | "so"
-                | "desktop"
-        )
-    {
+    if name.contains(':') || BLOCKED_SUFFIXES.binary_search(&suffix.as_str()).is_ok() {
         return Err("permission denied: panels cannot save executable files or shortcuts".into());
     }
     Ok(())
@@ -241,6 +240,78 @@ pub(super) fn save(app: &bae_app::App, page: &WebPage, bytes: &[u8]) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_suffix_lookup_matches_the_original_blocklist() {
+        const OLD: [&str; 45] = [
+            "exe",
+            "bat",
+            "cmd",
+            "com",
+            "scr",
+            "ps1",
+            "psm1",
+            "vbs",
+            "vbe",
+            "lnk",
+            "msi",
+            "msp",
+            "msix",
+            "appx",
+            "app",
+            "command",
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "pkg",
+            "dmg",
+            "dll",
+            "cpl",
+            "hta",
+            "pif",
+            "reg",
+            "url",
+            "js",
+            "jse",
+            "jsx",
+            "jsxbin",
+            "wsf",
+            "wsh",
+            "jar",
+            "py",
+            "pl",
+            "rb",
+            "scpt",
+            "applescript",
+            "workflow",
+            "dylib",
+            "bundle",
+            "so",
+            "desktop",
+        ];
+        let sorted = |names: &[&str]| names.windows(2).all(|pair| pair[0] < pair[1]);
+        assert!(sorted(BLOCKED_SUFFIXES));
+        assert!(!sorted(&["sh", "app"]));
+        assert!(!sorted(&["js", "js"]));
+        let mut expected = OLD;
+        expected.sort_unstable();
+        assert_eq!(expected.as_slice(), BLOCKED_SUFFIXES);
+        let reason = "permission denied: panels cannot save executable files or shortcuts";
+        for suffix in OLD {
+            for name in [
+                format!("a.{suffix}"),
+                format!("a.b.{}. ", suffix.to_ascii_uppercase()),
+            ] {
+                assert_eq!(safe_name(Path::new(&name)).unwrap_err(), reason);
+            }
+            assert!(safe_name(Path::new(&format!("a.{suffix}.json"))).is_ok());
+        }
+        // The original policy is a denylist. A new suffix is not itself executable.
+        for name in ["notes.unknown", "photo.ExEa", "no_suffix", "image.png"] {
+            assert!(safe_name(Path::new(name)).is_ok());
+        }
+    }
+
     #[test]
     fn panel_save_refuses_executables_even_after_the_picker_renames_a_file() {
         for ext in [
