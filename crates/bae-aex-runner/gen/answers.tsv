@@ -95,8 +95,8 @@ callback	end_sampling	part	空参数也成功，透明边缘同步返回，待�
 callback	checkin_layer_pixels	nothing	
 AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
-AEGP Effect Suite	AEGP_AddEffectMask	part	BAE 的效果只能限在一张蒙版里，第二张拒绝；不给那个属性的流
-AEGP Effect Suite	AEGP_SetEffectMask	part	BAE 的效果只能限在一张蒙版里；不给那个属性的流
+AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
+AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
 AEGP Render Options Suite	AEGP_SetFieldRender	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_GetFieldRender	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
