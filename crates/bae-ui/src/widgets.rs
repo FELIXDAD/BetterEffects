@@ -1111,11 +1111,11 @@ fn choice_dropdown(
         let id = id(ui);
         let mut picked = None;
         let below = resp.rect.left_bottom();
-        egui::Popup::menu(&resp)
-            .id(id)
-            .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| {
-                crate::motion::surface(ui);
+        crate::motion::show_menu(
+            egui::Popup::menu(&resp)
+                .id(id)
+                .width(width.max(DROPDOWN_MENU_WIDTH)),
+            |ui| {
                 let lines = || {
                     let lines: Vec<Option<&str>> = items
                         .iter()
@@ -1175,7 +1175,8 @@ fn choice_dropdown(
                         draw(ui, 0..items.len());
                     }
                 });
-            });
+            },
+        );
         if let Some(i) = picked
             && i != *selected
         {
@@ -1375,13 +1376,14 @@ fn line_dropdown(
         let resp = dropdown_field(ui, width, current, label);
         let mut picked = None;
         let below = resp.rect.left_bottom();
-        egui::Popup::menu(&resp)
-            .id(id)
-            .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| {
-                crate::motion::surface(ui);
+        crate::motion::show_menu(
+            egui::Popup::menu(&resp)
+                .id(id)
+                .width(width.max(DROPDOWN_MENU_WIDTH)),
+            |ui| {
                 picked = line_menu(ui, id, below, items, selected);
-            });
+            },
+        );
         picked
     })
 }

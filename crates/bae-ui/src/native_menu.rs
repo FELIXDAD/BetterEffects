@@ -236,9 +236,6 @@ pub fn room(ctx: &Context) -> Vec2 {
 /// The same height limit for context menus, submenus and dropdowns.
 /// egui shrinks the scroll area to its contents for a short menu.
 pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    if ui.layer_id().order == egui::Order::Foreground {
-        crate::motion::surface(ui);
-    }
     let max = (room(ui.ctx()).y - ui.spacing().menu_margin.sum().y).max(40.0);
     egui::ScrollArea::vertical()
         .max_height(max)
@@ -251,7 +248,7 @@ pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R
 
 /// Keep the popup and scroll area code shared across menu call sites.
 pub fn show_popup(popup: egui::Popup<'_>, add: &mut dyn FnMut(&mut Ui)) {
-    popup.show(|ui| scroll_within_window(ui, add));
+    crate::motion::show_menu(popup, |ui| scroll_within_window(ui, add));
 }
 
 /// A scrollable context menu at the pointer.
@@ -412,13 +409,13 @@ pub fn menu(ui: &mut Ui, at: Pos2, items: Vec<Item>) -> Option<Vec<usize>> {
 /// [`menu`] below `button`, which opens it.
 pub fn below(button: &Response, id: Id, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
     let show = |ui: &mut Ui| menu(ui, button.rect.left_bottom(), items());
-    let popup = egui::Popup::menu(button).id(id).show(show);
+    let popup = crate::motion::show_menu(egui::Popup::menu(button).id(id), show);
     popup.and_then(|popup| popup.inner)
 }
 
 /// [`menu`] at the pointer, for the right button on `response`.
 pub fn context(response: &Response, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
-    let popup = egui::Popup::context_menu(response).show(|ui| {
+    let popup = crate::motion::show_menu(egui::Popup::context_menu(response), |ui| {
         let pointer = ui.input(|i| i.pointer.interact_pos());
         menu(ui, pointer.unwrap_or(ui.min_rect().min), items())
     });

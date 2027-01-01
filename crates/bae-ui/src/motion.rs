@@ -1,7 +1,7 @@
 //! Shared paint-only motion. Hit testing and the document always use final values.
 //! Compute one transition matrix per active response and frame, not per key.
 mod controls;
-pub(crate) use controls::{Fold, hover, surface, thumb, underline};
+pub(crate) use controls::{Fold, dialog, hover, show_menu, thumb, underline};
 pub use controls::{Glide, PaintStart, enabled, finish, install_policy, preview};
 use std::cell::Cell;
 use std::f32::consts::TAU;

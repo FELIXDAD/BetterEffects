@@ -163,12 +163,59 @@ struct Surface {
     viewport: ViewportId,
     layer: LayerId,
     visible: bool,
+    dialog: bool,
     center: Pos2,
     fade: Glide,
     paint: egui::layers::PaintList,
 }
 
-pub(crate) fn surface(ui: &mut Ui) {
+// egui's Popup creates a fading Area before it calls the content builder.
+// Scope the override to that Area, including the frame it paints behind the
+// contents. Restore the exact style before building any child controls.
+struct MenuStyle(Context, std::sync::Arc<egui::Style>);
+impl Drop for MenuStyle {
+    fn drop(&mut self) {
+        self.0.set_global_style(self.1.clone());
+    }
+}
+
+fn immediate_frame(popup: &egui::Popup<'_>) -> Option<MenuStyle> {
+    if !INSTALLED.get() || !popup.is_open() {
+        return None;
+    }
+    let ctx = popup.ctx();
+    let style = ctx.global_style();
+    if style.animation_time == 0.
+        || egui::AreaState::load(ctx, popup.get_id())
+            .and_then(|state| state.last_became_visible_at)
+            .is_some_and(|start| {
+                ctx.time() - start >= f64::from(style.animation_time)
+                    && ctx.read_response(popup.get_id()).is_some()
+            })
+    {
+        return None;
+    }
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    Some(MenuStyle(ctx.clone(), style))
+}
+
+pub(crate) fn show_menu<R>(
+    popup: egui::Popup<'_>,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> Option<egui::InnerResponse<R>> {
+    let restore = immediate_frame(&popup);
+    popup.show(|ui| {
+        drop(restore);
+        surface(ui, false);
+        content(ui)
+    })
+}
+
+pub(crate) fn dialog(ui: &mut Ui) {
+    surface(ui, true);
+}
+
+fn surface(ui: &mut Ui, dialog: bool) {
     if !INSTALLED.get() || ui.is_sizing_pass() || !ui.is_visible() {
         return;
     }
@@ -181,13 +228,26 @@ pub(crate) fn surface(ui: &mut Ui) {
             .find(|s| s.viewport == viewport && s.layer == layer)
         {
             active.visible = true;
+            if !dialog {
+                active.fade = Glide::from(pos2(1., 0.));
+            }
         } else if enabled(ui.ctx()) {
             all.push(Surface {
                 viewport,
                 layer,
                 visible: true,
+                dialog,
                 center: Pos2::ZERO,
-                fade: Glide::from(Pos2::ZERO),
+                fade: if dialog {
+                    ui.ctx().request_repaint();
+                    Glide {
+                        shown: pos2(0.6, 0.),
+                        velocity: Vec2::ZERO,
+                        last: Some(ui.ctx().time()),
+                    }
+                } else {
+                    Glide::from(pos2(1., 0.))
+                },
                 paint: Default::default(),
             });
         }
@@ -236,7 +296,7 @@ pub fn finish(ctx: &Context) {
             if visible && !save && alpha == 1. {
                 return true;
             }
-            if visible {
+            if visible && s.dialog {
                 s.center = ctx
                     .memory(|m| m.area_rect(s.layer.id))
                     .unwrap_or(Rect::ZERO)
@@ -253,12 +313,18 @@ pub fn finish(ctx: &Context) {
                     s.paint.clone_from(list);
                 }
                 if alpha < 1. {
-                    let scale = 0.98 + 0.02 * alpha;
+                    let scale = if s.dialog {
+                        0.99 + 0.01 * ((alpha - 0.6) / 0.4).max(0.)
+                    } else {
+                        1.
+                    };
                     let transform =
                         egui::emath::TSTransform::new(s.center.to_vec2() * (1. - scale), scale);
                     for i in 0..list.next_idx().0 {
                         list.mutate_shape(egui::layers::ShapeIdx(i), |entry| {
-                            entry.transform(transform);
+                            if scale != 1. {
+                                entry.transform(transform);
+                            }
                             if let Shape::Text(text) = &mut entry.shape {
                                 text.opacity_factor *= alpha;
                             } else {
@@ -438,6 +504,58 @@ mod tests {
     }
 
     #[test]
+    fn first_menu_frame_is_opaque_and_the_close_does_not_scale() {
+        let ctx = crate::testing::ctx_with_fonts();
+        install_policy(|| true);
+        let id = Id::new("popup");
+        let layer = LayerId::new(egui::Order::Foreground, id);
+        let style = ctx.global_style();
+        let mut widths = Vec::new();
+        for n in 0..4 {
+            frame(&ctx, n, |ui| {
+                if n < 3 {
+                    let menu = egui::Popup::new(id, ctx.clone(), pos2(16., 40.), ui.layer_id())
+                        .frame(egui::Frame::new().fill(Color32::WHITE));
+                    show_menu(menu, |ui| {
+                        ui.set_width(120.);
+                        let (rect, _) = ui.allocate_exact_size(vec2(120., 24.), Sense::click());
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Menu",
+                            crate::theme::body(),
+                            Color32::BLACK,
+                        );
+                    });
+                    assert!(std::sync::Arc::ptr_eq(&style, &ctx.global_style()));
+                }
+                finish(&ctx);
+                ctx.graphics(|g| {
+                    if let Some(list) = g.get(layer) {
+                        for shape in list.all_entries() {
+                            match &shape.shape {
+                                Shape::Rect(r) => {
+                                    if n < 3 {
+                                        assert_eq!(r.fill.a(), 255);
+                                    } else {
+                                        assert!((1..255).contains(&r.fill.a()));
+                                    }
+                                    widths.push((n, r.rect.width()));
+                                }
+                                Shape::Text(t) if n < 3 => assert_eq!(t.opacity_factor, 1.),
+                                _ => {}
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        let (last, width) = *widths.last().unwrap();
+        assert_eq!(last, 3);
+        assert!(widths.len() >= 2 && widths.iter().all(|(_, w)| *w == width));
+    }
+
+    #[test]
     fn closing_surface_drops_its_interactions_and_stops_repainting() {
         let ctx = Context::default();
         install_policy(|| true);
@@ -448,7 +566,7 @@ mod tests {
             frame(&ctx, n, |ui| {
                 if visible {
                     let mut area = ui.new_child(egui::UiBuilder::new().layer_id(layer));
-                    surface(&mut area);
+                    dialog(&mut area);
                     let response = area.interact(rect, Id::new("hit"), Sense::click());
                     assert_eq!(response.rect, rect);
                     area.painter().rect_filled(rect, 0., Color32::WHITE);
@@ -466,7 +584,8 @@ mod tests {
             shown
         };
         let (alpha, width) = paint(0, true).unwrap();
-        assert!((1..255).contains(&alpha) && (78.4..80.).contains(&width));
+        assert_eq!(alpha, 153);
+        assert!((width - 79.2).abs() < 0.01);
         assert_eq!(paint(5, true), Some((255, 80.)));
         assert!(paint(6, false).unwrap().0 < 255);
         assert!(paint(12, false).is_none());

@@ -289,7 +289,7 @@ fn show_window_dyn(
     }
     let mut closed = false;
     let shown = w.show(ctx, |ui| {
-        crate::motion::surface(ui);
+        crate::motion::dialog(ui);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top = ui.cursor().min;
         ui.add_space(TITLE_BAR_H);
@@ -2087,7 +2087,7 @@ pub fn alert_with_details(
         .pivot(Align2::CENTER_CENTER)
         .fixed_pos(work.center())
         .show(ctx, |ui| {
-            crate::motion::surface(ui);
+            crate::motion::dialog(ui);
             let body = egui::TextStyle::Body.resolve(ui.style());
             let longest = alert
                 .message
