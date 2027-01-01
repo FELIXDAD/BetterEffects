@@ -183,5 +183,9 @@ crate-type = ["cdylib"]
 name = "arbitrary_answers"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "frame_answers"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
