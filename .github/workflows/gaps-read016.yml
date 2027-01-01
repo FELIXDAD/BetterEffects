@@ -1,0 +1,75 @@
+name: Released 0.2.16 and final 0.2.17 disk images
+on:
+  push:
+    branches: ['tmp/gaps-read-016-*']
+permissions: { contents: read, actions: read }
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          test "$(git rev-parse HEAD^)" = 9ee8b4c2556482eaaa2086cda97241088401c475
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-concurrent
+      - run: |
+          mkdir probe
+          GENERATE=1 PROBE="$PWD/probe" cargo test --locked -p bae-sync --test shallow_probe
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probes
+          path: probe
+          retention-days: 2
+  both:
+    needs: fixtures
+    runs-on: macos-26
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: probes
+          path: probe
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-test-disk-image
+          path: current
+          run-id: 53070234383
+          github-token: ${{ github.token }}
+      - shell: bash
+        run: |
+          set -euo pipefail
+          name=BAE-0.2.16-aarch64-macos.dmg
+          curl --retry 2 -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.2.16/$name" -o "$name"
+          echo "9d9fb8ee7c0acdfa372de5c2dd1d4bc3519f5ceae6b0fe57ae35a51e7f1e09b5  $name" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$RUNNER_TEMP/old" "$name"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$RUNNER_TEMP/new" current/*.dmg
+          old="$RUNNER_TEMP/old/BAE.app/Contents/MacOS/bae"
+          new="$RUNNER_TEMP/new/BAE.app/Contents/MacOS/bae"
+          echo "e5876816e9f37eb2a0a131cbfe888eb3f32c7faa5456d4d0375e5997917e5e83  $new" | shasum -a 256 -c -
+          export HOME="$RUNNER_TEMP/portable" BAE_HOME="$RUNNER_TEMP/portable/state"
+          mkdir -p "$BAE_HOME"
+          {
+            "$old" --version
+            "$new" --version
+            python3 tools/collab_long/official.py "$old" "$new"
+          } 2>&1 | tee read.log
+          hdiutil detach "$RUNNER_TEMP/old"
+          hdiutil detach "$RUNNER_TEMP/new"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: readback
+          path: read.log
