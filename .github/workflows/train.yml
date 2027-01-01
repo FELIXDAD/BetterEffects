@@ -1,0 +1,183 @@
+name: BAE 0.2.19 joint j04
+'on':
+  push:
+    branches: [tmp/train-019-j04]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_INCREMENTAL: '0'
+  BAE_BUILD_SHA: '101a057efba8d07a8b973b2740443909e1c90f13'
+  CARGO_TERM_COLOR: never
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.platform }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux, os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {platform: windows, os: windows-latest, target: x86_64-pc-windows-msvc}
+          - {platform: macos, os: macos-latest, target: aarch64-apple-darwin}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        rustup toolchain install || rustup show
+    - if: runner.os == 'Linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core pkg-config mesa-vulkan-drivers xvfb xauth dbus-x11 ffmpeg xz-utils > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: '${{ matrix.target }}-build', save-if: false}
+    - name: Compile the workspace and check all Clippy targets
+      if: ${{ !cancelled() }}
+      run: |
+        set -euo pipefail
+        args=(--locked --workspace --keep-going)
+        if [ "$RUNNER_OS" = Linux ]; then args+=(--features bae-gpu/vulkan --exclude bae-aex-runner); fi
+        failed=0
+        cargo clippy "${args[@]}" --all-targets -- -D warnings 2>&1 | tee clippy.log || failed=1
+        cargo build "${args[@]}" 2>&1 | tee build.log || failed=1
+        exit "$failed"
+    - name: Check changes since the previous joint build
+      if: ${{ !cancelled() }}
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = Windows ]; then
+          export BAE_GPU_ADAPTER=software BAE_GPU_BACKEND=dx12 BAE_GPU_VALIDATION=0 BAE_REQUIRE_GPU=1
+        fi
+        if [ "$RUNNER_OS" = Linux ]; then
+          export BAE_GPU_ADAPTER=software BAE_GPU_BACKEND=vulkan BAE_GPU_VALIDATION=0
+        fi
+        failed=0
+        check_tests() {
+          local report="$1"
+          shift
+          local t
+          local cmd=(cargo test --locked --no-fail-fast)
+          if [ "$RUNNER_OS" = Linux ]; then cmd=(dbus-run-session -- xvfb-run -a "${cmd[@]}"); fi
+          while [ "$1" != -- ]; do cmd+=("$1"); shift; done
+          shift
+          "${cmd[@]}" -- --test-threads=1 "$@" 2>&1 | tee "$report.log" || failed=1
+          for t in "$@"; do
+            grep -F "$t ..." "$report.log" >/dev/null || { echo "Missing case $t" ; failed=1; }
+          done
+          if grep -F ' ... ignored' "$report.log"; then failed=1; fi
+        }
+        if [ "$RUNNER_OS" = Linux ]; then cargo fmt --all --check 2>&1 | tee fmt.log || failed=1; fi
+        check_tests suites_and_members -p bae-shell -p bae-aex-host -p bae-ui-collab -p bae-hub --lib --test invitations -- \
+          premiere_ui_hints_do_not_change_ae_parameter_definitions \
+          removal_is_in_both_person_menus_and_never_in_folder_or_agent_menus \
+          removal_keeps_unsent_edits_and_warns_before_quitting \
+          removal_needs_an_exact_live_binding_and_warns_about_older_hubs \
+          removal_expires_all_forms_for_one_project_only \
+          removal_requires_a_unique_authenticated_client_on_this_project \
+          an_older_sender_announces_the_person_agent_and_leave
+        if [ "$RUNNER_OS" != Linux ]; then
+          check_tests interface -p bae-aex-runner --lib -- \
+            the_list_has_what_the_runner_knows what_was_compared_is_there \
+            suites_are_given_as_ae_gives_them a_versions_functions_take_what_they_take_in_ae
+        fi
+        # Both prior Mac jobs expired before a runner started. Keep the two successful platforms.
+        if [ "$RUNNER_OS" = macOS ]; then
+        check_tests plugins -p bae-shell -p bae-aex-host -p bae-script -p bae-ui-motion --lib --test scripts -- \
+          the_first_page_warning_already_paints_its_message \
+          list_identity_skips_stream_payload_and_preserves_every_checkout \
+          info_messages_cross_the_wire_in_command_order \
+          palette_slots_coalesce_without_overwriting_other_colors \
+          errors_identify_the_file_and_line_in_panels \
+          key_selected_reports_the_actual_index_range \
+          plugin_palette_edits_selected_text_in_one_step_or_just_the_defaults \
+          scripts_find_registered_plugin_commands \
+          shift_deselecting_the_last_slider_key_keeps_its_row_and_effect
+        if [ "$RUNNER_OS" != Linux ]; then
+          cargo build --locked -p bae-aex-runner --example window_answers 2>&1 | tee example.log || failed=1
+          focus=(
+            disabled_context_survives_another_panel_but_not_its_close
+            effect_activity_from_open_to_close_is_local_to_the_live_context
+            optional_windows_keep_working_without_a_desktop_host
+          )
+          if [ "$RUNNER_OS" = Windows ]; then focus+=(foreground_returns_only_to_the_saved_window); fi
+          check_tests focus -p bae-aex-runner --lib --test suites -- "${focus[@]}"
+        fi
+        fi
+        check_tests editing -p bae-shell -p bae-motion -p bae-package -p bae-ui-motion -p bae-script --lib --test scripts --test preset --test pack -- \
+          number_keys_switch_between_camera_tools_and_composition_markers \
+          split_delete_in_one_input_batch_keeps_the_earlier_half \
+          ffx_path_parameter_follows_its_mask \
+          renamed_psd_relinks_only_its_missing_layers_in_one_step \
+          one_undo_restores_non_adjacent_scale_eases \
+          dragging_fx_changes_only_the_initial_effect_in_controls \
+          replacing_one_missing_layer_finds_the_renamed_psd_for_both_canvas_sizes \
+          center_anchor_under_a_rotated_parent_with_split_position \
+          external_png_dropped_on_empty_timeline project_footage_dropped_on_empty_timeline \
+          toolbar_swatches_keep_shape_colors_in_light_and_dark_themes \
+          split_delete_immediately_and_in_succession split_delete_preserves_both_originals_through_undo \
+          time_cells_drag_like_the_layer_time_columns \
+          time_cells_preview_selected_layers_and_cancel_on_focus_loss \
+          matte_cells_are_blank_until_a_source_is_assigned \
+          dragging_fx_changes_only_the_initial_effect_in_the_timeline \
+          what_is_selected_or_dragged_onto_the_panel_is_saved \
+          external_png_dropped_on_empty_viewer_creates_a_comp_in_one_step \
+          project_image_dropped_on_empty_viewer_opens_a_matching_comp
+        exit "$failed"
+    - name: Windows title and plug-in windows
+      if: ${{ !cancelled() && runner.os == 'Windows' }}
+      env:
+        BAE_GPU_BACKEND: dx12
+        BAE_GPU_ADAPTER: software
+        BAE_GPU_VALIDATION: '0'
+        BAE_REQUIRE_GPU: '1'
+      run: |
+        set -euo pipefail
+        cargo build --locked -p bae-aex-runner --example opens_windows 2>&1 | tee windows-examples.log
+        python -u - <<'PY'
+        """Include once in the first Windows 0.2.19 joint CI job after the normal build."""
+        import os
+        from pathlib import Path
+        import re
+        import subprocess
+        import sys
+
+        CASES = (
+            (["-p", "bae-ui", "--lib"], "theme::tests::bold_title_and_buttons_ignore_fallback_line_metrics"),
+            (["-p", "bae-aex-runner", "--test", "unseen_idle"], "what_is_asked_in_idle_time_waits_for_the_user"),
+            (["-p", "bae-aex-runner", "--test", "unseen"], "only_windows_the_user_asked_for_are_seen"),
+        )
+
+        def main():
+            if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
+                raise SystemExit("Expected the joint Windows CI job")
+            failed = []
+            for args, name in CASES:
+                command = ["cargo", "test", "--locked", *args, "--", "--exact", name, "--test-threads=1"]
+                print(" ".join(command), flush=True)
+                proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        env=dict(os.environ, CARGO_TERM_COLOR="never"))
+                try:
+                    raw = proc.communicate(timeout=300)[0]
+                except subprocess.TimeoutExpired:
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], check=False)
+                    raw = proc.communicate(timeout=30)[0] + b"\nTimeout after 300 seconds\n"
+                    failed.append(name)
+                report = raw.decode("utf-8", "replace").replace("\r", "")
+                Path("windows-left-" + name.split("::")[-1] + ".log").write_bytes(raw)
+                print(report, flush=True)
+                if proc.returncode or not re.search(r"^test " + re.escape(name) + r" \.\.\. ok\b", report, re.M):
+                    failed.append(name)
+            if failed:
+                sys.exit("Windows joint checks failed or missing: " + ", ".join(sorted(set(failed))))
+
+        if __name__ == "__main__":
+            main()
+        PY
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: joint-${{ matrix.platform }}
+        path: '*.log'
+        retention-days: 7
+        if-no-files-found: warn
