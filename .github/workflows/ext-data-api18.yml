@@ -1,0 +1,43 @@
+name: Check extension data API
+on:
+  push:
+    branches: [tmp/ext-data-api18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+      - run: rustup toolchain install || rustup show
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+      - name: Before and after
+        run: |
+          set -euo pipefail
+          old=8c4ce0615e4
+          git restore --source="$old" -- crates/bae-plugin/src crates/bae-plugin-manifest/src crates/bae-market/src crates/bae-agent/src crates/bae-model/src
+          sed -i '/^fn skills_clamp/,$d' crates/bae-plugin/tests/market_data.rs
+          sed -i '${/^#\[test\]/d;}' crates/bae-plugin/tests/market_data.rs
+          if cargo test --locked -p bae-plugin --test market_data 2>&1 | tee "$RUNNER_TEMP/red.log"; then exit 1; fi
+          grep -F 'a data contribution must be installable' "$RUNNER_TEMP/red.log"
+          grep -F 'read-only skills must load' "$RUNNER_TEMP/red.log"
+          git restore -- crates
+          cargo test --locked -p bae-plugin --test market_data -- --nocapture
+      - name: MCP read-only dispatch
+        if: always()
+        run: |
+          git restore -- crates
+          cargo test --locked -p bae-agent --lib data_skill_query -- --nocapture
+      - name: Check changed crates
+        if: always()
+        run: |
+          git restore -- crates
+          cargo clippy --locked -p bae-plugin-manifest -p bae-plugin -p bae-market -p bae-agent -p bae-model --all-targets --no-deps -- -D warnings
