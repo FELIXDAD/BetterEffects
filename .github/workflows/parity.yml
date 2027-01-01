@@ -1,0 +1,102 @@
+name: AE parity focused Windows checks
+on:
+  push:
+    branches: ['tmp/ae-parity0218-win01']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BASE: 'f677264c1729ced01341fff7c369391cadf78339'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+      - name: Toolchain
+        run: |
+          mkdir -p results
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          echo "RUSTUP_TOOLCHAIN=1.100" >> "$GITHUB_ENV"
+          rustc +1.100 -vV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Baseline on the desktop host
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/desktop-old"
+          git restore --source="$BASE" --worktree -- crates/ apps/
+          git restore --source=HEAD --worktree -- apps/bae/src/acceptance/{menus,tools}.rs
+          status=0
+          cargo test --locked -p bae-shell --lib -- --nocapture --test-threads=1 menu_enabled_state_follows_the_selection period_and_comma_zoom_the_composition_from_the_two_editing_panels 2>&1 | tee results/baseline.log || status=$?
+          grep -Eq 'test result: (ok|FAILED)\. [0-2] passed; [0-2] failed' results/baseline.log
+          grep -q '^    .*menu_enabled_state_follows_the_selection[[:space:]]*$' results/baseline.log
+      - name: Baseline window before editing the checkout
+        if: always() && hashFiles('results/baseline.log') != ''
+        run: |
+          cargo build --locked -p bae --bin bae 2>&1 | tee results/baseline-desktop.log
+      - name: Confirm baseline mask and font behavior
+        if: always() && hashFiles('target/debug/bae.exe') != ''
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes --quiet
+          python -u tools/ci/parity_window.py target/debug/bae.exe results/old masks fonts 2>&1 | Tee-Object results/old.log
+          if ($LASTEXITCODE -ne 1) { exit 1 }
+          foreach ($check in 'Rectangle small held', 'Ellipse small held', 'family down', 'style down') {
+            if (!(Select-String -Quiet -Path results/old.log -Pattern "RESULT BAD $check")) { exit 1 }
+          }
+          exit 0
+      - name: Targeted host fixes and lint checks
+        if: always() && hashFiles('results/baseline.log') != ''
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/desktop-new"
+          git restore --source=HEAD --worktree -- crates/ apps/
+          cases=(menu_enabled_state_follows_the_selection shortcuts_shown_in_menus_match_ae what_is_missing_is_said)
+          if grep -q '^    .*period_and_comma_zoom_the_composition_from_the_two_editing_panels[[:space:]]*$' results/baseline.log; then
+            grep -q 'left: .*"timeline".*"effect_controls".*"project".*"effects"' results/baseline.log
+            git apply --unidiff-zero tools/ci/windows35.patch
+            git diff -- crates/bae-ui-motion > results/zoom.diff
+            cases+=(period_and_comma_zoom_the_composition_from_the_two_editing_panels)
+          fi
+          status=0
+          cargo fmt -p bae-ui-motion -p bae-shell -- --check 2>&1 | tee results/format.log || status=1
+          cargo clippy --locked -p bae-ui-motion -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee results/clippy.log || status=1
+          cargo test --locked -p bae-shell --lib -- --nocapture --test-threads=1 "${cases[@]}" 2>&1 | tee results/candidate.log || status=1
+          exit "$status"
+      - name: Desktop build
+        id: candidate_build
+        if: always() && hashFiles('results/candidate.log') != ''
+        run: cargo build --locked -p bae --bin bae 2>&1 | tee results/desktop.log
+      - name: Interactions in a real window
+        if: always() && steps.candidate_build.outcome == 'success'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes --quiet
+          python -u tools/ci/parity_window.py target/debug/bae.exe results/window 2>&1 | Tee-Object results/window.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-windows
+          path: |
+            results/*.log
+            results/*.diff
+            results/old/*.txt
+            results/old/*.png
+            results/window/*.txt
+            results/window/*.png
+          retention-days: 5

@@ -1,0 +1,26 @@
+diff --git a/crates/bae-ui-motion/src/actions.rs b/crates/bae-ui-motion/src/actions.rs
+index 2fb7f3fd1c5..29502a8ced4 100644
+--- a/crates/bae-ui-motion/src/actions.rs
++++ b/crates/bae-ui-motion/src/actions.rs
+@@ -3140,0 +3141,7 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
++    if matches!(id, "viewer.zoom_in" | "viewer.zoom_out")
++        && matches!(cx.panel.kind(), "timeline" | "effect_controls")
++    {
++        crate::tools::shared(cx.resources).lock().view_request =
++            Some(crate::tools::ViewRequest::Step(id == "viewer.zoom_in"));
++        return true;
++    }
+diff --git a/crates/bae-ui-motion/src/catalog/mod.rs b/crates/bae-ui-motion/src/catalog/mod.rs
+index 4edc8b6cef3..bc27b9ac964 100644
+--- a/crates/bae-ui-motion/src/catalog/mod.rs
++++ b/crates/bae-ui-motion/src/catalog/mod.rs
+@@ -238,3 +238,6 @@ pub fn ae_bindings(keys: &[Key], live: &dyn Fn(&Key) -> bool) -> Vec<bae_ui::Bin
+-                // AE routes the three quote keys to the Composition viewer from
+-                // either editing panel. Effect Controls already declares slash.
+-                if k.context == "CItem" && k.command.starts_with("TitleAction") {
++                // Both editing panels can send the quote keys and the two
++                // plain zoom keys to the viewer. Effect Controls already has slash.
++                let zoom = k.context == "CPanoProjItem"
++                    && matches!(k.action, "viewer.zoom_in" | "viewer.zoom_out")
++                    && matches!(chord.as_str(), "Period" | "Comma");
++                if zoom || k.context == "CItem" && k.command.starts_with("TitleAction") {
