@@ -564,3 +564,77 @@ fn reorder_scrolls_at_the_edges_and_drops_at_the_visible_slot() {
     h.undo();
     assert_eq!(query::comp_layers(&h.stage, &h.comp), original);
 }
+
+#[test]
+fn timeline_scrollbar_drag_page_and_wheel_share_the_time_axis() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let m = Modifiers::NONE;
+    let full = tl.last_axis.unwrap().span;
+    assert!(
+        !h.labels(&mut tl)
+            .iter()
+            .any(|label| label == "Scroll Timeline")
+    );
+    tl.zoom = 0.45;
+    h.frame(&mut tl, vec![], m);
+    let axis = tl.last_axis.unwrap();
+    let big = tl.last_mountains[1];
+    let left = big.right() + 8.0;
+    let right = axis.left + axis.width - 8.0;
+    let at = |x| pos2(x, big.center().y);
+    let from = at(left + 3.0);
+    h.drag(&mut tl, from, at(right + 30.0), m);
+    let end = full - axis.span;
+    assert_eq!(tl.last_axis.unwrap().start, end);
+    assert!(
+        h.labels(&mut tl)
+            .iter()
+            .any(|label| label == "Scroll Timeline")
+    );
+    h.click(&mut tl, from, m);
+    assert_eq!(tl.last_axis.unwrap().start, end - axis.span);
+    h.click(&mut tl, at(right - 5.0), m);
+    assert_eq!(tl.last_axis.unwrap().start, end);
+    let event = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(6.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: m,
+    };
+    h.frame(&mut tl, vec![event], m);
+    assert!(tl.last_axis.unwrap().start < end);
+    assert_eq!(tl.last_axis.unwrap().span, axis.span);
+    assert_eq!(h.session().lock().time(&h.comp), Time::ZERO);
+}
+
+#[test]
+fn timeline_scrollbar_graph_editor_uses_the_same_navigator_and_clamps_the_smallest_thumb() {
+    let mut h = H::new();
+    let mut tl = h.graph();
+    let m = Modifiers::NONE;
+    let full = tl.last_axis.unwrap().span;
+    tl.zoom = 1.;
+    h.frame(&mut tl, vec![], m);
+    let nav = tl.last_navigator.unwrap();
+    let big = tl.last_mountains[1];
+    let from = pos2(big.right() + 12., big.center().y);
+    let to = pos2(h.width + 10., from.y);
+    h.drag(&mut tl, from, to, m);
+    let axis = tl.last_axis.unwrap();
+    assert_eq!(axis.start + axis.span, full);
+    assert!(tl.last_navigator.unwrap().left() > nav.right());
+    let shift = Modifiers { shift: true, ..m };
+    let p = pos2(axis.left + 20., from.y - 100.);
+    h.frame(
+        &mut tl,
+        vec![Event::PointerMoved(p), wheel(1., shift)],
+        shift,
+    );
+    assert!(tl.last_axis.unwrap().start < axis.start);
+    assert_eq!(tl.last_axis.unwrap().span, axis.span);
+    tl.zoom = 0.;
+    h.frame(&mut tl, vec![], m);
+    assert_eq!(tl.last_axis.unwrap().start, Time::ZERO);
+    assert!(tl.drag.is_none());
+}
