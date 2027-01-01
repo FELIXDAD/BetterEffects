@@ -93,6 +93,7 @@ bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
 bae-plugin = { path = "crates/bae-plugin" }
+bae-plugin-pixels = { path = "crates/bae-plugin-pixels" }
 bae-extendscript = { path = "crates/bae-extendscript" }
 bae-plugin-sdk = { path = "crates/bae-plugin-sdk" }
 bae-aex = { path = "crates/bae-aex" }
@@ -428,9 +429,11 @@ opt-level = "s"
 # written by the GPU and in that process.)
 [profile.release.package.bae-aex-host]
 opt-level = "s"
-# AE project/JSX import and export, packaging, sync: file and network I/O
-# bound, never per frame. (bae-plugin stays at 3: it converts native effects'
-# pixels every frame.)
+# Manifest parsing, validation and plug-in management. Per-frame native
+# conversions stay at level 3 in bae-plugin-pixels.
+[profile.release.package.bae-plugin]
+opt-level = "s"
+# AE project/JSX import and export, packaging, sync: file and network I/O bound.
 [profile.release.package.bae-interop-ae]
 opt-level = "s"
 [profile.release.package.bae-package]

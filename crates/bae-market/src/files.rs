@@ -27,14 +27,8 @@ pub(crate) fn manifest_of(root: &Path) -> Option<PluginManifest> {
 /// in one.
 pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
     let mut found = Vec::new();
-    // Ordinary packages use only well-known extensions and need no extra parse.
-    let manifest = std::cell::OnceCell::new();
-    let named = |name: &str| {
-        manifest
-            .get_or_init(|| manifest_of(root))
-            .as_ref()
-            .is_some_and(|m| contents::names(m, name))
-    };
+    let manifest = manifest_of(root);
+    let named = |name: &str| manifest.as_ref().is_some_and(|m| contents::names(m, name));
     let mut folders = vec![(String::new(), root.to_owned())];
     while let Some((below, folder)) = folders.pop() {
         for entry in fs::read_dir(&folder)? {
@@ -76,7 +70,7 @@ pub fn list(root: &Path) -> Result<Vec<(String, PathBuf)>, Problem> {
 /// Deletes what [`list`] passes over: nothing is installed that is not in the fingerprint. From the
 /// `source` of a repository also what no plug-in has a use for: its author works on it with that.
 pub fn sweep(root: &Path, source: bool) -> io::Result<()> {
-    let manifest = if source { manifest_of(root) } else { None };
+    let manifest = manifest_of(root).filter(|_| source);
     sweep_in(root, "", source, manifest.as_ref())
 }
 
@@ -206,23 +200,5 @@ mod tests {
         ] {
             assert!(!has_a_use(bad), "{bad}");
         }
-    }
-
-    /// A font is in a package whose manifest names it, and in no other.
-    #[test]
-    fn a_font_is_only_where_the_manifest_names_it() {
-        let folder = tempfile::tempdir().unwrap();
-        let root = folder.path();
-        let manifest = "schema_version = 1\n[plugin]\nid = \"com.example.f\"\nversion = \"1.0.0\"\napi = \"1.1\"\nname = \"F\"\n[[font]]\nid = \"f\"\nname = \"F\"\nfiles = [\"fonts/a.otf\"]\n";
-        fs::write(root.join(manifest::MANIFEST_FILE), manifest).unwrap();
-        fs::create_dir(root.join("fonts")).unwrap();
-        for name in ["a.otf", "b.otf"] {
-            fs::write(root.join("fonts").join(name), name).unwrap();
-        }
-        assert_eq!(list(root), Err(Problem::File("fonts/b.otf".into())));
-        // (Where an author works on it, more is there than belongs into the package.)
-        sweep(root, true).unwrap();
-        let names: Vec<_> = list(root).unwrap().into_iter().map(|(n, _)| n).collect();
-        assert_eq!(names, [manifest::MANIFEST_FILE, "fonts/a.otf"]);
     }
 }

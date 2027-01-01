@@ -7,10 +7,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     // What goes wrong.
     (
-        "Could not put these files back. They are still here: {files}",
-        "这些文件没能放回原处，仍在这里：{files}",
-    ),
-    (
         "This is not a BAE plug-in: there is no bae-plugin.toml in it.",
         "这不是 BAE 插件：里面没有 bae-plugin.toml。",
     ),
@@ -235,10 +231,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "启动这台电脑上的其他程序：你能做的它们都能做",
     ),
     (
-        "Read files and, if enabled in Preferences, write files, use the network and start other programs",
-        "可读取本机文件，若首选项允许，还能写文件、联网和启动其他程序",
-    ),
-    (
         "Use the graphics card directly, past BAE",
         "绕过 BAE 直接使用显卡",
     ),
@@ -265,20 +257,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("It carries a script, which could:", "它带有脚本，能够："),
     (
-        "It is an extension panel, which could:",
-        "它是扩展面板，能够：",
-    ),
-    (
         "It is a plug-in made for After Effects, which could:",
         "它是 AE 插件，能够：",
     ),
     (
         "Run native code with your account’s access to files, programs and the network",
         "以你的账户权限运行原生代码，能读写文件、启动程序和联网",
-    ),
-    (
-        "Open a page that can use the network and read files and, if enabled in Preferences, write files and start other programs",
-        "网页可联网、读取本机文件，若首选项允许，还能写文件和启动其他程序",
     ),
     ("To install it, approve that:", "同意的话，用这条命令安装："),
     (

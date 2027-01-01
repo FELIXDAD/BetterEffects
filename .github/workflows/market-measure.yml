@@ -1,0 +1,80 @@
+name: Market release bytes fixed18
+on:
+  push:
+    branches: [tmp/market018-fixed18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+        shell: bash
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure plain
+        shell: bash
+        run: |
+          git checkout -q 5f6c122ac9d1c5fdfa758ee683dea5d536438395
+          cargo xtask size --no-breakdown --json size-plain.json || test -s size-plain.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE plain $bytes"
+          if [[ 'plain' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+
+          mkdir -p crates/bae-plugin/examples
+          git show "$GITHUB_SHA:tools/market/measure_pixels.rs" > crates/bae-plugin/examples/measure_pixels.rs
+          cargo run --release --locked -p bae-plugin --example measure_pixels
+      - name: Measure reduced
+        if: env.NEED_REDUCTION == 'true'
+        shell: bash
+        run: |
+          git checkout -q 5df097856a9b1eef020aa273ee9e5a413056c1c5
+          cargo xtask size --no-breakdown --json size-reduced.json || test -s size-reduced.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE reduced $bytes"
+          if [[ 'reduced' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+
+          mkdir -p crates/bae-plugin/examples
+          git show "$GITHUB_SHA:tools/market/measure_pixels.rs" > crates/bae-plugin/examples/measure_pixels.rs
+          cargo run --release --locked -p bae-plugin --example measure_pixels
+      - name: Measure aexplain
+        if: env.NEED_REDUCTION == 'false'
+        shell: bash
+        run: |
+          git checkout -q 1f06591a0c849df46f09c1bfe110695905562eb9
+          cargo xtask size --no-breakdown --json size-aexplain.json || test -s size-aexplain.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE aexplain $bytes"
+          if [[ 'aexplain' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - name: Measure aexsmall
+        if: env.NEED_REDUCTION == 'true'
+        shell: bash
+        run: |
+          git checkout -q 6ffe1547ccb9ec117bf2ce59e8f36ac9ece1714c
+          cargo xtask size --no-breakdown --json size-aexsmall.json || test -s size-aexsmall.json
+          bytes=$(stat -c %s target/release/bae.exe)
+          echo "SIZE aexsmall $bytes"
+          if [[ 'aexsmall' == plain ]]; then
+            if ((bytes-53709824>150000)); then echo NEED_REDUCTION=true >> "$GITHUB_ENV"; else echo NEED_REDUCTION=false >> "$GITHUB_ENV"; fi
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bytes
+          path: size-*.json
