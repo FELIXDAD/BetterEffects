@@ -1,0 +1,118 @@
+name: Check screen pixel requests, flattened render settings and both suite tables
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-linux*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          bash tools/ci/aex_linux.sh
+          mkdir results
+          python3 tools/ci/prepare-eye.py
+          probe=crates/bae-aex-runner/examples/asks_first.rs
+          trap 'git restore --source=HEAD --worktree -- "$probe"' EXIT
+          cargo check --locked -p bae-aex-runner --example asks_first 2>&1 |tee results/probe.log
+          git restore --source=HEAD --worktree -- crates/bae-aex-runner/examples/asks_first.rs
+          git rev-parse HEAD^ >results/source.txt
+      - name: Sample a control through an event and reject late window results
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-aex-runner -p bae-aex -p bae-ui-motion --lib -- --test-threads=1 both_timeline_columns_read_back_the_requested_switches screen_sample_needs_a_point_and_clears_an_unavailable_colour a_control_samples_a_pixel_at_its_global_position only_the_asking_panel_can_supply_a_window_pixel screen_area_averages_physical_pixels_and_clips_at_the_window screen_sample_uses_the_window_origin_and_display_scale 2>&1 |tee results/eyes.log
+          test "$(grep -c ' \.\.\. ok$' results/eyes.log)" -eq 6
+      - name: Record the available SDK slots and source data
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib -- --ignored --nocapture interface::list 2>&1 |tee results/tables.log
+          grep -F '1 passed' results/tables.log
+      - name: Lint native plug-in calls including the idle handler
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-host -p bae-aex -p bae-ui-motion -p bae-ui --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/panel-lint.log
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def warnings(file):
+              return set(re.findall(r"^(.+?):\d+:\d+: warning: (.+)",Path(file).read_text(),re.M))
+          old=warnings("tools/ci/base-warnings.txt")
+          new=warnings("results/lint.log")
+          print("Existing platform-only warnings:",len(old & new),"new:",sorted(new-old))
+          assert not new-old
+          PY
+      - name: Check the second product tree with the same dependencies
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD^2 >results/second.txt
+          git restore --source=HEAD^2 --worktree --staged -- crates apps docs Cargo.toml
+          git diff --exit-code HEAD^2 -- crates apps docs Cargo.toml
+          bash tools/ci/aex_full.sh
+      - name: Reproduce the missing option block after reopen
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          paths="crates/bae-interop-ae/src/aep.rs crates/bae-interop-ae/src/aep/write.rs"
+          trap 'git restore --source=HEAD^2 --worktree -- $paths' EXIT
+          git restore --source=5dcc08a5cff --worktree -- $paths
+          if cargo test --locked -p bae-interop-ae --test aep_layout an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes 2>&1 |tee results/old-read.log; then exit 1; fi
+          grep -F 'an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes ... FAILED' results/old-read.log
+          grep -F 'left: None' results/old-read.log
+      - name: Require a matching non-empty registration before writing
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          path=crates/bae-interop-ae/src/aep/write.rs
+          trap 'git restore --source=HEAD^2 --worktree -- "$path"' EXIT
+          git restore --source=195f9f5ed41 --worktree -- "$path"
+          if cargo test --locked -p bae-interop-ae --lib new_renderer_options_need_the_exact_registered_label 2>&1 |tee results/old-write.log; then exit 1; fi
+          grep -F 'new_renderer_options_need_the_exact_registered_label ... FAILED' results/old-write.log
+          grep -F 'cannot encode new renderer' results/old-write.log
+      - name: Round trip an edited block and a newly authored record
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked --no-fail-fast -p bae-interop-ae --lib --test aep_layout -- --test-threads=1 an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes new_renderer_options_need_the_exact_registered_label 2>&1 |tee results/new.log
+          test "$(grep -c ' \.\.\. ok$' results/new.log)" -eq 2
+      - name: Record the complete SDK table after integration
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib -- --ignored --nocapture interface::list 2>&1 |tee results/full-tables.log
+          grep -F '1 passed' results/full-tables.log
+      - name: Check the host and interchange exporter
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-interop-ae -p bae-host --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/full-lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclaim-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
