@@ -1,6 +1,7 @@
 //! Font files the system does not list. On Windows a font that was only copied into the folder of
 //! the user's fonts, and never registered, is unknown to DirectWrite; After Effects uses it all the
-//! same. The folders of [`FOLDERS`] are looked through on every system.
+//! same. The folders of [`FOLDERS`] are looked through on every system, and the fonts that plug-ins
+//! bring are used as if they were installed.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,9 @@ pub const FOLDERS: &str = "BAE_FONTS";
 
 /// How deep the fonts can be in those folders.
 const DEEPEST: u32 = 8;
+
+/// The font files that plug-ins bring ([`super::set_plugged_fonts`]).
+pub(super) static PLUGGED: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
 
 /// A scan of the system's fonts with the ones it does not list.
 pub(super) struct Whole {
@@ -59,6 +63,7 @@ fn files() -> Vec<PathBuf> {
             fonts_in(&folder, DEEPEST, &mut files);
         }
     }
+    files.extend(PLUGGED.lock().iter().cloned());
     let mut seen = FxHashSet::default();
     files.retain(|f| seen.insert(f.canonicalize().unwrap_or_else(|_| f.clone())));
     files

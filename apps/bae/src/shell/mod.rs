@@ -54,6 +54,7 @@ mod redraws;
 mod save_guard;
 mod script_bindings;
 mod seen;
+pub(crate) mod skin_files;
 pub(crate) mod system_color;
 mod template;
 mod upkeep;
@@ -290,6 +291,7 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 /// Events delivered to the event loop from other threads.
 #[derive(Debug)]
 enum UserEvent {
+    SkinFile(skin_files::Loaded),
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -753,6 +755,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .resource::<bae_ui::files::ProjectFile>()
         .expect("script project location");
     document.tell(project_file);
+    skin_files::restore(app.resource::<AppDirs>(), &prefs.current());
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
     bae_ui::settings::apply(&prefs.current());
     document.set_undo_limit(prefs.current().levels_of_undo());
@@ -810,6 +813,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         aex_questions: Default::default(),
         app,
         proxy: Proxy::new(proxy),
+        skin_watch: None,
         smoke: global.smoke_test.map(SmokeTest::new),
         play_report: play_report::PlayReport::from_env(),
         window_file,
@@ -1149,6 +1153,7 @@ struct Shell {
     emergency: Option<crate::emergency::Emergency>,
     app: App,
     proxy: Proxy,
+    skin_watch: Option<skin_files::Watch>,
     smoke: Option<SmokeTest>,
     play_report: Option<play_report::PlayReport>,
     window_file: Option<SettingsFile<WindowState>>,
@@ -1355,6 +1360,7 @@ impl Shell {
             }
             made => made?,
         };
+        crate::graphics_card::sync_skin_level();
         self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
@@ -1658,6 +1664,11 @@ impl Shell {
             crate::plugin_failures::MANAGE => {
                 self.set_notice(String::new());
                 self.show_startup_choices();
+            }
+            bae_ui::skin::USE => {
+                if let Some(skin) = inv.params.get("skin").and_then(|s| s.as_str()) {
+                    self.use_skin(skin);
+                }
             }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
@@ -2756,6 +2767,7 @@ impl Shell {
         self.prefs_generation = generation;
         let prefs = self.prefs.current();
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
+        crate::graphics_card::sync_skin_level();
         bae_ui::settings::apply(&prefs);
         #[cfg(target_os = "macos")]
         {
@@ -2996,6 +3008,10 @@ impl Shell {
             return;
         }
         let language_changed = self.menu_lang != lang;
+        if language_changed && let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>()
+        {
+            market.language_changed();
+        }
         // (Made anew when somebody sees it, before the first picture: `about_to_wait`.)
         if !language_changed && self.hidden.is_some_and(|(_, hidden)| hidden) {
             return;
@@ -3280,45 +3296,60 @@ impl Shell {
         true
     }
 
+    /// The interface wears the skin `id` from now on, as if it had been chosen in Preferences.
+    fn use_skin(&self, id: &str) {
+        let mut prefs = (*self.prefs.current()).clone();
+        prefs.set(bae_prefs::keys::SKIN, id);
+        if let Err(error) = self.prefs.set(prefs) {
+            tracing::warn!("the skin is not kept: {error}");
+        }
+        bae_ui::settings::apply(&self.prefs.current());
+        self.request_redraw();
+    }
+
     /// Preferences ▸ Appearance ▸ Skin ▸ Import…: a skin file becomes a
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
         let _away = dialogs::in_a_window();
-        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
+        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml", "zip"]);
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        let imported = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| self.workspace.import_skin(&text).map_err(|e| e.to_string()));
-        if let Err(error) = imported {
-            let text = tr("Could not import the skin: {error}").replace("{error}", &error);
-            self.workspace
-                .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
+        let id = bae_ui::skin::new_custom_id(self.workspace.settings_draft());
+        match skin_files::Watch::start(self.proxy.clone(), id, path) {
+            Ok(watch) => self.skin_watch = Some(watch),
+            Err(error) => self.skin_error(&error.to_string()),
         }
+    }
+
+    fn skin_error(&mut self, error: &str) {
+        let text = tr("Could not import the skin: {error}").replace("{error}", error);
+        self.workspace
+            .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         self.request_redraw();
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Export…: the selected skin as a file.
     fn export_skin(&mut self) {
-        let Some((name, text)) = self.workspace.skin_to_export() else {
+        let Some((name, skin)) = self.workspace.skin_to_export() else {
             return;
         };
         let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new()
-            .add_filter(tr("BAE Skin"), &["toml"])
-            .set_file_name(format!("{name}.toml"));
+            .add_filter(tr("BAE Skin"), &[skin.file_extension()])
+            .set_file_name(format!("{name}.{}", skin.file_extension()));
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         if let Some(path) = dialog.save_file()
-            && let Err(error) = std::fs::write(&path, text)
+            && let Err(error) = skin.export_bytes().and_then(|data| {
+                bae_platform::settings::write_atomic(&path, &data).map_err(|e| e.to_string())
+            })
         {
-            let text =
-                tr("Could not export the skin: {error}").replace("{error}", &error.to_string());
+            let text = tr("Could not export the skin: {error}").replace("{error}", &error);
             self.workspace
                 .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         }
@@ -3789,7 +3820,7 @@ impl Shell {
             return;
         };
         let drawn = frame.take();
-        if drawn.placements.is_empty() && self.cep.is_idle() {
+        if drawn.placements.is_empty() && self.cep.is_idle(&extensions) {
             return;
         }
         // The modal dialog's page stays while it is open.
@@ -4058,12 +4089,14 @@ impl Shell {
                     self.cep.open_page(&panel);
                 }
                 Message::Open { extension, .. } => {
-                    let target = extensions.by_id(&extension);
+                    let target = extensions.requested_by(&extension, &loaded);
                     tracing::debug!(target: "bae_cep_calls", panel = panel.as_str(),
-                        found = target.is_some(), background = target.is_some_and(|t| t.is_background()),
+                        found = target.is_some(), background = target.as_ref().is_some_and(|t| t.is_background()),
                         "CEP requestOpenExtension");
                     match target {
-                        Some(loaded) if loaded.is_background() => self.cep.start(loaded.clone()),
+                        Some(loaded) if loaded.is_background() => {
+                            self.cep.start(loaded, &extensions)
+                        }
                         Some(loaded) => self.pending.push(Invocation::with_params(
                             crate::cep::open_action(&loaded.extension),
                             crate::cep::open_params(&loaded.key, &loaded.extension),
@@ -4173,9 +4206,9 @@ impl Shell {
     ) {
         let script = bae_cep::bridge::dispatch(&event);
         self.cep.broadcast(|_| script.clone());
-        for loaded in &extensions.0 {
+        for loaded in extensions.all() {
             if loaded.is_background() && loaded.starts_on(&event.kind) {
-                self.cep.start(loaded.clone());
+                self.cep.start(loaded, extensions);
             }
         }
     }
@@ -5087,7 +5120,10 @@ impl Shell {
         };
         // Set: the panels that are open, where the page of a closed one is still seen.
         #[cfg(any(target_os = "macos", windows))]
-        let page_closed = if self.cep.is_idle() {
+        let pages_idle = (self.app.resource::<Arc<crate::cep::Extensions>>())
+            .is_none_or(|extensions| self.cep.is_idle(extensions));
+        #[cfg(any(target_os = "macos", windows))]
+        let page_closed = if pages_idle {
             None
         } else {
             let mut open = self.workspace.open_panels();
@@ -5099,7 +5135,7 @@ impl Shell {
         // Where this frame has the extensions' pages, and the windows they are in.
         #[cfg(any(target_os = "macos", windows))]
         let mut pages = cep_frame
-            .filter(|_| !hidden && !self.cep.is_idle())
+            .filter(|_| !hidden && !pages_idle)
             .map(|frame| frame.placements())
             .filter(|placements| !placements.is_empty());
         #[cfg(any(target_os = "macos", windows))]
@@ -6276,6 +6312,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     menu.set_recent(paths);
                 }
             }
+            UserEvent::SkinFile(loaded) => self.accept_skin_file(loaded),
             UserEvent::CacheVolume { dir, mut free } => {
                 if self
                     .app

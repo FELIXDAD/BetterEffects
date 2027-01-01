@@ -36,6 +36,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     let global = invocation.global().clone();
     let is_subcommand = matches!(invocation, Invocation::Subcommand { .. });
 
+    // Sample before cache cleanup or plug-in discovery can delay startup.
+    let recover_skin =
+        matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none() && shift_down();
     let dirs_ok = dirs.create_all();
 
     // Subcommands print results on stdout; keep stderr quiet unless asked, and do
@@ -112,6 +115,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     } else {
         bae_host::prefs::open(&dirs)
     });
+    if recover_skin {
+        reset_skin(&prefs);
+    }
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
     if let Some(desktop) = app.resource::<bae_ui_motion::script_services::Desktop>() {
@@ -135,8 +141,17 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         added,
         prefs.current().str(bae_prefs::keys::AE_VERSION),
     );
+    let mut withdrawn = Vec::new();
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
+        if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
+            let market = bae_market::Market::new(&dirs, bae_market::Source::bae());
+            withdrawn = market.before_loading(runtime);
+        }
         bae_plugin::load_installed(&app);
+        if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
+            bae_text::set_plugged_fonts(runtime.fonts());
+            bae_aex::set_plugged_folders(runtime.ae_plugins());
+        }
         let reading = match cli::asks_for_plugins(&invocation, &registry) {
             true => bae_aex::Reading::AsAsked,
             false if is_subcommand => bae_aex::Reading::First,
@@ -148,13 +163,69 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();
         let runtime = runtime.filter(|_| !global.safe_mode);
         let presets = bae_ui_motion::presets_changed(app.resources());
+        if let Some(runtime) = &runtime {
+            crate::skins::from_plug_ins(runtime, &prefs);
+        }
+        let skins = (runtime.clone(), prefs.clone());
+        let scripts = runtime.clone();
+        let menus = app
+            .resource::<bae_ui_motion::scripts::ScriptMenus>()
+            .cloned();
+        let update_scripts =
+            move || {
+                if let (Some(menus), Some(runtime)) = (&menus, &scripts) {
+                    let scripts = runtime.ae_scripts().into_iter().map(|file| {
+                        bae_ui_motion::scripts::Plugged {
+                            id: format!("{}/{}", file.plugin, file.id),
+                            name: file.name,
+                            path: file.path,
+                            panel: file.panel,
+                        }
+                    });
+                    menus.set_plugged(scripts.collect());
+                }
+            };
+        update_scripts();
+        let extensions = runtime.clone();
+        let finder = app
+            .resource::<std::sync::Arc<crate::cep::Finder>>()
+            .cloned();
+        let update_extensions = move || {
+            if let (Some(finder), Some(runtime)) = (&finder, &extensions) {
+                finder.set_plugged(runtime.ae_extensions());
+            }
+        };
+        update_extensions();
+        let fonts = runtime.clone();
+        let brought = runtime.clone();
+        let again = app.resource::<bae_aex::Again>().cloned();
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
                     presets();
+                    if let Some(runtime) = &fonts
+                        && bae_text::set_plugged_fonts(runtime.fonts())
+                    {
+                        bae_ui_motion::installed_fonts_changed();
+                    }
+                    update_extensions();
+                    update_scripts();
+                    if let (Some(runtime), prefs) = &skins {
+                        crate::skins::from_plug_ins(runtime, prefs);
+                    }
+                    if let Some(runtime) = &brought
+                        && bae_aex::set_plugged_folders(runtime.ae_plugins())
+                        && let Some(again) = again.clone()
+                    {
+                        let thread = std::thread::Builder::new().name("bae-plugged".into());
+                        if let Err(error) = thread.spawn(move || again.search()) {
+                            tracing::warn!("could not refresh installed AE plug-ins: {error}");
+                        }
+                    }
                 }
                 bae_gpu::warm_up::request_redraw();
             });
+        market.show_withdrawn(&withdrawn);
         app.insert_resource(market);
     }
     let packages = app
@@ -256,4 +327,56 @@ fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
         });
         presets.collect()
     })
+}
+
+#[cfg(target_os = "macos")]
+fn shift_down() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+    }
+    // kCGEventSourceStateCombinedSessionState and kCGEventFlagMaskShift.
+    // SAFETY: this reads the current flags and takes no pointers.
+    unsafe { CGEventSourceFlagsState(0) & (1 << 17) != 0 }
+}
+
+#[cfg(windows)]
+fn shift_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+    // SAFETY: VK_SHIFT is a valid virtual key. No pointers or handles.
+    unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn shift_down() -> bool {
+    false
+}
+
+fn reset_skin(store: &bae_prefs::PrefsStore) {
+    let mut prefs = (*store.current()).clone();
+    if prefs.set(bae_prefs::keys::SKIN, bae_ui::skin::ADOBE)
+        && let Err(error) = store.set(prefs)
+    {
+        // The store publishes first. Classic remains usable for this session
+        // even on read-only storage.
+        tracing::warn!("could not save the recovery skin: {error}");
+    }
+}
+
+#[test]
+fn shift_recovery_only_changes_the_skin_selection() {
+    use bae_prefs::{Preferences, PrefsStore, keys};
+    let mut prefs = Preferences::default();
+    prefs.set(keys::SKIN, "custom-1");
+    prefs.set(keys::COLOR_THEME, "light");
+    prefs.set_custom_skin("custom-1", serde_json::json!({"name":"Local"}));
+    let store = PrefsStore::new(prefs);
+    reset_skin(&store);
+    let restored = store.current();
+    assert_eq!(restored.str(keys::SKIN), bae_ui::skin::ADOBE);
+    assert_eq!(restored.str(keys::COLOR_THEME), "light");
+    assert!(restored.custom_skin("custom-1").is_some());
+    let generation = store.generation();
+    reset_skin(&store);
+    assert_eq!(generation, store.generation());
 }

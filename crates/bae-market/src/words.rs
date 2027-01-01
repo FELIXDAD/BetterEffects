@@ -1,7 +1,30 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "\nTo load it, run bae plugin enable {id}.",
+        "\n需要时运行 bae plugin enable {id} 启用。",
+    ),
     // What goes wrong.
+    (
+        "Could not put these files back. They are still here: {files}",
+        "这些文件没能放回原处，仍在这里：{files}",
+    ),
+    (
+        "A skin cannot include code or request permissions.",
+        "皮肤不能包含代码或申请权限。",
+    ),
+    ("The skin is hard to read.", "皮肤配色不易辨认。"),
+    (
+        "The skin resource is too large or is not a regular file.",
+        "皮肤资源太大或不是普通文件。",
+    ),
+    ("Invalid skin icon.", "皮肤图标不符合要求。"),
+    (
+        "Use a still PNG or JPEG up to 4096 pixels per side.",
+        "请使用宽高都不超过 4096 像素的 PNG 或 JPEG 静态图。",
+    ),
+    ("A skin resource is missing.", "缺少皮肤资源。"),
     (
         "This is not a BAE plug-in: there is no bae-plugin.toml in it.",
         "这不是 BAE 插件：里面没有 bae-plugin.toml。",
@@ -227,6 +250,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "启动这台电脑上的其他程序：你能做的它们都能做",
     ),
     (
+        "Read files and, if enabled in Preferences, write files, use the network and start other programs",
+        "可读取本机文件，若首选项允许，还能写文件、联网和启动其他程序",
+    ),
+    (
         "Use the graphics card directly, past BAE",
         "绕过 BAE 直接使用显卡",
     ),
@@ -252,6 +279,22 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "它是独立的程序，你能做的它都能做。它自己说会：",
     ),
     ("It carries a script, which could:", "它带有脚本，能够："),
+    (
+        "It is an extension panel, which could:",
+        "它是扩展面板，能够：",
+    ),
+    (
+        "It is a plug-in made for After Effects, which could:",
+        "它是 AE 插件，能够：",
+    ),
+    (
+        "Run native code with your account’s access to files, programs and the network",
+        "以你的账户权限运行原生代码，能读写文件、启动程序和联网",
+    ),
+    (
+        "Open a page that can use the network and read files and, if enabled in Preferences, write files and start other programs",
+        "网页可联网、读取本机文件，若首选项允许，还能写文件和启动其他程序",
+    ),
     ("To install it, approve that:", "同意的话，用这条命令安装："),
     (
         "{name} is removed. Projects that use it keep what they have of it.",

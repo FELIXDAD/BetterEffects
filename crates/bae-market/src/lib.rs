@@ -25,6 +25,7 @@ pub mod github;
 mod market;
 mod pack;
 mod problem;
+mod skin;
 mod staged;
 mod store;
 mod words;

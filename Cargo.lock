@@ -981,8 +981,10 @@ dependencies = [
  "bae-model",
  "bae-platform",
  "bae-plugin",
+ "bae-prefs",
  "bae-update",
  "clap",
+ "image",
  "semver",
  "serde",
  "serde_json",
@@ -1130,6 +1132,7 @@ dependencies = [
  "bae-motion",
  "bae-platform",
  "bae-plugin-sdk",
+ "bae-prefs",
  "bae-render",
  "bae-script",
  "cc",
@@ -1164,9 +1167,12 @@ name = "bae-prefs"
 version = "0.2.17"
 dependencies = [
  "bae-platform",
+ "kurbo",
+ "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
  "tracing",
 ]
 
@@ -1354,11 +1360,13 @@ dependencies = [
  "bae-i18n",
  "bae-model",
  "bae-prefs",
+ "blake3",
  "eframe",
  "egui",
  "egui_kittest",
  "flate2",
  "fontique",
+ "image",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1366,6 +1374,7 @@ dependencies = [
  "tracing",
  "wgpu",
  "winit",
+ "zip",
 ]
 
 [[package]]
@@ -1388,6 +1397,7 @@ name = "bae-ui-market"
 version = "0.2.17"
 dependencies = [
  "bae-app",
+ "bae-cep",
  "bae-market",
  "bae-media",
  "bae-model",
