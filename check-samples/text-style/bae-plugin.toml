@@ -1,0 +1,15 @@
+schema_version = 1
+
+[plugin]
+id = "org.example.data-text-style"
+version = "1.0.0"
+name = "Studio text-style"
+api = "1.2"
+host = ">=0.2.18"
+license = "Apache-2.0"
+
+[[data]]
+id = "studio"
+name = "Headline"
+kind = "text-style"
+file = "studio.json"

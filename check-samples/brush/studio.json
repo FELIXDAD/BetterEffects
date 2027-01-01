@@ -1,0 +1,15 @@
+{
+  "diameter": 36,
+  "angle": 30,
+  "roundness": 70,
+  "hardness": 65,
+  "spacing": 20,
+  "dynamics": [
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "minimum_size": 0
+}

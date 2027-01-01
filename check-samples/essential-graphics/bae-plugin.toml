@@ -1,0 +1,15 @@
+schema_version = 1
+
+[plugin]
+id = "org.example.data-essential-graphics"
+version = "1.0.0"
+name = "Studio essential-graphics"
+api = "1.2"
+host = ">=0.2.18"
+license = "Apache-2.0"
+
+[[data]]
+id = "studio"
+name = "Starter title"
+kind = "essential-graphics"
+file = "studio.mogrt"
