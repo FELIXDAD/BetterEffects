@@ -1,0 +1,35 @@
+name: Check size comparison harness
+on:
+  push:
+    branches: [tmp/size-019-first]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  BAE_GPU_VALIDATION: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 > /dev/null
+          printf '[profile.dev.package."*"]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Check effect lookup, restore, commands and merge inputs before timing
+        run: |
+          python3 tools/ci/reclaim019/build.py check
+          export BAE_HOME="$RUNNER_TEMP/sandbox"
+          export MANY_AEP="$RUNNER_TEMP/many.aep"
+          export BIG_BAE=crates/bae-model/tests/versions/0.2.17.bae
+          gzip -dc crates/bae-interop-ae/tests/aep/t24.aep.gz > "$MANY_AEP"
+          cargo --config "$RUNNER_TEMP/fast.toml" build -p bae --bin reclaim
+          target/debug/reclaim effects
+          target/debug/reclaim loro
