@@ -41,6 +41,10 @@ use crate::error::HubError;
 /// The hub's own client ID: in its `Hello`s and as the name of its logs.
 pub const HUB_CLIENT: &str = "hub";
 
+// Unit tests exercise the standalone diagnostic messages. The desktop
+// integration tests build the library without the standalone feature.
+const ADMIN_REPORTS: bool = cfg!(any(feature = "standalone", test));
+
 /// How long loading the project directory may take before connections are
 /// accepted anyway (they then upload what the hub has not read yet; harmless).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -242,6 +246,10 @@ impl Project {
         self.status.lock().expect("status lock").clone()
     }
 
+    pub fn idle_since(&self) -> Option<Instant> {
+        self.status.lock().expect("status lock").idle_since
+    }
+
     /// The relay thread is still running.
     pub fn is_running(&self) -> bool {
         self.thread
@@ -390,8 +398,21 @@ impl StoreNotes {
         };
         self.link(handle);
         self.seen = Some((handle, seq));
-        self.warn_not_saved(project, &notes);
-        self.update(project, notes);
+        // The desktop has no administrative API. Keep store failure signals,
+        // without collecting document names or formatting diagnostics for it.
+        if ADMIN_REPORTS {
+            self.warn_not_saved(project, &notes);
+            self.update(project, notes);
+        } else {
+            if self.not_saved.is_empty() && !notes.not_written.is_empty() {
+                tracing::warn!("some shared edits could not be saved");
+            }
+            if self.not_compacted.is_empty() && !notes.not_compacted.is_empty() {
+                tracing::warn!("some shared edits could not be compacted");
+            }
+            self.not_saved = notes.not_written;
+            self.not_compacted = notes.not_compacted;
+        }
     }
 
     /// The project directory's link `handle` closed, and its notes `after`
@@ -987,8 +1008,12 @@ impl RelayThread {
         if let Some(handle) = store
             && let Some((closed, after)) = relay.close_peer_with_notes(handle)
         {
-            notes.closed(&self.id, handle, &after);
-            self.report_closed(&relay, closed, &after);
+            if ADMIN_REPORTS {
+                notes.closed(&self.id, handle, &after);
+                self.report_closed(&relay, closed, &after);
+            } else if closed.is_err() {
+                tracing::error!("the last shared edits may not be saved");
+            }
         }
         drop(relay);
         tracing::info!(project = %self.id, "project closed");
@@ -1008,6 +1033,12 @@ impl RelayThread {
         errors: impl IntoIterator<Item = (PeerHandle, SyncError)>,
         peers: &BTreeMap<PeerHandle, PeerInfo>,
     ) {
+        if !ADMIN_REPORTS {
+            if errors.into_iter().next().is_some() {
+                tracing::warn!("could not send a shared update");
+            }
+            return;
+        }
         for (handle, e) in errors {
             let info = peers.get(&handle);
             match &e {
@@ -1131,6 +1162,11 @@ impl RelayThread {
         received: u64,
         sent: u64,
     ) {
+        // Only the idle timeout needs a status field in the desktop host.
+        if !ADMIN_REPORTS {
+            self.status.lock().expect("status lock").idle_since = idle_since;
+            return;
+        }
         let clients: BTreeMap<PeerHandle, Option<ClientId>> = relay.peers().into_iter().collect();
         let status = ProjectStatus {
             peers: peers
