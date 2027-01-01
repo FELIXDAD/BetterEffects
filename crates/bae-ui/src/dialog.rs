@@ -269,6 +269,8 @@ fn show_window_dyn(
         .corner_radius(CORNER)
         .inner_margin(0);
     let w = egui::Window::new(title)
+        .fade_in(false)
+        .fade_out(false)
         .constrain_to(work)
         .id(id)
         .order(Order::Foreground)
@@ -287,6 +289,7 @@ fn show_window_dyn(
     }
     let mut closed = false;
     let shown = w.show(ctx, |ui| {
+        crate::motion::surface(ui);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let top = ui.cursor().min;
         ui.add_space(TITLE_BAR_H);
@@ -558,12 +561,16 @@ pub fn pill_width(
         return resp;
     }
     let p = widgets::unfaded(ui);
-    let hovered = enabled && resp.hovered();
+    let t = if enabled {
+        crate::motion::hover(&resp)
+    } else {
+        0.
+    };
     let ink = if default {
-        let fill = match (enabled, hovered) {
-            (false, _) => WELL_DISABLED,
-            (true, true) => OK_HOVER,
-            (true, false) => OK_FILL,
+        let fill = if enabled {
+            blend(OK_FILL, OK_HOVER, t)
+        } else {
+            WELL_DISABLED
         };
         p.rect_filled(rect, CONTROL_H / 2.0, fill);
         if enabled {
@@ -572,21 +579,17 @@ pub fn pill_width(
             TEXT_DISABLED
         }
     } else {
-        let border = if hovered {
-            BUTTON_BORDER_HOVER
-        } else {
-            BUTTON_BORDER
-        };
+        let border = blend(BUTTON_BORDER, BUTTON_BORDER_HOVER, t);
         p.rect_stroke(
             rect,
             CONTROL_H / 2.0,
             Stroke::new(2.0, border),
             egui::StrokeKind::Inside,
         );
-        match (enabled, hovered) {
-            (false, _) => TEXT_DISABLED,
-            (true, true) => color::TEXT_STRONG,
-            (true, false) => color::TEXT,
+        if enabled {
+            blend(color::TEXT, color::TEXT_STRONG, t)
+        } else {
+            TEXT_DISABLED
         }
     };
     p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
@@ -609,7 +612,7 @@ pub fn button(ui: &mut Ui, label: &str, width: f32) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
         let ink = if ui.is_enabled() {
-            well(&p, rect, true, resp.hovered(), false)
+            well(&p, rect, true, crate::motion::hover(&resp), false)
         } else {
             // AE: only its outline.
             let line = Stroke::new(1.0, WELL_BORDER);
@@ -623,12 +626,11 @@ pub fn button(ui: &mut Ui, label: &str, width: f32) -> egui::Response {
 
 /// Paints AE's dark well (dropdowns, square buttons) in `rect`; returns the
 /// color for its text.
-fn well(p: &egui::Painter, rect: Rect, enabled: bool, hovered: bool, open: bool) -> Color32 {
-    let (fill, border) = match (enabled, open, hovered) {
-        (false, ..) => (WELL_DISABLED, WELL_DISABLED),
-        (true, true, _) => (Color32::BLACK, WELL_OPEN_BORDER),
-        (true, false, true) => (WELL_HOVER, WELL_BORDER),
-        (true, false, false) => (WELL, WELL_BORDER),
+fn well(p: &egui::Painter, rect: Rect, enabled: bool, t: f32, open: bool) -> Color32 {
+    let (fill, border) = match (enabled, open) {
+        (false, _) => (WELL_DISABLED, WELL_DISABLED),
+        (true, true) => (Color32::BLACK, WELL_OPEN_BORDER),
+        (true, false) => (blend(WELL, WELL_HOVER, t), WELL_BORDER),
     };
     p.rect_filled(rect, WELL_RADIUS, fill);
     p.rect_stroke(
@@ -637,10 +639,20 @@ fn well(p: &egui::Painter, rect: Rect, enabled: bool, hovered: bool, open: bool)
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
-    match (enabled, hovered || open) {
+    match (enabled, open) {
         (false, _) => TEXT_DISABLED,
         (true, true) => color::TEXT_STRONG,
-        (true, false) => color::TEXT,
+        (true, false) => blend(color::TEXT, color::TEXT_STRONG, t),
+    }
+}
+
+fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
+    if t == 0. {
+        a
+    } else if t == 1. {
+        b
+    } else {
+        theme::lerp(a, b, t)
     }
 }
 
@@ -651,7 +663,13 @@ pub fn chevron_button(ui: &mut Ui, label: &str) -> egui::Response {
     let resp = resp.labeled(egui::WidgetType::Button, label);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = well(&p, rect, ui.is_enabled(), resp.hovered(), false);
+        let ink = well(
+            &p,
+            rect,
+            ui.is_enabled(),
+            crate::motion::hover(&resp),
+            false,
+        );
         chevron(&p, rect.center(), ink);
     }
     resp
@@ -667,7 +685,13 @@ pub fn cell(p: &egui::Painter, rect: Rect, on: bool, enabled: bool, hovered: boo
         p.rect_stroke(rect, WELL_RADIUS, line, egui::StrokeKind::Inside);
         return color::TEXT_STRONG;
     }
-    let ink = well(p, rect, true, enabled && hovered, false);
+    let ink = well(
+        p,
+        rect,
+        true,
+        if enabled && hovered { 1. } else { 0. },
+        false,
+    );
     if enabled { ink } else { TEXT_DISABLED }
 }
 
@@ -1182,14 +1206,13 @@ pub fn tabs(ui: &mut Ui, selected: &mut usize, names: &[&str]) -> bool {
                 let text_top = rect.top() + 11.5 - galley.size().y / 2.0;
                 p.galley_with_override_text_color(pos2(rect.left(), text_top), galley, ink);
                 if on {
-                    p.rect_filled(
-                        Rect::from_min_size(
-                            pos2(rect.left(), rect.top() + 23.0),
-                            vec2(rect.width(), 1.0),
-                        ),
-                        0.0,
-                        color::TAB_ACTIVE,
+                    let line = Rect::from_min_size(
+                        pos2(rect.left(), rect.top() + 23.),
+                        vec2(rect.width(), 1.),
                     );
+                    let line =
+                        crate::motion::underline(ui, ui.id().with("underline"), resp.id, line);
+                    p.rect_filled(line, 0., color::TAB_ACTIVE);
                 }
             }
         },
@@ -1281,7 +1304,7 @@ fn choice_dropdown(
     let open = egui::Popup::is_id_open(ui.ctx(), id);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = well(&p, rect, ui.is_enabled(), resp.hovered(), open);
+        let ink = well(&p, rect, ui.is_enabled(), crate::motion::hover(&resp), open);
         p.with_clip_rect(rect.with_max_x(rect.right() - 24.0)).text(
             pos2(rect.left() + 8.0, rect.center().y),
             Align2::LEFT_CENTER,
@@ -2051,6 +2074,8 @@ pub fn alert_with_details(
         .inner_margin(egui::Margin::symmetric(ALERT_PAD as i8, 28));
     let work = work_area(ctx);
     let shown = egui::Window::new(&alert.title)
+        .fade_in(false)
+        .fade_out(false)
         .constrain_to(work)
         .id(id)
         .order(Order::Foreground)
@@ -2062,6 +2087,7 @@ pub fn alert_with_details(
         .pivot(Align2::CENTER_CENTER)
         .fixed_pos(work.center())
         .show(ctx, |ui| {
+            crate::motion::surface(ui);
             let body = egui::TextStyle::Body.resolve(ui.style());
             let longest = alert
                 .message
@@ -2175,12 +2201,8 @@ fn alert_button(ui: &mut Ui, label: &str, default: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, CONTROL_H), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, label);
     let p = ui.painter();
-    let hovered = resp.hovered();
-    let border = if hovered {
-        BUTTON_BORDER_HOVER
-    } else {
-        BUTTON_BORDER
-    };
+    let t = crate::motion::hover(&resp);
+    let border = blend(BUTTON_BORDER, BUTTON_BORDER_HOVER, t);
     if default {
         p.rect_filled(rect, CONTROL_H / 2.0, Color32::from_rgb(0x3a, 0x3a, 0x3a));
         p.rect_stroke(
@@ -2203,10 +2225,10 @@ fn alert_button(ui: &mut Ui, label: &str, default: bool) -> egui::Response {
             egui::StrokeKind::Inside,
         );
     }
-    let ink = if hovered || default {
+    let ink = if default {
         color::TEXT_STRONG
     } else {
-        color::TEXT
+        blend(color::TEXT, color::TEXT_STRONG, t)
     };
     p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
     resp

@@ -320,6 +320,7 @@ impl TimelinePanel {
                 {
                     let deep = ui.input(|i| i.modifiers.command);
                     self.twirl(stage, session, layer, !open, deep);
+                    self.fold_line = Some(rect.bottom());
                 }
                 // AE 26: the layer's type before its name (T, a star, the
                 // solid's color …).
@@ -880,6 +881,7 @@ impl TimelinePanel {
                         .clicked()
                 };
                 if twirl_clicked {
+                    self.fold_line = Some(rect.bottom());
                     let reveal = self.opened_by(layer, id, &session.lock());
                     if let Some(reveal) = reveal {
                         if *open {

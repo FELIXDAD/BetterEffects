@@ -1021,6 +1021,7 @@ pub struct Dock {
     layer: LayerId,
     /// Dragging between OS windows (`native_drag`).
     native: native_drag::NativeDrag,
+    stack_motion: Option<(FrameId, usize, crate::motion::Fold)>,
 }
 
 impl Dock {
@@ -1077,6 +1078,7 @@ impl Dock {
             area: Rect::NOTHING,
             layer: LayerId::background(),
             native: Default::default(),
+            stack_motion: None,
         }
     }
 
@@ -2114,6 +2116,12 @@ impl Dock {
                         pos2(from, bar.top() + geom::UNDERLINE_Y - compact),
                         pos2(cx - 1.0, bar.top() + geom::UNDERLINE_Y - compact + 1.0),
                     );
+                    let ul = crate::motion::underline(
+                        ui,
+                        self.id.with(("underline", frame.id)),
+                        tab_id,
+                        ul,
+                    );
                     painter.rect_filled(ul, 0.5, color::TAB_ACTIVE);
                 }
             }
@@ -2381,14 +2389,22 @@ impl Dock {
             )
         };
         let mut y = rect.top();
+        let mut initiated = false;
         for (i, panel) in frame.tabs.iter().enumerate() {
             let info = host.tab(panel);
             let is_open = frame.expanded(i);
             let h = if is_open { open_h } else { closed_h };
             let header = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), h));
             let id = self.id.with(("tab", panel));
-            self.stack_header(ui, header, frame, i, &info, host);
+            let clicked = self.stack_header(ui, header, frame, i, &info, host);
             y += h;
+            let active = self
+                .stack_motion
+                .as_mut()
+                .filter(|(f, index, _)| *f == frame.id && *index == i);
+            if let Some((_, _, slide)) = active {
+                slide.begin(ui, y);
+            }
             if is_open {
                 let own_h = fits[i].map_or(content_h, |h| (h * fit_scale).floor());
                 let content = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), own_h));
@@ -2430,6 +2446,24 @@ impl Dock {
                     .rect_filled(sep_stroke_rect(y), 0.0, color::APP_BG);
                 y += geom::STACK_SEP;
             }
+            let height = y - header.bottom();
+            if let Some((_, _, slide)) = self
+                .stack_motion
+                .as_mut()
+                .filter(|(f, index, _)| *f == frame.id && *index == i)
+            {
+                slide.to(height);
+            } else if clicked {
+                self.stack_motion = Some((frame.id, i, crate::motion::Fold::from(height)));
+                initiated = true;
+            }
+        }
+        if !initiated
+            && let Some((f, _, slide)) = &mut self.stack_motion
+            && *f == frame.id
+            && !slide.finish(ui)
+        {
+            self.stack_motion = None;
         }
     }
 
@@ -2441,7 +2475,7 @@ impl Dock {
         i: usize,
         info: &TabInfo,
         host: &mut impl PanelHost,
-    ) {
+    ) -> bool {
         let panel = &frame.tabs[i];
         let is_open = frame.expanded(i);
         if is_open {
@@ -2452,7 +2486,7 @@ impl Dock {
                     .map(|doc| FrameTab::document(i, doc))
                     .collect();
                 self.tab_bar(ui, header, frame, &tabs, host);
-                return;
+                return false;
             }
         }
         let id = self.id.with(("tab", panel));
@@ -2527,6 +2561,7 @@ impl Dock {
             );
             self.panel_menu(&menu_resp, frame, i, host, false);
         }
+        resp.clicked()
     }
 
     /// Starts dragging a panel or a group of `from`. When that is all its

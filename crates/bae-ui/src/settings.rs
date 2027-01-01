@@ -391,6 +391,8 @@ pub struct SettingsDialog {
     memory_bar: MemoryBar,
     /// The [`Item::Fold`]s that are open, by title.
     open_folds: Vec<&'static str>,
+    details_height: f32,
+    details_motion: Option<crate::motion::Fold>,
     cache_root: Option<std::path::PathBuf>,
     open: bool,
     confirm_reset: bool,
@@ -803,6 +805,11 @@ impl SettingsDialog {
                 let items = PAGES[self.page].items;
                 self.page_columns(ui, items);
                 self.items(ui, items);
+                if let Some(slide) = &mut self.details_motion
+                    && !slide.finish(ui)
+                {
+                    self.details_motion = None;
+                }
             });
         let mut buttons = part(ui, SIZE.x - button_w, button_w);
         buttons.spacing_mut().item_spacing.y = BUTTON_GAP;
@@ -1020,8 +1027,19 @@ impl SettingsDialog {
                     (false, false) => self.open_folds.retain(|open| open != title),
                     _ => {}
                 }
+                if open == shut && self.details_motion.is_none() {
+                    self.details_motion = Some(crate::motion::Fold::from(self.details_height));
+                }
+                let y = ui.cursor().top();
+                if let Some(slide) = &mut self.details_motion {
+                    slide.begin(ui, y);
+                }
                 if open {
                     self.items(ui, list);
+                }
+                self.details_height = ui.cursor().top() - y;
+                if let Some(slide) = &mut self.details_motion {
+                    slide.to(self.details_height);
                 }
             }
             Item::Button(id, _) if self.left_out.iter().any(|out| out == id) => {}

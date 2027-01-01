@@ -1460,6 +1460,10 @@ impl Shell {
             });
         }
         bae_ui::theme::apply(&egui_ctx);
+        bae_ui::motion::install_policy(|| {
+            bae_gpu::level::level() != bae_gpu::level::Level::Low
+                && !bae_platform::system::reduced_motion()
+        });
         // Double-clicks follow the system setting, as in AE (egui's 0.3 s,
         // measured between frames, missed ordinary double-clicks, #735).
         egui_ctx.options_mut(|o| o.input_options.max_double_click_delay = double_click_time());
@@ -4845,7 +4849,11 @@ impl Shell {
         if self.smoke.is_none()
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
         {
-            let ordered = session.lock().ordered_preview();
+            let ordered = {
+                let s = session.lock();
+                bae_ui::motion::preview(s.is_playing());
+                s.ordered_preview()
+            };
             let refresh = if ordered {
                 view.surface
                     .set_present_mode(PresentModePreference::Ordered);
@@ -4896,6 +4904,7 @@ impl Shell {
             if native_floating {
                 bae_ui::color_picker::aim_in_window(ui.ctx());
             }
+            bae_ui::motion::finish(ui.ctx());
         });
         self.ui_passes += 1;
         let ui_took = before_ui.elapsed();

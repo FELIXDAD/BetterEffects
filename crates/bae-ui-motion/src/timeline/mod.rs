@@ -598,6 +598,8 @@ pub struct TimelinePanel {
     bars: Vec<(Rect, PrimPath)>,
     peer_motion: Option<Box<peer_motion::Motion>>,
     painted_revision: u64,
+    fold_line: Option<f32>,
+    reflow: Option<Box<drags::RowMotion>>,
     /// Last frame's time axis, for tests.
     #[cfg(test)]
     pub(crate) last_axis: Option<TimeAxis>,
@@ -680,7 +682,7 @@ pub struct TimelinePanel {
 /// Time zoom per Alt + wheel notch.
 const ALT_WHEEL_ZOOM: f32 = 1.25;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct TimeAxis {
     pub(crate) left: f32,
     pub(crate) width: f32,
@@ -2232,6 +2234,7 @@ impl TimelinePanel {
         let mut area = egui::ScrollArea::vertical()
             .id_salt("timeline_rows")
             .auto_shrink([false, false]);
+        let auto_scroll = self.pan_rows.is_some() || self.scroll_to_selected;
         if let Some(y) = self.pan_rows.take() {
             area = area.vertical_scroll_offset(y);
         }
@@ -2253,6 +2256,24 @@ impl TimelinePanel {
             cx.resources,
             ui.ctx(),
         );
+        let mut reflow = self.reflow.take();
+        if reflow.as_ref().is_some_and(|m| {
+            auto_scroll
+                || self.drag.is_some()
+                || self.graph_mode
+                || m.axis != axis
+                || m.revision.is_some_and(|r| r != stage.revision())
+                || m.offset != self.rows_offset
+                || m.count != rows.len() && m.fold.is_none()
+                || ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO)
+        }) {
+            reflow = None;
+        }
+        if let Some(m) = &mut reflow {
+            m.revision = Some(stage.revision());
+            m.prepare(ui, rows.len());
+        }
+        let mut moving = false;
         let scrolled = area.show_rows(&mut child, ROW_H, rows.len(), |ui, range| {
             let mut outline = ui.new_child(egui::UiBuilder::new().id_salt("outline_rows"));
             let mut clip = ui.clip_rect();
@@ -2291,6 +2312,12 @@ impl TimelinePanel {
                         });
                     }
                 }
+                let shift = reflow.as_mut().and_then(|state| {
+                    let path = &layers.paths[row.layer_index];
+                    let (dy, bounds) = state.position(ui, row, rect, path)?;
+                    moving = true;
+                    Some((bae_ui::motion::PaintStart::here(ui), dy, bounds))
+                });
                 self.row_ui(
                     &mut outline,
                     ui,
@@ -2309,6 +2336,9 @@ impl TimelinePanel {
                     &parent_items,
                     &mut key_rects,
                 );
+                if let Some((paint, dy, bounds)) = shift {
+                    paint.shift(ui, dy, bounds);
+                }
                 // (An expression's row is an empty place: nothing in it is selected.)
                 if !matches!(row.kind, RowKind::Layer | RowKind::Expression { .. }) {
                     content_rows.push((rect, layers.paths[row.layer_index].clone()));
@@ -2342,6 +2372,21 @@ impl TimelinePanel {
         });
         session.lock().timeline_hover = hovered_layer;
         self.rows_offset = scrolled.state.offset.y;
+        if let Some(y) = self.fold_line.take() {
+            let carry = reflow
+                .and_then(|m| m.fold)
+                .filter(|(at, _)| *at == y)
+                .and_then(|(_, g)| g);
+            self.reflow = Some(Box::new(drags::RowMotion::fold(
+                y,
+                rows.len(),
+                self.rows_offset,
+                axis,
+                carry,
+            )));
+        } else if moving {
+            self.reflow = reflow;
+        }
 
         // A shared project: the layers others selected and the properties
         // they edit, outlined in their colors with their names.

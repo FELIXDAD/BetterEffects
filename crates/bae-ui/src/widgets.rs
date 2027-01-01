@@ -926,19 +926,20 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         }
         let resp = resp.labeled_toggle(egui::WidgetType::Checkbox, label, *on);
         if ui.is_rect_visible(rect) {
-            let t = ui.ctx().animate_bool_responsive(resp.id, *on);
+            let travel = track.x - track.y;
+            let x = crate::motion::thumb(ui, resp.id, *on, resp.changed(), travel);
             let p = ui.painter();
             let track =
                 Rect::from_min_size(pos2(rect.left(), rect.center().y - track.y / 2.0), track);
-            let fill = theme::lerp(color::BUTTON_ON, color::TOOL_SELECTED, t);
+            let fill = if *on {
+                color::TOOL_SELECTED
+            } else {
+                color::BUTTON_ON
+            };
             p.rect_filled(track, track.height() / 2.0, fill);
             let r = track.height() / 2.0 - 2.0;
-            let x = egui::lerp(track.left() + r + 2.0..=track.right() - r - 2.0, t);
-            let fg = if resp.hovered() {
-                color::TEXT_STRONG
-            } else {
-                color::TEXT
-            };
+            let x = track.left() + r + 2.0 + x;
+            let fg = theme::lerp(color::TEXT, color::TEXT_STRONG, crate::motion::hover(&resp));
             p.circle_filled(pos2(x, track.center().y), r, fg);
             p.galley_with_override_text_color(
                 pos2(track.right() + gap, rect.center().y - galley.size().y / 2.0),
@@ -1114,6 +1115,7 @@ fn choice_dropdown(
             .id(id)
             .width(width.max(DROPDOWN_MENU_WIDTH))
             .show(|ui| {
+                crate::motion::surface(ui);
                 let lines = || {
                     let lines: Vec<Option<&str>> = items
                         .iter()
@@ -1376,7 +1378,10 @@ fn line_dropdown(
         egui::Popup::menu(&resp)
             .id(id)
             .width(width.max(DROPDOWN_MENU_WIDTH))
-            .show(|ui| picked = line_menu(ui, id, below, items, selected));
+            .show(|ui| {
+                crate::motion::surface(ui);
+                picked = line_menu(ui, id, below, items, selected);
+            });
         picked
     })
 }

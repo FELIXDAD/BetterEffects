@@ -406,6 +406,7 @@ enum End<'a> {
 impl Drawn<'_> {
     /// The menu of `level`, scrolling when it is higher than `room`.
     fn level(&mut self, ui: &mut Ui, lines: &[Line], level: usize, room: f32) {
+        crate::motion::surface(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         let row = ui.spacing().interact_size.y + 2.0;
         let height = |line: &Line| match line {

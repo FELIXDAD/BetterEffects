@@ -236,6 +236,9 @@ pub fn room(ctx: &Context) -> Vec2 {
 /// The same height limit for context menus, submenus and dropdowns.
 /// egui shrinks the scroll area to its contents for a short menu.
 pub fn scroll_within_window<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if ui.layer_id().order == egui::Order::Foreground {
+        crate::motion::surface(ui);
+    }
     let max = (room(ui.ctx()).y - ui.spacing().menu_margin.sum().y).max(40.0);
     egui::ScrollArea::vertical()
         .max_height(max)
