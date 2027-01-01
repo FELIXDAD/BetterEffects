@@ -326,6 +326,7 @@ impl Again {
         if let Some(startup) = &self.known.startup {
             startup.finish();
         }
+        self.schedule_check();
         catalog::Changes {
             found: found + changes.found,
             gone: gone + changes.gone,

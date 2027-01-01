@@ -13,6 +13,8 @@ use parking_lot::Mutex;
 
 use super::{Known, category, is_needed, registry_id, stamp};
 
+mod install;
+mod updates;
 mod watch;
 use watch::Watch;
 
@@ -37,6 +39,8 @@ struct Files {
     stamps: BTreeMap<PathBuf, Watch>,
     directories: Vec<(PathBuf, (u64, u64))>,
     pending: BTreeMap<String, String>,
+    edits: BTreeMap<String, updates::Edit>,
+    scheduled: bool,
     broken: BTreeMap<String, String>,
     versions: BTreeMap<String, bae_aex_host::pipl::EffectVersion>,
     held: BTreeSet<String>,
@@ -112,10 +116,7 @@ impl Files {
     }
 
     fn waiting(&self) -> impl Iterator<Item = &Product> {
-        self.pending
-            .keys()
-            .chain(self.broken.keys())
-            .filter_map(|id| self.rows.get(id))
+        self.edits.keys().filter_map(|id| self.rows.get(id))
     }
 
     fn watch(&mut self, dirs: Vec<PathBuf>) {
@@ -236,7 +237,8 @@ impl Index {
         let packages = crate::PLUGGED.lock().clone();
         let mut files = self.files.lock();
         files.folders = folders.to_vec();
-        files.stamps.clear();
+        let previous = std::mem::take(&mut files.stamps);
+        files.edits.retain(|id, _| !view.excluded(id));
         files.pending.retain(|id, _| !view.excluded(id));
         files.broken.retain(|id, _| !view.excluded(id));
         let mut directories = Vec::new();
@@ -275,14 +277,24 @@ impl Index {
             found.general.retain(|p| keep_file(p));
             found.fx_console = found.fx_console.filter(|p| keep_file(p));
         }
+        // A manual search or an unrelated installation can also be the
+        // first scan to encounter an installer halfway through its writes.
+        if !files.rows.is_empty() {
+            let changed = previous
+                .keys()
+                .chain(files.stamps.keys())
+                .filter(|path| {
+                    previous.get(*path).map(|w| w.at) != files.stamps.get(*path).map(|w| w.at)
+                })
+                .cloned()
+                .collect();
+            files.observe(&changed, &found, &view, std::time::Instant::now());
+        }
         files.choose(&mut found, &view, &self.plugins, &packages);
         files.general.clone_from(&found.fx_console);
         // Preserve the registered implementation for every update not selected.
         files.held = files
-            .pending
-            .keys()
-            .chain(files.broken.keys())
-            .filter_map(|id| files.rows.get(id))
+            .waiting()
             .filter(|row| !view.excluded(&row.id))
             .flat_map(|row| row.effects.iter().map(|(key, _)| key.clone()))
             .collect();
@@ -293,7 +305,13 @@ impl Index {
             .others
             .retain(|i| !files.held.contains(i.descriptor.match_name.as_str()));
         if !files.held.is_empty() {
-            let waiting = |path: &Path| files.waiting().any(|r| r.files.iter().any(|p| p == path));
+            let waiting = |path: &Path| {
+                files.waiting().any(|r| r.files.iter().any(|p| p == path))
+                    || files
+                        .edits
+                        .values()
+                        .any(|edit| edit.files.contains_key(path))
+            };
             found.unread.retain(|(path, _)| !waiting(path));
             found.skipped.retain(|e| !waiting(&e.path));
             found.general.retain(|p| !waiting(p));
@@ -324,7 +342,13 @@ impl Index {
             let item = Product::file(NATIVE, path);
             rows.insert(item.id.clone(), item);
         }
+        let mut versions = BTreeMap::new();
         for old in files.waiting() {
+            for (key, _) in &old.effects {
+                if let Some(v) = files.versions.get(key) {
+                    versions.insert(key.clone(), *v);
+                }
+            }
             rows.insert(old.id.clone(), old.clone());
         }
         let mut by_path = BTreeMap::new();
@@ -345,7 +369,7 @@ impl Index {
                 continue;
             }
             let (id, suite) = by_path.entry(i.path.clone()).or_insert_with(|| identify(i));
-            files.versions.insert(id.clone(), d.version);
+            versions.insert(name.to_owned(), d.version);
             let row = rows.entry(id.clone()).or_insert_with(|| {
                 let mut row = Product::file(NATIVE, &i.path);
                 row.id = id.clone();
@@ -385,6 +409,7 @@ impl Index {
                 rows.insert(file.id.clone(), file);
             }
         }
+        files.versions = versions;
         files.rows = rows;
     }
 }
@@ -443,140 +468,90 @@ impl crate::Again {
         let _ = self.known.products.busy.set(Box::new(is_busy));
     }
 
-    pub fn apply_versions(&self, ids: &BTreeSet<String>) {
-        self.while_scanning(|| {
-            let mut files = self.known.products.files.lock();
-            let paths: Vec<_> = ids
-                .iter()
-                .filter(|id| files.pending.contains_key(*id))
-                .filter_map(|id| files.rows.get(id))
-                .flat_map(|row| row.files.iter().cloned())
-                .collect();
-            if paths.is_empty() {
-                return;
-            }
-            if let Some(list) = &self.known.products.list
-                && !list.prefer(None, ids)
-            {
-                return;
-            }
-            files.pending.retain(|id, _| !ids.contains(id));
-            drop(files);
-            self.known.products.wait_idle();
-            crate::stay::unload(&paths);
-            self.search_again();
-        });
-    }
-
     /// Compare metadata on a background thread. In particular do not start a
     /// runner to ask a changed file what version it is.
     pub fn check_versions(&self) -> bool {
         let Some(_turn) = self.turn.try_lock() else {
             return false;
         };
+        self.check_locked()
+    }
+
+    fn check_locked(&self) -> bool {
         let index = &self.known.products;
         let Some(list) = &index.list else {
             return false;
         };
         let view = list.get();
         let mut files = index.files.lock();
-        if !files.changed() {
-            return false;
-        }
-        let folders = files.folders.clone();
-        let mut directories = Vec::new();
-        let packages = crate::PLUGGED.lock().clone();
-        let mut changed = BTreeSet::new();
-        let found = scan_indexed(
-            &folders,
-            |path| {
-                if !index.external(path)
-                    || packages.iter().any(|p| path.starts_with(p))
-                    || view.skip(NATIVE, path)
-                {
-                    return false;
-                }
-                if files.stamps.get(path).is_some_and(|old| !old.changed(path)) {
-                    return false;
-                }
-                files.stamps.insert(path.to_owned(), Watch::read(path));
-                changed.insert(path.to_owned());
-                true
-            },
-            &mut directories,
+        let start = std::time::Instant::now();
+        let changed = files.changed();
+        tracing::debug!(
+            files = files.stamps.len(),
+            elapsed_us = start.elapsed().as_micros() as u64,
+            changed,
+            "AE plug-in metadata check"
         );
-        files.watch(directories);
-        files.stamps.retain(|p, _| p.exists());
-        if changed.is_empty() {
+        if !changed
+            && files
+                .next_check()
+                .is_none_or(|t| t > std::time::Instant::now())
+        {
             return false;
         }
-        let mut newer = files.pending.clone();
-        let mut added = false;
-        let mut broken = files.broken.clone();
-        for row in files
-            .rows
-            .values()
-            .filter(|row| row.files.iter().any(|p| changed.contains(p)))
-        {
-            newer.remove(&row.id);
-            broken.remove(&row.id);
-            if let Some(e) = found.skipped.iter().find(|e| row.files.contains(&e.path)) {
-                broken.insert(row.id.clone(), e.why.clone());
-            }
-        }
-        for path in found
-            .general
-            .iter()
-            .chain(found.unread.iter().map(|(p, _)| p))
-            .chain(found.fx_console.iter())
-        {
-            if !files.rows.values().any(|row| row.files.contains(path)) {
-                added = true;
-            }
-        }
-        for entry in &found.skipped {
-            if !files
-                .rows
-                .values()
-                .any(|row| row.files.contains(&entry.path))
-            {
-                added = true;
-            }
-        }
-        for i in &found.effects {
-            let (id, _) = identify(i);
-            if view.excluded(&id) {
-                continue;
-            }
-            let before = files
-                .rows
-                .get(&id)
-                .or_else(|| files.rows.values().find(|r| r.files.contains(&i.path)));
-            if let Some(before) = before {
-                let new = version(i);
-                if files
-                    .versions
-                    .get(&before.id)
-                    .is_some_and(|v| i.descriptor.version > *v)
-                {
-                    newer.insert(before.id.clone(), new);
+        let failures = files.broken.clone();
+        let added = if changed {
+            let folders = files.folders.clone();
+            let mut directories = Vec::new();
+            let packages = crate::PLUGGED.lock().clone();
+            let mut changed = BTreeSet::new();
+            let found = scan_indexed(
+                &folders,
+                |path| {
+                    if !index.external(path)
+                        || packages.iter().any(|p| path.starts_with(p))
+                        || view.skip(NATIVE, path)
+                    {
+                        return false;
+                    }
+                    if files.stamps.get(path).is_some_and(|old| !old.changed(path)) {
+                        return false;
+                    }
+                    files.stamps.insert(path.to_owned(), Watch::read(path));
+                    changed.insert(path.to_owned());
+                    true
+                },
+                &mut directories,
+            );
+            files.watch(directories);
+            files.stamps.retain(|path, _| {
+                let present = path.exists();
+                if !present {
+                    changed.insert(path.clone());
                 }
-            } else {
-                added = true;
-            }
-        }
-        files.pending = newer;
-        let failures = files.broken != broken;
-        files.broken = broken;
-        if !added && !failures {
-            return list.offer(&files.pending);
-        }
+                present
+            });
+            files.observe(&changed, &found, &view, std::time::Instant::now())
+        } else {
+            false
+        };
+        let removed = files.settle(std::time::Instant::now());
+        let rescan = added || !removed.is_empty();
+        let publish = rescan || failures != files.broken;
+        let offered = !publish && list.offer(&files.pending);
         drop(files);
-        if added {
+        self.schedule_check();
+        if !removed.is_empty() {
+            index.wait_idle();
+            crate::stay::unload(&removed);
+        }
+        if rescan {
             self.search_again();
         }
-        self.known.publish();
-        true
+        if publish {
+            self.known.publish();
+        }
+        publish || offered
     }
 }
 
@@ -626,8 +601,10 @@ mod tests {
         assert_eq!(files.rows.len(), 3);
         assert_eq!(files.rows["suite:Sapphire"].effects.len(), 2);
         for id in ["suite:Sapphire", "effect:S_Three"] {
+            files.edits.insert(id.into(), updates::Edit::default());
             files.pending.insert(id.into(), "2.0".into());
         }
+        files.edits.remove("suite:Sapphire");
         files.pending.remove("suite:Sapphire");
         drop(files);
         index.keep(&[], &[], &registry);
