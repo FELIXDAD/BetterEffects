@@ -18,6 +18,7 @@ pub const LEGACY_BASE: &str = "indigo-night";
 /// Built-in palettes in display order. Both readers use the same source.
 pub const PRESET_FILES: &[(&str, &str)] = &[
     (CLASSIC, include_str!("../../../assets/skins/adobe.toml")),
+    ("bae", include_str!("../../../assets/skins/bae.toml")),
     (
         LEGACY_BASE,
         include_str!("../../../assets/skins/indigo-night.toml"),
