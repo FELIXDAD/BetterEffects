@@ -24,7 +24,7 @@ static CURRENT: Mutex<Option<&'static Device>> = Mutex::new(None);
 /// The device in use: the one of the plug-in that renders, else the platform's own.
 pub(crate) fn device() -> Option<&'static Device> {
     let current = *CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    current.or_else(usual)
+    current.or_else(|| offered(false).next())
 }
 
 /// From now on `device` is the one plug-ins ask about.
@@ -75,9 +75,17 @@ pub(crate) fn offered(directx: bool) -> impl Iterator<Item = &'static Device> {
     let offers = offers.chain(std::iter::once_with(|| {
         static OPENCL: OnceLock<Option<Device>> = OnceLock::new();
         const GPU: u64 = 1 << 2;
+        #[cfg(not(test))]
+        let kind = GPU;
+        #[cfg(test)]
+        let kind = if std::env::var_os("BAE_TEST_OPENCL_CPU").is_some() {
+            2
+        } else {
+            GPU
+        };
         OPENCL
             .get_or_init(|| {
-                opened(opencl::OpenCl::open(GPU).map(|cl| Device {
+                opened(opencl::OpenCl::open(kind).map(|cl| Device {
                     backend: Backend::OpenCl(cl),
                     host: Mutex::default(),
                 }))
