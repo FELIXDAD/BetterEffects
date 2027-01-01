@@ -1,0 +1,28 @@
+name: Interface and viewer at 2560 by 1440
+on: { push: { branches: ['tmp/feedback019-win1'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1, BAE_GPU_VALIDATION: 0 }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - run: python -m pip install pillow comtypes psutil blake3
+      - name: Build unmodified combined application
+        run: cargo build --locked -p bae --bin bae
+      - name: Exercise desktop with independent startup preferences
+        run: python tools/windows/scale_019.py target/debug/bae.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-019
+          path: |
+            result/*/*.png
+            result/*/*.json
+          retention-days: 4
