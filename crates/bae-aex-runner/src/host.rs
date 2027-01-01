@@ -833,6 +833,18 @@ pub fn wants_panels_again() -> bool {
     REFRESH.swap(false, Ordering::Relaxed)
 }
 
+/// Use the dialog reply for controls. The event dispatcher restores the
+/// previous flag for a paint so the control cannot repaint itself forever.
+pub(crate) fn refresh_panels() {
+    // SAFETY: called by the plug-in on its command thread. No call is
+    // retained across the IPC request.
+    if unsafe { running() }.is_some_and(|c| c.dialog.is_some()) {
+        REFRESH.store(true, Ordering::Relaxed);
+    } else {
+        crate::general::request_refresh();
+    }
+}
+
 /// A render has no dialog result. Notify the host only for actual frame
 /// commands, never for a plug-in declaring its capabilities during setup.
 fn render_refresh(cmd: u32) -> bool {
