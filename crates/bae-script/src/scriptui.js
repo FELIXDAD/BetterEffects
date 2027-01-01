@@ -869,7 +869,7 @@
   [Image, IconButton].forEach(function (Class) {
     Object.defineProperty(Class.prototype, "title", {
       get: function () { return this._title; },
-      set: function (v) { this._title = String(v); }
+      set: function (v) { this._title = v instanceof ScriptUIImage ? v.name : String(v); }
     });
   });
   Object.defineProperty(ListItem.prototype, "image", Object.getOwnPropertyDescriptor(Control.prototype, "image"));

@@ -1175,7 +1175,7 @@ fn scriptui_each_click_reaches_its_listener_once() {
         function watch(button) {
             button.onClick = function() { top.text += "A"; };
             button.addEventListener("click",function(e) {
-                top.text += e.altKey ? "a" : e.shiftKey ? "s" : e.ctrlKey ? "c" : e.button;
+                top.text += e.altKey ? "a" : (e.shiftKey ? "s" : (e.ctrlKey ? "c" : e.button));
             });
         }
         watch(panel.add("button",[10,40,58,72],"Test"));

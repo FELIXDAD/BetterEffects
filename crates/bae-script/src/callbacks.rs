@@ -224,9 +224,11 @@ fn picture_controls_read_the_image_before_listening_for_clicks() {
             c.preferredSize = [s.width * 2, s[1] * 2];
         }
         resize(im); resize(b);
+        b.title = icon;
+        if (b.title !== icon.name || b.image !== icon) throw Error("title");
         b.onClick = function () {
             var k = ScriptUI.environment.keyboardState;
-            reports.push(k.ctrlKey ? "ctrl" : k.altKey ? "alt" : k.shiftKey ? "shift" : "plain");
+            reports.push(k.ctrlKey ? "ctrl" : (k.altKey ? "alt" : (k.shiftKey ? "shift" : "plain")));
         };
         function heard(e) { reports.push(e.type + e.button); }
         b.addEventListener("mousedown", heard);

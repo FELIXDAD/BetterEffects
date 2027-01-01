@@ -1634,7 +1634,7 @@ mod tests {
                 events: input,
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |ui| {
+            let mut output = ctx.run_ui(input, |ui| {
                 let rect = egui::Rect::from_center_size(pos, egui::vec2(16., 16.));
                 ui.allocate_rect(rect, egui::Sense::click());
                 follow(ui, rect, (true, false), false, |kind, point| {
@@ -1643,6 +1643,7 @@ mod tests {
                     }
                 });
             });
+            output.textures_delta.clear();
         }
         let expected = ["mousedown", "mouseup", "click"].map(|kind| (kind.to_owned(), Some(2)));
         assert_eq!(events, expected);
