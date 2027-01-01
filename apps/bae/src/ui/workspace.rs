@@ -1502,7 +1502,7 @@ impl Workspace {
                 }
             }
             if over_page {
-                let corner = screen.left_bottom() + egui::vec2(8.0, -28.0);
+                let corner = area.left_bottom() + egui::vec2(8.0, -28.0);
                 let notice = egui::Area::new(egui::Id::new("bae-notice-over-home"))
                     .order(egui::Order::Tooltip)
                     .pivot(egui::Align2::LEFT_BOTTOM)
