@@ -734,3 +734,60 @@ fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
     let pos = ev.layer(&solid).unwrap().transform.position;
     assert!(close([pos.x, pos.y], [340.0, 180.0]), "{pos:?}");
 }
+
+#[test]
+fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
+    let mut h = H::new();
+    let solid = h.solid([200., 200.], [320., 180.]);
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::PuppetPosition);
+    // AE 26.2.1: Show starts unchecked. Turning it on before placing a pin
+    // should display the mesh as soon as the first pin appears.
+    assert!(!h.tools().lock().options.puppet_show_mesh);
+    h.tools().lock().options.puppet_show_mesh = true;
+    let edges = |h: &H| {
+        let color = super::super::layer_label_color(&h.stage, &solid);
+        let mut lines = Vec::new();
+        for s in &h.shapes {
+            if let egui::Shape::LineSegment { points, stroke } = &s.shape
+                && stroke.color == color
+                && points[0].distance(points[1]) > 8.
+            {
+                lines.push(*points);
+            }
+        }
+        lines
+    };
+    h.frame(Vec::new(), Modifiers::NONE);
+    let bare = edges(&h).len();
+    let add = h.click(320., 180., Modifiers::NONE);
+    h.apply(&add);
+    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
+    let original = edges(&h);
+    assert!(original.len() > bare + 100, "missing layer-colored mesh");
+    let edit = |h: &mut H, attr: &str, value: Value| {
+        h.run("attr.set", json!({"path":effect,"attr":attr,"value":value}));
+        h.frame(Vec::new(), Modifiers::NONE);
+        edges(h)
+    };
+    let left = |lines: &[[Pos2; 2]]| {
+        lines
+            .iter()
+            .flatten()
+            .map(|p| p.x)
+            .fold(f32::INFINITY, f32::min)
+    };
+    let expanded = edit(&mut h, "param:0004", Value::Float(18.));
+    assert!(left(&expanded) < left(&original));
+    assert!(edit(&mut h, "param:0005", Value::Float(6.)).len() < original.len());
+    let legacy = edit(&mut h, "param:0001", Value::Int(1));
+    let more = edit(&mut h, "param:0008", Value::Float(300.));
+    assert!(more.len() > legacy.len());
+    h.tools().lock().options.puppet_show_mesh = false;
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(edges(&h).len() <= bare + 4);
+    h.tools().lock().options.puppet_show_mesh = true;
+    h.tools().lock().set(Tool::Selection);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(edges(&h).len() <= bare + 4);
+}
