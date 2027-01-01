@@ -1,0 +1,49 @@
+name: Interleaved 600-layer UI timings
+on:
+  push:
+    branches: [tmp/actors-018-600linux]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  LP_NUM_THREADS: 2
+  RAYON_NUM_THREADS: 2
+jobs:
+  frames:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 fonts-dejavu-core >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Build the release benchmark on the desktop parent of the joint branch
+        run: |
+          cp .github/skin-final.py run-skin-final.py
+          git log --oneline -1 HEAD~5
+          python3 run-skin-final.py prepare parent
+      - name: Build the same benchmark on the integrated branch
+        run: python3 run-skin-final.py prepare full
+      - name: Replay the fixed input and compare the distributions
+        timeout-minutes: 15
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          python3 run-skin-final.py replay
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: frame-times
+          path: out-skin/frames
+          if-no-files-found: warn
+          retention-days: 3
