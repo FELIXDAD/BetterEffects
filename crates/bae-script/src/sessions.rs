@@ -310,6 +310,7 @@ impl Session {
                 .recv_timeout((limit + Duration::from_secs(1)).saturating_sub(start.elapsed()))
                 .map_err(|_| ENDED)?;
             match request {
+                Request::Source(name) => state.report.name = name,
                 Request::Location(at) => state.report.error_at = Some(at),
                 Request::Done(result) => return Ok(Served::Done(result)),
                 Request::Host(method, args, reply) => {

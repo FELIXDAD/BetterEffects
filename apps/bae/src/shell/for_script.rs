@@ -58,7 +58,7 @@ impl Shell {
         script_commands::run(&mut host, inv.clone(), false)
     }
 
-    /// Runs a script of an extension's page (`in_page`) or an AE plug-in with the menu
+    /// Runs a script of an extension's page (`panel`) or an AE plug-in with the menu
     /// commands it chooses, and shows its alerts: whether the project is another, and the
     /// report.
     #[cfg(any(target_os = "macos", windows))]
@@ -66,7 +66,7 @@ impl Shell {
         &mut self,
         event_loop: &ActiveEventLoop,
         params: serde_json::Value,
-        in_page: bool,
+        page: Option<(&bae_ui::PanelId, bool)>,
     ) -> (bool, Result<bae_script::ScriptReport, String>) {
         let mut host = ForScript {
             shell: self,
@@ -74,13 +74,41 @@ impl Shell {
             watched: false,
         };
         let inv = Invocation::with_params(bae_script::RUN_SCRIPT, params);
-        let (outcome, output) = script_commands::run(&mut host, inv, in_page);
+        let panel = page.map(|(panel, _)| panel);
+        let (outcome, output) = script_commands::run(&mut host, inv, panel.is_some());
         let report = serde_json::from_value::<bae_script::ScriptReport>(output);
         for alert in report.iter().flat_map(|r| &r.alerts) {
-            self.workspace.alert(PendingAlert::new(Alert::ok(
-                AlertKind::Warning,
-                alert.as_str(),
-            )));
+            self.workspace.alert_from(
+                PendingAlert::new(Alert::ok(AlertKind::Warning, alert.as_str())),
+                panel.cloned(),
+            );
+        }
+        // A caught exception can leave a diagnostic location too. Only an
+        // uncaught error from a visible page asks for an acknowledgement.
+        let mut failed = false;
+        if let Some((owner, true)) = page {
+            let message = match &report {
+                Ok(r) => r.error.as_ref().map(|error| {
+                    format!("{}\n{}", r.name, bae_ui_motion::scripts::error_text(error))
+                }),
+                Err(error) => Some(format!(
+                    "{}\n{}",
+                    owner.as_str(),
+                    bae_ui_motion::scripts::error_text(&error.to_string())
+                )),
+            };
+            if let Some(message) = message {
+                self.workspace.alert_from(
+                    PendingAlert::new(Alert::ok(AlertKind::Error, message)),
+                    Some(owner.clone()),
+                );
+                failed = true;
+            }
+        }
+        // A page can just call alert() while the window is idle. No document
+        // change (or input to the host) will ask for the frame that shows it.
+        if failed || report.as_ref().is_ok_and(|r| !r.alerts.is_empty()) {
+            self.request_redraw();
         }
         let changed = matches!(outcome, Outcome::Changed);
         (changed, report.map_err(|e| e.to_string()))

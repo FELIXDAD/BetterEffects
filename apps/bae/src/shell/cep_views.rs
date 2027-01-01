@@ -174,6 +174,7 @@ impl Drop for View {
 #[derive(Default)]
 pub(super) struct CepViews {
     views: HashMap<PanelId, View>,
+    pub(super) return_focus: Option<PanelId>,
     /// What pages posted, in order.
     /// The context menus pages set.
     context_menus: HashMap<PanelId, Vec<MenuItem>>,
@@ -521,6 +522,24 @@ impl CepViews {
             page == focus || IsChild(page, focus).as_bool()
         };
         self.views.iter().find(|(_, v)| has(v)).map(|(p, _)| p)
+    }
+
+    /// Only a visible, enabled page may take the keyboard back.
+    pub fn refocus(&self, panel: &PanelId) -> bool {
+        let Some(view) = self.views.get(panel).filter(|v| v.drawn) else {
+            return true;
+        };
+        let Some(shown) = view.shown.as_ref().filter(|s| s.visible) else {
+            return true;
+        };
+        // The frame which consumed Enter still has the alert's cutout.
+        if shown.inert {
+            return false;
+        }
+        if let Err(error) = view.webview.focus() {
+            tracing::debug!("cannot return the keyboard to a CEP page: {error}");
+        }
+        true
     }
 
     /// The window `panel`'s page is in.
