@@ -18,12 +18,13 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mcp import Mcp, first, read_json  # noqa: E402
+from mcp import Mcp, check_environment, first, read_json  # noqa: E402
 
 HOSTS = ("https://github.com/", "https://raw.githubusercontent.com/")
 OURS = "https://github.com/FELIXDAD/BetterEffects/"
@@ -129,7 +130,8 @@ def says(entry, name, others, before, f):
     if entry["license"] not in LICENSES:
         f.look.append(f"licence {entry['license']}: may it be given away?")
     if not (entry.get("repository") or "").startswith("https://"):
-        f.wrong.append("`repository`: where its source is, for everybody to read")
+        where = "the official website or release page" if entry.get("sealed") else "where its source is, for everybody to read"
+        f.wrong.append(f"`repository`: {where}")
     old = {v["version"]: v for v in (before or {}).get("versions", [])}
     for version in entry["versions"]:
         was = old.get(version["version"])
@@ -166,7 +168,7 @@ def fetch(remote, market, to):
 
 
 def run(bae, home, *args):
-    env = dict(os.environ, BAE_HOME=str(home), BAE_LANG="en")
+    env = check_environment(home)
     done = subprocess.run([bae, "plugin", *args, "--json"], env=env, capture_output=True, text=True,
                           encoding="utf-8", timeout=300)
     text = done.stdout
@@ -220,13 +222,35 @@ def draw(bae, home, entry, info, out, f):
     finally:
         mcp.close()
     for template in info.get("template_files", []):
-        env = dict(os.environ, BAE_HOME=str(home))
+        env = check_environment(home)
         done = subprocess.run([bae, "--headless", str(folder / template)], env=env, capture_output=True, text=True,
                               encoding="utf-8", timeout=120)
         if done.returncode:
             f.wrong.append(f"{template} does not open: {done.stderr.strip()[-300:]}")
         else:
             f.fine.append(f"{Path(template).name} opens")
+
+
+def viruses(path, f, tool=Path(r"C:\Program Files\Windows Defender\MpCmdRun.exe")):
+    """What Windows' own virus scanner says of a file or a folder. (Only there; whoever reviews it hears when nobody looked.)"""
+    if sys.platform != "win32" or not tool.is_file():
+        f.look.append("not installed: Windows Defender is not available on this computer")
+        return False
+    try:
+        done = subprocess.run([str(tool), "-Scan", "-ScanType", "3", "-File", str(path), "-DisableRemediation"],
+                              capture_output=True, text=True, errors="replace", timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        f.look.append(f"not installed: Windows Defender did not finish: {error}")
+        return False
+    said = " ".join((done.stdout + done.stderr).split())
+    if done.returncode == 0 and "found no threats" in said.lower():
+        f.fine.append("Windows Defender finds nothing in it")
+        return True
+    elif done.returncode == 2 and "threat" in said.lower():
+        f.wrong.append(f"Windows Defender finds something in it: {said[-400:]}")
+    else:
+        f.look.append(f"nobody looked for viruses, Windows Defender ended with {done.returncode}: {said[-300:]}")
+    return False
 
 
 def package(bae, entry, version, market, out, f):
@@ -244,10 +268,21 @@ def package(bae, entry, version, market, out, f):
         for key, value in listed.items():
             if info[key] != value:
                 f.wrong.append(f"{key}: the entry says {value}, the package {info[key]}")
+                return
         asks = [a["key"] for a in info.get("asks", [])]
         if asks != version.get("permissions", []):
             f.wrong.append(f"permissions: the entry says {version.get('permissions')}, the package {asks}")
-        if version["level"] != "content":
+            return
+        if info["level"] not in ("content", "script", "native"):
+            f.wrong.append("unknown package level")
+            return
+        if info["level"] == "native":
+            unpacked = folder / "unpacked"
+            with zipfile.ZipFile(file) as archive:
+                archive.extractall(unpacked)
+            if not viruses(unpacked, f):
+                return
+        if info["level"] != "content":
             f.look.append("it carries code: read all of it before this is merged. It could: "
                           + "; ".join(a["text"] for a in info["asks"]))
         approve = ["--approve", info["approval"]] if "approval" in info else []
@@ -256,6 +291,11 @@ def package(bae, entry, version, market, out, f):
             f.wrong.append(done.get("message", "it cannot be installed"))
             return
         f.fine.append("installs")
+        if "ae_plugin" in asks:
+            code, done = run(bae, home, "enable", entry["id"])
+            if code:
+                f.wrong.append(done.get("message", "it cannot be enabled"))
+                return
         draw(bae, home, entry, info, out, f)
         code, done = run(bae, home, "remove", entry["id"])
         if code:

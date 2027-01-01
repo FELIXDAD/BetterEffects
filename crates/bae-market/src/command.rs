@@ -479,6 +479,7 @@ fn put(
         about += &format!("\n{whose}");
     }
     let from = as_json(&origin);
+    let native = !staged.manifest().ae_plugins.is_empty();
     let done = match market.store.install(staged, origin, approval) {
         Err(Problem::Approval(ask)) => return Ok(Put::Ask { about, ask }),
         done => done?,
@@ -500,6 +501,9 @@ fn put(
             ("{before}", before.as_deref().unwrap_or_default()),
         ],
     );
+    if native && done != Done::AlreadyThere {
+        text.push_str(&tr("\nTo load it, run bae plugin enable {id}.").replace("{id}", &id));
+    }
     if let Some(whose) = unchecked {
         text += &format!("\n{whose}");
     }
@@ -679,7 +683,7 @@ fn quoted(path: &Path) -> String {
 
 /// What it asks for, and how to say yes.
 fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
-    let mut text = format!("{about}\n{}\n", tr(asks(ask.level)));
+    let mut text = format!("{about}\n{}\n", tr(asks(ask)));
     for grant in &ask.grants {
         let mark = if grant.serious { '!' } else { '-' };
         text += &format!("  {mark} {}\n", grant.sentence());
@@ -697,8 +701,10 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
 }
 
 /// How what it asks for begins.
-fn asks(level: Level) -> &'static str {
-    match level {
+fn asks(ask: &Ask) -> &'static str {
+    let script = ask.grants.iter().any(|g| g.key == crate::ask::AE_PLUGIN);
+    match ask.level {
+        _ if script => "It is a plug-in made for After Effects, which could:",
         Level::Native => {
             "It is a program of its own and can do everything you can. It says that it will:"
         }
@@ -947,7 +953,7 @@ fn info_package(staged: &Staged) -> Answer {
     }
     match staged.ask() {
         Some(ask) => {
-            text += &format!("\n{}", tr(asks(ask.level)));
+            text += &format!("\n{}", tr(asks(&ask)));
             for grant in &ask.grants {
                 text += &format!("\n  - {}", grant.sentence());
             }
