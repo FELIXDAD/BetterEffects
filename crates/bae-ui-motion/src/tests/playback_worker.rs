@@ -2668,3 +2668,74 @@ fn disk_frames_follow_the_effects_in_each_picture_after_reopen() {
         ]
     );
 }
+
+/// A, B and C are different pictures. Retiming B to A reuses A, while a
+/// change to the outer composition must not use that picture again.
+#[test]
+fn feedback019_remapped_precomp_checks_the_composite_before_reusing_pixels() {
+    use serde_json::json;
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut p = Playing::new(&gpu, FrameRate::FPS_60, 61);
+    let _colors = stay_as_in(&p.h.stage);
+    let src = p.path.clone();
+    p.path = serde_json::from_value(
+        p.h.run("comp.create", json!({"width":640,"height":360,"fps":60}))["path"].clone(),
+    )
+    .unwrap();
+    let layer = p.h.run(
+        "layer.create",
+        json!({"comp":p.path,"kind":"pre_comp","source":src}),
+    )["path"]
+        .clone();
+    p.h.run(
+        "attr.set",
+        json!({"path":layer,"attr":"time_remap_enabled","value":bae_model::Value::Bool(true)}),
+    );
+    let remap = |p: &mut Playing, at, source| {
+        p.h.run("attr.set_at", json!({"path":layer,"attr":"time_remap","auto_key":true,
+            "time":p.rate.frame_to_time(at),"value":bae_model::Value::Time(p.rate.frame_to_time(source))}));
+    };
+    for f in [0, 15, 30] {
+        remap(&mut p, f, f);
+    }
+    let picture = |p: &mut Playing, f| {
+        let range = TimeRange::new(p.rate.frame_to_time(f), p.rate.frame_to_time(f + 1));
+        p.settles(f, range);
+        let shown = p.worker.shown_texture().unwrap();
+        bae_gpu::transfer::read_texture(&gpu, &shown.texture)
+            .unwrap()
+            .data
+    };
+    let a = picture(&mut p, 0);
+    assert!(
+        picture(&mut p, 15) != a,
+        "frame 15 should differ before the edit"
+    );
+    assert!(
+        picture(&mut p, 30) != a,
+        "frame 30 should differ before the edit"
+    );
+    let count = p.worker.frames_rendered();
+    remap(&mut p, 15, 0);
+    assert!(
+        picture(&mut p, 15) == a,
+        "the new time should show exactly frame 0"
+    );
+    assert_eq!(p.worker.frames_rendered(), count);
+    p.h.run(
+        "attr.set",
+        json!({"path":layer,"attr":"transform:opacity","value":bae_model::Value::Float(25.)}),
+    );
+    remap(&mut p, 30, 0);
+    assert!(
+        picture(&mut p, 30) != a,
+        "the opacity change must reach the viewer"
+    );
+    assert!(p.worker.frames_rendered() > count);
+    eprintln!(
+        "retimed composite: {count} original draws, 0 to reuse, {} after opacity changed",
+        p.worker.frames_rendered() - count
+    );
+}

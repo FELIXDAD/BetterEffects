@@ -181,6 +181,10 @@ impl Pending {
 }
 
 impl RamFrame {
+    pub(super) fn picture_only(&self) -> bool {
+        self.errors.is_empty() && self.channels.is_none() && self.working.is_none()
+    }
+
     /// A disk hit already has tightly packed display pixels in RAM.
     pub(super) fn from_disk(slot: &Slot, data: Vec<u8>) -> Self {
         let width = slot.texture.width();
