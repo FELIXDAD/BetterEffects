@@ -117,6 +117,19 @@ pub(crate) fn apply_profile(skin: Option<&Skin>) {
     });
 }
 
+pub(super) fn matches(pointer: &Pointer) -> bool {
+    ACTIVE.with_borrow(|a| {
+        a.as_ref().is_some_and(|profile| {
+            actor_for(
+                &profile.extension.actors,
+                pointer.kind == PointerKind::Agent,
+                &pointer.name,
+            )
+            .is_some()
+        })
+    })
+}
+
 pub fn actors_active() -> bool {
     ACTIVE.with_borrow(Option::is_some)
 }

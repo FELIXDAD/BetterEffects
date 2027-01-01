@@ -71,6 +71,13 @@ pub struct Pointer {
     pub doing: Option<String>,
 }
 
+impl Pointer {
+    /// A named actor can also point to a timeline bar for a hidden property.
+    pub fn has_actor(&self) -> bool {
+        actors::matches(self)
+    }
+}
+
 /// Everyone's pointers (an app resource): each source sets its own.
 #[derive(Clone, Default)]
 pub struct Pointers(Arc<RwLock<HashMap<String, Vec<Pointer>>>>);

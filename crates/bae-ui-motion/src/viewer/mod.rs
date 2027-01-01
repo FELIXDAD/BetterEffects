@@ -3510,7 +3510,18 @@ fn pointers(
             _ => None,
         })
         .collect();
-    let (mut drawn, busy) = trail.update(std::time::Instant::now(), &targets);
+    let now = std::time::Instant::now();
+    let (mut drawn, busy) = if targets.is_empty() || !bae_ui::pointers::actors_active() {
+        trail.update(now, &targets)
+    } else {
+        trail.update_with(
+            now,
+            &targets,
+            ui.pixels_per_point(),
+            crate::presence::static_pointers(ui, session),
+            |_, _| None,
+        )
+    };
     let painter = ui.painter().with_clip_rect(area);
     for d in &mut drawn {
         d.pos = view.to_screen(DVec2::new(f64::from(d.pos.x), f64::from(d.pos.y)));
