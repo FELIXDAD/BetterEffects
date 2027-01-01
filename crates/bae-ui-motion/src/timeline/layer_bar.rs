@@ -55,6 +55,38 @@ fn bevel(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, _: f32) {
     bevel_edges(p, bar, c, selected);
 }
 
+// Selected precomps and video in Classic have fine grain and darken slightly
+// from top to bottom. Tint a single repeating tile with the actual label.
+fn selected_media(p: &egui::Painter, bar: Rect, c: Color32) {
+    let ctx = p.ctx();
+    let key = egui::Id::new("timeline.media.grain");
+    let texture = ctx
+        .data(|d| d.get_temp::<egui::TextureHandle>(key))
+        .unwrap_or_else(|| {
+            let mut state = 17_u32;
+            let pixels = (0..64 * 16)
+                .map(|i| {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let grain = ((state >> 24) % 25) as u8;
+                    Color32::from_gray(230 - 2 * (i / 64) as u8 + grain)
+                })
+                .collect();
+            let tile = ctx.load_texture(
+                "timeline.media.grain",
+                egui::ColorImage::new([64, 16], pixels),
+                egui::TextureOptions::NEAREST_REPEAT,
+            );
+            ctx.data_mut(|d| d.insert_temp(key, tile.clone()));
+            tile
+        });
+    let uv = Rect::from_min_size(
+        Pos2::ZERO,
+        vec2(bar.width() * p.pixels_per_point() / 64., 1.),
+    );
+    p.image(texture.id(), bar, uv, theme::brighten(c, 6));
+    bevel_edges(p, bar, c, true);
+}
+
 fn rounded_bevel(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, radius: f32) {
     p.rect_filled(bar, radius, c);
     let inset = radius.min(bar.width() * 0.5);
@@ -356,7 +388,7 @@ impl TimelinePanel {
             timing.in_point.max(timing.out_point),
         );
         let mut source = source_bar(stage, layer);
-        let bounds = Self::trim_bounds(stage, layer);
+        let bounds = source.unwrap_or((Time::MIN, Time::MAX));
         // Live preview of a bar drag.
         if let Some(plan) = self.bar_plan {
             let d = plan.delta;
@@ -449,12 +481,24 @@ impl TimelinePanel {
                 bar
             };
             let p = ui.painter().with_clip_rect(graph.union(bar));
-            if bar.height() > 0. {
+            if selected
+                && bar.height() > 0.
+                && !theme::skin_style().custom
+                && frame_blending_switch(stage, layer).is_some()
+            {
+                selected_media(&p, bar, c);
+            } else if bar.height() > 0. {
                 let (paint, radius) = PAINT.get();
                 paint(&p, bar, c, selected, radius);
             }
         }
-        let edge = 5.0;
+        // The two five-point handles can overlap. Split them at the middle,
+        // keeping the outer margins and the body of wider bars unchanged.
+        let trim = |x: f32| {
+            let out = x >= bar.center().x;
+            let edge = if out { bar.right() } else { bar.left() };
+            ((x - edge).abs() <= 5.0).then_some(out)
+        };
         // An edge is caught from just outside the bar, too.
         let resp = ui
             .interact(
@@ -467,23 +511,34 @@ impl TimelinePanel {
                 &bae_ui::a11y::context(&[layer_ctx, tr("Duration Bar")]),
                 selected,
             );
-        let hover_edge = resp.hover_pos().map(|p| {
-            if (p.x - bar.left()).abs() <= edge {
-                1
-            } else if (p.x - bar.right()).abs() <= edge {
-                2
-            } else {
-                0
-            }
-        });
         // AE 26 (#185): Pan Behind slips the trimmed body. Alt still moves it.
         let slip = !locked
             && (resp.hovered() || resp.drag_started())
             && source.is_some_and(|(start, end)| start < a || end > b)
             && !ui.input(|i| i.modifiers.alt)
             && crate::tools::shared(cx.resources).current() == crate::tools::Tool::PanBehind;
-        if matches!(hover_edge, Some(1 | 2)) {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        let press = if resp.drag_started_by(egui::PointerButton::Primary) && !locked {
+            ui.input(|i| i.pointer.press_origin())
+                .or(resp.interact_pointer_pos())
+        } else {
+            None
+        };
+        let edge = if let Some(p) = press {
+            trim(p.x)
+        } else if resp.dragged() {
+            // A live trim has already moved the edge away from the press.
+            match self.drag {
+                Some(Drag::TrimIn { .. }) => Some(false),
+                Some(Drag::TrimOut { .. }) => Some(true),
+                _ => None,
+            }
+        } else {
+            resp.hover_pos().and_then(|p| trim(p.x))
+        };
+        if let Some(out) = edge {
+            if !bae_ui::cursor::set(ui.ctx(), bae_ui::cursor::Shape::Trim { out }) {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+            }
         } else if slip {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
@@ -512,31 +567,19 @@ impl TimelinePanel {
         }
         // A locked layer's bar does not move or trim (AE). The drag starts where the
         // button went down.
-        if resp.drag_started_by(egui::PointerButton::Primary)
-            && !locked
-            && let Some(p) = ui
-                .input(|i| i.pointer.press_origin())
-                .or(resp.interact_pointer_pos())
-        {
-            let edge = if (p.x - bar.left()).abs() <= edge {
-                Some(1)
-            } else if (p.x - bar.right()).abs() <= edge {
-                Some(2)
-            } else {
-                hover_edge
-            };
+        if let Some(p) = press {
             if !selected {
                 select_layer(session, stage, layer, egui::Modifiers::NONE);
             }
             let (origin, layer) = (p.x, layer.clone());
             let layers = session.lock().selected_layers.clone();
             self.drag = Some(match edge {
-                Some(1) => Drag::TrimIn {
+                Some(false) => Drag::TrimIn {
                     origin,
                     layer,
                     layers,
                 },
-                Some(2) => Drag::TrimOut {
+                Some(true) => Drag::TrimOut {
                     origin,
                     layer,
                     layers,

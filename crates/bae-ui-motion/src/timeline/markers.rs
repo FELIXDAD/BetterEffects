@@ -102,6 +102,69 @@ fn paint_tail(p: &egui::Painter, x: f32, bottom: f32, fill: Color32) {
     ));
 }
 
+// In Classic the tip points up. A duration splits the marker into
+// two shoulders, leaving the space between them for the caption.
+fn classic_marker(p: &egui::Painter, x: f32, end: f32, bottom: f32, fill: Color32) {
+    let stroke = Stroke::new(1., Color32::from_gray(25));
+    let base = bottom - 2.;
+    if end > x {
+        p.hline(x..=end, bottom - 1., Stroke::new(2., fill));
+        for (at, d) in [(x, -MARK_W), (end, MARK_W)] {
+            p.add(Shape::convex_polygon(
+                vec![
+                    pos2(at, base - 10.),
+                    pos2(at, base),
+                    pos2(at + d, base),
+                    pos2(at + d, base - 5.),
+                ],
+                fill,
+                stroke,
+            ));
+        }
+    } else {
+        p.add(Shape::convex_polygon(
+            vec![
+                pos2(x, base - 9.),
+                pos2(x + MARK_W, base - 4.),
+                pos2(x + MARK_W, base),
+                pos2(x - MARK_W, base),
+                pos2(x - MARK_W, base - 4.),
+            ],
+            fill,
+            stroke,
+        ));
+    }
+}
+
+// Reserve the sloped head and both margins. Never force a caption across
+// the layer end, a duration's far shoulder or another marker.
+fn classic_caption(p: &egui::Painter, available: Rect, comment: &str, back: Color32, ink: Color32) {
+    const PAD: f32 = MARK_W + 6.;
+    if available.width() <= PAD {
+        return;
+    }
+    let text = p.layout_no_wrap(comment.to_owned(), theme::small(), ink);
+    if text.size().x + PAD > available.width() {
+        return;
+    }
+    let rect = Rect::from_min_size(
+        available.min,
+        vec2(text.size().x + PAD, available.height() - 2.),
+    );
+    p.rect(
+        rect,
+        0.,
+        back,
+        Stroke::new(1., Color32::from_gray(25)),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(
+        rect.min + vec2(MARK_W + 1., (rect.height() - text.size().y) * 0.5),
+        text,
+        ink,
+    );
+}
+
 /// Where the marker ends, in its own time base.
 fn marker_end(stage: &Stage, path: &PrimPath) -> Time {
     let duration = stage
@@ -126,6 +189,10 @@ fn marker_ink(bar: Color32) -> Color32 {
         Some(skin) => skin.look.map(bar),
         None => theme::adjust(bar, theme::appearance()),
     };
+    contrasting_ink(back)
+}
+
+pub(super) fn contrasting_ink(back: Color32) -> Color32 {
     const DARK: Color32 = Color32::from_rgb(0, 0, 8);
     const LIGHT: Color32 = Color32::from_rgb(255, 255, 247);
     if bae_ui::skin::contrast(back, DARK) > bae_ui::skin::contrast(back, LIGHT) {
@@ -166,15 +233,29 @@ impl TimelinePanel {
         if markers.is_empty() {
             return;
         }
-        let bar =
-            layer_selected.map(|selected| theme::layer_bar_color(label_of(stage, owner), selected));
+        let classic = !theme::skin_style().custom;
+        // The row has just drawn its live bar, including any pending trim.
+        // The preceding row may be last if this one is entirely off-screen.
+        let span = self
+            .bars
+            .last()
+            .filter(|(_, layer)| layer == owner)
+            .map(|(r, _)| *r);
+        let bar = layer_selected.map(|selected| {
+            let c = theme::layer_bar_color(label_of(stage, owner), selected);
+            if classic {
+                theme::lerp(c, Color32::WHITE, 0.5)
+            } else {
+                c
+            }
+        });
         let ink = bar.map_or(color::TEXT, marker_ink);
         let p = ui.painter().with_clip_rect(strip);
         let locked = query::locked_layer_of(stage, owner).is_some();
         // Lock Markers: still a menu (to unlock), no drag or dialog.
         let pinned = bae_motion::markers::markers_locked(stage, owner);
         let started = ui.ctx().drag_started_id();
-        for m in markers {
+        for (i, m) in markers.iter().enumerate() {
             let id = ui.id().with(("marker", m.path.as_str()));
             // The head is clickable, so egui starts its drag on the first
             // motion, after the frame's regular marker plan was computed.
@@ -196,7 +277,7 @@ impl TimelinePanel {
                 let now = session.lock().indicator(&info.path);
                 self.marker_plan = self.plan_marker_drag(stage, info, axis, now, x, shift);
             }
-            let (t, end) = self.marker_preview(&m);
+            let (t, end) = self.marker_preview(m);
             let (x, xe) = (axis.x(t), axis.x(end));
             if x.max(xe) < strip.left() - 200.0 || x > strip.right() + MARK_W {
                 continue;
@@ -207,33 +288,65 @@ impl TimelinePanel {
                 marker_fill(m.label)
             };
             let long = end > t;
-            if long {
-                p.rect_filled(
-                    Rect::from_min_max(
-                        pos2(x, strip.bottom() - 9.0),
-                        pos2(xe, strip.bottom() - 5.0),
-                    ),
-                    1.0,
-                    fill.gamma_multiply(0.5),
+            if let Some(back) = bar.filter(|_| classic) {
+                if !m.comment.is_empty()
+                    && let Some(bounds) = span
+                    && x >= bounds.left()
+                {
+                    let mut limit = if long {
+                        bounds.right().min(xe)
+                    } else {
+                        bounds.right()
+                    };
+                    // Neighbours are in layer time, which can run backwards.
+                    for j in [i.wrapping_sub(1), i + 1] {
+                        if let Some(other) = markers.get(j) {
+                            let next = axis.x(self.marker_preview(other).0);
+                            if next >= x {
+                                limit = limit.min(next - MARK_W);
+                            }
+                        }
+                    }
+                    let available =
+                        Rect::from_min_max(pos2(x, strip.top()), pos2(limit, strip.bottom()));
+                    classic_caption(&p, available, &m.comment, back, ink);
+                }
+                classic_marker(
+                    &p,
+                    x,
+                    xe,
+                    strip.bottom(),
+                    if m.label == 0 { back } else { fill },
                 );
-            }
-            paint_marker(&p, x, strip.bottom(), fill);
-            if long {
-                paint_tail(&p, xe, strip.bottom(), fill);
-            }
-            if !m.comment.is_empty() {
-                let text = p.layout_no_wrap(m.comment.clone(), theme::small(), ink);
-                let mut left = x + MARK_W + 3.0;
-                // A short duration's tail must remain visible and draggable.
-                if bar.is_some() && long && xe < left + text.size().x + 2.0 {
-                    left = xe + MARK_W + 3.0;
+            } else {
+                if long {
+                    p.rect_filled(
+                        Rect::from_min_max(
+                            pos2(x, strip.bottom() - 9.0),
+                            pos2(xe, strip.bottom() - 5.0),
+                        ),
+                        1.0,
+                        fill.gamma_multiply(0.5),
+                    );
                 }
-                let at = pos2(left, strip.bottom() - 6.0);
-                let rect = Align2::LEFT_CENTER.anchor_size(at, text.size());
-                if let Some(back) = bar {
-                    p.rect_filled(rect.expand2(vec2(1.0, 0.0)), 0.0, back);
+                paint_marker(&p, x, strip.bottom(), fill);
+                if long {
+                    paint_tail(&p, xe, strip.bottom(), fill);
                 }
-                p.galley(rect.min, text, ink);
+                if !m.comment.is_empty() {
+                    let text = p.layout_no_wrap(m.comment.clone(), theme::small(), ink);
+                    let mut left = x + MARK_W + 3.0;
+                    // A short duration's tail must remain visible and draggable.
+                    if bar.is_some() && long && xe < left + text.size().x + 2.0 {
+                        left = xe + MARK_W + 3.0;
+                    }
+                    let at = pos2(left, strip.bottom() - 6.0);
+                    let rect = Align2::LEFT_CENTER.anchor_size(at, text.size());
+                    if let Some(back) = bar {
+                        p.rect_filled(rect.expand2(vec2(1.0, 0.0)), 0.0, back);
+                    }
+                    p.galley(rect.min, text, ink);
+                }
             }
             let hit = Rect::from_center_size(
                 pos2(x, strip.bottom() - 5.0),

@@ -22,6 +22,7 @@ struct H {
     resources: Resources,
     ctx: egui::Context,
     cursor: egui::CursorIcon,
+    cursor_image: Option<egui::CustomCursorImage>,
     time: f64,
     width: f32,
     comp: PrimPath,
@@ -52,6 +53,7 @@ impl H {
             resources,
             ctx: bae_ui::testing::ctx_with_fonts(),
             cursor: egui::CursorIcon::Default,
+            cursor_image: None,
             time: 0.0,
             width: 1280.0,
             comp: PrimPath::new("/x").unwrap(),
@@ -141,6 +143,7 @@ impl H {
             tl.ui(ui, &mut cx);
         });
         self.cursor = out.platform_output.cursor_icon;
+        self.cursor_image = out.platform_output.cursor_image;
         if let Some(text) = &mut self.painted_text {
             fn collect(shape: &egui::Shape, text: &mut Vec<(String, Rect)>) {
                 match shape {

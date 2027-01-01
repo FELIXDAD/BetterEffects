@@ -318,6 +318,7 @@ fn lock_markers_and_responsive_design_markers() {
 /// Check the actual shapes, including the last fill behind each comment.
 #[test]
 fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
+    use crate::timeline::markers::contrasting_ink;
     use bae_ui::theme::{self, Appearance};
     let mut h = H::new();
     h.run(
@@ -328,7 +329,7 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
     );
     let mut tl = h.bars();
     // Exercise both the muted and the selected version of every label.
-    for label in 1..=16 {
+    for label in 0..=16 {
         h.run(
             "attr.set",
             json!({"path": h.layer, "attr": "label", "value": {"type": "int", "value": label}}),
@@ -344,7 +345,7 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
                 ..Default::default()
             };
             let id = PanelId::new("timeline");
-            let out = h.ctx.run_ui(raw, |ui| {
+            let mut out = h.ctx.run_ui(raw, |ui| {
                 let mut requests = PanelRequests::default();
                 let mut cx = PanelContext::new(
                     &id,
@@ -356,6 +357,7 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
                 );
                 tl.ui(ui, &mut cx);
             });
+            out.textures_delta.clear();
             let text = out
                 .shapes
                 .iter()
@@ -365,11 +367,22 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
                 })
                 .expect("visible layer marker");
             let ink = text.override_text_color.unwrap_or(text.fallback_color);
-            let back = theme::layer_bar_color(label, selected);
+            let back = theme::lerp(
+                theme::layer_bar_color(label, selected),
+                egui::Color32::WHITE,
+                0.5,
+            );
+            assert_eq!(
+                ink,
+                contrasting_ink(theme::adjust(back, theme::appearance()))
+            );
             for appearance in [Appearance::Darkest, Appearance::Dark, Appearance::Light] {
+                // A lightened label may enter the gray ramp. Re-evaluate the
+                // ink on the displayed plate, as when a user changes theme.
+                let shown = theme::adjust(back, appearance);
                 let ratio = bae_ui::skin::contrast(
-                    theme::adjust_text(ink, appearance, false),
-                    theme::adjust(back, appearance),
+                    theme::adjust_text(contrasting_ink(shown), appearance, false),
+                    shown,
                 );
                 assert!(
                     ratio >= 4.5,
@@ -597,4 +610,89 @@ fn point_marker_shortcuts_respect_locked_markers() {
             .invocations
             .is_empty()
     );
+}
+
+#[test]
+fn classic_layer_marker_fits_the_bar_at_the_current_zoom_and_keeps_its_hit() {
+    use bae_ui::theme;
+    let mut h = H::new();
+    let comp = h.comp.clone();
+    let inner = path(&h.run("comp.create", json!({"width":64,"height":64,"fps":30}))["path"]);
+    h.session().lock().open_comp(&comp);
+    h.layer = path(
+        &h.run(
+            "layer.create",
+            json!({"comp":comp,"kind":"pre_comp","source":inner}),
+        )["path"],
+    );
+    h.run("layer.trim", json!({"layers":[h.layer],"out_point":SEC/10}));
+    let marker = path(
+        &h.run(
+            "marker.add",
+            json!({"owner":h.layer,"time":SEC/30,"comment":"Cut"}),
+        )["path"],
+    );
+    h.painted_text = Some(Vec::new());
+    let mut tl = h.bars();
+    let caption = |h: &H| {
+        h.painted_text
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|t| t.0 == "Cut")
+            .map(|t| t.1)
+    };
+    let grain = |h: &H, tl: &TimelinePanel| {
+        let bar = bar_rect(tl, &h.layer);
+        h.painted_shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.calc_bounds() == bar && mesh.texture_id != egui::TextureId::default()))
+    };
+    assert!(caption(&h).is_none());
+    assert!(grain(&h, &tl));
+    let before = marker_pos(&tl, &marker);
+    let mut style = theme::skin_style();
+    style.custom = true;
+    theme::with_skin_style(style, || {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(caption(&h).is_some());
+        assert!(!grain(&h, &tl));
+        assert_eq!(marker_pos(&tl, &marker), before);
+    });
+    let info = query::comp_info(&h.stage, &comp).unwrap();
+    for (frames, visible) in [(150, false), (15, true), (300, false)] {
+        tl.zoom = super::super::zoom_showing(&info, Time(frames * SEC / 30));
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let bar = bar_rect(&tl, &h.layer);
+        let head = marker_pos(&tl, &marker);
+        assert!(bar.contains(head));
+        assert_eq!(caption(&h).is_some(), visible, "{frames} {bar:?}");
+        if let Some(text) = caption(&h) {
+            assert!(text.left() > head.x && text.right() <= bar.right());
+        }
+    }
+}
+
+#[test]
+fn classic_layer_marker_stops_before_a_neighbour_or_duration_tail() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    for (time, duration, comment) in [
+        (SEC, 0, "Before"),
+        (SEC + SEC / 30, 0, "After"),
+        (4 * SEC, SEC / 30, "Brief"),
+    ] {
+        h.run(
+            "marker.add",
+            json!({"owner":layer,"time":time,"duration":duration,"comment":comment}),
+        );
+    }
+    h.run(
+        "marker.add",
+        json!({"owner":h.comp,"time":4*SEC,"duration":SEC/30,"comment":"Ruler"}),
+    );
+    h.painted_text = Some(Vec::new());
+    let tl = h.bars();
+    let has = |name: &str| h.painted_text.as_ref().unwrap().iter().any(|t| t.0 == name);
+    assert!(!has("Before") && !has("Brief"));
+    assert!(has("After") && has("Ruler"));
+    assert_eq!(tl.last_markers.len(), 4);
 }
