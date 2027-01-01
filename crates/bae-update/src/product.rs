@@ -47,7 +47,7 @@ impl Product {
         let package = format!("BAE-{{version}}-{}-{system}", std::env::consts::ARCH);
         Product {
             name: "BAE".into(),
-            version: Version::parse(version).unwrap_or(Version(0, 0, 0)),
+            version: Version::installed(version).unwrap_or(Version::new(0, 0, 0)),
             releases: releases(),
             package,
             inside: None,
@@ -104,7 +104,7 @@ impl Product {
 #[test]
 fn the_two_linux_packages_never_use_each_others_delta() {
     let mut product = Product::bae("0.2.18");
-    let to = Version(0, 2, 19);
+    let to = Version::new(0, 2, 19);
     product.package = "BAE-{version}-x86_64-linux.tar.gz".into();
     assert_eq!(
         product.delta_to(to),
