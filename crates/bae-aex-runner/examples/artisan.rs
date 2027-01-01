@@ -657,8 +657,17 @@ unsafe extern "C" fn draw(
         event(role, "Render", 0, format!("{} {}", number(i), number(r)));
         // Only the isolated runner tests supply these private option blocks.
         // Never inject a fault when a real application hosts this probe.
-        if std::env::current_exe()
-            .is_ok_and(|path| path.file_stem() == Some(std::ffi::OsStr::new("bae-aex-runner")))
+        // A Windows plug-in sees the host's compatibility path from
+        // current_exe(). Use the test runner's actual invocation there.
+        #[cfg(windows)]
+        let program = std::env::args_os()
+            .next()
+            .map(std::path::PathBuf::from)
+            .filter(|_| std::env::var_os("BAE_AEX_ENDS_WITH").is_some());
+        #[cfg(not(windows))]
+        let program = std::env::current_exe().ok();
+        if program
+            .is_some_and(|path| path.file_stem() == Some(std::ffi::OsStr::new("bae-aex-runner")))
         {
             let mut marker = INITIAL;
             if access(p, instance, |b| marker = *b) == 0 {

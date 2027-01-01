@@ -1545,7 +1545,12 @@ mod tests {
         std::fs::write(&link, b"BAE3............").unwrap();
         let source = formats.open(&link, &opts).unwrap();
         let info = source.info();
-        assert_eq!(info.path, dir.path().join("图02.b3s"));
+        // The importer resolves the sibling to its canonical path, including
+        // expanded short names and the extended-length prefix on Windows.
+        assert_eq!(
+            info.path,
+            dir.path().join("图02.b3s").canonicalize().unwrap()
+        );
         assert_eq!(info.kind, MediaKind::ImageSequence);
         assert_eq!(info.video.as_ref().unwrap().frame_count, Some(2));
         for (marker, order) in [
@@ -1569,7 +1574,10 @@ mod tests {
         let wide_source = formats.open(&wide, &opts).unwrap();
         assert_eq!(
             wide_source.info().path,
-            dir.path().join("Wide3000000002.b3s")
+            dir.path()
+                .join("Wide3000000002.b3s")
+                .canonicalize()
+                .unwrap()
         );
         assert_eq!(
             wide_source.info().video.as_ref().unwrap().frame_count,

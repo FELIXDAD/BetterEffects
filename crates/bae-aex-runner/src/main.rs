@@ -939,7 +939,9 @@ impl State {
                 };
                 match session.draw(draw, map) {
                     Ok(()) => Reply::Rendered,
-                    Err(code) if code == after_effects_sys::PF_Interrupt_CANCEL as i32 => {
+                    Err(code)
+                        if i64::from(code) == i64::from(after_effects_sys::PF_Interrupt_CANCEL) =>
+                    {
                         Reply::Cancelled
                     }
                     Err(code) => Reply::Failed(format!("renderer draw failed ({code})")),
