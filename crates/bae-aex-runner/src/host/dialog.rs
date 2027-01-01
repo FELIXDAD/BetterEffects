@@ -5,14 +5,14 @@ use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ParamUi};
 use bae_aex_host::ui::Rgba;
 use bae_model::Value;
 
-pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> + Send>;
+pub type Frames = Box<dyn FnMut(u32, LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> + Send>;
 
 /// See `bae_aex_host::ipc::PickColor`.
 pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
 
 /// What a plug-in may ask BAE for while the user does something with it.
 pub struct Asks {
-    /// The effect's input.
+    /// The effect's input or a layer parameter, at composition time.
     pub frames: Frames,
     /// A colour.
     pub pick: Pick,
@@ -22,7 +22,7 @@ impl Asks {
     /// For a question no pixels and no windows belong to.
     pub fn none() -> Self {
         Asks {
-            frames: Box::new(|_, _| None),
+            frames: Box::new(|_, _, _| None),
             pick: Box::new(|_, _| None),
         }
     }
@@ -31,6 +31,8 @@ impl Asks {
 /// Native editors may request frames on worker threads. Each checkout owns
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
+    /// Only DO_DIALOG and USER_CHANGED_PARAM can request layer parameters here.
+    pub(super) layer_checkouts: bool,
     controls: bae_aex_host::ipc::ParamControls,
     /// Actual, possibly interpolated data before an editor takes control.
     original: std::collections::BTreeMap<usize, Vec<u8>>,
@@ -49,6 +51,7 @@ impl Session {
             controls: Default::default(),
             original: Default::default(),
             streamed: Default::default(),
+            layer_checkouts: false,
             frames: std::sync::Mutex::new(asks.frames),
             pick: std::sync::Mutex::new(asks.pick),
             pointer: ae::PF_Point { h: 0, v: 0 },
@@ -57,18 +60,27 @@ impl Session {
     }
 
     pub(crate) fn pixels(&self, time: LayerTime, scale: u32) -> Option<([u32; 2], Vec<u8>)> {
-        let (size, bytes) = self.frames.lock().ok()?(time, scale)?;
+        self.picture(0, time, scale)
+    }
+
+    fn picture(&self, param: u32, time: LayerTime, scale: u32) -> Option<([u32; 2], Vec<u8>)> {
+        let (size, bytes) = self.frames.lock().ok()?(param, time, scale)?;
         let [w, h] = size;
         let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
         (len > 0 && len == bytes.len()).then_some((size, bytes))
     }
 
-    pub(super) fn checkout(&self, layer: LayerInfo, at: LayerTime) -> Option<ae::PF_LayerDef> {
+    pub(super) fn checkout(
+        &self,
+        param: u32,
+        layer: LayerInfo,
+        at: LayerTime,
+    ) -> Option<ae::PF_LayerDef> {
         let comp_time = LayerTime {
             time: ((layer.start + at.seconds() * layer.stretch) * f64::from(at.scale)).round() as _,
             ..at
         };
-        let ([width, height], packed) = self.pixels(comp_time, 1)?;
+        let ([width, height], packed) = self.picture(param, comp_time, 1)?;
         let mut pixels = vec![0; Depth::Eight.world_bytes(width, height)];
         let rows = pixels.chunks_exact_mut(Depth::Eight.row_bytes(width));
         for (to, from) in rows.zip(packed.chunks_exact(width as usize * 4)) {
@@ -521,6 +533,7 @@ impl Module {
         let mut rerender = false;
         let interaction = events::During::begin();
         if let Some((cmd, name, mut extra)) = command {
+            call.dialog.as_mut().unwrap().layer_checkouts = true;
             let extra = match cmd {
                 ae::PF_Cmd_DO_DIALOG => std::ptr::null_mut(),
                 _ => (&raw mut extra).cast(),
@@ -559,6 +572,7 @@ impl Module {
                 }
                 result => result?,
             };
+            call.dialog.as_mut().unwrap().layer_checkouts = false;
             rerender = out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0;
             result.message = c_text(&out.return_msg);
             result.is_error = out.out_flags as u32 & ae::PF_OutFlag_DISPLAY_ERROR_MESSAGE as u32
@@ -788,15 +802,11 @@ pub(super) mod tests {
             let mut question = dialog(action, vec![ParamValue::Layer(0), ParamValue::Layer(7)]);
             question.layer.start = 1.0;
             question.layer.stretch = 2.0;
-            let mut requests = 0;
             let asks = Asks {
-                frames: Box::new(move |at, scale| {
-                    requests += 1;
-                    match (requests, at.time, at.scale, scale) {
-                        (1, 36, 30, 1) => Some(([1, 1], vec![255, 11, 0, 0])),
-                        (2, 36, 30, 1) => Some(([2, 1], vec![255, 0, 0, 0, 255, 72, 0, 0])),
-                        _ => None,
-                    }
+                frames: Box::new(|param, at, scale| match (param, at.time, at.scale, scale) {
+                    (0, 36, 30, 1) => Some(([1, 1], vec![255, 11, 0, 0])),
+                    (2, 36, 30, 1) => Some(([2, 1], vec![255, 0, 0, 0, 255, 72, 0, 0])),
+                    _ => None,
                 }),
                 ..Asks::none()
             };

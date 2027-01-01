@@ -2562,23 +2562,39 @@ unsafe fn checkout(
     time_scale: ae::A_u_long,
     param: *mut ae::PF_ParamDef,
 ) -> ae::PF_Err {
-    // The native editor may request its own input from a worker thread.
-    // SAFETY: the call and the input definition live for the entire command.
+    // A native editor can ask from a worker thread. Keep interactive layer
+    // checkouts off the mutable render path, including an explicit None.
+    // SAFETY: the call and its definitions live for the entire command.
     let current: &Call = unsafe { call(effect_ref) };
-    if index == 0
-        && let Some(dialog) = &current.dialog
+    if let Some(dialog) = &current.dialog
+        && (index == 0 || dialog.layer_checkouts)
         && let Some(frame) = &current.frame
+        && let Ok(i) = usize::try_from(index)
+        && let Some(def) = frame.defs.get(i)
+        && (i == 0 || def.param_type == ae::PF_Param_LAYER)
         // SAFETY: the plug-in supplies one writable definition.
-        && let Some(out) = unsafe {param.as_mut()}
+        && let Some(out) = unsafe { param.as_mut() }
     {
+        let own = frame.own_layer(i);
+        if i != 0 && (frame.layer_id(i) == Some(0) || (!own && frame.layer_id(i).is_none())) {
+            *out = as_checked_out(def);
+            // SAFETY: an empty layer has a zeroed world.
+            out.u.ld = unsafe { std::mem::zeroed() };
+            return ae::PF_Err_NONE as _;
+        }
+        let source = if own && !frame.apart.contains(&i) {
+            0
+        } else {
+            i as u32
+        };
         let at = LayerTime {
             time: what_time,
             scale: time_scale.max(1),
         };
-        let Some(world) = dialog.checkout(frame.when.layer, at) else {
+        let Some(world) = dialog.checkout(source, frame.when.layer, at) else {
             return ae::PF_Err_BAD_CALLBACK_PARAM as _;
         };
-        *out = frame.defs[0];
+        *out = if i == 0 { *def } else { as_checked_out(def) };
         out.u.ld = world;
         return ae::PF_Err_NONE as _;
     }

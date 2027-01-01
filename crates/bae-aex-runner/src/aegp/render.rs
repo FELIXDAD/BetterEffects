@@ -1190,7 +1190,8 @@ mod tests {
                 ..Default::default()
             });
             call.dialog = Some(Box::new(Session::new(Asks {
-                frames: Box::new(|at, scale| {
+                frames: Box::new(|param, at, scale| {
+                    assert_eq!(param, 0);
                     (at.time == 12 && at.scale == 30 && scale == 1)
                         .then(|| ([2, 1], vec![255, 0, 0, 0, 85, 14, 0, 0]))
                 }),
@@ -1258,7 +1259,8 @@ mod tests {
             // SAFETY: a zeroed definition is the input layer.
             frame.defs.push(unsafe { std::mem::zeroed() });
             let asks = crate::host::dialog::Asks {
-                frames: Box::new(|at, scale| {
+                frames: Box::new(|param, at, scale| {
+                    assert_eq!(param, 0);
                     assert_eq!(scale, 1);
                     Some(([2, 1], vec![255, at.time as u8, 10, 20, 255, 0, 0, 0]))
                 }),

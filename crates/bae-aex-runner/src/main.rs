@@ -1486,11 +1486,11 @@ fn frames_through(
     >,
     pictures: Pictures,
 ) -> Frames {
-    Box::new(move |at, scale| {
+    Box::new(move |param, at, scale| {
         let mut line = line.lock().ok()?;
         let _turn = general::turn();
         let (pipe, input) = &mut *line;
-        write_message(pipe, &Reply::DialogFrame(at, scale)).ok()?;
+        write_message(pipe, &Reply::DialogFrame(param, at, scale)).ok()?;
         let bytes = read_message(input).ok()?;
         let Request::DialogPixels { size: [w, h], shm } = serde_json::from_slice(&bytes).ok()?
         else {
