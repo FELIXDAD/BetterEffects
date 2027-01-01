@@ -1096,7 +1096,11 @@ fn clicking_a_key_selects_the_layer_and_property_from_expanded_and_revealed_rows
         assert!(events.invocations.is_empty());
         let s = session.lock();
         assert_eq!(s.selected_keys, [key]);
-        assert_eq!(s.selected_layers, [owner.clone()], "{reveal} {attr}");
+        assert_eq!(
+            s.selected_layers,
+            std::slice::from_ref(owner),
+            "{reveal} {attr}"
+        );
         assert_eq!(s.selected_props, [(p.clone(), attr.to_owned())]);
         drop(s);
         let rows = bae_script::ScriptView::selection(&session);
