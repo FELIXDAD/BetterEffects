@@ -55,22 +55,6 @@ impl Generated {
         Some(Self::Flat(color.map(|v| v as f32)))
     }
 
-    pub(super) fn covers(layer: &LayerRecord, mask: PixelMask) -> bool {
-        mask == PixelMask::AfterEffects
-            && (Self::empty_source(layer)
-                || Self::solid_data(layer).and_then(Self::solid).is_some())
-    }
-
-    fn empty_source(layer: &LayerRecord) -> bool {
-        // An ordinary empty layer and a folder have no adjustment coverage.
-        const TAGS: &[[u8; 4]] = &[
-            *b"curv", *b"hue2", *b"hue ", *b"levl", *b"brit", *b"blnc", *b"expA", *b"phfl",
-            *b"mixr", *b"nvrt", *b"post", *b"thrs", *b"grdm", *b"selc", *b"vibA", *b"blwh",
-            *b"SoCo", *b"GdFl",
-        ];
-        layer.rect.is_empty() && layer.blocks.iter().any(|b| TAGS.contains(&b.key))
-    }
-
     pub(super) fn read(
         layer: &LayerRecord,
         mask: PixelMask,
@@ -83,15 +67,22 @@ impl Generated {
         if let Some(data) = Self::solid_data(layer) {
             return Self::solid(data);
         }
-        if !Self::empty_source(layer) {
-            return None;
+        if let Some(block) = layer.block(b"GdFl") {
+            return Self::linear(layer, &block.data, width, height);
         }
-        let Some(block) = layer.block(b"GdFl") else {
-            // With both switches off (adjustment and effects), AE shows a
-            // full black source. The usual raster mask still limits its alpha.
-            return Some(Self::Flat([0., 0., 0., 1.]));
-        };
-        let (gradient, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
+        // An ordinary empty layer and a folder have no adjustment coverage.
+        const TAGS: &[[u8; 4]] = &[
+            *b"curv", *b"hue2", *b"hue ", *b"levl", *b"brit", *b"blnc", *b"expA", *b"phfl",
+            *b"mixr", *b"nvrt", *b"post", *b"thrs", *b"grdm", *b"selc", *b"vibA", *b"blwh",
+        ];
+        // With adjustment and effects off, AE shows a full black source.
+        // The usual raster mask still limits its alpha.
+        (layer.rect.is_empty() && layer.blocks.iter().any(|b| TAGS.contains(&b.key)))
+            .then_some(Self::Flat([0., 0., 0., 1.]))
+    }
+
+    fn linear(layer: &LayerRecord, data: &[u8], width: u32, height: u32) -> Option<Self> {
+        let (gradient, _) = VersionedDescriptor::parse_prefix(data).ok()?;
         let d = gradient.descriptor;
         if let Some(D::Enumerated { value, .. }) = d.get("Type")
             && !value.is("Lnr ")
@@ -102,6 +93,13 @@ impl Generated {
         let (sin, cos) = number(&d, "Angl").unwrap_or(0.).to_radians().sin_cos();
         let scale = number(&d, "Scl ").unwrap_or(100.) / 100.;
         let (w, h) = (f64::from(width), f64::from(height));
+        // The editable mask sets the gradient coordinates, but never
+        // clips the generated source. Extend both end stops to the canvas.
+        let [left, top, w, h] = if matches!(d.get("Algn"), Some(D::Boolean(false))) {
+            [0., 0., w, h]
+        } else {
+            vector_bounds(layer, w, h).unwrap_or([0., 0., w, h])
+        };
         let span = (w / cos.abs()).min(h / sin.abs()) * scale;
         if !span.is_finite() || span <= 0. {
             return None;
@@ -117,8 +115,8 @@ impl Generated {
                 / 100.
         };
         let offset = 0.5
-            - direction[0] * w * (0.5 + shift("Hrzn"))
-            - direction[1] * h * (0.5 + shift("Vrtc"));
+            - direction[0] * (left + w * (0.5 + shift("Hrzn")))
+            - direction[1] * (top + h * (0.5 + shift("Vrtc")));
         Some(Self::Linear {
             stops: gradient_colors(g)?,
             direction,
@@ -146,4 +144,33 @@ impl Generated {
             }
         }
     }
+}
+
+fn vector_bounds(layer: &LayerRecord, width: f64, height: f64) -> Option<[f64; 4]> {
+    use crate::format::path::VectorMaskBlock;
+    use kurbo::{CubicBez, Rect, Shape};
+    let block = layer.block(b"vmsk").or_else(|| layer.block(b"vsms"))?;
+    let mask = VectorMaskBlock::from_bytes(&block.data).ok()?;
+    let mut bounds: Option<Rect> = None;
+    for path in mask.path.subpaths() {
+        let knots = &path.knots;
+        if knots.len() < 2 {
+            continue;
+        }
+        // The aligned fill spans the extrema of each cubic, including the
+        // last-to-first segment. Anchors and control points can both miss it.
+        let close = knots.first().filter(|_| path.closed);
+        for (start, end) in knots.iter().zip(knots[1..].iter().chain(close)) {
+            let curve = CubicBez::new(start.anchor, start.post, end.pre, end.anchor);
+            let segment = curve.bounding_box();
+            bounds = Some(bounds.map_or(segment, |b| b.union(segment)));
+        }
+    }
+    let b = bounds?;
+    (b.width() > 0. && b.height() > 0.).then_some([
+        b.x0 * width,
+        b.y0 * height,
+        b.width() * width,
+        b.height() * height,
+    ])
 }
