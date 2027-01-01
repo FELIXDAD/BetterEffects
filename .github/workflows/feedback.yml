@@ -1,0 +1,50 @@
+name: Feedback 019 targeted checks and release size
+on: { push: { branches: ['tmp/market019-feedback-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: '1', BAE_GPU_VALIDATION: '0' }
+jobs:
+  feedback:
+    runs-on: windows-latest
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 15, persist-credentials: false }
+      - run: |
+          cp tools/ci/market-pair.py "$RUNNER_TEMP/"
+          git rev-parse HEAD^ > "$RUNNER_TEMP/narrow-ref"
+          git rev-parse HEAD~10 > "$RUNNER_TEMP/base-ref"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Shared argument encoding and panel commands
+        env: { BAE_REQUIRE_GPU: '1' }
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast -p bae-ui-motion --lib -- --test-threads=1 --nocapture command_arguments_keep_json bindings_parse layer_copy_cut_and_paste keyframes_of_several_properties_copy keyframes_of_several_layers_paste items_dropped_on_a_comp new_comp_and_layers_are_selected_once_created replace_footage_keeps preferences_reach_new paint_and_brushes_panels alt_click_on_a_clone_preset paint_shortcuts_follow toolbar_color_drag fill_options_change paste_image_from_clipboard paste_takes_what_was_copied_last opacity_masks_are_the_layers_above a_group_that_is_a_comp_is_shown pasted_puppet_keeps copied_effects_paste_at_the_bottom twirl_and_fx_switch an_applied_effect_is_selected apply_last_effect_and_remove_all precompose_uses_the_single_moving 2>&1 | tee tests.log
+      - name: Clippy
+        if: "!cancelled()"
+        run: |
+          set -o pipefail
+          cargo clippy --locked --keep-going -p bae-shell -p bae-platform -p bae-ui-market -p bae-ui-motion -p bae-anim -p bae-motion -p bae-effects -p bae-media -p bae-aex -p bae-render --all-targets -- -D warnings 2>&1 | tee clippy.log
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: feedback-log
+          path: |
+            clippy.log
+            tests.log
+          retention-days: 4
+      - name: Release executable at the tip and base
+        if: "!cancelled()"
+        run: |
+          cargo clean --profile dev
+          python -u "$RUNNER_TEMP/market-pair.py" narrow
+          python -u "$RUNNER_TEMP/market-pair.py" base
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: feedback-size
+          path: ${{ runner.temp }}/market-reports
+          retention-days: 4
+          if-no-files-found: warn
