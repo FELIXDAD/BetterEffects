@@ -1,0 +1,52 @@
+name: Skin B / align-1
+on:
+  push:
+    branches: ['tmp/skin-018-b-align-1']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  align:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: System libraries and fonts
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Confirm that the old wells sit above the row center
+        run: |
+          test "$(git rev-parse "$GITHUB_SHA~4")" = 470cac5241151b5a0709af4b228e890451cce9b5
+          git restore --source="$GITHUB_SHA~2" --worktree -- crates/bae-ui-motion/src/timeline/{mask_row,mod,switches}.rs
+          git diff --stat
+          status=0
+          cargo test --locked -p bae-ui-motion --lib -- skin_switch_wells_share_ > old.log 2>&1 || status=$?
+          tail -32 old.log
+          test "$status" = 101
+          grep -F 'skin_switch_wells_share_the_row_center_and_full_height_hit_slots ... FAILED' old.log
+      - name: Align the same switches, then click and drag
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui-motion/src/timeline/{mask_row,mod,switches}.rs
+          git diff --exit-code
+          cargo test --locked -p bae-ui-motion --lib -- skin_switch_wells_share_ sweeping_a_switch_crosses_skipped_rows_and_backtracks_in_one_undo locked_switches_preserve_selection_and_video_solo_follows_the_eye camera_and_light_rows_show_only_their_switches_and_open_their_settings text_and_shape_collapse_switches_are_fixed the_fx_switch_of_an_effects_row_switches_all_selected_ones inverted_is_for_all_selected_masks a_locked_mask_says_why --test-threads=1 | tee candidate.log
+          grep -F 'test result: ok. 8 passed; 0 failed;' candidate.log
+      - name: Lint the changed crate and tests
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-ui-motion --all-targets -- -D warnings
