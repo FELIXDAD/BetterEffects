@@ -31,7 +31,9 @@ use windows::Win32::UI::Shell::{
     IFileDialogCustomize, IFileDialogEvents, IFileDialogEvents_Impl, IFileSaveDialog, IShellItem,
     SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
-use windows::core::{BOOL, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Ref, implement};
+use windows::core::{
+    BOOL, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Ref, Result as WinResult, implement,
+};
 
 use super::save_guard::{SaveGuard, typed_path};
 
@@ -261,13 +263,41 @@ const NAME: u32 = 2;
 // The Shell places both controls at the same x. Inset the name to the
 // checkbox caption if this Windows version exposes that pair of controls.
 fn align_folder(dialog: &IFileDialog) {
-    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::System::Ole::IOleWindow;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumChildWindows, FindWindowExW, GW_HWNDNEXT, GetClientRect, GetWindow, MoveWindow,
+        WINDOWPOS, WM_NCDESTROY, WM_WINDOWPOSCHANGING,
     };
     use windows::core::w;
+
+    // The Shell can reset the child width after the folder change, clipping
+    // the right edge. Constrain every layout to the remaining host width.
+    unsafe extern "system" fn fit(
+        edit: HWND,
+        msg: u32,
+        w: WPARAM,
+        l: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        // SAFETY: Windows supplies a writable WINDOWPOS for this message.
+        unsafe {
+            if msg == WM_WINDOWPOSCHANGING {
+                let pos = &mut *(l.0 as *mut WINDOWPOS);
+                // The checkbox and gap occupy 17 px at 100%, 25 px at 150%.
+                pos.x = (GetDpiForWindow(edit) as i32 * 33 + 96) / 192;
+                // The Shell batches these moves. The host may not have its
+                // new size yet, so use the incoming width of the edit itself.
+                pos.cx = (pos.cx - pos.x).max(0);
+            } else if msg == WM_NCDESTROY {
+                let _ = RemoveWindowSubclass(edit, Some(fit), id);
+            }
+            DefSubclassProc(edit, msg, w, l)
+        }
+    }
 
     unsafe extern "system" fn find(group: HWND, title: LPARAM) -> BOOL {
         let label = PCWSTR(title.0 as *const u16);
@@ -279,12 +309,11 @@ fn align_folder(dialog: &IFileDialog) {
                 && let Ok(next) = GetWindow(group, GW_HWNDNEXT)
                 && let Ok(edit) = FindWindowExW(Some(next), None, w!("Edit"), PCWSTR::null())
                 && GetClientRect(next, &mut r).is_ok()
-                && r.right > r.bottom
-                && r.bottom > 0
+                && SetWindowSubclass(edit, Some(fit), 1, 0).as_bool()
             {
-                // The Windows checkbox and gap occupy 17 px at 100%, 25 px at 150%.
-                let x = (GetDpiForWindow(edit) as i32 * 33 + 96) / 192;
-                let _ = MoveWindow(edit, x, 0, r.right - x, r.bottom, true);
+                if r.right > r.bottom && r.bottom > 0 {
+                    let _ = MoveWindow(edit, 0, 0, r.right, r.bottom, true);
+                }
                 return false.into();
             }
         }
@@ -303,17 +332,13 @@ fn align_folder(dialog: &IFileDialog) {
 }
 
 fn enable_name(custom: &IFileDialogCustomize, checked: bool) -> windows::core::Result<()> {
+    let state = if checked {
+        CDCS_ENABLEDVISIBLE
+    } else {
+        CDCS_VISIBLE
+    };
     // SAFETY: NAME belongs to this dialog.
-    unsafe {
-        custom.SetControlState(
-            NAME,
-            if checked {
-                CDCS_ENABLEDVISIBLE
-            } else {
-                CDCS_VISIBLE
-            },
-        )
-    }
+    unsafe { custom.SetControlState(NAME, state) }
 }
 
 fn subfolder_controls(
@@ -402,44 +427,25 @@ pub(super) fn output(
     }
 }
 
+type Controls<'a> = Ref<'a, IFileDialogCustomize>;
+
 impl IFileDialogControlEvents_Impl for Events_Impl {
-    fn OnCheckButtonToggled(
-        &self,
-        custom: Ref<'_, IFileDialogCustomize>,
-        id: u32,
-        checked: BOOL,
-    ) -> windows::core::Result<()> {
+    fn OnCheckButtonToggled(&self, custom: Controls<'_>, id: u32, checked: BOOL) -> WinResult<()> {
         if id == FOLDER
             && let Some(custom) = custom.as_ref()
         {
             enable_name(custom, checked.as_bool())?;
-            if let Ok(dialog) = custom.cast::<IFileDialog>() {
-                align_folder(&dialog);
-            }
         }
         Ok(())
     }
 
-    fn OnItemSelected(
-        &self,
-        _: Ref<'_, IFileDialogCustomize>,
-        _: u32,
-        _: u32,
-    ) -> windows::core::Result<()> {
+    fn OnItemSelected(&self, _: Controls<'_>, _: u32, _: u32) -> WinResult<()> {
         Ok(())
     }
-    fn OnButtonClicked(
-        &self,
-        _: Ref<'_, IFileDialogCustomize>,
-        _: u32,
-    ) -> windows::core::Result<()> {
+    fn OnButtonClicked(&self, _: Controls<'_>, _: u32) -> WinResult<()> {
         Ok(())
     }
-    fn OnControlActivating(
-        &self,
-        _: Ref<'_, IFileDialogCustomize>,
-        _: u32,
-    ) -> windows::core::Result<()> {
+    fn OnControlActivating(&self, _: Controls<'_>, _: u32) -> WinResult<()> {
         Ok(())
     }
 }
