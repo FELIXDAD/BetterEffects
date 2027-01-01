@@ -8,9 +8,10 @@
 //!   behind as the reference graph.
 //! - **Editing**: click / Shift-click / marquee selection, Alt-click a segment selects
 //!   the property's keys; dragging keys (value graph: time and value, speed graph:
-//!   time), Bezier handles (speed and influence; Alt splits a continuous key), the
+//!   time and speed), Bezier handles (speed and influence; Alt splits a continuous key), the
 //!   transform box around several keys (move, scale about the opposite edge or with
-//!   Cmd/Ctrl about the centre); snapping; Cmd/Ctrl-click toggles Linear ↔ Auto Bezier.
+//!   Cmd/Ctrl about the centre); snapping; Alt or Cmd/Ctrl-click a key to toggle
+//!   Linear ↔ Auto Bezier; Pen or Cmd/Ctrl-click a curve to insert a sampled key.
 //!   Drags are previewed with [`bae_motion::apply_key_edits`] and committed as one
 //!   `key.edit` when released (one undo step).
 //! - **Button bar**: Show Properties, Graph Type and Options, transform box, Snap,
@@ -132,7 +133,7 @@ enum GDrag {
         grabbed: KeyRef,
         dim: usize,
         /// Speed graph: the side whose speed the grabbed point is of (dragged inside the
-        /// box, none changes).
+        /// box, None means move the selection together).
         side: Option<Side>,
         keys: Vec<KeyRef>,
     },
@@ -545,6 +546,24 @@ fn value_at(curve: &Curve, t: Time, dims: usize) -> Vec<f64> {
 /// Speeds (graph units per comp second) at keyframe time `t` inside the segment
 /// `[ta, tb]`: one per drawn curve.
 fn speed_at(p: &Prop, curve: &Curve, t: Time, ta: Time, tb: Time) -> Vec<f64> {
+    // Differencing rounded source times can turn a constant playback rate
+    // into a jagged line when the graph auto-fits the rounding error.
+    if p.attr == "time_remap" {
+        let a = &p.spec.keyframes[&ta];
+        let b = &p.spec.keyframes[&tb];
+        if a.interp_out == Interpolation::Linear
+            && b.interp_in == Interpolation::Linear
+            && let (Value::Time(from), Value::Time(to)) = (&a.value, &b.value)
+        {
+            return vec![(*to - *from).as_seconds() / (tb - ta).as_seconds() * p.rate()];
+        }
+        if t == ta && a.interp_out == Interpolation::Bezier {
+            return vec![ease_of(a, Side::Out, 0).speed * p.rate()];
+        }
+        if t == tb && b.interp_in == Interpolation::Bezier {
+            return vec![ease_of(b, Side::In, 0).speed * p.rate()];
+        }
+    }
     let span = (tb - ta).0.max(1);
     let h = Time((Time::FLICKS_PER_SECOND / 10_000).min(span / 1000).max(1));
     let (lo, hi) = if t - h < ta {
@@ -841,22 +860,61 @@ fn key_points(p: &Prop, pi: usize, axis: &TimeAxis, va: &VAxis, data: &Sampled) 
         .iter()
         .flat_map(|v| points(v, false))
         .collect();
-    for v in &data.arriving {
-        // Only where it is seen beside the other.
-        let beside = |a: &KeyPt| {
-            let same = |b: &&KeyPt| b.key == a.key && b.dim == a.dim;
-            out.iter()
-                .find(same)
-                .is_some_and(|b| (a.pos.y - b.pos.y).abs() > 0.5)
-        };
-        let more: Vec<KeyPt> = points(v, true).into_iter().filter(beside).collect();
-        out.extend(more);
+    // The arriving samples correspond to the interior keys, in order.
+    // Compare each against its outgoing point without searching all the keys.
+    let dims = p.curves();
+    for (i, v) in data.arriving.iter().enumerate() {
+        for a in points(v, true) {
+            let b = &out[(i + 1) * dims + a.dim];
+            if (a.pos.y - b.pos.y).abs() > 0.5 {
+                out.push(a);
+            }
+        }
     }
     out
 }
 
 /// The influence a linear key has once it gets a speed of its own (AE 26.2.1), in percent.
 const LINEAR_INFLUENCE: f64 = 100.0 / 6.0;
+
+/// Apply a box transform to both sides of a playback-rate point. Each side
+/// keeps its own influence and a held interval stays held.
+fn transform_remap_speed(p: &Prop, e: &mut KeyEdit, va: &VAxis, transform: impl Fn(f32) -> f32) {
+    for side in [Side::In, Side::Out] {
+        let Some((_, k, _)) = handle_segment(p, e.key.time, side) else {
+            continue;
+        };
+        let interp = match side {
+            Side::In => k.interp_in,
+            Side::Out => k.interp_out,
+        };
+        let mut ease = match interp {
+            Interpolation::Hold => continue,
+            Interpolation::Bezier => ease_of(k, side, 0),
+            Interpolation::Linear => Ease {
+                speed: segment_speed(p, e.key.time, 0, side).unwrap_or_default(),
+                influence: LINEAR_INFLUENCE,
+            },
+        };
+        let y = va.y(ease.speed * p.rate());
+        let next = transform(y);
+        if (next - y).abs() < 1e-3 {
+            continue;
+        }
+        ease.speed = va.v(next) / p.rate();
+        e.auto_bezier = Some(false);
+        match side {
+            Side::In => {
+                e.interp_in = Some(Interpolation::Bezier);
+                e.ease_in = Some(vec![ease]);
+            }
+            Side::Out => {
+                e.interp_out = Some(Interpolation::Bezier);
+                e.ease_out = Some(vec![ease]);
+            }
+        }
+    }
+}
 
 /// The edit that changes the speed on `side` of key `key` by `by` (graph units) in the
 /// dimensions `moves` names, as dragging its point in the speed graph does (AE 26.2.1):
@@ -1168,6 +1226,7 @@ fn unit(attr: &str) -> String {
     let u: &str = match attr {
         "transform:scale" | "transform:opacity" | "opacity" | "roundness" => "%",
         bae_model::effect::OPACITY_ATTR => "%",
+        "time_remap" => tr("sec"),
         "transform:rotation"
         | "transform:rotation_x"
         | "transform:rotation_y"
@@ -1424,6 +1483,9 @@ impl GraphEditor {
                             e.roving = Some(false);
                         }
                     }
+                    if p.speed && p.attr == "time_remap" && side.is_none() && dy != 0.0 {
+                        transform_remap_speed(p, &mut e, &vaxes[pi], |y| y + dy);
+                    }
                     if !p.speed && dy != 0.0 {
                         let dv = -f64::from(dy) * vaxes[pi].per_point();
                         if let Some(mut c) = comps(&kf.value) {
@@ -1594,21 +1656,31 @@ impl GraphEditor {
                     if nt != k.time {
                         e.time = Some(nt);
                     }
+                    let vertical = (sy - 1.0).abs() > 1e-6 || special(first.pos).is_some();
+                    if vertical && p.speed && p.attr == "time_remap" {
+                        transform_remap_speed(p, &mut e, &vaxes[pi], |y| {
+                            special(pos2(first.pos.x, y)).map_or(fy + (y - fy) * sy, |q| q.y)
+                        });
+                    }
                     if !p.speed
-                        && ((sy - 1.0).abs() > 1e-6 || special(first.pos).is_some())
+                        && vertical
                         && let Some(mut c) = comps(&kf.value)
                     {
                         for kp in &pts {
                             if self.picked(p, k, kp.dim) {
                                 let ny = special(kp.pos).map_or(fy + (kp.pos.y - fy) * sy, |q| q.y);
                                 if let Some(cj) = c.get_mut(kp.dim) {
-                                    *cj = vaxes[pi].v(ny);
+                                    let (lo, hi) = p.clamp.unwrap_or((f64::MIN, f64::MAX));
+                                    *cj = vaxes[pi].v(ny).clamp(lo, hi);
                                 }
                             }
                         }
                         e.value = Some(recompose(&kf.value, &c));
                     }
-                    if e.time.is_some() || e.value.is_some() {
+                    if e.time.is_some()
+                        || e.value.is_some()
+                        || e.interp_in.or(e.interp_out).is_some()
+                    {
                         edits.push(e);
                     }
                 }
@@ -1723,15 +1795,20 @@ impl GraphEditor {
             return Hit::InBox;
         }
         if mods.alt {
-            for (pi, sampled) in f.pieces.iter().enumerate() {
-                let va = &f.vaxes[pi];
-                for piece in &sampled.pieces {
-                    for w in piece.pts.windows(2) {
-                        let a = pos2(w[0].0, va.y(w[0].1));
-                        let b = pos2(w[1].0, va.y(w[1].1));
-                        if dist_to_segment(pos, a, b) <= 4.0 {
-                            return Hit::Segment(pi);
-                        }
+            return Self::segment(f, pos);
+        }
+        Hit::Nothing
+    }
+
+    fn segment(f: &Frame, pos: Pos2) -> Hit {
+        for (pi, sampled) in f.pieces.iter().enumerate() {
+            let va = &f.vaxes[pi];
+            for piece in &sampled.pieces {
+                for w in piece.pts.windows(2) {
+                    let a = pos2(w[0].0, va.y(w[0].1));
+                    let b = pos2(w[1].0, va.y(w[1].1));
+                    if dist_to_segment(pos, a, b) <= 4.0 {
+                        return Hit::Segment(pi);
                     }
                 }
             }
@@ -1996,10 +2073,17 @@ impl GraphEditor {
         if resp.clicked()
             && let Some(pos) = resp.interact_pointer_pos()
         {
-            match self.hit(&frame, pos, mods) {
+            use crate::tools::Tool;
+            let tool = crate::tools::shared(cx.resources).current();
+            let insert = matches!(tool, Tool::Pen | Tool::AddVertex) || mods.command;
+            let mut hit = self.hit(&frame, pos, mods);
+            if insert && matches!(hit, Hit::Nothing | Hit::InBox | Hit::BoxAnchor) {
+                hit = Self::segment(&frame, pos);
+            }
+            match hit {
                 Hit::Key(k) if editable(&frame.props[k.prop]) => {
                     self.focus = Some(frame.props[k.prop].id());
-                    if mods.command {
+                    if mods.command || mods.alt || tool == Tool::ConvertVertex {
                         let selected = session.lock().selected_keys.clone();
                         toggle_interpolation(cx, &frame.props[k.prop], &k.key, &selected);
                     } else {
@@ -2015,7 +2099,36 @@ impl GraphEditor {
                         } else {
                             s.selected_keys = vec![k.key.clone()];
                             self.sel_dims = [(k.key.clone(), k.dim)].into_iter().collect();
+                            if mods.is_none()
+                                && k.key.attr == "time_remap"
+                                && bae_ui::clicks::double_clicked(&resp)
+                            {
+                                s.key_dialog = crate::timeline::KeyDialog::remap(stage, &k.key);
+                            }
                         }
+                    }
+                }
+                Hit::Segment(pi) if insert && editable(&frame.props[pi]) => {
+                    // Both graphs add the source value at the chosen comp time.
+                    // The speed graph's ordinate is a rate, never a source time.
+                    let p = &frame.props[pi];
+                    let mut ct = axis.t(pos.x);
+                    if !self.settings.allow_between_frames {
+                        ct = round_frame(info, ct);
+                    }
+                    let time = p.key_time(ct);
+                    if !p.spec.keyframes.contains_key(&time)
+                        && let Some(value) = query::sample_attr(stage, &p.path, &p.attr, time)
+                    {
+                        cx.invoke_with("attr.set_at", json!({
+                            "path": p.path, "attr": p.attr, "time": time, "value": value, "exact": true
+                        }));
+                        let key = KeyRef::new(p.path.clone(), p.attr.clone(), time);
+                        self.focus = Some(p.id());
+                        self.sel_dims.clear();
+                        let mut s = session.lock();
+                        s.selected_keys = vec![key.clone()];
+                        s.expect(crate::session::Pending::Keys(vec![key]));
                     }
                 }
                 Hit::Segment(pi) if editable(&frame.props[pi]) => {
@@ -2642,7 +2755,7 @@ fn key_tooltip(stage: &Stage, info: &CompInfo, p: &Prop, k: &KeyPt) -> String {
     )
 }
 
-/// Cmd/Ctrl-click a key: Linear ↔ Auto Bezier; any other Bezier → Linear (AE-ANI-049),
+/// Alt or Cmd/Ctrl-click a key: Linear ↔ Auto Bezier; any other Bezier → Linear (AE-ANI-049),
 /// on every selected key when the clicked one is selected.
 fn toggle_interpolation(cx: &mut PanelContext<'_>, p: &Prop, key: &KeyRef, selected: &[KeyRef]) {
     let Some(k) = p.spec.keyframes.get(&key.time) else {

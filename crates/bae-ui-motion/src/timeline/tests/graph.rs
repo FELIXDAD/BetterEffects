@@ -50,6 +50,8 @@ fn value_graph_key_drag_changes_time_and_value_in_one_undo_step() {
     assert_eq!(spec.keyframes.len(), 2);
 }
 
+mod remap;
+
 /// AE has no keyframe above an Opacity of 100 %.
 #[test]
 fn a_dragged_key_stays_within_the_range_of_its_property() {
@@ -972,5 +974,3 @@ fn live_update_off_defers_graph_and_timeline_keys_until_release() {
 }
 
 mod linked;
-
-mod remap;

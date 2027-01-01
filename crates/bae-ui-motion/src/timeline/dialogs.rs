@@ -18,6 +18,7 @@ use super::*;
 pub enum KeyDialog {
     Interpolation(InterpolationDialog),
     Velocity(VelocityDialog),
+    TimeRemap { key: KeyRef, seconds: f64 },
     Marker(Box<super::markers::MarkerDialog>),
     Sequence(SequenceDialog),
 }
@@ -348,6 +349,7 @@ pub(crate) fn velocity_edits(stage: &Stage, d: &VelocityDialog) -> Vec<KeyEdit> 
 fn speed_unit(attr: &str) -> &'static str {
     match attr {
         "transform:scale" | "transform:opacity" | "opacity" => "percent/sec",
+        "time_remap" => "seconds/sec",
         a if a.contains("rotation") || a.contains("orientation") || a.contains("skew") => {
             "degrees/sec"
         }
@@ -561,10 +563,22 @@ fn sequence_body(ui: &mut Ui, d: &mut SequenceDialog) {
 // Host.
 
 impl KeyDialog {
+    pub(crate) fn remap(stage: &Stage, key: &KeyRef) -> Option<Self> {
+        if key.attr != "time_remap" || query::is_locked(stage, &key.path) {
+            return None;
+        }
+        let source = query::sample_attr(stage, &key.path, &key.attr, key.time)?.as_time()?;
+        Some(Self::TimeRemap {
+            key: key.clone(),
+            seconds: source.as_seconds(),
+        })
+    }
+
     fn title(&self) -> &'static str {
         match self {
             KeyDialog::Interpolation(_) => "Keyframe Interpolation",
             KeyDialog::Velocity(_) => "Keyframe Velocity",
+            KeyDialog::TimeRemap { .. } => "Time Remap",
             KeyDialog::Marker(d) => d.title(),
             KeyDialog::Sequence(_) => "Sequence Layers",
         }
@@ -575,6 +589,20 @@ impl KeyDialog {
         let edits = match self {
             KeyDialog::Interpolation(d) => interpolation_edits(stage, d),
             KeyDialog::Velocity(d) => velocity_edits(stage, d),
+            KeyDialog::TimeRemap { key, seconds } => {
+                if !query::is_remapped(stage, &key.path) || query::is_locked(stage, &key.path) {
+                    return None;
+                }
+                let end = query::remap_duration(stage, &key.path)?;
+                let time = Time::from_seconds(*seconds).clamp(Time::ZERO, end);
+                return Some((
+                    "attr.set_at",
+                    json!({
+                        "path": key.path, "attr": key.attr, "time": key.time, "exact": true,
+                        "value": bae_model::Value::Time(time)
+                    }),
+                ));
+            }
             KeyDialog::Marker(d) => return Some(d.command(stage)),
             KeyDialog::Sequence(d) => return Some(d.command()),
         };
@@ -594,6 +622,20 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut PanelContext<'_>, session: &Sha
         match &mut dialog {
             KeyDialog::Interpolation(d) => interpolation_body(ui, stage, d),
             KeyDialog::Velocity(d) => velocity_body(ui, stage, d),
+            KeyDialog::TimeRemap { key, seconds } => {
+                let end = query::remap_duration(stage, &key.path).map_or(0., Time::as_seconds);
+                let label = tr("Source Time:");
+                dialog::row(ui, 95., label, |ui| {
+                    ui.add(
+                        HotNumber::new(seconds)
+                            .range(0.0..=end)
+                            .speed(0.01)
+                            .decimals(4)
+                            .suffix(&format!(" {}", tr("sec")))
+                            .label(label),
+                    );
+                });
+            }
             KeyDialog::Marker(d) => {
                 super::markers::marker_body(ui, d, &crate::prefs::current(cx.resources))
             }
