@@ -1,0 +1,57 @@
+name: Check SDK C 3914 Windows runner
+on:
+  push:
+    branches: ['tmp/sdk-c-3914-windows-logs']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Preserve repository line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-c-3914-windows
+          run-id: 53118882444
+          github-token: ${{ github.token }}
+          path: results
+      - name: Verify the exact revision and original test logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$(cat .github/green)"
+          cat .github/{base,red,green} | cmp - results/versions.txt
+          (cd results && sha256sum --check ../.github/sums.txt)
+          test ! -s results/fmt.log
+          git diff --exit-code "$(cat .github/base)" HEAD^ -- crates/bae-render
+          python .github/verify.py results Windows
+      - run: rustup toolchain install || rustup show
+        shell: bash
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: sdk-gpt-windows
+          save-if: false
+      - name: Strict Clippy on the changed package and its tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --no-deps --all-targets -- -D warnings 2>&1 | tee runner-clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-c-3914-windows-clippy
+          path: runner-clippy.log
+          retention-days: 5
