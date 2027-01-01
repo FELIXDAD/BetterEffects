@@ -4309,6 +4309,9 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .cloned()
                 .collect();
             if !targets.is_empty() {
+                for item in &mut s.content_clipboard {
+                    bae_motion::puppet::finish_copy(stage, item);
+                }
                 let effects: Vec<_> = s.content_clipboard.iter().map(|c| c.tree.clone()).collect();
                 let before = targets
                     .iter()
