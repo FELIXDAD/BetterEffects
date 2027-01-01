@@ -1,0 +1,87 @@
+name: Chrome 018 release
+on:
+  push:
+    branches: [tmp/chrome-018-release]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 345
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Measure exact commits in the same checkout
+        run: |
+          set -euo pipefail
+          mkdir -p reports results
+          cp .github/chrome-pixels.py results/
+          for pair in base:06219527dc698b18e0311687fb027c4779f60828 header:3b736c1717c2a51fdaed4f599db8dd010dec37b5 tabs:df2274c99f571623a246624ae0393b80ef6a17e9 button:54b453e8a56712cb6ba7c329e454f7584383910e dropdown:1e5c224848b63f2ef73960e75ad5df1e2bb2edaf slider:330425986c0a050c775e86eaaffd9c7cd365b043 switch:ab4ff0eba43a37ba363e9b463059f1cfc1be6b51; do
+            name="${pair%:*}"
+            sha="${pair#*:}"
+            if [ "$(git rev-parse HEAD)" != "$sha" ]; then
+              git fetch --no-tags --depth=1 origin "$sha"
+              git switch --detach "$sha"
+            fi
+            test "$(git rev-parse HEAD)" = "$sha"
+            echo "MEASURE $name $sha"
+            cargo xtask size --no-breakdown --json "reports/$name.json"
+            jq -r --arg name "$name" --arg sha "$sha" '[$name,$sha,.target,.bytes,.built_bytes]|@tsv' "reports/$name.json" | tee -a reports/bytes.tsv
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          path: reports
+          name: bytes-${{ matrix.target }}
+          retention-days: 7
+      - name: Same instrumented inputs and fonts on this host
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+        run: |
+          set -euo pipefail
+          df -h .
+          git fetch --no-tags --depth=2 origin 4f7c480ade8a84905487adb4caec2f4d5fad3d60
+          git diff 4f7c480ade8a84905487adb4caec2f4d5fad3d60^ 4f7c480ade8a84905487adb4caec2f4d5fad3d60 -- apps/bae/src/headless.rs > results/smoke.patch
+          for pair in base:06219527dc698b18e0311687fb027c4779f60828 header:3b736c1717c2a51fdaed4f599db8dd010dec37b5 tabs:df2274c99f571623a246624ae0393b80ef6a17e9 button:54b453e8a56712cb6ba7c329e454f7584383910e dropdown:1e5c224848b63f2ef73960e75ad5df1e2bb2edaf slider:330425986c0a050c775e86eaaffd9c7cd365b043 switch:ab4ff0eba43a37ba363e9b463059f1cfc1be6b51 combined:cc2f741f466b6c9c08ccf0c5b4d69008067e7bc9; do
+            name="${pair%:*}"
+            sha="${pair#*:}"
+            git fetch --no-tags --depth=1 origin "$sha"
+            git switch --detach "$sha"
+            test "$(git rev-parse HEAD)" = "$sha"
+            git apply results/smoke.patch
+            grep -q 'BAE_SMOKE_APPEARANCE' apps/bae/src/headless.rs
+            grep -q 'BAE_SMOKE_FIXED_TIME' apps/bae/src/headless.rs
+            cargo build --locked --release -p bae
+            cp target/release/bae "results/$name"
+            git restore -- apps/bae/src/headless.rs
+          done
+          python3 results/chrome-pixels.py results/frames base header tabs button dropdown slider switch combined
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        with:
+          name: frame-differences
+          path: |
+            results/frames
+            results/smoke.patch
+          retention-days: 7
