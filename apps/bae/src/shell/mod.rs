@@ -4617,6 +4617,12 @@ impl Shell {
         let mut view = view;
         let accesskit = view.egui_state.accesskit.take();
         drop(view); // Release every resource of the dead device first.
+        // DXGI allows just one flip chain per HWND. Retire completed submissions
+        // that still hold its back buffers, without waiting for any presenter.
+        #[cfg(windows)]
+        if let Some(old) = self.app.resource::<Arc<GpuContext>>() {
+            old.poll();
+        }
         let gone = self.debug_lose_card.as_ref().is_some_and(|file| {
             std::fs::read_to_string(file).is_ok_and(|text| text.contains("gone"))
         });
