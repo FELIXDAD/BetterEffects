@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as checks  # noqa: E402
+from skin_previews import listed_as_skin  # noqa: E402
 
 GITHUB = "https://github.com"
 FIXED = ("id", "kind", "license", "name", "category")
@@ -171,7 +172,7 @@ def check_one(options, one):
             shown = [entry.get("cover"), *entry.get("screenshots", [])]
             files = {p["url"]: base64.b64encode((market / p["url"]).read_bytes()).decode() for p in shown if p}
             more.update(entry=entry, pictures=files,
-                        code=version["level"] != "content" or bool(version.get("permissions")))
+                        code=listed_as_skin(entry) or version["level"] != "content" or bool(version.get("permissions")))
     except Exception as error:  # (Whatever an author releases: said, and the next one looked at.)
         f.wrong.append(f"{type(error).__name__}: {str(error)[:600]}")
     result(options.out, one, wrong=f.wrong, look=f.look, fine=f.fine, **more)

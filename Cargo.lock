@@ -7936,7 +7936,9 @@ version = "0.2.18"
 dependencies = [
  "anyhow",
  "bae-delta",
+ "bae-prefs",
  "ed25519-compact",
+ "image",
  "png",
  "semver",
  "serde",
