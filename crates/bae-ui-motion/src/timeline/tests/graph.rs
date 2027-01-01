@@ -51,6 +51,7 @@ fn value_graph_key_drag_changes_time_and_value_in_one_undo_step() {
     assert_eq!(spec.keyframes.len(), 2);
 }
 
+mod paths;
 mod remap;
 
 /// AE has no keyframe above an Opacity of 100 %.
