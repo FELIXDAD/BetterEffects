@@ -871,6 +871,33 @@ pub(crate) fn strings() -> Vec<&'static str> {
 #[derive(Debug, Default)]
 pub struct MotionDialogs;
 
+/// Use the same command as the Character panel for selected text. With
+/// no text selected this sets the defaults for the next text layer.
+fn apply_swatches(cx: &mut PanelContext<'_>, [front, back, fill, stroke]: [Option<[f64; 4]>; 4]) {
+    if front.is_some() || back.is_some() {
+        let tools = crate::tools::shared(cx.resources);
+        let mut state = tools.lock();
+        if let Some([r, g, b, _]) = front {
+            state.options.paint.foreground = [r, g, b];
+        }
+        if let Some([r, g, b, _]) = back {
+            state.options.paint.background = [r, g, b];
+        }
+    }
+    if fill.is_some() || stroke.is_some() {
+        let mut change = serde_json::json!({});
+        if let Some(color) = fill {
+            change["fill_color"] = serde_json::json!(color);
+        }
+        if let Some(color) = stroke {
+            change["stroke_color"] = serde_json::json!(color);
+            change["stroke"] = serde_json::json!(true);
+        }
+        let selection = crate::ae_panels::text_menu::Selection::read(cx);
+        selection.apply(cx, change);
+    }
+}
+
 impl bae_ui::DialogHost for MotionDialogs {
     fn is_open(&self, resources: &Resources) -> bool {
         let session = crate::common::session(resources);
@@ -886,6 +913,7 @@ impl bae_ui::DialogHost for MotionDialogs {
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
         if let Some(notices) = bae_aex::windows::notices() {
+            apply_swatches(cx, notices.palette);
             let session = crate::common::session(cx.resources);
             let mut s = session.lock();
             if let Some(color) = notices.sample {
@@ -1054,6 +1082,71 @@ mod tests {
             Some(Dialog::Alert { message, .. }) => Some(message),
             _ => None,
         }
+    }
+
+    #[test]
+    fn plugin_palette_edits_selected_text_in_one_step_or_just_the_defaults() {
+        use crate::ae_panels::text_menu::Selection;
+        use serde_json::json;
+        let mut stage = bae_model::Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let mut commands = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        let comp = commands
+            .execute(&mut stage, &author, "comp.create", json!({}))
+            .unwrap()
+            .output;
+        let layer = commands
+            .execute(
+                &mut stage,
+                &author,
+                "text.create",
+                json!({"comp":comp["path"], "text":"Aa", "position":[10.,50.]}),
+            )
+            .unwrap()
+            .output;
+        let panel = bae_ui::PanelId::new("character");
+        let mut resources = bae_app::Resources::new();
+        let tools = crate::tools::SharedTools::default();
+        let session = crate::SharedSession::default();
+        resources.insert(session.clone());
+        resources.insert(tools.clone());
+        let fill = [0.1, 0.3, 0.5, 1.0];
+        let stroke = [0.9, 0.7, 0.2, 1.0];
+        let apply = |stage: &bae_model::Stage, colors| {
+            let mut requests = bae_ui::PanelRequests::default();
+            let mut cx = PanelContext::new(
+                &panel,
+                "character",
+                stage,
+                &author,
+                &resources,
+                &mut requests,
+            );
+            apply_swatches(&mut cx, colors);
+            (Selection::read(&cx).doc, requests.invocations)
+        };
+        let (defaults, commands_sent) = apply(&stage, [Some(stroke), Some(fill), Some(fill), None]);
+        assert!(commands_sent.is_empty());
+        assert_eq!(defaults.style_at(0).fill_color, fill);
+        {
+            let state = tools.lock();
+            assert_eq!(state.options.paint.foreground, [0.9, 0.7, 0.2]);
+            assert_eq!(state.options.paint.background, [0.1, 0.3, 0.5]);
+        }
+        session.lock().selected_layers =
+            vec![serde_json::from_value(layer["path"].clone()).unwrap()];
+        let (before, sent) = apply(&stage, [None, None, Some(fill), Some(stroke)]);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].id, "text.set_style");
+        commands
+            .execute(&mut stage, &author, &sent[0].id, sent[0].params.clone())
+            .unwrap();
+        let (edited, _) = apply(&stage, [None; 4]);
+        assert_eq!(edited.style_at(0).fill_color, fill);
+        assert_eq!(edited.style_at(0).stroke_color, Some(stroke));
+        stage.undo(&author).unwrap();
+        assert_eq!(apply(&stage, [None; 4]).0, before);
     }
 
     #[test]
