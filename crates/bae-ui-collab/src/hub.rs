@@ -286,12 +286,12 @@ impl HubForm {
             (tr("Token:"), &mut self.token, "", true),
         ] {
             dialog::line(ui, dialog::CONTROL_H, |ui| {
-                dialog::label_to(ui, 72., label);
+                ui.label(label);
                 dialog::at_x(ui, 80.);
                 let r = ui
                     .add(
                         egui::TextEdit::singleline(value)
-                            .desired_width(320.)
+                            .desired_width(f32::INFINITY)
                             .hint_text(hint)
                             .password(secret)
                             .char_limit(2560)
@@ -307,7 +307,7 @@ impl HubForm {
                     ));
                 }
             });
-            ui.add_space(8.);
+            ui.add_space(4.);
         }
         let (address, tls) = self.endpoint();
         if self.join && tls {

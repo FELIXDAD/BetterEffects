@@ -509,6 +509,22 @@ pub fn fixed_footer(ui: &mut Ui) -> Option<Ui> {
 /// [`buttons_labeled`] without the space above, for a row that has something
 /// at its left.
 pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outcome {
+    button_row_impl(ui, ok_enabled, ok, cancel, false)
+}
+
+/// The standard action row for a decision that requires a primary click.
+/// A key press queued for the previous window cannot confirm this one.
+pub fn confirm_by_click(ui: &mut Ui, ok: &str, cancel: &str) -> Outcome {
+    button_row_impl(ui, true, ok, cancel, true)
+}
+
+fn button_row_impl(
+    ui: &mut Ui,
+    ok_enabled: bool,
+    ok: &str,
+    cancel: &str,
+    click_only: bool,
+) -> Outcome {
     let mut fixed = fixed_footer(ui);
     let ui = fixed.as_mut().unwrap_or(ui);
     let mut out = Outcome::None;
@@ -522,7 +538,13 @@ pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outc
         let order: [bool; 2] = if mac { [true, false] } else { [false, true] };
         for is_ok in order {
             if is_ok {
-                if pill(ui, ok, true, ok_enabled).clicked() {
+                let button = pill(ui, ok, true, ok_enabled);
+                let confirmed = if click_only {
+                    button.clicked_by(egui::PointerButton::Primary)
+                } else {
+                    button.clicked()
+                };
+                if confirmed {
                     out = Outcome::Ok;
                 }
             } else if pill(ui, cancel, false, true).clicked() {
@@ -531,7 +553,7 @@ pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outc
         }
     });
     if out == Outcome::None {
-        out = keys(ui.ctx(), ok_enabled);
+        out = keys(ui.ctx(), ok_enabled && !click_only);
     }
     out
 }

@@ -354,7 +354,7 @@ impl List {
             ui.spacing_mut().item_spacing = vec2(0., 0.);
             let (r, _) = ui.allocate_exact_size(vec2(WIDTH, 23.), Sense::hover());
             for (x, label) in [
-                (12., "Name"),
+                (38., "Name"),
                 (151., "Last Project"),
                 (266., "Online Members"),
                 (364., "Connection"),
@@ -628,7 +628,7 @@ fn row(
     }
     label(151., 259., &team.project);
     if people.is_empty() {
-        label(270., 341., "—");
+        label(266., 341., "—");
     }
     for (n, peer) in people.iter().take(3).enumerate() {
         let center = at(277. + 26. * n as f32);
