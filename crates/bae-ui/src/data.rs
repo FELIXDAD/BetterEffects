@@ -77,8 +77,19 @@ pub fn pick<'a>(ui: &mut egui::Ui, entries: &'a [Entry], kind: &str) -> Option<&
     selected
 }
 
+// Use the same typed deserializers as the settings editors. Keep the byte reader's
+// line and column diagnostics for malformed UTF-8 without a second copy of each reader.
+fn json_text(bytes: &[u8]) -> Result<&str, String> {
+    std::str::from_utf8(bytes).map_err(|utf8| {
+        match serde_json::from_slice::<serde_json::Value>(bytes) {
+            Err(err) => err.to_string(),
+            Ok(_) => utf8.to_string(),
+        }
+    })
+}
+
 pub fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
-    serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    serde_json::from_str(json_text(bytes)?).map_err(|e| e.to_string())
 }
 
 pub fn workspace(bytes: &[u8]) -> Result<Payload, String> {
@@ -103,7 +114,7 @@ pub fn workspace(bytes: &[u8]) -> Result<Payload, String> {
             }
         }
     }
-    let layout: Layout = json(bytes)?;
+    let layout = Layout::from_json(json_text(bytes)?).map_err(|e| e.to_string())?;
     let panels = layout.panel_ids();
     if !valid(&layout.root, &mut Vec::new())
         || panels.len() > 128
@@ -287,6 +298,21 @@ mod tests {
                 });
             }
             assert_eq!(selected, Some(expected));
+        }
+    }
+
+    #[test]
+    fn data_json_keeps_field_and_encoding_errors() {
+        for bytes in [
+            &b"{\"root\":{\"frame\":{\"id\":1,\"tabs\":[\"\xff\"],\"active\":0}}}"[..],
+            br#"{"root":{},"root":{}}"#,
+            br#"{"root":{"frame":{"id":1,"id":2,"tabs":["project"],"active":0}}}"#,
+        ] {
+            let previous = serde_json::from_slice::<Layout>(bytes)
+                .err()
+                .unwrap()
+                .to_string();
+            assert_eq!(workspace(bytes).err().unwrap(), previous);
         }
     }
 
