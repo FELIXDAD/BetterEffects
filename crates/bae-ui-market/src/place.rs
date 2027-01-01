@@ -44,6 +44,7 @@ pub(crate) fn of_kind(kind: Kind) -> String {
         Kind::Preset => way(&["Effects & Presets", "Animation Presets"]),
         Kind::Script => tr("Animation > Script Tools").to_owned(),
         Kind::Template => way(&["File", "New", "From Template"]),
+        Kind::AeScript => way(&["File", "Scripts"]),
         Kind::Font => way(&["Character", "Font List"]),
         Kind::Skin => way(&["Preferences", "Appearance", "Skin"]),
     }
@@ -99,6 +100,37 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 ),
             },
             name,
+        });
+    }
+    for script in &manifest.ae_scripts {
+        let button = match script.panel {
+            true => (
+                "Open",
+                Invocation::with_params(
+                    bae_ui::action::ids::OPEN_PANEL,
+                    json!({ "id": format!("scriptui.market.{id}/{}", script.id) }),
+                ),
+            ),
+            false => (
+                "Run",
+                Invocation::with_params(
+                    "motion.file.run_script",
+                    json!({ "path": file(&script.file) }),
+                ),
+            ),
+        };
+        all.push(Place {
+            name: name("ae_script", &script.id, &script.name),
+            at: match script.panel {
+                true => way(&["Window"]),
+                false => of_kind(Kind::AeScript),
+            },
+            shows: script.panel.then(|| button.1.clone()),
+            button: Button {
+                text: button.0,
+                wants_layers: false,
+                does: button.1,
+            },
         });
     }
     for font in &manifest.fonts {
@@ -251,6 +283,39 @@ mod tests {
         assert_eq!(at, "File > New > From Template");
         let file = places[0].button.does.params["template"].as_str().unwrap();
         assert!(Path::new(file).is_file(), "{file}");
+    }
+
+    #[test]
+    fn a_script_for_after_effects_runs_and_its_panel_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("tools");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = format!(
+            "schema_version = 1\n[plugin]\nid = \"com.example.tools\"\nversion = \"1.0.0\"\napi = \"1.1\"\nhost = \">={}\"\nname = \"Tools\"\n[[ae_script]]\nid = \"number\"\nname = \"Number Layers\"\nfile = \"number.jsx\"\n[[ae_script]]\nid = \"panel\"\nname = \"Tools\"\nfile = \"panel.jsx\"\npanel = true\n",
+            bae_platform::VERSION
+        );
+        std::fs::write(folder.join("bae-plugin.toml"), manifest).unwrap();
+        for name in ["number.jsx", "panel.jsx"] {
+            std::fs::write(folder.join(name), "alert(1);").unwrap();
+        }
+        let store = Store::new(&AppDirs::under_root(root.path()));
+        let staged = store.stage(&folder).unwrap();
+        let approval = staged.ask().unwrap().approval;
+        assert!(store.install(staged, Origin::File, None).is_err());
+        let staged = store.stage(&folder).unwrap();
+        (store.install(staged, Origin::File, Some(&approval))).unwrap();
+        let places = places(&store.get("com.example.tools").unwrap());
+        let shown = places.iter().map(|p| (p.at.as_str(), p.button.text));
+        let shown: Vec<_> = shown.collect();
+        assert_eq!(shown, [("File > Scripts", "Run"), ("Window", "Open")]);
+        let file = places[0].button.does.params["path"].as_str().unwrap();
+        assert!(Path::new(file).is_file(), "{file}");
+        let panel = &places[1].button.does;
+        assert_eq!(panel.id, bae_ui::action::ids::OPEN_PANEL);
+        assert_eq!(
+            panel.params["id"],
+            "scriptui.market.com.example.tools/panel"
+        );
     }
 
     #[test]

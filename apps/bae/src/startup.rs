@@ -160,6 +160,25 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         }
         let skins = (runtime.clone(), prefs.clone());
         let fonts = runtime.clone();
+        let scripts = runtime.clone();
+        let menus = app
+            .resource::<bae_ui_motion::scripts::ScriptMenus>()
+            .cloned();
+        let update_scripts =
+            move || {
+                if let (Some(menus), Some(runtime)) = (&menus, &scripts) {
+                    let scripts = runtime.ae_scripts().into_iter().map(|file| {
+                        bae_ui_motion::scripts::Plugged {
+                            id: format!("{}/{}", file.plugin, file.id),
+                            name: file.name,
+                            path: file.path,
+                            panel: file.panel,
+                        }
+                    });
+                    menus.set_plugged(scripts.collect());
+                }
+            };
+        update_scripts();
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
@@ -172,6 +191,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                     if let (Some(runtime), prefs) = &skins {
                         crate::skins::from_plug_ins(runtime, prefs);
                     }
+                    update_scripts();
                 }
                 bae_gpu::warm_up::request_redraw();
             });
