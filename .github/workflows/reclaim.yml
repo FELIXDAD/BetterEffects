@@ -1,0 +1,88 @@
+name: Check UI source boundaries and verify the eight case names in prior logs
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-linux*']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core fonts-noto-cjk libxkbcommon-x11-0 libssl-dev libdbus-1-dev libclang-dev
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          sed -i '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+      - uses: actions/download-artifact@v4
+        with:
+          name: reclaim-linux
+          path: previous
+          github-token: ${{ github.token }}
+          run-id: 53193814143
+      - name: Verify the prior test names even with inline plug-in diagnostics
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          test "$(cat previous/source.txt)" = 63998897b3c06237c8cef35ed47630234564d792
+          test "$(cat previous/second.txt)" = b773354d058bcaae6ef4f5174bb107aa9ff937c1
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("previous/eyes.log").read_text(errors="replace").replace("\r", "")
+          wanted=set("both_timeline_columns_read_back_the_requested_switches screen_sample_needs_a_point_and_clears_an_unavailable_colour a_control_samples_a_pixel_at_its_global_position only_the_asking_panel_can_supply_a_window_pixel screen_area_averages_physical_pixels_and_clips_at_the_window screen_sample_uses_the_window_origin_and_display_scale".split())
+          passed={n for n,b in re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (.*?)(?=^test |\Z)",s,re.M|re.S) if re.search(r"^ok\s*$",b,re.M)}
+          assert wanted <= passed, sorted(wanted - passed)
+          print("passed:",sorted(wanted))
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("previous/new.log").read_text(errors="replace").replace("\r", "")
+          wanted=set("an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes new_renderer_options_need_the_exact_registered_label".split())
+          passed={n for n,b in re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (.*?)(?=^test |\Z)",s,re.M|re.S) if re.search(r"^ok\s*$",b,re.M)}
+          assert wanted <= passed, sorted(wanted - passed)
+          print("passed:",sorted(wanted))
+          PY
+          echo 8 >results/verified.txt
+      - name: Show that the old scanner includes the editing fixture
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          p=apps/bae/src/ui_text.rs
+          trap 'git restore --source=HEAD --worktree -- "$p"' EXIT
+          git restore --source=22983dff7ac --worktree -- "$p"
+          if cargo test --locked -p bae-shell --lib glyph_scan_keeps_the_type_tool_but_excludes_its_editing_samples 2>&1 |tee results/old.log; then exit 1;fi
+          grep -F 'glyph_scan_keeps_the_type_tool_but_excludes_its_editing_samples ... FAILED' results/old.log
+      - name: Retain the product label only and lint the test module
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-shell --lib glyph_scan_keeps_the_type_tool_but_excludes_its_editing_samples 2>&1 |tee results/new.log
+          grep -F '1 passed' results/new.log
+          cargo clippy --locked -p bae-shell --all-targets --no-deps --message-format short -- -D warnings 2>&1|tee results/lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: label-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
