@@ -310,29 +310,55 @@ macro_rules! callback {
 }
 
 pub(crate) fn suite(version: i32) -> Option<*const c_void> {
+    let legacy = matches!(version, 9 | 10);
     let functions = [
         callback!("AEGP_GenerateRenderReceipt", issue, Key, i16, *mut Receipt),
-        callback!(
-            "AEGP_CheckRenderReceipt",
-            validate,
-            Key,
-            Receipt,
-            u8,
-            i16,
-            *mut u32
-        ),
-        callback!(
-            "AEGP_RenderTextureWithReceipt",
-            texture_receipt,
-            Key,
-            u32,
-            i16,
-            *mut ae::A_FloatPoint,
-            *mut ae::A_FloatRect,
-            *mut ae::A_Matrix3,
-            *mut Receipt,
-            *mut World
-        ),
+        if legacy {
+            callback!(
+                "AEGP_CheckRenderReceipt",
+                validate_all,
+                Key,
+                Receipt,
+                u8,
+                *mut u32
+            )
+        } else {
+            callback!(
+                "AEGP_CheckRenderReceipt",
+                validate,
+                Key,
+                Receipt,
+                u8,
+                i16,
+                *mut u32
+            )
+        },
+        if legacy {
+            callback!(
+                "AEGP_RenderTextureWithReceipt",
+                texture_receipt_all,
+                Key,
+                u32,
+                *mut ae::A_FloatPoint,
+                *mut ae::A_FloatRect,
+                *mut ae::A_Matrix3,
+                *mut Receipt,
+                *mut World
+            )
+        } else {
+            callback!(
+                "AEGP_RenderTextureWithReceipt",
+                texture_receipt,
+                Key,
+                u32,
+                i16,
+                *mut ae::A_FloatPoint,
+                *mut ae::A_FloatRect,
+                *mut ae::A_Matrix3,
+                *mut Receipt,
+                *mut World
+            )
+        },
         callback!(
             "AEGP_RenderLayerPlusWithReceipt",
             layer_receipt,
@@ -778,6 +804,38 @@ mod tests {
                 0
             );
             assert!(receipt.is_null() && raw.is_null());
+
+            // Canvas 4 and 5 have no effect-count argument. Exercise the
+            // typed slots, including the output positions after the gap.
+            macro_rules! legacy {
+                ($version:expr, $ty:ty) => {{
+                    let table = &*suite($version).unwrap().cast::<$ty>();
+                    let render = table.AEGP_RenderTextureWithReceipt.unwrap();
+                    let check = table.AEGP_CheckRenderReceipt.unwrap();
+                    assert_eq!(
+                        render(
+                            r,
+                            k,
+                            0,
+                            null_mut(),
+                            null_mut(),
+                            null_mut(),
+                            &mut receipt,
+                            &mut raw
+                        ),
+                        0
+                    );
+                    assert!(!receipt.is_null() && !raw.is_null());
+                    assert_eq!(first(raw), 17);
+                    let mut status = ae::AEGP_RenderReceiptStatus_INVALID as _;
+                    assert_eq!(check(r, k, receipt, 0, &mut status), 0);
+                    assert_eq!(status, ae::AEGP_RenderReceiptStatus_VALID as u32);
+                    assert_eq!(dispose(r, k, raw), 0);
+                    assert_eq!(release(receipt), 0);
+                }};
+            }
+            legacy!(9, ae::AEGP_CanvasSuite4);
+            legacy!(10, ae::AEGP_CanvasSuite5);
             ok()
         });
     }

@@ -76,6 +76,19 @@ pub(super) unsafe extern "C" fn issue(r: Render, k: Key, effects: i16, out: *mut
     })
 }
 
+// Canvas 4 and 5 expose complete renders only. Their calling convention
+// omits the effect count rather than passing ALL in a reserved argument.
+pub(super) unsafe extern "C" fn validate_all(
+    r: Render,
+    k: Key,
+    receipt: Receipt,
+    geometry: u8,
+    out: *mut ae::AEGP_RenderReceiptStatus,
+) -> i32 {
+    // SAFETY: identical handles and writable status to validate.
+    unsafe { validate(r, k, receipt, geometry, ALL, out) }
+}
+
 pub(super) unsafe extern "C" fn validate(
     r: Render,
     k: Key,
@@ -167,6 +180,20 @@ unsafe fn render(
         *out = remember(s)
     }
     code
+}
+
+pub(super) unsafe extern "C" fn texture_receipt_all(
+    r: Render,
+    k: Key,
+    hints: u32,
+    scale: *mut ae::A_FloatPoint,
+    rect: *mut ae::A_FloatRect,
+    matrix: *mut ae::A_Matrix3,
+    out: *mut Receipt,
+    dst: *mut World,
+) -> i32 {
+    // SAFETY: only the effect count differs from the later texture API.
+    unsafe { texture_receipt(r, k, hints, ALL, scale, rect, matrix, out, dst) }
 }
 
 pub(super) unsafe extern "C" fn texture_receipt(
