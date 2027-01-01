@@ -65,6 +65,8 @@ mod font_axes;
 mod font_records;
 mod footage_colors;
 mod found;
+mod inventory;
+pub use inventory::Inventory;
 mod legacy;
 mod liquify;
 pub(crate) mod lumetri;

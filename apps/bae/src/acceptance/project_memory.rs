@@ -96,7 +96,7 @@ fn generate_case() {
         "layers" => (1200, 320, 180),
         "movies" => (73, 320, 180),
         "large" => (4, 8192, 8192),
-        "paint" | "small" | "opaque" => (1, 320, 180),
+        "paint" | "small" | "opaque" | "state" => (1, 320, 180),
         _ => panic!("unknown case"),
     };
     let mut assets = Vec::new();
@@ -164,6 +164,28 @@ fn generate_case() {
         if case == "paint" {
             layer.children.push(paint());
         }
+        if case == "state" {
+            // Exercise the state read, model transaction and incremental
+            // save baseline with 505 MiB of real sdat payloads.
+            let effects = (0..32)
+                .map(|k| {
+                    node(
+                        &format!("fx{k}"),
+                        PrimType::EFFECT,
+                        &[
+                            ("match_name", Value::String("ADBE Slider Control".into())),
+                            ("name", Value::String("Slider".into())),
+                            ("enabled", Value::Bool(false)),
+                            (
+                                bae_model::effect::STATE_ATTR,
+                                Value::Bytes(vec![k; (505 << 20) / 32].into()),
+                            ),
+                        ],
+                    )
+                })
+                .collect();
+            layer.children.push(group("effects", effects));
+        }
         assets.push(asset);
         layers.push(layer);
     }
@@ -173,8 +195,9 @@ fn generate_case() {
         bae_effects::get(m).map(|fx| fx.registered_def())
     })
     .unwrap();
-    if case == "opaque" {
-        // A file-size control, intentionally independent of the scene's complexity.
+    if matches!(case, "opaque" | "state") {
+        // Match file sizes with one opaque RIFX leaf. In the control it
+        // accounts for almost the entire file.
         let end = 8 + u32::from_be_bytes(bytes[4..8].try_into().unwrap()) as usize;
         let trailer = bytes.split_off(end);
         let size = ((506 << 20) - trailer.len()) & !1;
@@ -190,6 +213,12 @@ fn generate_case() {
         "case={case} bytes={} layers={count} size={w}x{h}",
         bytes.len()
     );
+    let inventory = aep::Inventory::measure(&bytes).unwrap();
+    let counts = serde_json::to_value(inventory).unwrap();
+    println!("{counts}");
+    if case == "state" {
+        assert_eq!(counts["effect_state_bytes"], 505 << 20);
+    }
     std::fs::write(path, bytes).unwrap();
 }
 
@@ -315,8 +344,10 @@ fn profile_case() {
         }
         println!("playhead_changes={changes}");
     });
-    if case == "opaque" {
+    if matches!(case, "opaque" | "state") {
         assert!(opened <= 6 * 506 + 1024);
+    }
+    if case == "opaque" {
         assert!(
             opened.saturating_sub(before) < 950,
             "a second copy of the input"
