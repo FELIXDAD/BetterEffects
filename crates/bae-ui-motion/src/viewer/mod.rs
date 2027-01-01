@@ -1842,7 +1842,11 @@ impl Panel for CompositionViewer {
             && !bae_ui::color_picker::open_last_pass(ui.ctx())
         {
             let mut s = session.lock();
-            if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
+            if s.scrub.as_ref().is_some_and(|s| {
+                s.committed.is_none()
+                    && !(s.attr == bae_motion::text::SOURCE
+                        && crate::ae_panels::character::font_menu::preview_active(ui.ctx()))
+            }) {
                 if ui.input(|i| i.pointer.any_released()) {
                     ui.ctx().request_repaint();
                 } else if !dragging_elsewhere(ui.ctx()) {
