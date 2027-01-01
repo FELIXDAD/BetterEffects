@@ -6906,6 +6906,30 @@ fn scriptui_custom_controls_work() {
 }
 
 #[test]
+fn sublayers_on_shapes_and_cameras_keep_three_d_after_being_cleared() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c=app.project.items.addComp("Flags",64,64,1,1,24);
+        var shape=c.layers.addShape(), camera=c.layers.addCamera("Lens",[32,32]);
+        function check(l) {
+            l.__switch("sublayers_separate",true);
+            var active=l._i();
+            l.__switch("sublayers_separate",false);
+            var disabled=l._i();
+            return [active.threeD,active.threeDPerChar,disabled.threeD,disabled.threeDPerChar];
+        }
+        [check(shape),check(camera)]
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            [true, true, true, false],
+            [true, true, true, false]
+        ]))
+    );
+}
+
+#[test]
 fn an_av_layer_can_be_a_null_and_recover_its_source() {
     let mut fx = Fx::new();
     let out = fx.ok(r#"
