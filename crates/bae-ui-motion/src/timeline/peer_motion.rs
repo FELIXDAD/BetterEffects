@@ -260,7 +260,9 @@ impl Motion {
             axis.width,
             offset,
         );
-        let (now, interval) = ui.input(|i| (i.time, i.unstable_dt));
+        // Idle time belongs to the old document. Once an edit is in motion,
+        // use actual presentation intervals, including missed frames.
+        let (now, interval) = ui.input(|i| (i.time, i.predicted_dt));
         let dt = self
             .last_time
             .replace(now)
@@ -360,8 +362,11 @@ impl Motion {
         }
         if repaint {
             ui.ctx().request_repaint();
+        } else {
+            self.last_time = None;
         }
     }
+
     fn receive(
         &mut self,
         cx: &PanelContext<'_>,
