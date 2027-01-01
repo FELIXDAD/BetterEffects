@@ -1375,6 +1375,16 @@ impl Workbench {
         std::mem::take(&mut self.requests.invocations)
     }
 
+    /// Run one requested command immediately, without overtaking any prior edit.
+    pub fn take_only_invocation(&mut self, id: &str) -> Option<Invocation> {
+        let queue = &mut self.requests.invocations;
+        if matches!(queue.as_slice(), [inv] if inv.id == id) {
+            queue.pop()
+        } else {
+            None
+        }
+    }
+
     /// For action `id`, chosen while something the dock does not know of was in front (an
     /// extension's page): no panel is, until [`Self::step_forward`]. `None`: none was, or
     /// only panels do this action.

@@ -360,6 +360,29 @@ fn duplicate_and_split_select_the_new_layer() {
     assert_eq!(h.state().layers().len(), 4, "{:?}", h.state().layer_names());
 }
 
+#[test]
+fn split_delete_in_one_input_batch_keeps_the_earlier_half() {
+    let mut h = gui();
+    comp_with(&mut h, &["motion.layer.new.solid"]);
+    let original = h.state().layers()[0].clone();
+    key(&mut h, Modifiers::NONE, Key::PageDown);
+    let cut = h.state().now();
+    let mut events = key_events(Modifiers::COMMAND | Modifiers::SHIFT, Key::D).to_vec();
+    events.extend(key_events(Modifiers::NONE, Key::Delete));
+    send_batch(&mut h, events);
+    settle(&mut h);
+    assert_eq!(
+        h.state().layers().as_slice(),
+        std::slice::from_ref(&original)
+    );
+    assert_eq!(
+        query::layer_timing(h.state().stage(), &original).out_point,
+        cut
+    );
+    undo(&mut h);
+    assert_eq!(h.state().layers().len(), 2);
+}
+
 // ---- Retest of #108 / #109 / #114 (dev 763eaad): edge cases ----
 
 #[test]

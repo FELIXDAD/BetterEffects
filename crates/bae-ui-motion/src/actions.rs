@@ -3145,6 +3145,9 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
             Some(crate::tools::ViewRequest::Step(id == "viewer.zoom_in"));
         return true;
     }
+    if matches!(id, ids::DELETE | ids::SPLIT) && !session.lock().resolve_copies(cx.stage) {
+        return true;
+    }
     if id == ids::PASTE {
         if crate::artwork::paste(cx, session) {
             return true;
