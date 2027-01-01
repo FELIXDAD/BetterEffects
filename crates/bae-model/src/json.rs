@@ -48,3 +48,38 @@ impl crate::Keyframe {
         serde_json::from_str(text).ok()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Keyframe, Value};
+
+    #[test]
+    fn stored_json_matches_sync_readers() {
+        let v = Value::TextDocument(Box::new(crate::TextDocument::new("a中", "Test", 24.0)));
+        let value = serde_json::to_string(&v).unwrap();
+        let k = Keyframe::linear(v.clone());
+        let key = serde_json::to_string(&k).unwrap();
+        assert_eq!(Value::from_stored_json(&value), Some(v));
+        assert_eq!(Keyframe::from_stored_json(&key), Some(k));
+        for text in [
+            value.as_str(),
+            key.as_str(),
+            "",
+            "null",
+            "[]",
+            "{",
+            r#"{"type":"bad"}"#,
+            r#"{"value":4,"type":"int"}"#,
+            r#"{"type":"int","value":4}!"#,
+        ] {
+            assert_eq!(
+                Value::from_stored_json(text),
+                serde_json::from_str::<Value>(text).ok()
+            );
+            assert_eq!(
+                Keyframe::from_stored_json(text),
+                serde_json::from_str::<Keyframe>(text).ok()
+            );
+        }
+    }
+}

@@ -1277,6 +1277,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gpu_error_preserves_display_and_sources() {
+        use std::error::Error as _;
+        let missing = wgpu::Features::empty();
+        let features = format!("adapter `A` lacks required features: {missing}");
+        for (error, expected) in [
+            (
+                GpuError::NoAdapter {
+                    backends: "Metal".into(),
+                    seen: "A".into(),
+                },
+                "no usable GPU adapter found (backends: Metal; seen: A)",
+            ),
+            (
+                GpuError::MissingFeatures {
+                    adapter: "A".into(),
+                    missing,
+                },
+                features.as_str(),
+            ),
+            (
+                GpuError::SurfaceUnsupported("A".into()),
+                "the window surface is not supported by adapter `A`",
+            ),
+            (GpuError::SurfaceLost, "the window surface was lost"),
+            (
+                GpuError::Stopped,
+                "the system keeps stopping the GPU's work",
+            ),
+            (GpuError::Map("x".into()), "buffer mapping failed: x"),
+            (
+                GpuError::Unsupported("x".into()),
+                "unsupported configuration: x",
+            ),
+            (
+                GpuError::DeviceLost(DeviceLostInfo {
+                    destroyed: false,
+                    message: "x".into(),
+                }),
+                "device lost: x",
+            ),
+        ] {
+            assert_eq!(error.to_string(), expected);
+            assert!(error.source().is_none());
+        }
+        let poll = wgpu::PollError::WrongSubmissionIndex(3, 5);
+        let expected = format!("waiting for the GPU failed: {poll}");
+        let error = GpuError::from(poll);
+        assert_eq!(error.to_string(), expected);
+        assert!(matches!(
+            error.source().unwrap().downcast_ref::<wgpu::PollError>(),
+            Some(wgpu::PollError::WrongSubmissionIndex(3, 5))
+        ));
+        let _: fn(wgpu::RequestDeviceError) -> GpuError = GpuError::from;
+        let _: fn(wgpu::CreateSurfaceError) -> GpuError = GpuError::from;
+    }
+
+    #[test]
     fn gpu_error_debug_preserves_the_derived_text() {
         let error = GpuError::NoAdapter {
             backends: "Metal".into(),
