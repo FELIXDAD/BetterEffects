@@ -892,12 +892,18 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::OpenTracker { plugin, match_name } => {
-                match bae_aex_runner::tracker::open(&plugin, &match_name) {
-                    Ok(()) => Reply::Done,
-                    Err(e) => Reply::Failed(e),
-                }
-            }
+            Request::OpenTracker {
+                plugin,
+                match_name,
+                options,
+            } => match bae_aex_runner::tracker::open(&plugin, &match_name, options) {
+                Ok(()) => Reply::Done,
+                Err(e) => Reply::Failed(e),
+            },
+            Request::TrackerOptions => match bae_aex_runner::tracker::options() {
+                Ok(data) => Reply::TrackerOptions(data),
+                Err(e) => Reply::Failed(e),
+            },
             Request::CloseTracker => match bae_aex_runner::tracker::close() {
                 Ok(()) => Reply::Done,
                 Err(e) => Reply::Failed(e),

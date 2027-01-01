@@ -70,7 +70,9 @@ fn with_method(
             tracker,
             mode,
             wake,
-            method.map(super::plugin::matcher),
+            method.map(|method| {
+                super::plugin::matcher(method, super::plugin::saved(cx.stage, tracker))
+            }),
         )?,
         end: None,
         watch,

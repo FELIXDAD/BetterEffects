@@ -57,9 +57,90 @@ pub(super) fn selected(key: &str) -> Result<Option<Method>, String> {
         .ok_or_else(|| "Missing tracker plug-in".into())
 }
 
-pub(super) fn matcher(method: Method) -> Box<dyn PointMatcher> {
+pub(super) fn saved(
+    stage: &bae_model::Stage,
+    tracker: &bae_model::PrimPath,
+) -> Option<bae_model::Bytes> {
+    match super::model::setting(stage, tracker, "tracker_options") {
+        Some(bae_model::Value::Bytes(bytes)) if !bytes.is_empty() => Some(bytes),
+        _ => None,
+    }
+}
+
+fn edit(method: Method, data: Option<bae_model::Bytes>) -> Result<bae_model::Bytes, String> {
+    let path = bae_aex::runner_exe().ok_or("Missing plug-in runner")?;
+    let mut runner = Runner::start_for_user(&path, &method.plugin).map_err(|e| e.to_string())?;
+    runner
+        .restore_tracker(&method.plugin, method.match_name, data)
+        .map_err(|e| e.to_string())?;
+    let result = runner.tracker_options();
+    runner.close_tracker().map_err(|e| e.to_string())?;
+    result.map_err(|e| e.to_string())
+}
+
+/// Keep edits local to the outer options dialog until OK.
+#[derive(Default)]
+pub(super) struct Settings {
+    pub data: Option<bae_model::Bytes>,
+    pub edited: bool,
+    pending: Option<std::thread::JoinHandle<Result<bae_model::Bytes, String>>>,
+    error: bool,
+}
+
+impl Settings {
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn draw(&mut self, ui: &mut egui::Ui, key: &mut String) {
+        if self.pending.as_ref().is_some_and(|job| job.is_finished()) {
+            match self.pending.take().unwrap().join() {
+                Ok(Ok(bytes)) => {
+                    self.data = Some(bytes);
+                    self.edited = true;
+                }
+                _ => self.error = true,
+            }
+        }
+        let busy = self.busy();
+        ui.add_enabled_ui(!busy, |ui| {
+            let previous = key.clone();
+            choose(ui, key);
+            if previous != *key {
+                *self = Self::default();
+            }
+            if let Ok(Some(method)) = selected(key)
+                && method.options
+                && ui.button(tr("Options...")).clicked()
+            {
+                let data = self.data.clone();
+                let ctx = ui.ctx().clone();
+                self.pending = std::thread::Builder::new()
+                    .name("tracker-options".into())
+                    .spawn(move || {
+                        let result = edit(method, data);
+                        ctx.request_repaint();
+                        result
+                    })
+                    .ok();
+                self.error = !self.busy();
+            }
+        });
+        if self.busy() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
+    pub fn failed(&self) -> bool {
+        self.error
+    }
+}
+
+pub(super) fn matcher(method: Method, data: Option<bae_model::Bytes>) -> Box<dyn PointMatcher> {
     Box::new(Analysis {
         method,
+        data,
         runner: None,
         slots: Vec::new(),
         staging: Vec::new(),
@@ -68,6 +149,7 @@ pub(super) fn matcher(method: Method) -> Box<dyn PointMatcher> {
 
 struct Analysis {
     method: Method,
+    data: Option<bae_model::Bytes>,
     runner: Option<Runner>,
     // A picture can be referenced by several points and again in a later frame.
     slots: Vec<(u64, usize)>,
@@ -93,7 +175,11 @@ impl PointMatcher for Analysis {
             let mut runner =
                 Runner::start_for(&path, &self.method.plugin).map_err(|e| e.to_string())?;
             runner
-                .open_tracker(&self.method.plugin, self.method.match_name.clone())
+                .restore_tracker(
+                    &self.method.plugin,
+                    self.method.match_name.clone(),
+                    self.data.take(),
+                )
                 .map_err(|e| e.to_string())?;
             let stop = stop.clone();
             runner.set_wanted(Some(Arc::new(move || !stop.load(Ordering::Relaxed))));
