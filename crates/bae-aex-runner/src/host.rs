@@ -472,26 +472,41 @@ unsafe extern "C" fn host_lock_handle(h: ae::PF_Handle) -> *mut c_void {
     with_handle(h, |b| b.data).unwrap_or_else(|| plugin_pointer(h))
 }
 
-/// Some plug-ins supply their own pointer slot. Ask the OS to copy exactly
-/// one pointer without dereferencing an untrusted address in the runner.
+/// Some plug-ins supply their own pointer slot. Ask the OS to copy
+/// the pointer without dereferencing an untrusted address in the runner.
 /// The plug-in owns the result and may change the slot between calls.
 #[cold]
 fn plugin_pointer(h: ae::PF_Handle) -> *mut c_void {
-    let mut data = std::ptr::null_mut::<c_void>();
-    let readable = read_pointer(h, &mut data);
+    let data = plugin_data(h, read_memory);
     crate::gaps::once(crate::gaps::Key::Handle(h as usize), || {
-        let state = if readable { "readable" } else { "unreadable" };
+        let state = if data.is_some() {
+            "readable"
+        } else {
+            "unreadable"
+        };
         format!("plug-in handle {h:p} is {state}")
     });
-    if readable { data } else { std::ptr::null_mut() }
+    data.unwrap_or(std::ptr::null_mut())
+}
+
+fn plugin_data(
+    h: ae::PF_Handle,
+    read: impl Fn(*const c_void, &mut [u8]) -> bool,
+) -> Option<*mut c_void> {
+    let mut bytes = [0; size_of::<usize>()];
+    if !read(h.cast(), &mut bytes) {
+        return None;
+    }
+    let data = std::ptr::with_exposed_provenance_mut(usize::from_ne_bytes(bytes));
+    Some(data)
 }
 
 #[cfg(windows)]
-fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+fn read_memory(h: *const c_void, out: &mut [u8]) -> bool {
     use windows_sys::Win32::System::{
         Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
     };
-    let size = std::mem::size_of_val(out);
+    let size = out.len();
     let mut read = 0;
     // SAFETY: the OS checks the source in this process. The destination
     // holds exactly one pointer, and the byte count is writable.
@@ -499,7 +514,7 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
         ReadProcessMemory(
             GetCurrentProcess(),
             h.cast(),
-            std::ptr::from_mut(out).cast(),
+            out.as_mut_ptr().cast(),
             size,
             &mut read,
         )
@@ -508,7 +523,7 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+fn read_memory(h: *const c_void, out: &mut [u8]) -> bool {
     unsafe extern "C" {
         static mach_task_self_: u32;
         fn mach_vm_read_overwrite(
@@ -519,16 +534,16 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
             read: *mut u64,
         ) -> i32;
     }
-    let size = std::mem::size_of_val(out) as u64;
+    let size = out.len() as u64;
     let mut read = 0;
     // SAFETY: the kernel checks the source in our own task and copies at
-    // most one pointer into the live output slot.
+    // most the length of the live output slice.
     let status = unsafe {
         mach_vm_read_overwrite(
             mach_task_self_,
             h as u64,
             size,
-            std::ptr::from_mut(out) as u64,
+            out.as_mut_ptr() as u64,
             &mut read,
         )
     };
@@ -536,7 +551,7 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn read_pointer(_: ae::PF_Handle, _: &mut *mut c_void) -> bool {
+fn read_memory(_: *const c_void, _: &mut [u8]) -> bool {
     false
 }
 
@@ -11813,6 +11828,41 @@ pub(crate) mod tests {
         assert_eq!(chinese_pages()[1], SIMPLIFIED);
         let own = chinese_pages()[0];
         assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
+    }
+
+    #[test]
+    fn foreign_slots_must_not_return_text_or_low_addresses_as_data() {
+        let mut slot = 0usize;
+        let h: ae::PF_Handle = (&raw mut slot).cast();
+        let data = [42u8];
+        let good = data.as_ptr() as usize;
+        let resolve = |word: usize| {
+            plugin_data(h, |addr, out| {
+                if addr == h.cast() {
+                    out.copy_from_slice(&word.to_ne_bytes());
+                    true
+                } else if addr == data.as_ptr().cast() && out.len() == 1 {
+                    out.copy_from_slice(&data);
+                    true
+                } else {
+                    false
+                }
+            })
+        };
+        assert_eq!(resolve(good), Some(data.as_ptr().cast_mut().cast()));
+        for word in [usize::from_le_bytes(*b"AEGP Ite"), 0x2f, usize::MAX] {
+            assert!(resolve(word).is_none());
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn host_rejects_bad_data_in_a_readable_foreign_slot() {
+        for mut word in [usize::from_le_bytes(*b"GIT_CONF"), 0x2f, usize::MAX] {
+            let h: ae::PF_Handle = (&raw mut word).cast();
+            // SAFETY: the live slot contains an invalid address, never dereferenced.
+            assert!(unsafe { host_lock_handle(h) }.is_null());
+        }
     }
 
     #[cfg(any(windows, target_os = "macos"))]
