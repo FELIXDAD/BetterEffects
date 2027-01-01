@@ -139,13 +139,15 @@ fn background_export_keeps_the_frontier_and_does_not_commit_new_edits() {
 }
 
 #[test]
-fn background_export_discards_a_frame_after_reset_and_sends_a_small_edit_inline() {
+fn background_export_restarts_after_reset_then_sends_a_hot_scalar_inline() {
     let source = LoroDoc::new();
     for i in 0..80 {
         source.get_map("m").insert(&format!("v{i}"), i).unwrap();
     }
     let mut data = docs(&source);
-    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let mut config = SessionConfig::new(client("sender"));
+    config.min_send_interval = Duration::ZERO;
+    let mut sender = SyncSession::new(config);
     let (wake, ready) = std::sync::mpsc::channel();
     sender.export_in_background(std::sync::Arc::new(move || {
         let _ = wake.send(());
@@ -161,14 +163,72 @@ fn background_export_discards_a_frame_after_reset_and_sends_a_small_edit_inline(
     let (mut a, mut b) = MemoryTransport::pair();
     b.send(Message::hello(client("new"), vec![])).unwrap();
     sender.pump(&mut replacement, &mut a).unwrap();
+    assert_eq!(sender.stats().bytes_sent, 0);
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    sender.pump(&mut replacement, &mut a).unwrap();
+    let first = sender.stats().bytes_sent;
+    assert!(first > 0);
+    let doc = replacement.document(&key()).unwrap();
+    doc.get_map("m").insert("hot", 2).unwrap();
+    doc.commit();
+    sender.pump(&mut replacement, &mut a).unwrap();
+    assert!(sender.stats().bytes_sent > first);
     let copy = LoroDoc::new();
     while let Some(msg) = b.recv().unwrap() {
         if let Message::Updates { data, .. } = msg {
             copy.import(&data).unwrap();
         }
     }
-    assert_eq!(copy.oplog_vv(), small.oplog_vv());
-    assert_eq!(copy.get_deep_value(), small.get_deep_value());
+    assert_eq!(copy.oplog_vv(), doc.oplog_vv());
+    assert_eq!(copy.get_deep_value(), doc.get_deep_value());
+
+    // A one-op paste is not necessarily a small edit.
+    doc.get_map("m")
+        .insert("paste", "x".repeat(1 << 20))
+        .unwrap();
+    doc.commit();
+    let before = sender.stats().bytes_sent;
+    sender.pump(&mut replacement, &mut a).unwrap();
+    assert_eq!(sender.stats().bytes_sent, before);
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    sender.pump(&mut replacement, &mut a).unwrap();
+    assert!(sender.stats().bytes_sent > before);
+}
+
+#[test]
+fn background_export_rejects_another_document_even_with_an_identical_clock() {
+    let make = |value| {
+        let doc = LoroDoc::new();
+        doc.set_peer_id(7).unwrap();
+        doc.get_map("m").insert("v", value).unwrap();
+        docs(&doc)
+    };
+    let mut old = make(1);
+    let mut new = make(2);
+    assert_eq!(old.version(&key()), new.version(&key()));
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    let (wake, ready) = std::sync::mpsc::channel();
+    sender.export_in_background(std::sync::Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    let (mut a, mut b) = MemoryTransport::pair();
+    b.send(Message::hello(client("reader"), vec![])).unwrap();
+    sender.pump(&mut old, &mut a).unwrap();
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    sender.pump(&mut new, &mut a).unwrap();
+    assert_eq!(sender.stats().bytes_sent, 0);
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    sender.pump(&mut new, &mut a).unwrap();
+    let copy = LoroDoc::new();
+    while let Some(msg) = b.recv().unwrap() {
+        if let Message::Updates { data, .. } = msg {
+            copy.import(&data).unwrap();
+        }
+    }
+    assert_eq!(
+        copy.get_deep_value(),
+        new.document(&key()).unwrap().get_deep_value()
+    );
 }
 
 #[test]
