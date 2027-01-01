@@ -1,0 +1,123 @@
+name: Measure four release changes and timing gates
+on:
+  push:
+    branches: [tmp/size-019-first-win]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: 0
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 310
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: |
+          cp -R tools/ci/reclaim019 "$RUNNER_TEMP/kit"
+          git switch --detach 7ce9150cd4f
+          rustup show
+          mkdir "$RUNNER_TEMP/tls"
+          cd "$RUNNER_TEMP/tls"
+          echo "BAE_TLS_TEST_DIR=$RUNNER_TEMP/tls" >> "$GITHUB_ENV"
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -keyout key.pem -out cert.pem -addext 'subjectAltName=DNS:localhost'
+          openssl pkcs12 -export -out server.p12 -inkey key.pem -in cert.pem -passout pass:test-only
+          openssl x509 -in cert.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d ' ' -f1 > pin.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        if: '!cancelled()'
+        run: |
+          git switch --detach 7ce9150cd4fcee86e3b65501d95e495d7cbdb9df
+          python -u "$RUNNER_TEMP/kit/build.py" base
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: first-base
+          path: ${{ runner.temp }}/first/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure transport
+        if: '!cancelled()'
+        run: |
+          git switch --detach a48866a2cf118be3f10af86baae59ce477b58fad
+          python -u "$RUNNER_TEMP/kit/build.py" transport
+      - name: Alternate base and transport on startup tls
+        if: '!cancelled()'
+        run: python -u "$RUNNER_TEMP/kit/compare.py" base transport startup tls
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: first-transport
+          path: ${{ runner.temp }}/first/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure manifest
+        if: '!cancelled()'
+        run: |
+          git switch --detach 2f72883e85147c02a225e7edf08725900791d435
+          python -u "$RUNNER_TEMP/kit/build.py" manifest
+      - name: Alternate transport and manifest on effects startup
+        if: '!cancelled()'
+        run: python -u "$RUNNER_TEMP/kit/compare.py" transport manifest effects startup
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: first-manifest
+          path: ${{ runner.temp }}/first/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure commands
+        if: '!cancelled()'
+        run: |
+          git switch --detach 856bb7a6481dc32ba203ab0f856ae9c353f68f7e
+          python -u "$RUNNER_TEMP/kit/build.py" commands
+      - name: Alternate manifest and commands on attr mcp
+        if: '!cancelled()'
+        run: python -u "$RUNNER_TEMP/kit/compare.py" manifest commands attr mcp
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: first-commands
+          path: ${{ runner.temp }}/first/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure sort
+        if: '!cancelled()'
+        run: |
+          git switch --detach 78ebdd324cfc294679a633ec149e7308327e54e5
+          python -u "$RUNNER_TEMP/kit/build.py" sort
+      - uses: actions/upload-artifact@v4
+        if: '!cancelled()'
+        with:
+          name: first-sort
+          path: ${{ runner.temp }}/first/
+          retention-days: 3
+          if-no-files-found: error
+      - name: If a threshold is missed, isolate the catalog
+        if: "!cancelled() && env.RECHECK == '1'"
+        run: |
+          git switch --detach 2f72883e851
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('Cargo.toml')
+          s=p.read_text()
+          key='[profile.release.package.bae-catalog]\nopt-level = "z"'
+          assert key in s
+          p.write_text(s.replace(key,key[:-2]+'s"'))
+          PY
+          git add Cargo.toml
+          git -c user.name=measurement -c user.email=measurement@example.invalid commit -m 'ci: local measurement with catalog unchanged'
+          python -u "$RUNNER_TEMP/kit/build.py" metadata
+          python -u "$RUNNER_TEMP/kit/compare.py" transport metadata effects startup
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-all
+          path: ${{ runner.temp }}/first/
+          retention-days: 3
+          if-no-files-found: error
