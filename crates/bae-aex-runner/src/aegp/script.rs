@@ -614,6 +614,47 @@ pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp
 mod tests {
     use super::*;
 
+    #[test]
+    fn memory_stats_follow_the_owner_through_resize_and_transfer() {
+        let (a, b) = (73431, 73432);
+        let stats = |id| {
+            let (mut count, mut bytes) = (-1, -1);
+            // SAFETY: both outputs live until the call returns.
+            assert_eq!(unsafe { mem_stats(id, &mut count, &mut bytes) }, ok());
+            (count, bytes)
+        };
+        let alloc = |id, size| {
+            let mut handle = std::ptr::null_mut();
+            // SAFETY: the name and output are valid for the call.
+            assert_eq!(
+                unsafe { new_mem(id, c"probe".as_ptr(), size, 0, &mut handle) },
+                ok()
+            );
+            handle
+        };
+        let hidden = new_block(vec![0; 31]);
+        let first = alloc(a, 13);
+        let next = alloc(a, 7);
+        let other = alloc(b, 5);
+        assert_eq!(stats(a), (2, 20));
+        assert_eq!(stats(b), (1, 5));
+        // SAFETY: these are independent live handles owned by this test.
+        unsafe {
+            assert_eq!(resize_mem(c"grow".as_ptr(), 17, first), ok());
+            assert_eq!(stats(a), (2, 24));
+            assert_eq!(resize_mem(c"shrink".as_ptr(), 3, first), ok());
+            assert_eq!(stats(a), (2, 10));
+            assert_eq!(take_flat(next).unwrap().len(), 7);
+            assert_eq!(stats(a), (1, 3));
+            assert_eq!(free_mem(first), ok());
+            assert_eq!(stats(a), (0, 0));
+            assert_eq!(stats(b), (1, 5));
+            assert_eq!(free_mem(other), ok());
+            assert_eq!(free_mem(hidden), ok());
+            assert_eq!(stats(b), (0, 0));
+        }
+    }
+
     /// An idle plug-in that needs each result, including zero and false,
     /// and keeps the first result until after the next script.
     #[test]
