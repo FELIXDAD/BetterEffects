@@ -5,6 +5,8 @@
 //! and prints a one-line summary; with `--smoke-test N` the UI is rendered with
 //! that project open. A project that cannot be opened exits with status 1.
 
+#[path = "acceptance/companions.rs"]
+mod companions;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
@@ -181,6 +183,12 @@ fn render_offscreen(
             );
             prefs.set(bae_prefs::keys::COLOR_THEME, mode);
         }
+        let runtime = app.resource::<bae_plugin::PluginRuntime>().unwrap();
+        crate::skins::from_plug_ins(runtime);
+        prefs.set(
+            bae_prefs::keys::MOTION_SKIN,
+            "market:org.bae.agent-companions/agent-companions",
+        );
         bae_ui::settings::apply(&prefs);
         app.insert_resource(Arc::new(bae_prefs::PrefsStore::new(prefs)));
     }
@@ -192,7 +200,7 @@ fn render_offscreen(
     }
     let mut renderer = UiRenderer::new(gpu, format);
     // Always the default layout: smoke tests never read or write user state.
-    let mut workspace = Workspace::new(app, bae_ui::WorkbenchState::default());
+    let mut workspace = Workspace::new(app, companions::state());
     let workspaces = workspace.workspaces();
     let mut document = Document::new(app.resource::<Arc<bae_ui::history::HistoryLog>>().cloned());
     document.add_module_commands(app);
@@ -212,6 +220,7 @@ fn render_offscreen(
         }
         bae_ui_motion::demo::open(app.resources(), document.stage());
     }
+    let mut take = companions::Take::new(app, &mut document);
     let mut status = StatusInfo {
         size_px: size,
         pixels_per_point: scale,
@@ -224,6 +233,7 @@ fn render_offscreen(
     let fixed = std::env::var("BAE_SMOKE_FIXED_TIME").is_ok_and(|s| s == "1");
     let start = Instant::now();
     for frame in 0..frames {
+        take.advance(&mut document, frame);
         let frame_start = Instant::now();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -404,6 +414,7 @@ fn render_offscreen(
             background,
         );
         gpu.poll();
+        take.save(&transfer::read_texture(gpu, &target)?, frame);
         status.frames = u64::from(frame) + 1;
         let ms = frame_start.elapsed().as_secs_f32() * 1000.0;
         status.frame_ms = if fixed {
