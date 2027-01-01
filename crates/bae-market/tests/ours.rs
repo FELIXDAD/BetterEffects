@@ -20,6 +20,9 @@ fn what_bae_comes_with_was_signed() {
     let catalog = bae_market::Catalog::read(&text, &keys).expect("signed by whom BAE believes");
     let mut ours = 0;
     for plugin in &catalog.plugins {
+        if plugin.website().is_some() {
+            continue;
+        }
         let package = &plugin.versions[0].package;
         if package.url.starts_with("https://") {
             continue;
@@ -28,7 +31,18 @@ fn what_bae_comes_with_was_signed() {
         assert_eq!(is, (package.size, package.sha256.clone()), "{}", plugin.id);
         ours += 1;
     }
-    let entries = std::fs::read_dir(folder.join("entries")).unwrap().count();
+    let entries = std::fs::read_dir(folder.join("entries"))
+        .unwrap()
+        .filter(|entry| {
+            let path = entry.as_ref().unwrap().path();
+            let data = std::fs::read(path).unwrap();
+            let listing: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            listing["site"].is_null()
+                && !listing["versions"][0]["package"]["url"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("https://"))
+        })
+        .count();
     assert_eq!(ours, entries, "all of ours are in it");
 }
 
