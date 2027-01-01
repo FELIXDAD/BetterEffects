@@ -1,0 +1,35 @@
+name: Market checks all018
+on:
+  push:
+    branches: [tmp/market018-all018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check all018
+        if: always()
+        run: |
+          git checkout -q 8c4ce0615e4262c6c1348cc14ccd2165df8d6c45
+          failed=0
+          cargo clippy --locked -p bae-ui-market -p bae-market -p bae-plugin --all-targets --no-deps -- -D warnings || failed=1
+          cargo test --locked -p bae-ui-market -p bae-market -p bae-plugin --lib -- equal_names_keep_input_order_in_each_group_and_unknown_kinds_stay_visible catalog_and_installation_share_ae_grants_in_manifest_order a_versioned_skin_can_inherit_the_entire_palette || failed=1
+          exit $failed
