@@ -1669,6 +1669,10 @@ impl HostCalls {
             "util/scrypt" => Some(bae_cep::node::scrypt(&args)),
             "util/aes" => Some(bae_cep::node::aes(&args)),
             "util/power" => Some(bae_cep::node::power(&args)),
+            "util/mousePosition" => Some(match bae_platform::system::pointer_position() {
+                Some([x, y]) => json!({"err": 0, "data": {"x": x, "y": y}}),
+                None => json!({"err": 1}),
+            }),
             "util/system" => Some(json!({ "err": 0, "data": computer() })),
             "util/openURL" => {
                 let url = args.get("url").and_then(|u| u.as_str()).unwrap_or("");

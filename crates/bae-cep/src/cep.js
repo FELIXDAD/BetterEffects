@@ -183,6 +183,9 @@
       });
     },
   };
+  window.__bae_cep.mousePosition = function () {
+    return JSON.stringify(host("util/mousePosition").data || null);
+  };
   var unloadCallbacks = [];
   cep.util = {
     NO_ERROR: 0,

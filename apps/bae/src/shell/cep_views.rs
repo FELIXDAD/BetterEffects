@@ -46,19 +46,39 @@ fn cep_profile(cache: &std::path::Path) -> std::path::PathBuf {
         FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_FLAG_BACKUP_SEMANTICS,
     };
 
-    if let Ok(exe) = std::env::current_exe() {
-        let legacy = exe.with_added_extension("WebView2");
-        if legacy.is_dir()
+    let usable = |path: &std::path::Path| {
+        path.is_dir()
             && std::fs::OpenOptions::new()
                 .access_mode(FILE_ADD_FILE.0 | FILE_ADD_SUBDIRECTORY.0)
                 .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
-                .open(&legacy)
+                .open(path)
                 .is_ok()
-        {
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        let legacy = exe.with_added_extension("WebView2");
+        if usable(&legacy) {
             return legacy;
         }
     }
-    cache.join("cep")
+    // WebView2 can display an OS error before the builder returns. Check
+    // the cache too, without writing a probe into an existing profile.
+    let profile = cache.join("cep");
+    if std::fs::create_dir_all(&profile).is_ok() && usable(&profile) {
+        return profile;
+    }
+    for fallback in [
+        Some(cache.join("cep-webview")),
+        std::env::var_os("LOCALAPPDATA")
+            .map(|p| std::path::PathBuf::from(p).join("BAE/Cache/cep-webview")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if std::fs::create_dir_all(&fallback).is_ok() && usable(&fallback) {
+            return fallback;
+        }
+    }
+    profile
 }
 
 /// The address of `loaded`'s page.
@@ -1351,4 +1371,16 @@ fn answer(host: &crate::cep::PageCalls, path: &str, body: &[u8]) -> Response<Vec
         let json = "application/json; charset=utf-8";
         (a.to_string().into_bytes(), json)
     }))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_panel_never_starts_webview_with_a_blocked_profile() {
+    let cache = tempfile::tempdir().unwrap();
+    let blocked = cache.path().join("cep");
+    std::fs::write(&blocked, b"untouched").unwrap();
+    let chosen = cep_profile(cache.path());
+    assert_ne!(chosen, blocked);
+    assert_eq!(std::fs::read(blocked).unwrap(), b"untouched");
+    assert!(chosen.is_dir());
 }

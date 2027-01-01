@@ -234,6 +234,7 @@ struct State {
     events: Mutex<Vec<(String, String)>>,
     settings: Mutex<Settings>,
     settings_file: Option<PathBuf>,
+    shortcut_file: std::sync::OnceLock<fn() -> Option<String>>,
     queue: crate::SharedRenderQueue,
     /// The render queue's templates.
     templates: Mutex<Option<Arc<crate::render_queue::Store>>>,
@@ -342,6 +343,7 @@ impl Desktop {
             events: Mutex::default(),
             settings: Mutex::new(settings),
             settings_file: file,
+            shortcut_file: Default::default(),
             queue,
             templates: Mutex::default(),
             project,
@@ -1138,6 +1140,11 @@ impl Desktop {
         }
     }
 
+    /// Resolve the host's shortcut file only on an explicit preference read.
+    pub fn use_shortcut_file(&self, read: fn() -> Option<String>) {
+        let _ = self.0.shortcut_file.set(read);
+    }
+
     fn setting(&self, op: &str, args: &Value) -> Result<Value> {
         let section = args["section"]
             .as_str()
@@ -1145,7 +1152,16 @@ impl Desktop {
         let key = args["key"].as_str().ok_or("expected setting name")?;
         let mut settings = self.0.settings.lock().unwrap();
         if op == "setting" {
-            return Ok(json!(settings.get(section).and_then(|s| s.get(key))));
+            let saved = settings.get(section).and_then(|s| s.get(key));
+            if saved.is_none()
+                && section == "Preferences/General Section"
+                && key == "Shortcut File Location"
+                && let Some(read) = self.0.shortcut_file.get()
+            {
+                drop(settings);
+                return Ok(json!(read()));
+            }
+            return Ok(json!(saved));
         }
         let value = args["value"].as_str().ok_or("expected setting text")?;
         if settings
@@ -1259,6 +1275,7 @@ impl bae_script::ScriptApplication for Desktop {
             "setting" | "saveSetting" => self.setting(op, args),
             "projectFile" => Ok(json!(self.0.project.get())),
             "projectDirty" => Ok(json!(self.0.project.dirty())),
+            "mousePosition" => Ok(json!(bae_platform::system::pointer_position())),
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
             "framePixels" | "beginFrame" | "takeFrame" => self.plugin_frame(stage, op, args),
@@ -1481,6 +1498,17 @@ mod settings_tests {
             bae_ui::files::ProjectFile::default(),
             Some(file.to_owned()),
         )
+    }
+
+    #[test]
+    fn shortcut_preference_uses_the_host_only_until_a_script_saves_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let d = desktop(&temp.path().join("settings.json"));
+        let args = json!({"section":"Preferences/General Section", "key":"Shortcut File Location", "value":"Own.txt"});
+        d.use_shortcut_file(|| Some("Keys.txt".into()));
+        assert_eq!(d.setting("setting", &args).unwrap(), "Keys.txt");
+        d.setting("saveSetting", &args).unwrap();
+        assert_eq!(d.setting("setting", &args).unwrap(), "Own.txt");
     }
 
     fn get(d: &Desktop, key: &str) -> Value {

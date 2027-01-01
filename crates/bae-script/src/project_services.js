@@ -774,6 +774,7 @@
   var facts = {
     appName:"After Effects", areToolTipsEnabled:true, buildNumber:2, isAnalyticsEnabled:false, isBeta:false,
     isProfessionalVersion:true, isStagingEnvironment:false, isUISuppressed:false,
+    get mousePosition() {return g.ScriptUI.environment.mousePosition;},
     get memoryInUse() {return host("memoryInUse");},
     // GpuAccelType: Metal or OpenCL, and software.
     get availableGPUAccelTypes() {return [__lib.host("os") === "Mac OS" ? 1814 : 1812, 1816];}

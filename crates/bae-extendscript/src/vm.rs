@@ -268,6 +268,8 @@ pub struct Vm {
     /// catch that.
     halted: bool,
     access_log: Option<Box<AccessLog>>,
+    /// Allow object accessor syntax in scripts sent by a CEP page.
+    pub page_accessors: bool,
     ticks: u32,
     /// The file errors name.
     pub file: Rc<str>,
@@ -277,11 +279,11 @@ pub struct Vm {
 
 /// Source text or JSXBIN (`eval("@JSXBIN@…")` runs it, as in AE) as a
 /// syntax tree.
-fn read_source(text: &str) -> Result<crate::ast::Script, String> {
+fn read_source(text: &str, accessors: bool) -> Result<crate::ast::Script, String> {
     if crate::jsxbin::is_jsxbin(text) {
         crate::jsxbin::read(text)
     } else {
-        crate::parser::parse(text).map_err(|e| e.message)
+        crate::parser::parse_script(text, accessors).map_err(|e| e.message)
     }
 }
 
@@ -372,6 +374,7 @@ impl Vm {
             deadline: None,
             halted: false,
             access_log: None,
+            page_accessors: false,
             ticks: 0,
             pc: 0,
             regexps: None,
@@ -3588,7 +3591,7 @@ impl Vm {
             return Ok(args.into_iter().next().unwrap_or(Value::Undefined));
         };
         let text = source.to_rust();
-        let script = match read_source(&text) {
+        let script = match read_source(&text, self.page_accessors) {
             Ok(s) => s,
             Err(message) => return self.throw(ErrorKind::Syntax, &message),
         };
@@ -3632,7 +3635,7 @@ impl Vm {
 
     /// Runs eval code at global scope (indirect `eval`, `new Function`).
     pub fn global_eval(&mut self, text: &str) -> Result<Value, Value> {
-        let script = match read_source(text) {
+        let script = match read_source(text, self.page_accessors) {
             Ok(s) => s,
             Err(message) => return self.throw(ErrorKind::Syntax, &message),
         };
