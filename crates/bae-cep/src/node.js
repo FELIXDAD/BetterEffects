@@ -30,6 +30,13 @@
 
   // ---- buffer ----
 
+  // Node's byte-to-text conversions keep an initial U+FEFF. Only the module
+  // loader strips it. A streaming decoder needs its own partial character.
+  function utf8Decoder() {
+    return new TextDecoder("utf-8", { ignoreBOM: true });
+  }
+  var bufferDecoder;
+
   function encodingName(encoding) {
     switch (String(encoding || "utf8").toLowerCase()) {
       case "utf8":
@@ -193,7 +200,8 @@
       var bytes = this.subarray(start || 0, end === undefined ? this.length : end);
       switch (encodingName(encoding)) {
         case "utf8":
-          return new TextDecoder("utf-8").decode(bytes);
+          if (!bufferDecoder) bufferDecoder = utf8Decoder();
+          return bufferDecoder.decode(bytes);
         case "hex":
           return Array.prototype.map
             .call(bytes, function (b) {
@@ -1152,7 +1160,7 @@
 
   function StringDecoder(encoding) {
     this.encoding = encodingName(encoding);
-    this._decoder = this.encoding === "utf8" ? new TextDecoder("utf-8") : null;
+    this._decoder = this.encoding === "utf8" ? utf8Decoder() : null;
     this._rest = [];
   }
   // The bytes that make whole characters: the others wait for what comes next.
