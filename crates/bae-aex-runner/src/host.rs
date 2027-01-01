@@ -8245,6 +8245,34 @@ fn number(v: f32) -> f64 {
     f64::from(v.clamp(f32::MIN, f32::MAX))
 }
 
+fn slider_info(def: &ae::PF_ParamDef) -> Option<Box<bae_aex_host::params::SliderInfo>> {
+    // SAFETY: only inspect the fields of the registered slider type.
+    let (text, description, exponent): (&[c_char], &[c_char], Option<f32>) = unsafe {
+        match def.param_type {
+            ae::PF_Param_SLIDER => (&def.u.sd.value_str, &def.u.sd.value_desc, None),
+            ae::PF_Param_FIX_SLIDER => (&def.u.fd.value_str, &def.u.fd.value_desc, None),
+            ae::PF_Param_FLOAT_SLIDER => {
+                let d = &def.u.fs_d;
+                let exponent = (d.useExponent != 0
+                    && d.exponent.is_finite()
+                    && d.exponent > 0.0
+                    && d.exponent != 1.0)
+                    .then_some(d.exponent);
+                (&[], &d.value_desc, exponent)
+            }
+            _ => return None,
+        }
+    };
+    if text.first().is_none_or(|&b| b == 0) && description[0] == 0 && exponent.is_none() {
+        return None;
+    }
+    Some(Box::new(bae_aex_host::params::SliderInfo {
+        text: c_text(text),
+        description: c_text(description),
+        exponent,
+    }))
+}
+
 /// A parameter definition in BAE's words.
 fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
     let t = def.param_type;
@@ -8365,6 +8393,7 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
             radio_button: has(ui, ae::PF_PUI_RADIO_BUTTON as i64),
             invisible: has(ui, ae::PF_PUI_INVISIBLE as i64),
         },
+        slider_info: slider_info(def),
         custom_ui_size: (has(ui, ae::PF_PUI_TOPIC as i64) || has(ui, ae::PF_PUI_CONTROL as i64))
             .then_some((def.ui_width as u16, def.ui_height as u16)),
     }
@@ -8385,6 +8414,38 @@ pub(crate) mod tests {
         assert_eq!(number(f32::INFINITY), f64::from(f32::MAX));
         assert_eq!(number(f32::NEG_INFINITY), f64::from(f32::MIN));
         assert_eq!(number(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn slider_display_survives_registration_and_wire_round_trip() {
+        // SAFETY: zero-initialized parameters, one active slider arm at a time.
+        unsafe {
+            let mut d: ae::PF_ParamDef = std::mem::zeroed();
+            d.param_type = ae::PF_Param_SLIDER;
+            assert!(descriptor(1, &d).slider_info.is_none());
+            d.u.sd.value_str[0] = 65;
+            d.u.sd.value_desc[0] = 66;
+            for ty in [ae::PF_Param_SLIDER, ae::PF_Param_FIX_SLIDER] {
+                d.param_type = ty;
+                let info = descriptor(1, &d).slider_info.unwrap();
+                assert_eq!((info.text.as_str(), info.description.as_str()), ("A", "B"));
+            }
+            d = std::mem::zeroed();
+            d.param_type = ae::PF_Param_FLOAT_SLIDER;
+            d.u.fs_d.exponent = 2.0;
+            assert!(descriptor(1, &d).slider_info.is_none());
+            d.u.fs_d.useExponent = 1;
+            d.u.fs_d.value_desc[0] = 67;
+            let stored = serde_json::to_vec(&descriptor(1, &d)).unwrap();
+            let received: ParamDescriptor = serde_json::from_slice(&stored).unwrap();
+            let info = received.slider_info.unwrap();
+            assert_eq!(info.exponent, Some(2.0));
+            assert_eq!(info.description, "C");
+            for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+                d.u.fs_d.exponent = bad;
+                assert_eq!(descriptor(1, &d).slider_info.unwrap().exponent, None);
+            }
+        }
     }
 
     #[test]

@@ -266,6 +266,18 @@ pub enum ParamKind {
     NoData,
 }
 
+/// Optional display data supplied by legacy and floating-point sliders.
+/// The numeric model value remains in the parameter's units.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SliderInfo {
+    /// Legacy text accompanying the current number.
+    pub text: String,
+    /// Qualitative description from the plug-in.
+    pub description: String,
+    /// The enabled, finite, positive exponent, if any.
+    pub exponent: Option<f32>,
+}
+
 /// One parameter definition as received during `PARAM_SETUP`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ParamDescriptor {
@@ -285,6 +297,9 @@ pub struct ParamDescriptor {
     pub flags: ParamFlags,
     /// UI flags.
     pub ui: ParamUiFlags,
+    /// Absent for sliders with ordinary numeric display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slider_info: Option<Box<SliderInfo>>,
     /// Custom UI area size for `topic`/`control` custom drawing.
     pub custom_ui_size: Option<(u16, u16)>,
 }
@@ -596,6 +611,7 @@ mod tests {
             flags: ParamFlags::default(),
             ui: ParamUiFlags::default(),
             custom_ui_size: None,
+            slider_info: None,
         }
     }
 

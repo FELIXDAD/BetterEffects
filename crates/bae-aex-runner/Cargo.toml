@@ -159,5 +159,9 @@ crate-type = ["cdylib"]
 name = "aeio_reader"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "slider_answers"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

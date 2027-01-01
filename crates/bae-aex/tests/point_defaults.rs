@@ -31,6 +31,7 @@ fn param(index: u32, kind: ParamKind) -> ParamDescriptor {
         flags: ParamFlags::default(),
         ui: ParamUiFlags::default(),
         custom_ui_size: None,
+        slider_info: None,
     }
 }
 

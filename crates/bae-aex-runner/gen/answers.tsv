@@ -124,3 +124,7 @@ AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	当场画好再给，不是先给旧的
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	当场画好再给，不是先给旧的
 field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧缓存键，旧缓存未保存自报版本时沿用文件版本
+field	value_str	part	回传登记文字，在参数名提示中保留文字和描述，AE 显示位置待核
+field	value_desc	part	回传登记文字，在参数名提示中保留文字和描述，AE 显示位置待核
+field	useExponent	part	启用正指数时展开滑块双向换算，数值输入仍用原单位，AE 曲线待核
+field	exponent	part	启用正指数时展开滑块双向换算，数值输入仍用原单位，AE 曲线待核
