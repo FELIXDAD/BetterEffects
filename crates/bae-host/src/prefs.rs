@@ -14,15 +14,18 @@ pub fn open(dirs: &AppDirs) -> PrefsStore {
     open_for_launch(dirs).0
 }
 
-/// A missing file is a first launch only when AE did not supply preferences.
-/// Reuse the load result so opening the window needs no second disk probe.
+/// Use the original load result. Importing scripting permissions may
+/// immediately save a new file, but this is still the user's first launch.
 pub fn open_for_launch(dirs: &AppDirs) -> (PrefsStore, bool) {
+    open_importing(dirs, crate::ae_prefs::import_scripting)
+}
+
+fn open_importing(dirs: &AppDirs, import: impl FnOnce(&PrefsStore)) -> (PrefsStore, bool) {
     let (store, status) = PrefsStore::open(dirs.config_file(bae_prefs::FILE_NAME));
-    // First launch: the scripting preferences come from After Effects.
-    if status == LoadStatus::Missing {
-        crate::ae_prefs::import_scripting(&store);
+    let fresh = status == LoadStatus::Missing;
+    if fresh {
+        import(&store);
     }
-    let fresh = status == LoadStatus::Missing && store.generation() == 0;
     (store, fresh)
 }
 
@@ -104,6 +107,23 @@ fn details(limits: &Limits) -> Vec<(&'static str, serde_json::Value)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn importing_ae_script_settings_keeps_the_first_workspace_choice() {
+        let home = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under_root(home.path());
+        let key = "scripting_expressions.allow_scripts_to_write_files";
+        let (store, fresh) = open_importing(&dirs, |store| {
+            let mut prefs = (*store.current()).clone();
+            assert!(prefs.set(key, true));
+            store.set(prefs).unwrap();
+        });
+        assert!(store.current().bool(key));
+        assert!(fresh);
+        let (old, fresh) = open_importing(&dirs, |_| panic!("unexpected AE import on upgrade"));
+        assert!(!fresh);
+        assert!(old.current().bool(key));
+    }
 
     /// Every level goes to Preferences and comes back as the same numbers, once one of them
     /// is changed there.

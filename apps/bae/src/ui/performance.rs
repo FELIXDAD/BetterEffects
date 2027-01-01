@@ -277,6 +277,8 @@ impl FirstLevel {
             }
             ui.add_space(10.0);
             let mut started = false;
+            let mut fixed = dialog::fixed_footer(ui);
+            let ui = fixed.as_mut().unwrap_or(ui);
             // (The sentence is level with the button, which is the higher of the two.)
             ui.spacing_mut().interact_size.y = dialog::CONTROL_H;
             ui.horizontal(|ui| {

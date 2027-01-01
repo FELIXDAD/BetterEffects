@@ -1333,13 +1333,6 @@ impl SettingsDialog {
             || self.draft.str(bae_prefs::keys::SKIN) == crate::skin::ADOBE;
         let enabled = !p.unsupported && self.draft.enabled(p) && adobe;
         let row = ui.scope(|ui| {
-            // Reserve the scroll extent, but do not paint a partial field at
-            // the lower edge of Appearance. Scrolling reveals the whole row.
-            if self.page() == "appearance"
-                && ui.cursor().top() + dialog::CONTROL_H > ui.clip_rect().bottom()
-            {
-                ui.set_invisible();
-            }
             dialog::enabled_ui(ui, enabled, |ui| {
                 line(ui, tall_kind(&p.kind), |ui| {
                     if p.indent && !self.shared {

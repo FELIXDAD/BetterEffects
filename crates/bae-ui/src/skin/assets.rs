@@ -19,19 +19,6 @@ impl PartialEq for Resources {
     }
 }
 
-#[test]
-fn comparing_resources_uses_only_the_precomputed_content_key() {
-    let a = Resources {
-        key: "shared".into(),
-        ..Resources::default()
-    };
-    let mut b = a.clone();
-    b.files.insert("background.png".into(), vec![1]);
-    assert_eq!(a, b);
-    b.key = "different".into();
-    assert_ne!(a, b);
-}
-
 /// Read only a regular file. Reject links in the package, including the
 /// icons directory, and limit actual bytes even if a file is being replaced.
 fn read(path: &Path, max: usize) -> Result<Vec<u8>, String> {
@@ -167,6 +154,19 @@ fn decode(name: &str, bytes: &[u8]) -> image::ImageResult<egui::ColorImage> {
 mod tests {
     use super::*;
     use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+
+    #[test]
+    fn comparing_resources_uses_only_the_precomputed_content_key() {
+        let a = Resources {
+            key: "shared".into(),
+            ..Resources::default()
+        };
+        let mut b = a.clone();
+        b.files.insert("background.png".into(), vec![1]);
+        assert_eq!(a, b);
+        b.key = "different".into();
+        assert_ne!(a, b);
+    }
 
     fn png(width: u32) -> Vec<u8> {
         let mut bytes = Vec::new();

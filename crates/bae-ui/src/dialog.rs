@@ -487,26 +487,27 @@ pub fn buttons_labeled(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) ->
     button_row(ui, ok_enabled, ok, cancel)
 }
 
+/// Reserve the same non-scrolling footer for forms with a single action.
+/// On a form that fits, draw directly on the original UI.
+pub fn fixed_footer(ui: &mut Ui) -> Option<Ui> {
+    let id = ui.layer_id().id.with("button_row");
+    let rect = ui
+        .data_mut(|d| d.remove_temp::<Option<Rect>>(id))
+        .flatten()?;
+    let mut fixed = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    fixed.set_clip_rect(rect);
+    Some(fixed)
+}
+
 /// [`buttons_labeled`] without the space above, for a row that has something
 /// at its left.
 pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outcome {
-    // A scrollable form reserves this strip outside the scrolling clip.
-    let footer = ui.layer_id().id.with("button_row");
-    let mut fixed;
-    let ui = if let Some(rect) = ui
-        .data_mut(|d| d.remove_temp::<Option<Rect>>(footer))
-        .flatten()
-    {
-        fixed = ui.new_child(
-            UiBuilder::new()
-                .max_rect(rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        fixed.set_clip_rect(rect);
-        &mut fixed
-    } else {
-        ui
-    };
+    let mut fixed = fixed_footer(ui);
+    let ui = fixed.as_mut().unwrap_or(ui);
     let mut out = Outcome::None;
     // One row high: a right-to-left layout straight in a vertical one would
     // take all the height the window offers and leave a gap above the row.
