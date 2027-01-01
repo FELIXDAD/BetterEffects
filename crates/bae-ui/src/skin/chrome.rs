@@ -2,16 +2,15 @@
 use super::SkinStyle;
 
 pub(crate) fn apply(style: SkinStyle) {
-    let _ = style;
-    // Header
+    crate::titlebar::bind_header(style);
 
-    // Tabs
+    crate::dock::bind_tabs(style);
 
-    // Button
+    crate::dialog::bind_buttons(style);
 
-    // Dropdown
+    crate::widgets::bind_dropdown(style);
 
-    // Slider
+    crate::widgets::bind_slider(style);
 
-    // Switch
+    crate::widgets::bind_switch(style);
 }
