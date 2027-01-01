@@ -643,13 +643,15 @@ fn providers(
                 && !entries.is_empty()
                 && let Some(rank) = order.iter().position(|file| file == path)
             {
-                registered.push((rank, path, entries));
+                // Typically only one file has an Artisan. Insert the rare
+                // provider in scan order without another whole-table sort.
+                let at = registered.partition_point(|(n, ..)| *n < rank);
+                registered.insert(at, (rank, path, entries));
             }
         }
     }
     // The cache sorts by path. Respect the original folder search order
     // instead, without changing which file formats get priority.
-    registered.sort_unstable_by_key(|(rank, ..)| *rank);
     let mut renderers = Renderers::default();
     for (_, path, entries) in registered {
         for entry in entries {
