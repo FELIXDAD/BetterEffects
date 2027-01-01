@@ -320,6 +320,22 @@ impl ShapeDrag {
         Some(g)
     }
 
+    pub(super) fn previews_mask(&self) -> bool {
+        matches!(self.target, Target::Mask(_))
+            && matches!(self.tool, Tool::Rectangle | Tool::Ellipse)
+    }
+
+    pub(super) fn mask_preview(&self) -> Option<crate::live_preview::DraftMask> {
+        let Target::Mask(layer) = &self.target else {
+            return None;
+        };
+        let g = self.geometry()?;
+        Some(crate::live_preview::DraftMask {
+            layer: layer.clone(),
+            shape: g.to_path(g.position).ok()?,
+        })
+    }
+
     /// The live outline.
     pub(crate) fn paint(&self, painter: &Painter, view: &View) {
         let Some(g) = self.geometry() else {
@@ -652,6 +668,18 @@ pub(super) fn frame(
             ));
         }
     }
+    follow(slot, ui, resp, cx, session, info, view);
+}
+
+pub(super) fn follow(
+    slot: &mut Option<ShapeDrag>,
+    ui: &Ui,
+    resp: &Response,
+    cx: &mut PanelContext<'_>,
+    session: &SharedSession,
+    info: &CompInfo,
+    view: &View,
+) {
     let Some(drag) = slot.as_mut() else {
         return;
     };
@@ -707,6 +735,7 @@ pub(super) fn frame(
     }
     if resp.drag_stopped() || !down {
         let d = slot.take().expect("checked above");
+        let tools = crate::tools::shared(cx.resources);
         let options = tools.lock().options.clone();
         d.commit(cx, session, info, &options);
         // Each tool remembers its last roundness / points (AE-SHP-052/053).
