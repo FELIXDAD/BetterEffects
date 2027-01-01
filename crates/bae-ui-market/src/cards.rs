@@ -8,7 +8,7 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, dialog, tr, widgets};
 use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use crate::panel::{MarketPanel, PAD};
+use crate::panel::MarketPanel;
 use crate::place::{self, Place};
 use crate::service::Service;
 use crate::shelves::{self, On};
@@ -142,10 +142,6 @@ impl MarketPanel {
             let state = service.state();
             (state.catalog.clone(), state.looking, state.offline.clone())
         };
-        let area = ui.max_rect().shrink2(vec2(PAD, 0.0));
-        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let ui = &mut ui;
-        ui.add_space(12.0);
         if let Some(offline) = &offline {
             match catalog.as_ref().map(|c| c.published.as_str()) {
                 Some(date) if offline.away => away_ui(ui, service, date),
@@ -169,9 +165,11 @@ impl MarketPanel {
             }
             return;
         };
-        let groups = shelves::groups(&catalog);
         let mut found = catalog.search(&self.search, None);
-        found.retain(|listing| on.has(&groups, &listing.places()));
+        if on != On::All {
+            let groups = shelves::groups(&catalog);
+            found.retain(|listing| on.has(&groups, &shelves::places(listing)));
+        }
         if self.search.trim().is_empty() {
             // (What is not there yet comes first: the rest is found where it is used.)
             let state = service.state();
@@ -188,11 +186,16 @@ impl MarketPanel {
             }
             return;
         }
-        let width = ui.available_width() - 10.0;
+        let width = (ui.available_width() - 10.0).max(0.0);
         let columns = (((width + GAP) / (NARROWEST + GAP)).floor() as usize).max(1);
         let card = (width - GAP * (columns - 1) as f32) / columns as f32;
         let picture_h = (card * 9.0 / 16.0).round();
-        let size = vec2(card, picture_h + TEXT_H);
+        let extra = if self.stacked {
+            dialog::CONTROL_H + 4.0
+        } else {
+            0.0
+        };
+        let size = vec2(card, picture_h + TEXT_H + extra);
         let rows = found.len().div_ceil(columns);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -256,15 +259,23 @@ impl MarketPanel {
             .rect_stroke(rect, RADIUS, Stroke::new(1.0, edge), StrokeKind::Inside);
         let text = Rect::from_min_max(pos2(rect.left(), picture.bottom()), rect.max)
             .shrink2(vec2(11.0, 9.0));
-        // The button first: the name has what it leaves.
+        // On a narrow panel the title has its own line.
         let offer = offer(service, &listing.id);
         let mut row = text;
         row.set_height(dialog::CONTROL_H);
+        let mut title = row;
+        if self.stacked {
+            row = row.translate(vec2(0., dialog::CONTROL_H + 4.));
+        }
         let mut buttons = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(row)
                 .id_salt(&listing.id)
-                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                .layout(if self.stacked {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                } else {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                }),
         );
         let taken = if let Some(site) = listing.website() {
             website_button(&mut buttons, site, name);
@@ -272,18 +283,12 @@ impl MarketPanel {
         } else {
             offer_button(&mut buttons, offer, name)
         };
-        let left = row.right() - buttons.min_rect().width() - 8.0;
+        if !self.stacked {
+            title.max.x = buttons.min_rect().left() - 8.;
+        }
         let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
         let p = ui.painter();
-        let room = Rect::from_min_max(row.min, pos2(left, row.bottom()));
-        widgets::clipped_text(
-            p,
-            room.left_center(),
-            name,
-            bold,
-            color::TEXT_STRONG,
-            room.width(),
-        );
+        clipped(&resp, p, title, name, bold, color::TEXT_STRONG);
         let speed = service.state().jobs.get(&listing.id).map(|job| job.speed());
         let failed = service.state().failed.get(&listing.id).cloned();
         let (words, ink) = match &failed {
@@ -301,13 +306,10 @@ impl MarketPanel {
         }
         let mut foot = text;
         foot.min.y = text.bottom() - dialog::CONTROL_H + 4.0;
-        p.text(
-            foot.left_top() - vec2(0.0, 5.0),
-            Align2::LEFT_BOTTOM,
-            by,
-            theme::small(),
-            color::TEXT_DIM,
-        );
+        let mut by_row = text;
+        by_row.max.y = foot.top() - 5.;
+        by_row.min.y = by_row.max.y - ui.fonts_mut(|f| f.row_height(&theme::small()));
+        clipped(&resp, p, by_row, &by, theme::small(), color::TEXT_DIM);
         let mut foot = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(foot)
@@ -415,6 +417,29 @@ impl MarketPanel {
 
 pub(crate) const TOO_SLOW: &str = "Too slow for this graphics card, switched off";
 
+/// Single-line card labels use the whole row as a hover target, even on the ellipsis.
+pub(crate) fn clipped(
+    response: &egui::Response,
+    p: &egui::Painter,
+    row: Rect,
+    text: &str,
+    font: egui::FontId,
+    ink: Color32,
+) {
+    if row.width() < 1. {
+        return;
+    }
+    if response.hover_pos().is_some_and(|at| row.contains(at))
+        && p.layout_no_wrap(text.to_owned(), font.clone(), ink)
+            .size()
+            .x
+            > row.width()
+    {
+        response.clone().on_hover_text(text);
+    }
+    widgets::clipped_text(p, row.left_center(), text, font, ink, row.width());
+}
+
 /// `text` in what is left of a row, cut where it ends.
 fn line_ui(ui: &mut Ui, text: &str, ink: Color32) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
@@ -471,11 +496,16 @@ pub(crate) fn lines(
 /// A line in the middle of an empty page.
 pub(crate) fn empty(ui: &Ui, text: &str) {
     let rect = ui.available_rect_before_wrap();
-    ui.painter().text(
-        pos2(rect.center().x, rect.top() + rect.height() * 0.4),
-        Align2::CENTER_CENTER,
-        text,
+    let words = ui.painter().layout(
+        text.to_owned(),
         theme::body(),
+        color::TEXT_DIM,
+        rect.width().max(0.),
+    );
+    let center = pos2(rect.center().x, rect.top() + rect.height() * 0.4);
+    ui.painter().galley(
+        Align2::CENTER_CENTER.anchor_size(center, words.size()).min,
+        words,
         color::TEXT_DIM,
     );
 }
@@ -484,9 +514,9 @@ pub(crate) fn empty(ui: &Ui, text: &str) {
 fn away_ui(ui: &mut Ui, service: &Arc<Service>, date: &str) {
     let text = tr("GitHub cannot be reached now. This is the list of {date}.");
     let text = egui::RichText::new(text.replace("{date}", date));
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(text.font(theme::small()).color(color::TEXT_DIM));
+        ui.add(egui::Label::new(text.font(theme::small()).color(color::TEXT_DIM)).wrap());
         if widgets::link(ui, tr("Try Again")).clicked() {
             service.check_now();
         }

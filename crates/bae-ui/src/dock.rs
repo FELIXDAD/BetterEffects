@@ -1079,6 +1079,22 @@ fn least(node: &Node, axis: Axis) -> f32 {
     }
 }
 
+/// The market needs room for a second toolbar row. Keep the smaller
+/// minimum for every other floating window and for docked panels.
+fn floating_minimum(root: &Node, title_h: f32) -> Vec2 {
+    fn has_market(node: &Node) -> bool {
+        match node {
+            Node::Frame(f) => f.tabs.iter().any(|id| id.kind() == crate::PLUGIN_MARKET),
+            Node::Split { children, .. } => children.iter().any(has_market),
+        }
+    }
+    if has_market(root) {
+        vec2(360., 320.)
+    } else {
+        vec2(120., 80. + title_h)
+    }
+}
+
 /// The active panel of the first frame under `node`.
 fn first_tab(node: &Node) -> Option<PanelId> {
     match node {
@@ -3117,6 +3133,7 @@ impl Dock {
             return;
         };
         let title_h = metrics::FLOATING_TITLE_H;
+        let minimum = floating_minimum(&fl.root, title_h);
         let area_id = self.window_id(window);
         let screen = ctx.content_rect();
         let mut size = vec2(fl.size[0], fl.size[1] + title_h);
@@ -3124,6 +3141,7 @@ impl Dock {
             // A new one is not larger than the app window.
             size = size.min(screen.size() - Vec2::splat(16.0));
         }
+        size = size.max(minimum);
         let pos = fl.pos.map(Pos2::from).unwrap_or_else(|| {
             // New windows cascade from the middle of the app window.
             (screen.center() - size / 2.0 + Vec2::splat(24.0 * (n % 8) as f32)).max(screen.min)
@@ -3147,7 +3165,7 @@ impl Dock {
             .fade_in(false)
             .fade_out(false)
             .default_size(size)
-            .min_size(vec2(120.0, 80.0 + title_h))
+            .min_size(minimum)
             .current_pos(pos)
             // While it follows the pointer it shows above the drop zones and
             // lets the pointer through to the panels below.
@@ -3159,7 +3177,7 @@ impl Dock {
                 .memory(|m| m.area_rect(area_id))
                 .map_or(size, |r| r.size());
             // One frame at exactly this size: egui keeps it afterwards.
-            let grown = (now + delta).max(vec2(120.0, 80.0 + title_h));
+            let grown = (now + delta).max(minimum);
             win = win.min_size(grown).max_size(grown);
         }
         let mut close = false;
@@ -3234,18 +3252,19 @@ impl Dock {
             .unwrap_or_default();
         // The window holds its title bar where the app draws it (macOS).
         let bar = vec2(0.0, crate::titlebar::height());
+        let minimum = floating_minimum(&fl.root, bar.y);
         let mut builder = ViewportBuilder::default()
             .with_title(title.clone())
             // AE's floating panel windows show no title, only the buttons.
             .with_title_shown(false)
-            .with_inner_size(Vec2::from(fl.size) + bar)
-            .with_min_inner_size(vec2(120.0, 80.0) + bar);
+            .with_inner_size((Vec2::from(fl.size) + bar).max(minimum))
+            .with_min_inner_size(minimum);
         builder = crate::titlebar::without_system_bar(builder);
         if let Some(i) = self.grow.iter().position(|(w, _)| *w == window) {
             let (_, delta) = self.grow.remove(i);
             // The OS window takes the new size (and stays resizable).
-            let size = (vec2(fl.size[0], fl.size[1]) + delta).max(vec2(120.0, 80.0));
-            builder = builder.with_inner_size(size + bar);
+            let size = Vec2::from(fl.size) + delta + bar;
+            builder = builder.with_inner_size(size.max(minimum));
         }
         if let Some(pos) = fl.pos {
             builder = builder.with_position(pos);
@@ -4820,6 +4839,23 @@ mod tests {
     }
 
     #[test]
+    fn embedded_market_window_keeps_its_minimum_after_a_shrink() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(true);
+        let mut dock = Dock::new(ae_default());
+        let market = PanelId::new(crate::PLUGIN_MARKET);
+        dock.open_floating(market.clone(), vec2(240., 200.));
+        run(&ctx, &mut dock, vec![]);
+        assert!(dock.grow_floating(&market, vec2(-160., -140.)));
+        run(&ctx, &mut dock, vec![]);
+        let [w, h] = dock.layout.floating[0].size;
+        assert!(
+            w >= 360. && h + metrics::FLOATING_TITLE_H >= 320.,
+            "{w} {h}"
+        );
+    }
+
+    #[test]
     fn floating_windows_grow_for_their_panel() {
         let ctx = egui::Context::default();
         let mut dock = Dock::new(ae_default());
@@ -6170,6 +6206,18 @@ mod native_tests {
         let back = Layout::from_json(&dock.layout.to_json()).unwrap();
         assert_eq!(back.floating[0].pos, Some([1600.0, 672.0]));
         assert_eq!(back.floating[0].size, [300.0, 250.0]);
+    }
+
+    #[test]
+    fn native_market_window_clamps_restored_size_and_resize_limit() {
+        let ctx = context();
+        let mut dock = Dock::new(layout());
+        dock.open_floating(crate::PLUGIN_MARKET.into(), vec2(240., 160.));
+        pass(&ctx, &mut dock, &mut Host(Vec::new()), Vec::new());
+        let vid = dock.viewport_id(window_of(&dock, crate::PLUGIN_MARKET));
+        let built = BUILT.with(|b| b.borrow().get(&vid).cloned()).unwrap();
+        assert_eq!(built.inner_size, Some(vec2(360., 320.)));
+        assert_eq!(built.min_inner_size, built.inner_size);
     }
 
     /// Zoom In and Resize grows a floating window by what its panel asks;

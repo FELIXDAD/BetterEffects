@@ -12,13 +12,46 @@ use egui::{Align, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::cards::{Offer, TOO_SLOW, empty, offer, offer_button, strip_with_button};
 use crate::mine::{self, Entry, Mine, Order, Row};
-use crate::panel::{MarketPanel, PAD, name_of};
+use crate::panel::{MarketPanel, name_of};
 use crate::service::Service;
 use crate::{place, shelves};
 
 const ROW_H: f32 = 62.0;
 const HEAD_H: f32 = 30.0;
 const GAP: f32 = 6.0;
+
+/// A narrow row has its own action strip below the thumbnail and text.
+pub(crate) const INLINE_ACTIONS: f32 = 520.0;
+pub(crate) const ACTION_ROW: f32 = 36.0;
+
+/// Installed packages and discovered products both reserve a full row for narrow actions.
+pub(crate) fn action_row(
+    ui: &mut Ui,
+    header: Rect,
+    inline_left: f32,
+    padding: f32,
+    id: &str,
+) -> Ui {
+    let compact = header.width() < INLINE_ACTIONS;
+    let rect = if compact {
+        Rect::from_min_size(
+            header.left_bottom(),
+            vec2(header.width(), dialog::CONTROL_H),
+        )
+    } else {
+        Rect::from_min_max(pos2(inline_left, header.top()), header.max)
+    };
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(padding, 0.)))
+            .id_salt(id)
+            .layout(Layout::right_to_left(Align::Center).with_main_wrap(compact)),
+    );
+    if compact {
+        row.spacing_mut().item_spacing = vec2(6., 4.);
+    }
+    row
+}
 
 /// What is installed as the page needs it, and what it was made of. (That is kept: another one
 /// cannot take its place in the memory, and pass for it.)
@@ -36,7 +69,7 @@ pub(crate) struct Entries {
 /// Where `plugin` is listed first: as the market has it, else as its manifest says.
 fn place(catalog: Option<&Catalog>, plugin: &Installed) -> Shelf {
     let listed = catalog.and_then(|catalog| catalog.get(plugin.id()));
-    let listed = listed.and_then(|listing| listing.places().into_iter().next());
+    let listed = listed.and_then(|listing| shelves::places(listing).first().cloned());
     listed.unwrap_or_else(|| {
         let first = plugin.manifest.shelves().into_iter().next();
         let (kind, category) = first.unwrap_or(("effect", None));
@@ -143,10 +176,6 @@ impl MarketPanel {
             let state = service.state();
             (state.notice.clone(), state.looking)
         };
-        let area = ui.max_rect().shrink2(vec2(PAD, 0.0));
-        let mut ui = ui.new_child(UiBuilder::new().max_rect(area));
-        let ui = &mut ui;
-        ui.add_space(12.0);
         if let Some(notice) = notice {
             notice_ui(ui, service, &notice);
         }
@@ -185,43 +214,54 @@ impl MarketPanel {
         ui.horizontal(|ui| {
             let count = tr("{n} plug-ins").replace("{n}", &shown.to_string());
             ui.label(egui::RichText::new(count).color(color::TEXT_DIM));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let text = if looking { "Checking..." } else { "Check Now" };
-                if dialog::pill(ui, tr(text), false, !looking).clicked() {
-                    service.check_now();
-                    service.check_ae();
-                }
-                if updates > 0 {
-                    let text = tr("Update All ({n})").replace("{n}", &updates.to_string());
-                    if dialog::pill(ui, &text, true, true).clicked() {
-                        service.update_all();
-                        self.ae.update_all(service);
+            ui.with_layout(
+                Layout::right_to_left(Align::Center).with_main_wrap(true),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let text = if looking { "Checking..." } else { "Check Now" };
+                    if dialog::pill(ui, tr(text), false, !looking).clicked() {
+                        service.check_now();
+                        service.check_ae();
                     }
-                }
-                let titles = Order::ALL.map(|order| tr(order.title()));
-                let mut at = Order::ALL.iter().position(|o| *o == order).unwrap_or(0);
-                let width = widgets::dropdown_fit_width(ui, &titles);
-                widgets::dropdown(ui, "market order", &mut at, &titles, width);
-                self.order = Order::ALL[at];
-            });
+                    if updates > 0 {
+                        let text = tr("Update All ({n})").replace("{n}", &updates.to_string());
+                        if dialog::pill(ui, &text, true, true).clicked() {
+                            service.update_all();
+                            self.ae.update_all(service);
+                        }
+                    }
+                    let titles = Order::ALL.map(|order| tr(order.title()));
+                    let mut at = Order::ALL.iter().position(|o| *o == order).unwrap_or(0);
+                    let width = widgets::dropdown_fit_width(ui, &titles);
+                    widgets::dropdown(ui, "market order", &mut at, &titles, width);
+                    self.order = Order::ALL[at];
+                },
+            );
         });
         ui.add_space(8.0);
         if rows.is_empty() && scanned.is_empty() {
             empty(ui, tr("Nothing that is installed is called like that."));
             return;
         }
-        let height = |row: &Row| match row {
-            Row::Kind(..) => HEAD_H,
-            Row::One(_) => ROW_H + GAP,
-        };
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .id_salt(("market installed", mine.to_string()))
             .show_viewport(ui, |ui, view| {
+                let compact = ui.available_width() - 10. < INLINE_ACTIONS;
+                let height = |row: &Row| match row {
+                    Row::Kind(..) => HEAD_H,
+                    Row::One(n) if compact => {
+                        let plugin = &installed[*n];
+                        let extra = plugin.record.before.is_some()
+                            || !plugin.manifest.templates.is_empty()
+                            || entries[*n].has_update;
+                        ROW_H + GAP + ACTION_ROW * if extra { 2. } else { 1. }
+                    }
+                    Row::One(_) => ROW_H + GAP,
+                };
                 let size = vec2(
-                    ui.available_width() - 10.0,
-                    rows.iter().map(height).sum::<f32>() + self.ae.height(&scanned),
+                    (ui.available_width() - 10.0).max(0.),
+                    rows.iter().map(height).sum::<f32>() + self.ae.height(&scanned, compact),
                 );
                 let (all, _) = ui.allocate_exact_size(size, Sense::hover());
                 let mut top = 0.0;
@@ -295,12 +335,17 @@ impl MarketPanel {
     ) {
         let id = plugin.id();
         let name = name_of(plugin);
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+        let compact = ui.available_width() < INLINE_ACTIONS;
+        let (background, resp) = ui.allocate_exact_size(
+            vec2(ui.available_width(), ui.max_rect().height() - GAP),
+            Sense::click(),
+        );
+        let mut rect = background;
+        rect.set_height(ROW_H);
         let resp = resp.labeled(egui::WidgetType::Button, name);
-        let hovered = ui.rect_contains_pointer(rect);
+        let hovered = ui.rect_contains_pointer(background);
         ui.painter().rect_filled(
-            rect,
+            background,
             6.0,
             if hovered {
                 color::ROW
@@ -316,14 +361,10 @@ impl MarketPanel {
         let picture = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(82.0, ROW_H - 16.0));
         self.picture(ui, service, cover.as_ref(), picture, 4.0);
         // From the right: the switch, Remove, Update.
-        let right = Rect::from_min_max(pos2(picture.right(), rect.top()), rect.max);
-        let mut row = ui.new_child(
-            UiBuilder::new()
-                .max_rect(right.shrink2(vec2(14.0, 0.0)))
-                .id_salt(id)
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        row.spacing_mut().item_spacing.x = 10.0;
+        let mut row = action_row(ui, rect, picture.right(), 14., id);
+        if !compact {
+            row.spacing_mut().item_spacing.x = 10.;
+        }
         let mut on = plugin.enabled;
         let switch = widgets::switch(&mut row, &mut on, tr("Enabled"));
         let label = format!("{} {name}", tr("Enabled"));
@@ -371,7 +412,11 @@ impl MarketPanel {
             });
         }
         let mut left = picture.right() + 12.0;
-        let end = row.min_rect().left() - 10.0;
+        let end = if compact {
+            rect.right() - 12.
+        } else {
+            row.min_rect().left() - 10.0
+        };
         // The star: at the top. It is there for those that are, and where the pointer is.
         if pinned || hovered {
             let star =
@@ -404,7 +449,8 @@ impl MarketPanel {
         };
         let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
         let line = |x: f32, y: f32| pos2(x, rect.center().y + y);
-        widgets::clipped_text(p, line(left, -9.0), name, bold, ink, room);
+        let title = Rect::from_min_size(line(left, -18.), vec2(room, 18.));
+        crate::cards::clipped(&resp, p, title, name, bold, ink);
         let speed = service.state().jobs.get(id).map(|job| job.speed());
         let failed = service.state().failed.get(id).cloned();
         let (about, ink) = match (failed.or(moved.map(|(_, said)| said)), speed) {
@@ -415,6 +461,13 @@ impl MarketPanel {
         };
         let fine = ink == color::TEXT_DIM;
         let words = crate::cards::lines(p, &about, (end - below).max(0.0), 1, ink);
+        if words.elided
+            && resp
+                .hover_pos()
+                .is_some_and(|at| at.y >= rect.center().y && at.y < rect.bottom())
+        {
+            resp.clone().on_hover_text(&about);
+        }
         let after = below + words.size().x;
         let at = line(below, 9.0) - vec2(0.0, words.size().y / 2.0);
         p.galley(at, words, ink);
@@ -428,15 +481,14 @@ impl MarketPanel {
             ui.set_clip_rect(dot.intersect(ui.clip_rect()));
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.label(egui::RichText::new(" · ").color(color::TEXT_DIM));
-            match shows {
-                Some(shows) => {
-                    if widgets::link(ui, &at).clicked() {
-                        self.wanted.push(shows);
-                    }
+            if compact {
+                self.place_link(ui, &at, shows);
+            } else if let Some(shows) = shows {
+                if widgets::link(ui, &at).clicked() {
+                    self.wanted.push(shows);
                 }
-                None => {
-                    ui.label(egui::RichText::new(at).color(color::TEXT_DIM));
-                }
+            } else {
+                ui.label(egui::RichText::new(at).color(color::TEXT_DIM));
             }
         }
         if resp.clicked() && listed {
