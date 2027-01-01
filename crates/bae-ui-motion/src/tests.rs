@@ -16,6 +16,7 @@ mod artwork;
 mod artwork_ahead;
 mod effects_in_use;
 mod followed_frames;
+mod footage_data;
 mod footage_loops;
 mod footage_points;
 mod frame_rates;
