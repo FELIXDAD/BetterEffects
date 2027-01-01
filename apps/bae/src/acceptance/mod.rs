@@ -62,6 +62,7 @@ mod layers;
 mod layout;
 mod liquify;
 mod marker_label_preferences;
+mod market_panels;
 mod media_panels;
 mod memory_preferences;
 #[cfg(any(target_os = "macos", windows))]

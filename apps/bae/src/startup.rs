@@ -230,6 +230,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 bae_gpu::warm_up::request_redraw();
             });
         market.show_withdrawn(&withdrawn);
+        app.insert_resource(
+            market.clone() as std::sync::Arc<dyn bae_ui::panel::reopen::PanelChecks>
+        );
         app.insert_resource(market);
     }
     let packages = app

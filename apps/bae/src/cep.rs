@@ -33,7 +33,7 @@ pub struct Loaded {
     pub key: String,
     pub bundle: Arc<Bundle>,
     pub extension: Extension,
-    /// A market extension starts only on user request.
+    /// Market extensions ignore unsolicited start events.
     installed: bool,
     /// Whether its page may load: set once the bundle's files are checked
     /// against its signature (at once with PlayerDebugMode on); `Err` says
@@ -248,12 +248,12 @@ impl Frame {
             for panel in plugin.panels() {
                 let key = format!("{prefix}{}", panel.id);
                 let (frame, panel_key) = (self.clone(), key.clone());
-                let kind = PanelKind::new(panel.name.clone(), move |spawn| {
+                let kind = PanelKind::new(panel.name.clone(), move |_| {
                     Box::new(CepPanel {
                         key: panel_key.clone(),
                         frame: frame.clone(),
-                        restored: spawn.state.is_some(),
-                        source: PanelSource::Web(None),
+                        reopen: None,
+                        source: PanelSource::Web,
                         min_size: None,
                         max_size: None,
                     })
@@ -563,7 +563,7 @@ impl Finder {
             let installed = loaded.installed;
             let kind = PanelKind::new(title, move |spawn| {
                 Box::new(CepPanel {
-                    restored: installed && spawn.state.is_some(),
+                    reopen: installed.then(|| bae_ui::panel::reopen::Reopen::new(spawn.state)),
                     source: PanelSource::Cep(extensions.clone(), None),
                     key: panel.clone(),
                     frame: frame.clone(),
@@ -712,7 +712,7 @@ fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
 /// Keep only a weak identity so unregistering a page can release its resources.
 enum PanelSource {
     Cep(Arc<Extensions>, Option<std::sync::Weak<Loaded>>),
-    Web(Option<std::sync::Weak<WebPage>>),
+    Web,
 }
 
 fn replaced<T>(last: &mut Option<std::sync::Weak<T>>, current: &Arc<T>) -> bool {
@@ -728,7 +728,7 @@ fn replaced<T>(last: &mut Option<std::sync::Weak<T>>, current: &Arc<T>) -> bool 
 /// A CEP panel: its area, for the WebView the shell puts over it, and its
 /// page's flyout menu at the end of its ☰ menu.
 struct CepPanel {
-    restored: bool,
+    reopen: Option<bae_ui::panel::reopen::Reopen>,
     source: PanelSource,
     key: String,
     frame: Arc<Frame>,
@@ -739,7 +739,7 @@ struct CepPanel {
 
 impl Panel for CepPanel {
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(serde_json::Value::Bool(true))
+        self.reopen.as_ref()?.save()
     }
 
     fn tab(&self, cx: &PanelContext<'_>) -> bae_ui::TabInfo {
@@ -753,28 +753,39 @@ impl Panel for CepPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
         let trust = match &mut self.source {
-            PanelSource::Web(last) => {
-                let pages = self.frame.pages.lock().unwrap();
-                let Some(page) = pages.get(&self.key) else {
+            PanelSource::Web => {
+                if !self.frame.pages.lock().unwrap().contains_key(&self.key) {
                     ui.add(egui::Label::new(tr(GONE)).wrap());
                     return;
-                };
-                self.restored |= replaced(last, page);
+                }
                 None
             }
             PanelSource::Cep(extensions, last) => {
-                let Some(page) = extensions.by_key(&self.key) else {
+                let page = extensions.by_key(&self.key);
+                let changed = match &page {
+                    Some(page) => replaced(last, page),
+                    None => last.take().is_some(),
+                };
+                if page.as_ref().is_some_and(|page| page.installed) || self.reopen.is_some() {
+                    let gate = self.reopen.get_or_insert_with(Default::default);
+                    if changed {
+                        gate.reset();
+                    }
+                    let file = page
+                        .as_ref()
+                        .filter(|p| p.installed)
+                        .map(|p| p.bundle.folder.as_path());
+                    if !gate.ready(ui, cx.resources, file, "Open Extension") {
+                        return;
+                    }
+                }
+                let Some(page) = page else {
                     ui.add(egui::Label::new(tr(GONE)).wrap());
                     return;
                 };
-                self.restored |= replaced(last, &page) && page.installed;
                 Some(page.trust.clone())
             }
         };
-        if self.restored && !ui.button(tr("Open Extension")).clicked() {
-            return;
-        }
-        self.restored = false;
         if let Some(trust) = trust {
             match trust.get() {
                 Some(Ok(())) => {}

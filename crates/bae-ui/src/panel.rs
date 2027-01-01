@@ -41,6 +41,8 @@
 //! command registry after the frame, so every change is a command (one undo step,
 //! with author) and nothing a panel does is out of reach of agents and scripts.
 
+pub mod reopen;
+
 use bae_app::Resources;
 use bae_model::{AuthorId, Stage};
 use egui::Ui;

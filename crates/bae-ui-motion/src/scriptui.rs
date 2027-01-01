@@ -161,7 +161,9 @@ pub(crate) fn register_panel(
             panel: panel.clone(),
             program: program.clone(),
             file: file.clone(),
-            restored: panel.starts_with(PLUGGED) && spawn.state.is_some(),
+            reopen: panel
+                .starts_with(PLUGGED)
+                .then(|| bae_ui::panel::reopen::Reopen::new(spawn.state)),
             started: false,
         })
     });
@@ -171,7 +173,6 @@ pub(crate) fn register_panel(
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Confirm", "确认"),
     ("Run Script", "运行脚本"),
-    ("This script was removed.", "脚本已移除。"),
     ("Prompt", "输入"),
     ("Color Picker", "拾色器"),
 ];
@@ -352,7 +353,7 @@ struct Dock {
     program: Arc<bae_script::PanelProgram>,
     /// The panel's script file (`$.fileName`).
     file: std::path::PathBuf,
-    restored: bool,
+    reopen: Option<bae_ui::panel::reopen::Reopen>,
     started: bool,
 }
 
@@ -362,15 +363,21 @@ impl Panel for Dock {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
-        if self.panel.starts_with(PLUGGED) && !self.windows.panel_uses(&self.panel, &self.file) {
-            ui.label(tr("This script was removed."));
-            return;
-        }
-        if self.restored {
-            if !ui.button(tr("Run Script")).clicked() {
+        if let Some(panel) = &mut self.reopen {
+            let present = self.windows.panel_uses(&self.panel, &self.file);
+            if !present && self.started {
+                self.started = false;
+                panel.reset();
+            }
+            if !panel.ready(
+                ui,
+                cx.resources,
+                present.then_some(self.file.as_path()),
+                "Run Script",
+            ) || !present
+            {
                 return;
             }
-            self.restored = false;
         }
         if !self.started {
             if !self.program.ready() {
@@ -396,7 +403,7 @@ impl Panel for Dock {
         }
     }
     fn save_state(&self) -> Option<Value> {
-        self.panel.starts_with(PLUGGED).then_some(Value::Bool(true))
+        self.reopen.as_ref()?.save()
     }
     fn on_close(&mut self, cx: &mut PanelContext<'_>) {
         let sessions = cx.resources.get::<bae_script::ScriptSessions>();

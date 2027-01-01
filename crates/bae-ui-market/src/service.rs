@@ -161,6 +161,51 @@ pub struct Service {
     changed: Box<dyn Fn(Changed) + Send + Sync>,
 }
 
+impl bae_ui::panel::reopen::PanelChecks for Service {
+    fn verify(
+        &self,
+        path: Option<&std::path::Path>,
+        saved_id: &str,
+    ) -> bae_ui::panel::reopen::Approval {
+        use bae_ui::panel::reopen::{DISABLED, MISSING, UNVERIFIED, WITHDRAWN};
+        let runtime = self.runtime.as_ref().ok_or(DISABLED)?;
+        // Derive the owner from the registered panel, never from a workspace path.
+        let id = match path {
+            None => saved_id,
+            Some(path) => self
+                .dirs
+                .iter()
+                .filter(|dir| dir.scope == bae_plugin::Scope::User)
+                .find_map(|dir| path.strip_prefix(&dir.path).ok()?.iter().next()?.to_str())
+                .ok_or(UNVERIFIED)?,
+        };
+        let plugin = self.market.store.get(id).map_err(|_| MISSING)?;
+        if runtime.is_withdrawn(id) {
+            return Err(WITHDRAWN);
+        }
+        if !plugin.enabled {
+            return Err(DISABLED);
+        }
+        let record = &plugin.record;
+        let ask = Ask::of(
+            &plugin.manifest,
+            &record.fingerprint,
+            record.origin.repository(),
+        )
+        .ok_or(UNVERIFIED)?;
+        if !path.is_some_and(|p| p.starts_with(&plugin.path))
+            || record.approval.as_ref() != Some(&ask.approval)
+            || plugin.changed()
+        {
+            return Err(UNVERIFIED);
+        }
+        if runtime.is_withdrawn(id) {
+            return Err(WITHDRAWN);
+        }
+        Ok((id.to_owned(), plugin.record.fingerprint))
+    }
+}
+
 /// What is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Changed {
