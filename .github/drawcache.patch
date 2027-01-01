@@ -1,0 +1,245 @@
+diff --git a/crates/bae-aex-runner/src/aegp/later/draw.rs b/crates/bae-aex-runner/src/aegp/later/draw.rs
+index db134e8620b..c46c6f40031 100644
+--- a/crates/bae-aex-runner/src/aegp/later/draw.rs
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -45,9 +45,55 @@ impl Drop for Request {
+     }
+ }
+ 
++/// Owned by one editor, including across redraws. Nothing here refers to a
++/// client address, a parameter list or the previous interactive session.
++pub(crate) struct Cache {
++    revision: u64,
++    when: crate::host::When,
++    entries: Vec<Request>,
++    remaining: usize,
++}
++
++impl Cache {
++    pub(crate) fn for_draw(
++        previous: Option<Box<Self>>,
++        revision: u64,
++        when: crate::host::When,
++    ) -> Option<Box<Self>> {
++        if revision == 0 {
++            return None;
++        }
++        if let Some(old) = previous.filter(|c| c.revision == revision && c.when == when) {
++            return Some(old);
++        }
++        Some(Box::new(Self {
++            revision,
++            when,
++            entries: Vec::new(),
++            remaining: 8 * 1024 * 1024,
++        }))
++    }
++
++    fn keep(&mut self, q: &Request) {
++        if self.entries.len() >= 4 || q.error != ok() {
++            return;
++        }
++        // SAFETY: the pending request still owns the render's receipt.
++        if let Some(receipt) = unsafe { render::Receipt::share(q.receipt, &mut self.remaining) } {
++            self.entries.push(Request {
++                purpose: q.purpose,
++                frame: q.frame,
++                receipt,
++                error: ok(),
++            });
++        }
++    }
++}
++
+ struct Batch {
+     context: ae::PF_ContextH,
+     requests: Vec<Request>,
++    cache: Option<Box<Cache>>,
+     redraw: bool,
+ }
+ 
+@@ -59,14 +105,19 @@ thread_local! {
+ pub(crate) struct Draw(Option<Batch>);
+ 
+ impl Draw {
+-    pub(crate) fn begin(context: ae::PF_ContextH) -> Self {
++    pub(crate) fn begin(context: ae::PF_ContextH, cache: Option<Box<Cache>>) -> Self {
+         Self(DRAW.replace(Some(Batch {
+             context,
++            cache,
+             requests: Vec::new(),
+             redraw: false,
+         })))
+     }
+ 
++    pub(crate) fn completed(self) -> Option<Box<Cache>> {
++        DRAW.with_borrow_mut(|slot| slot.as_mut()?.cache.take())
++    }
++
+     pub(crate) fn redraw(&self) -> bool {
+         DRAW.with_borrow(|slot| slot.as_ref().is_some_and(|b| b.redraw))
+     }
+@@ -104,9 +155,20 @@ pub(super) fn ask(
+             return Some(bad());
+         }
+         let same = |q: &Request| q.purpose == purpose && q.frame == frame;
++        if let Some(cache) = &batch.cache
++            && let Some(hit) = cache.entries.iter().find(|q| same(q))
++        {
++            // SAFETY: a completed cache entry owns its receipt until eviction.
++            let mut unlimited = usize::MAX;
++            *out = unsafe { render::Receipt::share(hit.receipt, &mut unlimited) }?;
++            return Some(ok());
++        }
+         if batch.redraw {
+             let at = batch.requests.iter().position(same)?;
+             let mut answer = batch.requests.swap_remove(at);
++            if let Some(cache) = &mut batch.cache {
++                cache.keep(&answer);
++            }
+             *out = std::mem::replace(&mut answer.receipt, null_mut());
+             return Some(answer.error);
+         }
+diff --git a/crates/bae-aex-runner/src/aegp/render.rs b/crates/bae-aex-runner/src/aegp/render.rs
+index 2e60f599e48..f074be95f62 100644
+--- a/crates/bae-aex-runner/src/aegp/render.rs
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -62,6 +62,28 @@ impl Receipt {
+     pub(super) fn give(world: ae::AEGP_WorldH, region: ae::A_LRect) -> ae::AEGP_FrameReceiptH {
+         Box::into_raw(Box::new(Receipt { world, region })).cast()
+     }
++
++    /// Another independent receipt for a completed, read-only frame.
++    /// # Safety
++    /// The receipt is either null or live and was produced by this suite.
++    pub(super) unsafe fn share(
++        handle: ae::AEGP_FrameReceiptH,
++        budget: &mut usize,
++    ) -> Option<ae::AEGP_FrameReceiptH> {
++        // SAFETY: the owner has not checked the receipt back in.
++        let receipt = unsafe { handle.cast::<Self>().as_ref() }?;
++        // SAFETY: the receipt owns this world. A pending render has none.
++        let world = unsafe { world_ref(receipt.world) }?;
++        if world.reserved0.is_null() || world.rowbytes <= 0 || world.height <= 0 {
++            return None;
++        }
++        let cost = (world.rowbytes as usize).checked_mul(world.height as usize)?;
++        *budget = budget.checked_sub(cost)?;
++        // SAFETY: a live world allocated by make_world. Each receipt releases
++        // its own reference, even if they are returned in reverse order.
++        let copy = Box::new(unsafe { crate::host::share_world(world) });
++        Some(Self::give(Box::into_raw(copy).cast(), receipt.region))
++    }
+ }
+ 
+ fn world_type(format: u32) -> ae::AEGP_WorldType {
+@@ -1414,7 +1436,7 @@ mod tests {
+             let am = later::suite(1).unwrap();
+             let mut context: *mut ae::PF_Context = null_mut();
+             let handle = &raw mut context;
+-            let draw = later::draw::Draw::begin(handle);
++            let draw = later::draw::Draw::begin(handle, None);
+             // SAFETY: the manager uses only the identity of this context.
+             // Options and receipts are distinct and released once per call.
+             unsafe {
+diff --git a/crates/bae-aex-runner/src/host/events.rs b/crates/bae-aex-runner/src/host/events.rs
+index ac70b97a542..32234081418 100644
+--- a/crates/bae-aex-runner/src/host/events.rs
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -23,6 +23,7 @@ struct Editor {
+     id: u64,
+     instance: Instance,
+     context: Box<Context>,
++    frames: Option<Box<crate::aegp::later::draw::Cache>>,
+     /// The plug-in was told of it.
+     begun: bool,
+     /// What it wants to have again with the next drag.
+@@ -67,6 +68,7 @@ impl Editor {
+             id,
+             instance,
+             context,
++            frames: None,
+             begun: false,
+             refcon: [0; 4],
+             before: None,
+@@ -357,6 +359,7 @@ impl Module {
+     ) -> Result<DialogResult, Error> {
+         let mut data = self.frame_in_data(call, when);
+         let frame = call.frame.as_mut().unwrap();
++        let revision = frame.document();
+         let control = |d: &&ae::PF_ParamDef| d.ui_flags & OWN_CONTROL != 0;
+         let def = frame.defs.get(event.param as usize).filter(control);
+         let (index, area) = match def.map(|d| d.ui_flags & ae::PF_PUI_CONTROL as i32 != 0) {
+@@ -547,8 +550,17 @@ impl Module {
+             result.ui = Some(answer);
+             return Ok(result);
+         }
+-        let frames = (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0)
+-            .then(|| crate::aegp::later::draw::Draw::begin(&raw mut editor.context.pointer));
++        let frames =
++            (self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0).then(|| {
++                use crate::aegp::later::draw::{Cache, Draw};
++                let old = editor.frames.take();
++                let cache = if matches!(event.kind, UiEventKind::Draw) {
++                    Cache::for_draw(old, revision, when)
++                } else {
++                    None
++                };
++                Draw::begin(&raw mut editor.context.pointer, cache)
++            });
+         let mut paint = || -> Result<(), Error> {
+             crate::drawbot::begin(event.frame, event.scale);
+             let mut draw = at(extra(ae::PF_Event_DRAW as _, editor));
+@@ -565,7 +577,9 @@ impl Module {
+         if frames.as_ref().is_some_and(|scope| scope.redraw()) {
+             paint()?;
+         }
+-        drop(frames);
++        if let Some(scope) = frames {
++            editor.frames = scope.completed();
++        }
+         if let Some(picture) = &picture
+             && (picture.took_matrix.get() || picture.took_points.get())
+         {
+@@ -1262,21 +1276,30 @@ pub(super) mod tests {
+             };
+             let mut editors = Editors::default();
+             let draw = event(UiEventKind::Draw, 0, 0);
+-            let request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
+-            let asks = Asks {
+-                frames: Box::new(|_, _| {
+-                    STEPS.lock().unwrap().push("pixels");
+-                    Some(([1, 1], vec![255; 4]))
+-                }),
+-                ..Asks::none()
+-            };
+-            plugin.event(&mut editors, request, draw, asks).unwrap();
++            for revision in [51, 51, 52] {
++                let mut request = dialog(DialogAction::Event(draw), vec![ParamValue::Float(1.0)]);
++                request.context.animation.document = revision;
++                let asks = Asks {
++                    frames: Box::new(|_, _| {
++                        STEPS.lock().unwrap().push("pixels");
++                        Some(([1, 1], vec![255; 4]))
++                    }),
++                    ..Asks::none()
++                };
++                plugin.event(&mut editors, request, draw, asks).unwrap();
++            }
+             plugin.close_all(editors);
+             let steps = std::mem::take(&mut *STEPS.lock().unwrap());
+             if deferred {
+-                assert_eq!(steps, ["draw", "empty", "pixels", "draw", "ready"]);
++                assert_eq!(
++                    steps,
++                    [
++                        "draw", "empty", "pixels", "draw", "ready", "draw", "ready", "draw",
++                        "empty", "pixels", "draw", "ready",
++                    ]
++                );
+             } else {
+-                assert_eq!(steps, ["draw", "pixels", "ready"]);
++                assert_eq!(steps, ["draw", "pixels", "ready"].repeat(3));
+             }
+         }
+     }

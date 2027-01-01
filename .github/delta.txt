@@ -1,0 +1,68 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -2484 +2484 @@ impl Runner {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -386,0 +387,2 @@ pub enum Progress {
+@@ -458,0 +461,7 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
+@@ -484,0 +494,3 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -43,2 +43,2 @@ PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	other	永远答“开着”
+@@ -88 +88 @@ get_platform_data	PF_PlatData_SP_PLUG_REF	unused	Mac 上 AE 26.2.1 查询 5 返
+@@ -111 +111 @@ event out_flags	PF_EO_ALWAYS_UPDATE	nothing	拖的时候 BAE 每次都重画
+@@ -124,2 +124,2 @@ AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完
+@@ -155 +155 @@ field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1049 +1049 @@ mod composite;
++++ b/crates/bae-aex-runner/src/aegp/dialogs.rs
+@@ -7,0 +8 @@ use std::collections::HashMap;
+@@ -62,0 +64 @@ struct Dialog {
+@@ -64,0 +67 @@ struct Dialog {
+@@ -91,0 +95 @@ pub(super) unsafe extern "C" fn new_progress(
+@@ -95,0 +100 @@ pub(super) unsafe extern "C" fn new_progress(
+@@ -145,0 +151 @@ pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP)
+@@ -151,0 +158,66 @@ pub(super) unsafe extern "C" fn end_progress(dialog: ae::PF_AppProgressDialogP)
++++ b/crates/bae-aex-runner/src/aegp/later/draw.rs
+@@ -47,0 +48,45 @@ impl Drop for Request {
+@@ -50,0 +96 @@ struct Batch {
+@@ -62 +108 @@ impl Draw {
+@@ -64,0 +111 @@ impl Draw {
+@@ -69,0 +117,4 @@ impl Draw {
+@@ -106,0 +158,8 @@ pub(super) fn ask(
+@@ -109,0 +169,3 @@ pub(super) fn ask(
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -64,0 +65,22 @@ impl Receipt {
+@@ -1417 +1439 @@ mod tests {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -25,0 +26 @@ struct Editor {
+@@ -69,0 +71 @@ impl Editor {
+@@ -359,0 +362 @@ impl Module {
+@@ -509,0 +513,2 @@ impl Module {
+@@ -550,2 +555,11 @@ impl Module {
+@@ -568 +582,3 @@ impl Module {
+@@ -1265,9 +1281,12 @@ pub(super) mod tests {
+@@ -1277 +1296,7 @@ pub(super) mod tests {
+@@ -1279 +1304 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/interrupt.rs
+@@ -45 +45 @@ pub(crate) fn abort() -> i32 {
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -358 +358 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
+@@ -455,0 +456,23 @@ impl Own {
+@@ -464 +487,2 @@ impl Own {
+@@ -480,0 +505,9 @@ impl Own {
+@@ -558 +591 @@ impl Own {
+@@ -591,0 +625 @@ impl Own {
+@@ -1382,0 +1417,35 @@ mod tests {
++++ b/crates/bae-ui-motion/src/viewer/layer_masks.rs
+@@ -158,0 +159 @@ impl LayerMasks {
++++ b/crates/bae-ui-motion/src/viewer/mod.rs
+@@ -3096,0 +3097 @@ impl Panel for CompositionViewer {
++++ b/crates/bae-ui-motion/src/viewer/plugin_handles.rs
+@@ -4 +4 @@
+@@ -26,0 +27,2 @@ pub(crate) struct PluginHandles {
+@@ -161,0 +164,9 @@ pub(crate) fn frame(
+@@ -233 +244,8 @@ pub(crate) fn frame(
+@@ -240 +258 @@ pub(crate) fn frame(
++++ b/crates/bae-ui-motion/src/viewer/select_tool.rs
+@@ -689,0 +690 @@ pub(super) fn frame(
+@@ -717,0 +719,3 @@ pub(super) fn frame(
+@@ -1042,3 +1046,3 @@ pub(super) fn frame(
+@@ -1220 +1224,2 @@ pub(super) fn frame(
