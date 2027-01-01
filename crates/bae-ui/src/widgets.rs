@@ -993,6 +993,84 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     })
 }
 
+/// One painter for panel fields, dialog choices and their chevrons.
+#[derive(Clone, Copy)]
+pub(crate) struct DropdownStyle {
+    min_height: f32,
+    height: fn(f32, f32) -> f32,
+    pub dialog_height: f32,
+    field_radius: f32,
+    pub well_radius: f32,
+    pub border: f32,
+    pub paint: fn(&egui::Painter, Rect, f32, Color32, Stroke, bool),
+}
+
+impl DropdownStyle {
+    pub const CLASSIC: Self = Self {
+        min_height: 18.0,
+        height: |y, _| y.clamp(18.0, 24.0),
+        dialog_height: crate::dialog::CONTROL_H,
+        field_radius: 3.0,
+        well_radius: crate::dialog::WELL_RADIUS,
+        border: 1.0,
+        paint: classic_field,
+    };
+}
+
+thread_local! {
+    pub(crate) static DROPDOWN: std::cell::Cell<DropdownStyle> =
+        const { std::cell::Cell::new(DropdownStyle::CLASSIC) };
+}
+
+pub(crate) fn bind_dropdown(style: crate::skin::SkinStyle) {
+    let min_height = style.parts.control_height.unwrap_or(18.0);
+    DROPDOWN.set(DropdownStyle {
+        min_height,
+        height: if style.parts.control_height.is_some() {
+            |y, min| y.clamp(18.0, 24.0).max(min)
+        } else {
+            DropdownStyle::CLASSIC.height
+        },
+        dialog_height: min_height.max(crate::dialog::CONTROL_H),
+        field_radius: style.shape.radius.map_or(3.0, f32::from),
+        well_radius: style
+            .shape
+            .radius
+            .map_or(crate::dialog::WELL_RADIUS, f32::from),
+        border: style.shape.border,
+        paint: match style.parts.dropdown {
+            crate::skin::Dropdown::Classic => classic_field,
+            crate::skin::Dropdown::Flat => flat_field,
+        },
+    });
+}
+
+fn classic_field(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fill: Color32,
+    stroke: Stroke,
+    _: bool,
+) {
+    p.rect_filled(rect, radius, fill);
+    p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+}
+
+fn flat_field(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fill: Color32,
+    stroke: Stroke,
+    open: bool,
+) {
+    p.rect_filled(rect, radius, fill);
+    if open {
+        p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+    }
+}
+
 /// AE 26's dropdown well (Accessibility Color Contrast off): #0e0e0e with a
 /// 1 pt #303030 border (#8d8d8d with the contrast on), its value and chevron in
 /// body text color; all #303030 while disabled, its value #6a6a6a. Paints the well; returns the color for the value and the
@@ -1005,13 +1083,9 @@ pub fn field_frame(p: &egui::Painter, rect: Rect, hovered: bool, enabled: bool) 
     } else {
         color::FIELD
     };
-    p.rect_filled(rect, 3.0, fill);
-    p.rect_stroke(
-        rect,
-        3.0,
-        Stroke::new(1.0, theme::field_border()),
-        egui::StrokeKind::Inside,
-    );
+    let style = DROPDOWN.get();
+    let line = Stroke::new(style.border, theme::field_border());
+    (style.paint)(p, rect, style.field_radius, fill, line, false);
     match (enabled, hovered) {
         (false, _) => DISABLED_INK,
         (true, true) => color::TEXT_STRONG,
@@ -1273,6 +1347,77 @@ pub fn list_choice(ui: &Ui, outcome: crate::native_menu::Outcome) -> Option<usiz
     }
 }
 
+#[derive(Clone, Copy)]
+struct SliderStyle {
+    radius: f32,
+    paint: fn(&Ui, Rect, Pos2, f32, bool),
+}
+
+thread_local! {
+    static SLIDER: std::cell::Cell<SliderStyle> = const { std::cell::Cell::new(SliderStyle {
+        radius: 6.5,
+        paint: classic_slider,
+    }) };
+}
+
+pub(crate) fn bind_slider(style: crate::skin::SkinStyle) {
+    SLIDER.set(SliderStyle {
+        radius: style.parts.knob / 2.0,
+        paint: match style.parts.slider {
+            crate::skin::Slider::Classic => classic_slider,
+            crate::skin::Slider::Filled => filled_slider,
+        },
+    });
+}
+
+fn filled_slider(ui: &Ui, rect: Rect, knob: Pos2, radius: f32, locked: bool) {
+    let p = ui.painter();
+    let (active, dot) = if ui.is_enabled() && !locked {
+        (color::ACCENT, color::TEXT_STRONG)
+    } else {
+        (color::BUTTON_ON, DISABLED_INK)
+    };
+    p.hline(rect.left()..=knob.x, knob.y, Stroke::new(2.0, active));
+    p.hline(
+        knob.x..=rect.right(),
+        knob.y,
+        Stroke::new(2.0, color::BUTTON_ON),
+    );
+    p.circle_filled(knob, radius, dot);
+}
+
+fn classic_slider(ui: &Ui, rect: Rect, knob: Pos2, radius: f32, locked: bool) {
+    // Measured in AE 26 at 100 %.
+    const GAP: f32 = 3.5;
+    const LINE: Color32 = Color32::from_rgb(0x5f, 0x5f, 0x5f);
+    const KNOB: Color32 = Color32::from_rgb(0xc8, 0xc8, 0xc8);
+    let y = knob.y;
+    let line = egui::Stroke::new(
+        1.5,
+        if ui.is_enabled() {
+            LINE
+        } else {
+            LINE.gamma_multiply(0.6)
+        },
+    );
+    let p = ui.painter();
+    if knob.x - radius - GAP > rect.left() {
+        p.line_segment([pos2(rect.left(), y), pos2(knob.x - radius - GAP, y)], line);
+    }
+    if knob.x + radius + GAP < rect.right() {
+        p.line_segment(
+            [pos2(knob.x + radius + GAP, y), pos2(rect.right(), y)],
+            line,
+        );
+    }
+    let ring = if ui.is_enabled() && !locked {
+        KNOB
+    } else {
+        LINE
+    };
+    p.circle_stroke(knob, radius - 1.0, egui::Stroke::new(2.0, ring));
+}
+
 /// AE's value slider (Effect Controls' twirled-open sliders, Edit Value…): a
 /// thin line across `rect` broken around a ring knob at `value` within
 /// `range`. Dragging or clicking moves the value along the line (within the
@@ -1285,14 +1430,10 @@ pub fn ae_slider(
     range: RangeInclusive<f64>,
     label: &str,
 ) -> Response {
-    // Measured in AE 26 at 100 %.
-    const RADIUS: f32 = 6.5;
-    const GAP: f32 = 3.5;
-    const LINE: Color32 = Color32::from_rgb(0x5f, 0x5f, 0x5f);
-    const KNOB: Color32 = Color32::from_rgb(0xc8, 0xc8, 0xc8);
+    let style = SLIDER.get();
     let (min, max) = (*range.start(), *range.end());
-    let left = rect.left() + RADIUS;
-    let width = (rect.width() - 2.0 * RADIUS).max(1.0);
+    let left = rect.left() + style.radius;
+    let width = (rect.width() - 2.0 * style.radius).max(1.0);
     let id = ui
         .id()
         .with(("ae_slider", rect.min.x.to_bits(), rect.min.y.to_bits()));
@@ -1328,30 +1469,7 @@ pub fn ae_slider(
     };
     let y = rect.center().y;
     let knob = pos2(left + t * width, y);
-    let line = egui::Stroke::new(
-        1.5,
-        if ui.is_enabled() {
-            LINE
-        } else {
-            LINE.gamma_multiply(0.6)
-        },
-    );
-    let p = ui.painter();
-    if knob.x - RADIUS - GAP > rect.left() {
-        p.line_segment([pos2(rect.left(), y), pos2(knob.x - RADIUS - GAP, y)], line);
-    }
-    if knob.x + RADIUS + GAP < rect.right() {
-        p.line_segment(
-            [pos2(knob.x + RADIUS + GAP, y), pos2(rect.right(), y)],
-            line,
-        );
-    }
-    let ring = if ui.is_enabled() && !locked {
-        KNOB
-    } else {
-        LINE
-    };
-    p.circle_stroke(knob, RADIUS - 1.0, egui::Stroke::new(2.0, ring));
+    (style.paint)(ui, rect, knob, style.radius, locked);
     resp.labeled_value(egui::WidgetType::Slider, label, &format!("{value}"))
 }
 
@@ -1490,7 +1608,8 @@ fn line_menu(
 /// tall, or as tall as the other controls where `ui` makes them taller (a
 /// form's rows).
 fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Response {
-    let height = ui.spacing().interact_size.y.clamp(18.0, 24.0);
+    let style = DROPDOWN.get();
+    let height = (style.height)(ui.spacing().interact_size.y, style.min_height);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
     if ui.is_rect_visible(rect) {
@@ -1972,6 +2091,48 @@ fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_slider_uses_the_same_radius_for_the_end_stop_and_drag_mapping() {
+        let mut style = crate::skin::SkinStyle::default();
+        style.parts.slider = crate::skin::Slider::Filled;
+        style.parts.knob = 16.0;
+        theme::with_skin_style(style, || {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(116.0, 18.0));
+            let at = pos2(rect.left() + 8.0 + 25.0, rect.center().y);
+            let mut value = 100.0;
+            let mut draw = |events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ae_slider(
+                            ui,
+                            rect,
+                            &mut value,
+                            RangeInclusive::new(100.0, 0.0),
+                            "Amount",
+                        );
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let first = draw(vec![egui::Event::PointerMoved(at)]);
+            assert!(first.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+                if c.radius == 8.0 && c.center.x == rect.left() + 8.0 && c.fill != Color32::TRANSPARENT)));
+            draw(vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert_eq!(value, 75.0);
+        });
+    }
 
     /// A name gives way to its value from its middle: the number at its end stays longest.
     #[test]
