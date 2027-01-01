@@ -39,7 +39,6 @@ impl Asks {
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
     pub(super) disabled: bool,
-    pub(super) context: usize,
     controls: bae_aex_host::ipc::ParamControls,
     /// Actual, possibly interpolated data before an editor takes control.
     original: std::collections::BTreeMap<usize, Vec<u8>>,
@@ -58,7 +57,6 @@ impl Session {
     pub(crate) fn new(asks: Asks) -> Self {
         Self {
             disabled: false,
-            context: 0,
             controls: Default::default(),
             original: Default::default(),
             streamed: Default::default(),

@@ -17,6 +17,37 @@ struct Context {
     record: ae::PF_Context,
     /// A handle is a pointer to this.
     pointer: *mut ae::PF_Context,
+    disabled: bool,
+}
+
+// Only parked, disabled contexts need remembering. A plug-in can ask about one
+// while drawing in another, or while receiving its final CLOSE_CONTEXT.
+static OFF: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn disabled(context: ae::PF_ContextH) -> bool {
+    OFF.lock().unwrap().contains(&(context as usize))
+}
+
+impl Context {
+    fn mark(&mut self, disabled: bool) {
+        if self.disabled == disabled {
+            return;
+        }
+        let key = (&raw mut self.pointer) as usize;
+        let mut off = OFF.lock().unwrap();
+        if disabled {
+            off.push(key);
+        } else {
+            off.retain(|p| *p != key);
+        }
+        self.disabled = disabled;
+    }
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        self.mark(false);
+    }
 }
 
 struct Editor {
@@ -62,6 +93,7 @@ impl Editor {
         let mut context = Box::new(Context {
             record,
             pointer: std::ptr::null_mut(),
+            disabled: false,
         });
         context.pointer = &raw mut context.record;
         Editor {
@@ -251,6 +283,7 @@ impl Module {
                 Editor::new(dialog.instance, instance, event.over.map(|o| o.window))
             }
         };
+        editor.context.mark(dialog.disabled);
         if matches!(event.kind, UiEventKind::Click | UiEventKind::Key(_)) {
             editor.before = self.flattened(&mut editor.instance).ok();
         }
@@ -370,9 +403,6 @@ impl Module {
         flat: &mut bool,
         finish: impl FnOnce(),
     ) -> Result<DialogResult, Error> {
-        if let Some(session) = call.dialog.as_mut() {
-            session.context = (&raw mut editor.context.pointer) as usize;
-        }
         let mut data = self.frame_in_data(call, when);
         let frame = call.frame.as_mut().unwrap();
         let revision = frame.document();
@@ -1057,6 +1087,35 @@ pub(super) mod tests {
 
     /// How many contexts are open.
     static OPEN: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+    #[test]
+    fn disabled_context_survives_another_panel_but_not_its_close() {
+        let _canvas = canvas();
+        let module = set_up("State", bar);
+        let mut editors = Editors::default();
+        for (instance, disabled) in [(12, true), (15, false)] {
+            let event = event(UiEventKind::Click, 2, 1);
+            let mut question = dialog(DialogAction::Event(event), vec![ParamValue::Float(0.0)]);
+            question.instance = instance;
+            question.disabled = disabled;
+            module
+                .event(&mut editors, question, event, Asks::none())
+                .unwrap();
+        }
+        let enabled = |handle| {
+            let mut value = 2;
+            // SAFETY: this suite compares handle identities and never reads the context.
+            unsafe {
+                assert_eq!(effect_is_active(handle, &mut value), 0);
+            }
+            value
+        };
+        let first = &raw mut editors.all[0].context.pointer;
+        let second = &raw mut editors.all[1].context.pointer;
+        assert_eq!((enabled(first), enabled(second)), (0, 1));
+        module.close_all(editors);
+        assert_eq!(enabled(first), 1);
+    }
 
     #[test]
     fn disabled_effect_answers_only_for_its_live_context() {
