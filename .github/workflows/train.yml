@@ -1,0 +1,150 @@
+name: BAE 0.2.19 joint j01
+'on':
+  push:
+    branches: [tmp/train-019-j01]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_INCREMENTAL: '0'
+  BAE_BUILD_SHA: '329a08593b17a80772a053f87ad8b4e58d1880a3'
+  CARGO_TERM_COLOR: never
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.platform }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux, os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {platform: windows, os: windows-latest, target: x86_64-pc-windows-msvc}
+          - {platform: macos, os: macos-26, target: aarch64-apple-darwin}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        rustup toolchain install || rustup show
+    - if: runner.os == 'Linux'
+      run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core pkg-config mesa-vulkan-drivers xvfb xauth dbus-x11 ffmpeg xz-utils > /dev/null
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: '${{ matrix.target }}-build', save-if: false}
+    - name: Compile the workspace and check all Clippy targets
+      if: ${{ !cancelled() }}
+      run: |
+        set -euo pipefail
+        args=(--locked --workspace --keep-going)
+        if [ "$RUNNER_OS" = Linux ]; then args+=(--features bae-gpu/vulkan --exclude bae-aex-runner); fi
+        failed=0
+        cargo clippy "${args[@]}" --all-targets -- -D warnings 2>&1 | tee clippy.log || failed=1
+        cargo build "${args[@]}" 2>&1 | tee build.log || failed=1
+        exit "$failed"
+    - name: Check changes since the previous joint build
+      if: ${{ !cancelled() }}
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = Windows ]; then
+          export BAE_GPU_ADAPTER=software BAE_GPU_BACKEND=dx12 BAE_GPU_VALIDATION=0 BAE_REQUIRE_GPU=1
+        fi
+        if [ "$RUNNER_OS" = Linux ]; then
+          export BAE_GPU_ADAPTER=software BAE_GPU_BACKEND=vulkan BAE_GPU_VALIDATION=0
+        fi
+        failed=0
+        check_tests() {
+          local report="$1"
+          shift
+          local t
+          local cmd=(cargo test --locked --no-fail-fast)
+          if [ "$RUNNER_OS" = Linux ]; then cmd=(dbus-run-session -- xvfb-run -a "${cmd[@]}"); fi
+          while [ "$1" != -- ]; do cmd+=("$1"); shift; done
+          shift
+          "${cmd[@]}" -- --test-threads=1 "$@" 2>&1 | tee "$report.log" || failed=1
+          for t in "$@"; do
+            grep -F "$t ..." "$report.log" >/dev/null || { echo "Missing case $t" ; failed=1; }
+          done
+          if grep -F ' ... ignored' "$report.log"; then failed=1; fi
+        }
+        if [ "$RUNNER_OS" = Linux ]; then cargo fmt --all --check 2>&1 | tee fmt.log || failed=1; fi
+        common=(
+          interface_size_shortcuts_yield_to_other_bindings_and_can_be_reassigned
+          interface_size_keeps_skin_and_workspace_window_placements_separate
+          floating_frame_preserves_flush_and_spanning_windows_but_recovers_missing_space
+          pre_render_replans_only_once_for_the_same_layer_facts
+          keys_unique_and_defaults_valid ae_defaults file_roundtrip_and_corrupt_fallback
+          pages_match_the_generator every_string_translated legacy_floating_preference_round_trips_only_for_older_apps
+          narrow_effect_titles_leave_space_before_reset
+          native_magnification_starts_on_a_pixel_in_odd_sized_viewports
+          interface_size_menu_is_live_and_the_buttons_fit_a_small_window
+          interface_size_is_ready_before_loading_saved_floating_positions
+          interface_size_stacks_with_dpi_and_restores_the_choice_after_resize
+          interface_size_shortcuts_remember_the_request_even_when_limited
+        )
+        if [ "$RUNNER_OS" = Linux ]; then common+=(linux_mixed_labels_align_to_half_a_pixel)
+        else common+=(mixed_ui_text_and_single_line_controls_align_to_one_pixel); fi
+        if [ "$RUNNER_OS" = Windows ]; then common+=(small_chinese_ui_text_has_even_physical_advances); fi
+        check_tests changed -p bae-shell -p bae-prefs -p bae-ui -p bae-ui-motion -p bae-aex --lib -- "${common[@]}"
+        if [ "$RUNNER_OS" != Linux ]; then
+          cargo build --locked -p bae-aex-runner --example asks_facts 2>&1 | tee facts-build.log || failed=1
+          BAE_REQUIRE_GPU=1 check_tests facts -p bae-aex-runner --lib --test export_facts -- premiere_memory_v4_preserves_allocations_and_declines_cache_requests_as_in_ae three_exported_frames_match_sending_facts_from_the_start
+        fi
+        exit "$failed"
+    - name: Windows title and plug-in windows
+      if: ${{ !cancelled() && runner.os == 'Windows' }}
+      env:
+        BAE_GPU_BACKEND: dx12
+        BAE_GPU_ADAPTER: software
+        BAE_GPU_VALIDATION: '0'
+        BAE_REQUIRE_GPU: '1'
+      run: |
+        set -euo pipefail
+        cargo build --locked -p bae-aex-runner --example opens_windows 2>&1 | tee windows-examples.log
+        python -u - <<'PY'
+        """Include once in the first Windows 0.2.19 joint CI job after the normal build."""
+        import os
+        from pathlib import Path
+        import re
+        import subprocess
+        import sys
+
+        CASES = (
+            (["-p", "bae-ui", "--lib"], "theme::tests::bold_title_and_buttons_ignore_fallback_line_metrics"),
+            (["-p", "bae-aex-runner", "--test", "unseen_idle"], "what_is_asked_in_idle_time_waits_for_the_user"),
+            (["-p", "bae-aex-runner", "--test", "unseen"], "only_windows_the_user_asked_for_are_seen"),
+        )
+
+        def main():
+            if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
+                raise SystemExit("Expected the joint Windows CI job")
+            failed = []
+            for args, name in CASES:
+                command = ["cargo", "test", "--locked", *args, "--", "--exact", name, "--test-threads=1"]
+                print(" ".join(command), flush=True)
+                proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        env=dict(os.environ, CARGO_TERM_COLOR="never"))
+                try:
+                    raw = proc.communicate(timeout=300)[0]
+                except subprocess.TimeoutExpired:
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], check=False)
+                    raw = proc.communicate(timeout=30)[0] + b"\nTimeout after 300 seconds\n"
+                    failed.append(name)
+                report = raw.decode("utf-8", "replace").replace("\r", "")
+                Path("windows-left-" + name.split("::")[-1] + ".log").write_bytes(raw)
+                print(report, flush=True)
+                if proc.returncode or not re.search(r"^test " + re.escape(name) + r" \.\.\. ok\b", report, re.M):
+                    failed.append(name)
+            if failed:
+                sys.exit("Windows joint checks failed or missing: " + ", ".join(sorted(set(failed))))
+
+        if __name__ == "__main__":
+            main()
+        PY
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: joint-${{ matrix.platform }}
+        path: '*.log'
+        retention-days: 7
+        if-no-files-found: warn
