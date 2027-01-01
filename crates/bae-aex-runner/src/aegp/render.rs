@@ -1505,7 +1505,7 @@ mod tests {
                         && at.scale == 30
                         && scale == 1
                         && item
-                            == Some(bae_aex_host::ipc::ItemView {
+                            == Some(bae_aex_host::ipc::ItemView::Composition {
                                 draft: true,
                                 guides: true,
                             }))

@@ -552,7 +552,7 @@ pub(super) unsafe extern "C" fn render(
             time: asked.time.value,
             scale: asked.time.scale,
         };
-        let view = bae_aex_host::ipc::ItemView {
+        let view = bae_aex_host::ipc::ItemView::Composition {
             draft: asked.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
             guides: asked.guides != 0,
         };
