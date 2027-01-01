@@ -390,6 +390,12 @@ pub struct CreateShapesFromText;
 
 impl Command for CreateShapesFromText {
     type Params = OutlinesParams;
+    bae_model::read_command_params!(OutlinesParams {
+        layers,
+        time = default,
+        chars = default,
+        label = default,
+    });
     type Output = OutlinesOutput;
     const ID: &'static str = "text.create_shapes";
     const TITLE: &'static str = "Create Outlines";
@@ -433,6 +439,12 @@ pub struct CreateMasksFromText;
 
 impl Command for CreateMasksFromText {
     type Params = OutlinesParams;
+    bae_model::read_command_params!(OutlinesParams {
+        layers,
+        time = default,
+        chars = default,
+        label = default,
+    });
     type Output = OutlinesOutput;
     const ID: &'static str = "text.create_masks";
     const TITLE: &'static str = "Create Outlines";
@@ -509,6 +521,7 @@ const ANIMATOR_3D: &[(&str, f64)] = &[
 
 impl Command for PerCharacter3d {
     type Params = PerCharacter3dParams;
+    bae_model::read_command_params!(PerCharacter3dParams { layers, enabled = default });
     type Output = OutlinesOutput;
     const ID: &'static str = "text.per_character_3d";
     const TITLE: &'static str = "Toggle Per-character 3D";

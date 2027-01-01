@@ -56,6 +56,7 @@ pub struct SetTimeRemapParams {
 
 impl Command for SetTimeRemap {
     type Params = SetTimeRemapParams;
+    bae_model::read_command_params!(SetTimeRemapParams { layers, enabled });
     type Output = ();
     const ID: &'static str = "layer.time_remap";
     const TITLE: &'static str = "Enable Time Remapping";
@@ -100,6 +101,7 @@ pub struct SetModelClipParams {
 
 impl Command for SetModelClip {
     type Params = SetModelClipParams;
+    bae_model::read_command_params!(SetModelClipParams { layers, clip });
     type Output = ();
     const ID: &'static str = "layer.set_model_clip";
     const TITLE: &'static str = "Choose Model Animation";
@@ -175,6 +177,13 @@ fn clamp_stretch(tx: &mut Transaction<'_>, layer: &PrimPath, given: f64) -> f64 
 
 impl Command for TimeStretch {
     type Params = TimeStretchParams;
+    bae_model::read_command_params!(TimeStretchParams {
+        layers,
+        stretch = default,
+        new_duration = default,
+        hold = default,
+        time = default,
+    });
     type Output = ();
     const ID: &'static str = "layer.time_stretch";
     const TITLE: &'static str = "Time Stretch";
@@ -250,6 +259,7 @@ pub struct LayersParams {
 
 impl Command for TimeReverse {
     type Params = LayersParams;
+    bae_model::read_command_params!(LayersParams { layers });
     type Output = ();
     const ID: &'static str = "layer.time_reverse";
     const TITLE: &'static str = "Time-Reverse Layer";
@@ -289,6 +299,7 @@ pub struct FreezeFrameParams {
 
 impl Command for FreezeFrame {
     type Params = FreezeFrameParams;
+    bae_model::read_command_params!(FreezeFrameParams { layers, time });
     type Output = ();
     const ID: &'static str = "layer.freeze_frame";
     const TITLE: &'static str = "Freeze Frame";
@@ -336,6 +347,7 @@ pub struct FreezeOnLastFrame;
 
 impl Command for FreezeOnLastFrame {
     type Params = LayersParams;
+    bae_model::read_command_params!(LayersParams { layers });
     type Output = ();
     const ID: &'static str = "layer.freeze_on_last_frame";
     const TITLE: &'static str = "Freeze On Last Frame";
