@@ -47,8 +47,10 @@ const PICK: f32 = 6.0;
 const SNAP_PX: f32 = 8.0;
 /// Vertical padding of the plot inside the graph area.
 const VPAD: f32 = 14.0;
-/// Gap between the selected keys and the transform box.
-pub(crate) const BOX_MARGIN: f32 = PICK + 2.0;
+/// The transform box goes through the key centers. Its grips straddle the line.
+pub(crate) const BOX_GRIP_HALF: f32 = 4.0;
+const KEY_HALF: f32 = 3.0;
+const MIN_ARM: f32 = 6.0;
 
 /// Graph Type and Options ▸ the graph type radio group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -1026,8 +1028,8 @@ fn handle_points(
                 let inf = (e.influence / 100.0).clamp(0.0, 1.0);
                 let dx = span * inf as f32;
                 // Keep a near-zero influence easy to pick separately from its key.
-                let arm = if show_tangent && dx.abs() < 10.0 {
-                    10.0_f32.copysign(span)
+                let arm = if show_tangent && dx.abs() < MIN_ARM {
+                    MIN_ARM.copysign(span)
                 } else {
                     dx
                 };
@@ -1370,8 +1372,7 @@ struct Frame {
     reference: Vec<Option<std::rc::Rc<Sampled>>>,
     keys: Vec<KeyPt>,
     handles: Vec<HandlePt>,
-    /// Tight bounds of the selected keys (screen); the transform box is drawn
-    /// [`BOX_MARGIN`] outside.
+    /// Screen bounds of the selected key centers.
     selection_box: Option<Rect>,
     /// The transform box's anchor point (screen).
     box_anchor: Pos2,
@@ -1811,32 +1812,35 @@ impl GraphEditor {
         if let Some(h) = f
             .handles
             .iter()
-            .filter(|h| h.pos.distance(pos) <= PICK)
+            // Reserve the key end of a short arm for the key itself.
+            .filter(|h| h.pos.distance(pos) <= PICK.min(h.pos.distance(h.anchor) * 0.5))
             .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
         {
             return Hit::Handle(h.clone());
         }
+        let grip = f.selection_box.and_then(|r| {
+            box_handles(r)
+                .into_iter()
+                .find(|(hp, _)| (*hp - pos).abs().max_elem() <= BOX_GRIP_HALF)
+        });
         if let Some(k) = f
             .keys
             .iter()
-            .filter(|k| k.pos.distance(pos) <= PICK)
+            // On a shared corner the visible yellow square wins. The
+            // exposed rim of the white grip still scales the selection.
+            .filter(|k| k.pos.distance(pos) <= PICK
+                && (grip.is_none() || (k.pos - pos).abs().max_elem() <= KEY_HALF))
             .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
         {
             return Hit::Key(k.clone());
         }
-        if let Some(r) = f.selection_box.map(|r| r.expand(BOX_MARGIN)) {
-            for (hp, which) in box_handles(r) {
-                if (hp - pos).abs().max_elem() <= 4.0 {
-                    return Hit::BoxHandle(which);
-                }
-            }
-            if f.box_anchor.distance(pos) <= 5.0 {
-                return Hit::BoxAnchor;
-            }
+        if let Some((_, which)) = grip {
+            return Hit::BoxHandle(which);
         }
-        if f.selection_box
-            .is_some_and(|r| r.expand(BOX_MARGIN).contains(pos))
-        {
+        if f.selection_box.is_some() && f.box_anchor.distance(pos) <= 5.0 {
+            return Hit::BoxAnchor;
+        }
+        if f.selection_box.is_some_and(|r| r.contains(pos)) {
             return Hit::InBox;
         }
         if mods.alt {
@@ -2721,7 +2725,7 @@ impl GraphEditor {
             }
         }
         // Transform box.
-        if let Some(r) = f.selection_box.map(|r| r.expand(BOX_MARGIN)) {
+        if let Some(r) = f.selection_box {
             p.rect_stroke(
                 r,
                 0.0,
@@ -2730,7 +2734,7 @@ impl GraphEditor {
             );
             for (hp, _) in box_handles(r) {
                 p.rect_filled(
-                    Rect::from_center_size(hp, vec2(5.0, 5.0)),
+                    Rect::from_center_size(hp, egui::Vec2::splat(2.0 * BOX_GRIP_HALF)),
                     0.0,
                     color::TEXT_STRONG,
                 );
@@ -2750,7 +2754,7 @@ impl GraphEditor {
         // Keys: selected = solid yellow, semi-selected = hollow yellow, others the
         // curve colour.
         for k in &f.keys {
-            let r = Rect::from_center_size(k.pos, vec2(6.0, 6.0));
+            let r = Rect::from_center_size(k.pos, egui::Vec2::splat(2.0 * KEY_HALF));
             let sel = selected.contains(&k.key);
             if sel && self.picked(&f.props[k.prop], &k.key, k.dim) {
                 p.rect_filled(r, 0.0, KEY_SELECTED);

@@ -1,7 +1,7 @@
 //! Graph Editor: value and speed graphs, key and handle drags, the transform box, snapping, its bottom buttons and frame cost.
 
 use super::*;
-use crate::graph::BOX_MARGIN;
+use crate::graph::BOX_GRIP_HALF;
 
 #[test]
 fn shift_f3_and_the_switch_toggle_the_graph_editor() {
@@ -296,8 +296,8 @@ fn transform_box_scales_times_about_the_opposite_edge() {
         .last
         .selection_box
         .expect("box around 3 keys");
-    // Right edge handle (drawn outside the keys): double the width.
-    let handle = pos2(b.right() + BOX_MARGIN, b.center().y);
+    // Right edge of the grip: double the width.
+    let handle = pos2(b.right() + BOX_GRIP_HALF, b.center().y);
     let r = h.drag(
         &mut tl,
         handle,
@@ -792,7 +792,7 @@ fn transform_box_corner_modifiers_and_anchor() {
     h.session().lock().selected_keys = vec![k1.clone(), k2.clone()];
     let mut tl = h.graph();
     let b = tl.graph_editor().last.selection_box.expect("box");
-    let corner = pos2(b.right() + BOX_MARGIN, b.bottom() + BOX_MARGIN);
+    let corner = pos2(b.right() + BOX_GRIP_HALF, b.bottom() + BOX_GRIP_HALF);
     let val = |h: &H, secs: f64| {
         h.spec(ROT).keyframes[&Time::from_seconds(secs)]
             .value
@@ -1019,7 +1019,7 @@ fn speed_box_yields_to_one_sided_rotation_endpoints() {
 }
 
 #[test]
-fn speed_box_leaves_room_for_flat_and_short_handles() {
+fn speed_box_short_arms_are_six_points_and_leave_both_keys_selectable() {
     let mut h = H::new();
     h.keys(ROT, &[(1., float(0.)), (3., float(45.))]);
     let keys = [h.key(ROT, 1.), h.key(ROT, 3.)];
@@ -1031,7 +1031,10 @@ fn speed_box_leaves_room_for_flat_and_short_handles() {
     for (i, key) in keys.iter().enumerate() {
         let handle = handle_pos(&mut tl, key, i == 0);
         let point = key_pos(&mut tl, key, 0);
-        assert!(handle.distance(point) > 6.);
+        assert!((handle.distance(point) - 6.).abs() < 0.1);
+        h.click(&mut tl, point, Modifiers::NONE);
+        assert_eq!(h.session().lock().selected_keys, std::slice::from_ref(key));
+        h.frame(&mut tl, vec![], Modifiers::NONE);
         let r = h.drag(&mut tl, handle, handle - vec2(0., 25.), Modifiers::NONE);
         h.apply(&r);
         let spec = h.spec(ROT);
@@ -1040,8 +1043,44 @@ fn speed_box_leaves_room_for_flat_and_short_handles() {
         assert!(e.speed > 0.);
         assert!((e.influence - 0.1).abs() < 0.01);
         h.undo();
+        h.session().lock().selected_keys = keys.to_vec();
         h.frame(&mut tl, vec![], Modifiers::NONE);
     }
+}
+
+#[test]
+fn speed_box_sides_cross_key_centers_with_eight_point_grips() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(0.)), (4., float(180.))]);
+    let keys = [h.key(ROT, 1.), h.key(ROT, 4.)];
+    h.run(
+        "key.ease",
+        json!({"keys":[keys[1]],"mode":"ease_in","influence":0.1}),
+    );
+    h.session().lock().selected_keys = keys.to_vec();
+    let mut tl = h.graph();
+    tl.graph_editor().settings.graph_type = crate::graph::GraphType::Speed;
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let bounds = tl.graph_editor().last.selection_box.unwrap();
+    for (i, center) in [bounds.left_center(), bounds.right_center()]
+        .into_iter()
+        .enumerate()
+    {
+        let k = key_pos(&mut tl, &keys[i], 0);
+        assert!((k.x - center.x).abs() < 0.1);
+        assert!(
+            h.painted_fills.iter().any(|(r, color)| {
+                *color == bae_ui::theme::color::TEXT_STRONG
+                    && r.center().distance(center) < 0.1
+                    && (r.width() - 8.).abs() < 0.1
+            }),
+            "missing grip at {center:?}"
+        );
+    }
+    let end = key_pos(&mut tl, &keys[1], 0);
+    h.click(&mut tl, end, Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_keys, [keys[1].clone()]);
 }
 
 #[test]
