@@ -1,7 +1,7 @@
 name: Check reader source layouts and compare every decoded value
 on:
   push:
-    branches: [tmp/size-018-readers-layout]
+    branches: [tmp/size-018-reader-final]
 permissions:
   contents: read
 env:
