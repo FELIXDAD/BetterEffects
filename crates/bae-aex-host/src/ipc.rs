@@ -1844,6 +1844,15 @@ pub enum Request {
     Unmap,
 }
 
+/// Overrides requested for a composition, distinct from an editor's layer input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemView {
+    /// Request draft quality for this view.
+    pub draft: bool,
+    /// Include guide layers in the requested image.
+    pub guides: bool,
+}
+
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
@@ -1859,6 +1868,8 @@ pub enum Reply {
     Loaded(EffectInfo),
     /// The editor wants its input at this comp time and downsample factor.
     DialogFrame(LayerTime, u32),
+    /// A composition in this editor with its own view switches.
+    DialogItem(LayerTime, u32, ItemView),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
         /// What the picker says it is for.
@@ -2381,7 +2392,11 @@ impl Runner {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
-        let mut set = vec![("BAE_AEX_PROGRESS", "1"), ("BAE_AEX_RENDER_UI", "1")];
+        let mut set = vec![
+            ("BAE_AEX_PROGRESS", "1"),
+            ("BAE_AEX_RENDER_UI", "1"),
+            ("BAE_AEX_ITEM_VIEW", "1"),
+        ];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2622,7 +2637,28 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         dialog: Dialog,
-        input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+    ) -> Result<DialogResult, RunnerError> {
+        self.dialog_with_frames(
+            plugin,
+            effect,
+            dialog,
+            |at, scale, _| input(at, scale),
+            pick,
+            script,
+        )
+    }
+
+    /// Like the layer preview callback, with explicit composition checkouts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dialog_with_frames(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
     ) -> Result<DialogResult, RunnerError> {
@@ -2641,7 +2677,7 @@ impl Runner {
         before: SoundBefore<'_>,
     ) -> Result<Vec<f32>, RunnerError> {
         let pick = &mut |_: &str, _| None;
-        let nothing = |_, _| None;
+        let nothing = |_, _, _| None;
         let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
         done.sound
             .map(|Pcm(sound)| sound)
@@ -2654,7 +2690,7 @@ impl Runner {
         plugin: PathBuf,
         effect: u32,
         mut dialog: Dialog,
-        mut input: impl FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)>,
+        mut input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
         pick: PickColor<'_>,
         script: RunScript<'_>,
         before: SoundBefore<'_>,
@@ -2727,8 +2763,13 @@ impl Runner {
                     self.send(&Request::SoundIs(Pcm(sound)))?;
                 }
                 Reply::NeedsSounds(asks) => return Err(RunnerError::NeedsSounds(asks)),
-                Reply::DialogFrame(at, scale) => {
-                    let mut read = || input(at, scale);
+                Reply::DialogFrame(at, scale) | Reply::DialogItem(at, scale, _) => {
+                    let item = if let Reply::DialogItem(_, _, view) = reply {
+                        Some(view)
+                    } else {
+                        None
+                    };
+                    let mut read = || input(at, scale, item);
                     let pixels = if drawing {
                         crate::windows::control_input(read)
                     } else {
