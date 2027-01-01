@@ -32,6 +32,43 @@
 
 参考其他产品配色的预设名字都写“××风格 / ×× style”，只用颜色，不用这些产品的标志、图标和字体。许可说明见 `assets/skins/NOTICE`（随安装包发在 `ThirdPartyNotices/UI-Skins/`）。
 
+## 写一份自己的皮肤
+
+把下面的内容存成 UTF-8 的 `skin.toml`，然后在首选项里点“导入皮肤…”。它沿用靛夜的颜色，改用更宽松的控件、蓝色活动标签线和圆角图层条。文件里只写数据。
+
+```toml
+skin_version = 2
+name = "Studio"
+name_zh = "工作室"
+base = "indigo-night"
+
+[shape]
+density = "roomy"
+radius = 3
+
+[parts]
+tabs = "accent"
+tab_ink = "#8cbcf2"
+tab_line = 2
+control_height = 24
+
+[timeline]
+row_height = 25
+bar = "flat"
+bar_radius = 2
+```
+
+要换图标，在同一目录下建 `icons` 文件夹，把自己画的眼睛图标存为 `icons/Eye.svg`，再在文件末尾加上以下两行。
+
+```toml
+[icons]
+Eye = "icons/Eye.svg"
+```
+
+[图标格式和示例](../spec/skin-format.md#图标)列出支持的路径和颜色。可以参考[内置 BAE 的完整文件](../../assets/skins/bae.toml)。将背景图放在 TOML 旁边，在 `[background]` 中设置 `file = "background.png"` 和 `opacity = 0.9` 即可透出背景。低性能档自动使用不透明面板，查看器四周也始终不透背景。
+
+旧版 BAE 只读取颜色。要把新配色给旧版使用，导出皮肤并发送其中写全了颜色的 TOML。旧版不用附带的图标和背景。
+
 ## 工作方式
 
 界面代码照旧用 `theme::color` 里的 AE 颜色画（900 多处，不用改）。画完一帧、细分成三角形以后，`theme::apply_appearance` 把每个顶点的颜色换成皮肤里同一个角色的颜色，和 AE 的“颜色主题”调亮灰色是同一个地方：
