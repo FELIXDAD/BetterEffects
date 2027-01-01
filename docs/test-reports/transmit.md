@@ -1,6 +1,12 @@
 # Mercury Transmit 副屏预览验收
 
-当前完成源码和验收脚本。尚未编译，也没有真窗口截图、双屏帧率或发布体积数据。
+## 已核对
+
+- [旧版配置](https://github.com/FELIXDAD/BetterEffects/actions/runs/53111213291)复现了视频设置置灰、快捷键找不到动作。[新版定向检查](https://github.com/FELIXDAD/BetterEffects/actions/runs/53112649243)在 Ubuntu 通过 9 项，在 Windows 通过 13 项和外壳 Clippy。Ubuntu 用 Mesa Vulkan 直接测输出着色器，桌面集成在 Windows 测。
+- [Windows 单屏双窗口](https://github.com/FELIXDAD/BetterEffects/actions/runs/53116346924)使用 DX12 软件适配器。右半屏 960 × 1080，640 × 360 合成等比例显示为 960 × 540，上下各 270 像素黑边。画面没有窗口边框、手柄和文字。首次切换、焦点、Esc 和再次开关通过。关闭后台停用选项后，主窗最小化的四次采样中，红条中心距采样起点分别为 251.5、475.5、274 和 430.5 像素。另用两行模拟设备检查视频页，中英文 100% 和 150% 四张图中的名称、分辨率和复选框都已按列对齐。
+- 第一次模拟设备丢失时，副屏恢复，主窗口的交换链却报错。重建前让旧设备清理已完成的工作，验收脚本也增加了主窗口呈现检查。[Windows 恢复补验](https://github.com/FELIXDAD/BetterEffects/actions/runs/53118614211)中旧线程退出，主窗和副屏均恢复，两秒后仍在更新，恢复提示只出现在主窗。
+
+单屏测试没有测量实机双屏的帧率、异刷新率、混合 HDR、热插拔或睡眠唤醒。发布体积由统一基线测量。
 
 ## 使用
 
@@ -19,7 +25,7 @@
 
 ## 验收安排
 
-1. 放行后先跑定向测试。首选项检查 `video_devices` 和 `unsupported_settings`，查看器检查 `transmit`、`shortcuts_changed_in_ae` 和目录一致性，外壳检查 `transmit`、`hdr_frames`、`window_import_from_ae`。GPU 测试须有可用适配器，不能把跳过算通过。
+1. 首选项检查 `video_devices` 和 `unsupported_settings`，查看器检查 `transmit`、`shortcuts_changed_in_ae` 和目录一致性，外壳检查 `transmit`、`hdr_frames`、`window_import_from_ae`。GPU 测试须有可用适配器，不能把跳过算通过。
 2. 只在无人操作的 Windows 和 Mac 桌面运行下方脚本。需要 Pillow，Mac 需录屏和辅助功能权限。参数是可执行文件路径和一个不存在的新目录。脚本只在该目录创建独立的设置和合成，使用真实窗口，主屏右半边作测试输出，不安装虚拟显示驱动。
 3. 核对第一次切换、主窗口焦点、上下黑边、最小化后红条是否移动、Esc、快捷键开关、模拟设备丢失后旧线程退出和新设备重新出画。检查输出目录中的 PNG 与 `window/run.log`。另看 Windows 100% 和 150% 下中英文视频页，对齐屏幕名、分辨率与复选框。检查即时预览与取消、切换查看器、拖动时间线、改参数、四分之一分辨率、快速草稿、线框、遮挡和后台开关。
 4. 实机双屏先在专用设置中选一块实际副屏。把该机的 `preferences.json` 路径传给 `--profile`，脚本只读取设备选择。在 60 Hz 和 144 Hz 组合上正反各看一次。另测一次 SDR 主屏和 HDR 副屏组合，加 `--mixed-hdr` 校验日志。检查拔插、睡眠唤醒、两块显卡和广色域。单屏半窗不能证明这些项目。
