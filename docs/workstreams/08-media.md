@@ -44,6 +44,8 @@
 
 ## 进度
 
+- 未标总采样数的 FLAC 按压缩包时长累计，按文件指纹缓存。短文件回到开头时同步重置读包器，文件尾部缺失时混音保留完整音频块。用生成的 16 位和 24 位、44.1 kHz 和 96 kHz、单声道、双声道和 5.1 音频核对关键帧、波形、预览与导出。
+
 - #3584 用完整采样混音，缺失的尾段静音。覆盖 WAV 和 AIFF 的短读、MP3 跳入缺口以及可选解码组件读取短 CAF 的情况。
 
 - 按立体声脉冲与扫频修正延迟、失真、变调与合声、参数均衡、低音和高音、调制器、高通与低通。调制器通过分块接口向前后取样。用不同块长检查连续性。混响的早期反射与压缩器的增益包络还需单独测量。
@@ -164,7 +166,7 @@
 - [x] Windows 影片导出：渲染队列和 `bae render` 共用 Media Foundation Sink Writer，输出 8 位 RGB 的 H.264 / HEVC MP4。HEVC 需要系统提供硬件编码器。队列按本机编码器启用格式，ProRes 项提示需要 macOS。
 - [ ] 编码导出后续：渲染直接写进 IOSurface 支撑的 pixel buffer（省掉回读和拷贝）、时码轨、音频混入。
 - [x] 音频接口（`audio`）：`AudioSource`（按采样帧随机读取）、采样与 `Time` 精确换算、`MemoryAudio`、`Waveform`（min/max 峰值、降采样出缩放级别、按时间取可见区间）。
-- [x] 音频文件解码（`FileAudio`，symphonia）：WAV、AIFF、MP4 / QuickTime / M4A（AAC）、MP3、FLAC，按采样帧随机读取（顺读继续解码，跳转时精确 seek）；`audio::probe` 只读文件头列出音频流，影片的 `MediaInfo.audio` 由它填写。symphonia 的 MP4 读取不处理编码器延迟，AAC 会比画面晚约 44 ms（48 kHz 下 2112 个采样）；新增的小型 box 读取器从音频轨的编辑列表或 iTunes 无缝信息（`iTunSMPB`）里取延迟和有效长度并裁掉。测试用代码生成 WAV，macOS 上测试时用系统的 `afconvert` 生成 AAC / FLAC / AIFF；AAC 在 0.5 s 处放一个脉冲，解码后位置仍在 0.5 s。
+- [x] 音频文件解码（`FileAudio`，symphonia）：WAV、AIFF、MP4 / QuickTime / M4A（AAC）、MP3、FLAC，按采样帧随机读取（顺读继续解码，跳转时精确 seek）；`audio::probe` 从文件头列出音频流，无时长的 MP3、FLAC 还会统计包时长，影片的 `MediaInfo.audio` 由它填写。symphonia 的 MP4 读取不处理编码器延迟，AAC 会比画面晚约 44 ms（48 kHz 下 2112 个采样）；新增的小型 box 读取器从音频轨的编辑列表或 iTunes 无缝信息（`iTunSMPB`）里取延迟和有效长度并裁掉。测试用代码生成 WAV，macOS 上测试时用系统的 `afconvert` 生成 AAC / FLAC / AIFF；AAC 在 0.5 s 处放一个脉冲，解码后位置仍在 0.5 s。
 - [ ] cpal 播放、音画同步时钟；导出时混入音频
 - [x] `MediaLibrary`（给 04 / 14 / 缩略图 / Agent）：线程安全、全部 `&self`；每个文件（按打开选项区分）只打开一次，超出上限时关掉最久没用的；素材时间 → 帧号（超出两端时停在首帧 / 末帧，与 AE 时间重映射一致）；解码结果进共享 `FrameCache`；`content_hash` 给渲染缓存用（文件版本、打开选项、交付方式、帧号）；`invalidate(path)` 也能命中以该文件为一帧的序列，并换新的内容哈希。`MediaModule` 在 `finish` 里提供共享的 `Arc<MediaLibrary>` 资源。04 的素材 `LayerSource` 只需要薄薄包一层（`frame_at` → `GpuImage::from_texture`，零拷贝），示例写在 `library.rs` 的文档里。
 - [ ] 代理（`FrameRequest::downscale` 与格式注册表已预留）
