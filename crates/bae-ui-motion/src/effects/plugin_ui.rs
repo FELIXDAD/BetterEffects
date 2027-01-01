@@ -243,14 +243,55 @@ fn registered_tool_ids_round_trip_through_the_toolbar() {
     assert!(toolbar_tool(255).is_none());
 }
 
+fn select_tool(tools: &mut crate::tools::ToolState, id: u8) -> bool {
+    use crate::tools::Tool;
+    match id {
+        0 => tools.set(Tool::Selection),
+        28 => tools.set(Tool::OrbitPoi),
+        _ => {
+            let Some(tool) = toolbar_tool(id) else {
+                return false;
+            };
+            tools.set(tool);
+            return true;
+        }
+    }
+    tools.extended_tool = Some(id);
+    true
+}
+
+#[test]
+fn none_and_camera_survive_another_event_until_a_user_selection() {
+    use crate::tools::{Tool, ToolState};
+    let mut tools = ToolState::default();
+    for (id, native) in [(0, Tool::Selection), (28, Tool::OrbitPoi)] {
+        assert!(select_tool(&mut tools, id));
+        assert_eq!(tools.current(), native);
+        assert_eq!(interface(&tools, None).tool, id);
+        assert_eq!(interface(&tools, Some(native)).tool, id);
+        assert_eq!(interface(&tools, Some(Tool::Hand)).tool, 13);
+        tools.set(native);
+        assert_eq!(interface(&tools, None).tool, tool_id(native));
+    }
+}
+
 /// What BAE looks like now, with the skin or the Color Theme.
-pub(crate) fn interface(tool: crate::tools::Tool) -> Interface {
+pub(crate) fn interface(
+    tools: &crate::tools::ToolState,
+    effective: Option<crate::tools::Tool>,
+) -> Interface {
+    let current = tools.current();
+    let tool = if let Some(other) = effective.filter(|&t| t != current) {
+        tool_id(other)
+    } else {
+        tools.extended_tool.unwrap_or_else(|| tool_id(current))
+    };
     let now = |c: Color32| {
         let [r, g, b, _] = theme::shade(c).to_array();
         [r, g, b]
     };
     Interface {
-        tool: tool_id(tool),
+        tool,
         panel: now(color::PANEL),
         text: now(color::TEXT),
         disabled: now(color::TEXT_DISABLED),
@@ -338,7 +379,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             values: control.values,
             frame: [0.0, 0.0, rect.width(), control.height].map(|v| v.round() as i32),
             scale: ui.pixels_per_point(),
-            interface: interface(crate::tools::shared(cx.resources).current()),
+            interface: interface(&crate::tools::shared(cx.resources).lock(), None),
             over: None,
             refreshed: drawn::refreshed(),
         },
@@ -457,8 +498,9 @@ impl Own {
         let now = ui.input(|i| i.time);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => {
-                if let Some(tool) = answer.tool.and_then(toolbar_tool) {
-                    crate::tools::shared(cx.resources).lock().set(tool);
+                if let Some(tool) = answer.tool
+                    && select_tool(&mut crate::tools::shared(cx.resources).lock(), tool)
+                {
                     ui.ctx().request_repaint();
                 }
                 if let Some((key, _)) = self.key.take()
@@ -1486,7 +1528,10 @@ mod tests {
     /// Without a skin a control is drawn in the colours it always was.
     #[test]
     fn the_interface_is_dark_without_a_skin() {
-        assert_eq!(interface(crate::tools::Tool::Selection), Interface::DARK);
+        assert_eq!(
+            interface(&crate::tools::ToolState::default(), None),
+            Interface::DARK
+        );
     }
 
     #[test]

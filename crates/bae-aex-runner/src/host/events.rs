@@ -81,7 +81,9 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
 // A runner handles one interactive command at a time. A selection made
 // by the plug-in is visible to subsequent queries in the same command.
 static TOOL: AtomicI32 = AtomicI32::new(ae::PF_ExtendedSuiteTool_ARROW as i32);
-static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(0);
+// Zero is a selection (NONE), not the absence of a change.
+const UNCHANGED: i32 = -1;
+static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(UNCHANGED);
 
 fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
     let choice = match id {
@@ -123,7 +125,7 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
 
 unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
     let id = id as i32;
-    if !matches!(id, 1..=15 | 17..=27 | 29..=44) || !CAPTURING.load(Ordering::Relaxed) {
+    if !matches!(id, 0..=15 | 17..=44) || !CAPTURING.load(Ordering::Relaxed) {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
     TOOL.store(id, Ordering::Relaxed);
@@ -739,7 +741,7 @@ impl During {
             #[cfg(test)]
             _guard: ONE.lock().unwrap_or_else(|e| e.into_inner()),
         };
-        CHOSEN_TOOL.store(0, Ordering::Relaxed);
+        CHOSEN_TOOL.store(UNCHANGED, Ordering::Relaxed);
         CURSOR.store(0, Ordering::Relaxed);
         CAPTURING.store(true, Ordering::Relaxed);
         during
@@ -757,8 +759,8 @@ impl During {
         if set != 0 {
             answer.cursor = set;
         }
-        let selection = CHOSEN_TOOL.swap(0, Ordering::Relaxed);
-        if selection != 0 {
+        let selection = CHOSEN_TOOL.swap(UNCHANGED, Ordering::Relaxed);
+        if selection != UNCHANGED {
             answer.tool = Some(selection as u8);
         }
         answer.info = self.take_info();
@@ -907,6 +909,30 @@ pub(super) mod tests {
         CANVAS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn none_and_camera_are_explicit_tool_selections() {
+        for selection in [0, 28] {
+            let interaction = During::begin();
+            let initial = TOOL.load(Ordering::Relaxed);
+            let mut answer = UiAnswer::default();
+            let (mut short, mut long) = (99, 99);
+            // SAFETY: the live interaction owns both output slots.
+            unsafe {
+                assert_eq!(set_tool(selection), 0);
+                assert_eq!(tool(&mut short), 0);
+                assert_eq!(extended_tool(&mut long), 0);
+                assert_eq!((short, long), (0, selection));
+                assert_ne!(set_tool(16), 0);
+            }
+            TOOL.store(initial, Ordering::Relaxed);
+            interaction.end(&mut answer);
+            assert_eq!(answer.tool, Some(selection as u8));
+            let mut next = UiAnswer::default();
+            During::begin().end(&mut next);
+            assert_eq!(next.tool, None);
+        }
     }
 
     #[test]

@@ -44,7 +44,7 @@ PF AE App Suite	PF_CreateNewAppProgressDialog	pretends	进度窗口不出现，�
 PF AE App Suite	PF_AppProgressDialogUpdate	pretends	进度窗口不出现，永远答“没有取消”
 AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘事件取当前工具，事件外及旧版映射待核
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘事件取当前工具，事件外及旧版映射待核
-AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	自绘时切换工具，同次查询立即可见，事件外和无对应项待核
+AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	自绘时工具 NONE 和统一相机分别读回 0/0 和 0/28，手动切换后清除。事件外待核
 AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
 PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
