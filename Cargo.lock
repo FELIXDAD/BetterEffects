@@ -1390,6 +1390,7 @@ name = "bae-ui-market"
 version = "0.2.18"
 dependencies = [
  "bae-app",
+ "bae-cep",
  "bae-market",
  "bae-media",
  "bae-model",

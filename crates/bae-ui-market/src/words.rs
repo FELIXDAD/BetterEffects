@@ -1,6 +1,7 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("{name} {version} can:", "{name} {version} 能够："),
     ("Plug-in Market", "插件市场"),
     ("Plug-in Market...", "插件市场..."),
     ("All Plug-ins", "全部插件"),
@@ -45,6 +46,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Animation Presets", "动画预设"),
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
+    ("AE Extension Panel", "AE 扩展面板"),
     ("AE Script", "AE 脚本"),
     ("Font", "字体"),
     ("Font List", "字体列表"),

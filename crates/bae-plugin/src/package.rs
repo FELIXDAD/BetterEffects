@@ -256,6 +256,7 @@ impl Package {
             });
         }
         diags.extend(crate::skins::check(&manifest, source));
+        diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
             return Err(diags);
         }

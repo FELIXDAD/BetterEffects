@@ -179,6 +179,16 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 }
             };
         update_scripts();
+        let extensions = runtime.clone();
+        let finder = app
+            .resource::<std::sync::Arc<crate::cep::Finder>>()
+            .cloned();
+        let update_extensions = move || {
+            if let (Some(finder), Some(runtime)) = (&finder, &extensions) {
+                finder.set_plugged(runtime.ae_extensions());
+            }
+        };
+        update_extensions();
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
@@ -192,6 +202,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                         crate::skins::from_plug_ins(runtime, prefs);
                     }
                     update_scripts();
+                    update_extensions();
                 }
                 bae_gpu::warm_up::request_redraw();
             });
