@@ -1607,6 +1607,13 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Option<Invocation> {
+        let history = inv.id == bae_ui_motion::dialogs::retention::OPEN;
+        if history || inv.id == bae_ui_motion::actions::ids::PROJECT_SETTINGS {
+            crate::collab::publish_retention(doc, resources, history);
+            if history {
+                return None;
+            }
+        }
         if inv.id == "app.home" {
             // An explicit visit does not depend on the startup preference.
             self.home_rows = None;

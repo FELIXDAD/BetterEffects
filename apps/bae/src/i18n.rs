@@ -560,6 +560,10 @@ const ZH: &[(&str, &str)] = &[
     ("Start in Safe Mode", "以安全模式启动"),
     ("Continue", "继续"),
     ("Save As", "另存为"),
+    (
+        crate::collab::RETENTION_UNAVAILABLE,
+        "此操作已不适用于当前项目的编辑历史。",
+    ),
     ("BAE Project", "BAE 项目"),
     // Windows Explorer: the default verb of `.bae` project folders.
     ("Open in BAE", "用 BAE 打开"),

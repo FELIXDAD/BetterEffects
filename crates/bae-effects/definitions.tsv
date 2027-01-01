@@ -806,20 +806,24 @@
 1	Reflection Center	反射中心	point	vec2 640.0 180.0	+	{"reference_point_default":true}
 2	Reflection Angle	反射角度	angle	float 0.0	+	-
 @ADBE Numbers2	Numbers	Text
+17	Format	格式	group_start	-	+	-
 1	Type	类型	popup Number|Number (Leading Zeros)|Timecode (30)|Timecode (25)|Timecode (24)|Time|Numerical Date|Short Date|Long Date|Hexadecimal	int 1	+	-
 2	Random Values	随机值	checkbox	bool false	+	-
-3	Value / Offset / Random Max	数值 / 偏移 / 随机最大值	slider -30000.0 30000.0 -1000.0 1000.0 3 false none	float 0.0	+	-
-4	Decimal Places	小数位数	slider 0.0 9.0 0.0 9.0 0 true none	int 0	+	-
+3	Value / Offset / Random Max	数值 / 偏移 / 随机最大值	slider -30000.0 30000.0 -1000.0 1000.0 3 false none	float 0.0	+	{"ae_type":2}
+4	Decimal Places	小数位数	slider 0.0 10.0 0.0 10.0 0 true none	int 3	+	{"ae_type":1}
 5	Current Time / Date	当前时间/日期	checkbox	bool false	+	-
-6	Position	位置	point	vec2 320.0 180.0	+	{"reference_point_default":true}
-7	Display Options	显示选项	popup Fill Only|Stroke Only|Fill Over Stroke|Stroke Over Fill	int 1	+	-
-8	Fill Color	填充颜色	color	color 1.0 1.0 1.0 1.0	+	-
-9	Stroke Color	描边颜色	color	color 0.0 0.0 0.0 1.0	+	-
-10	Stroke Width	描边宽度	slider 0.0 100.0 0.0 20.0 1 false pixels	float 1.0	+	-
-11	Size	大小	slider 1.0 1000.0 1.0 300.0 1 false pixels	float 36.0	+	-
-12	Tracking	字距	slider -100.0 1000.0 -50.0 100.0 1 false pixels	float 0.0	+	-
-13	Proportional Spacing	比例间距	checkbox	bool false	+	-
-14	Composite On Original	在原始图像上合成	checkbox	bool true	+	-
+18			group_end	-	+	-
+15	Fill and Stroke	填充和描边	group_start	-	+	-
+7	Position	位置	point	vec2 320.0 180.0	+	{"reference_point_default":true}
+12	Display Options	显示选项	popup Fill Only|Stroke Only|Fill Over Stroke|Stroke Over Fill	int 1	+	-
+8	Fill Color	填充颜色	color	color 1.0 0.0 0.0 0.0	+	-
+14	Stroke Color	描边颜色	color	color 1.0 1.0 1.0 0.0	+	-
+13	Stroke Width	描边宽度	slider 0.0 128.0 0.0 20.0 1 false pixels	float 2.0	+	{"ae_type":2}
+16			group_end	-	+	-
+6	Size	大小	slider 0.0 1024.0 0.0 300.0 1 false pixels	float 36.0	+	{"ae_type":2}
+10	Tracking	字距	slider -8000.0 8000.0 -50.0 100.0 1 false pixels	float 0.0	+	{"ae_type":2}
+11	Proportional Spacing	比例间距	checkbox	bool true	+	-
+9	Composite On Original	在原始图像上合成	checkbox	bool false	+	-
 @ADBE OFMotionBlur	Pixel Motion Blur	Time
 1	Shutter Control	快门控制	popup Manual|Automatic	int 1	+	-
 2	Shutter Angle	快门角度	slider 0.0 5000.0 0.0 360.0 1 false degrees	float 180.0	+	-

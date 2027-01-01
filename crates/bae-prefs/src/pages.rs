@@ -31,7 +31,7 @@ pub static PAGES: &[Page] = &[
 
 /// Chinese text of every English label in [`PAGES`] (AE's zh_CN UI).
 pub const ZH: &[(&str, &str)] = &[
-    ("% CPU Reserved for Other Applications:", "为其他应用程序保留 CPU："),
+    ("% CPU Reserved for Other Applications:", "为其他应用程序保留 CPU:"),
     ("1/2/3 for Navigation, 4/5/6 for Transform Gizmos", "小工具的 1/2/3 用于导航，4/5/6 用于变换"),
     ("3D Cache", "3D 缓存"),
     ("3D Model:", "3D 模型:"),

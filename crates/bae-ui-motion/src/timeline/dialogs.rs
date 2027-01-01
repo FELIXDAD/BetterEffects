@@ -18,6 +18,7 @@ use super::*;
 pub enum KeyDialog {
     Interpolation(InterpolationDialog),
     Velocity(VelocityDialog),
+    TimeRemap { key: KeyRef, text: String },
     Marker(Box<super::markers::MarkerDialog>),
     Sequence(SequenceDialog),
 }
@@ -348,6 +349,7 @@ pub(crate) fn velocity_edits(stage: &Stage, d: &VelocityDialog) -> Vec<KeyEdit> 
 fn speed_unit(attr: &str) -> &'static str {
     match attr {
         "transform:scale" | "transform:opacity" | "opacity" => "percent/sec",
+        "time_remap" => "seconds/sec",
         a if a.contains("rotation") || a.contains("orientation") || a.contains("skew") => {
             "degrees/sec"
         }
@@ -560,11 +562,44 @@ fn sequence_body(ui: &mut Ui, d: &mut SequenceDialog) {
 // ---------------------------------------------------------------------------
 // Host.
 
+// The remap value is a source position. The outer comp's start timecode
+// does not shift it. Use the same display and parser for the row and dialog.
+pub(super) fn remap_format(style: common::TimeStyle, info: &CompInfo) -> widgets::TimeFormat {
+    let fps = info.frame_rate.as_f64();
+    if style.frames {
+        style.frame_format(fps, Some(0))
+    } else {
+        widgets::TimeFormat::timecode(fps)
+    }
+}
+
+fn remap_info(stage: &Stage, key: &KeyRef) -> Option<(bae_model::FrameRate, widgets::TimeFormat)> {
+    let comp = query::owning_comp(stage, &key.path)?;
+    let info = query::comp_info(stage, &comp)?;
+    Some((
+        info.frame_rate,
+        remap_format(common::TimeStyle::read(stage), &info),
+    ))
+}
+
 impl KeyDialog {
+    pub(crate) fn remap(stage: &Stage, key: &KeyRef) -> Option<Self> {
+        if key.attr != "time_remap" || query::is_locked(stage, &key.path) {
+            return None;
+        }
+        let source = query::sample_attr(stage, &key.path, &key.attr, key.time)?.as_time()?;
+        let (rate, format) = remap_info(stage, key)?;
+        Some(Self::TimeRemap {
+            key: key.clone(),
+            text: format.format(rate.time_to_frame(source)),
+        })
+    }
+
     fn title(&self) -> &'static str {
         match self {
             KeyDialog::Interpolation(_) => "Keyframe Interpolation",
             KeyDialog::Velocity(_) => "Keyframe Velocity",
+            KeyDialog::TimeRemap { .. } => "Time Remap",
             KeyDialog::Marker(d) => d.title(),
             KeyDialog::Sequence(_) => "Sequence Layers",
         }
@@ -575,6 +610,28 @@ impl KeyDialog {
         let edits = match self {
             KeyDialog::Interpolation(d) => interpolation_edits(stage, d),
             KeyDialog::Velocity(d) => velocity_edits(stage, d),
+            KeyDialog::TimeRemap { key, text } => {
+                if !query::is_remapped(stage, &key.path) || query::is_locked(stage, &key.path) {
+                    return None;
+                }
+                let end = query::remap_duration(stage, &key.path)?;
+                let (rate, format) = remap_info(stage, key)?;
+                let frame = format.parse(text)?;
+                let original =
+                    query::sample_attr(stage, &key.path, &key.attr, key.time)?.as_time()?;
+                if frame == rate.time_to_frame(original) {
+                    // Closing without an edit preserves sub-frame source time.
+                    return None;
+                }
+                let time = rate.frame_to_time(frame).clamp(Time::ZERO, end);
+                return Some((
+                    "attr.set_at",
+                    json!({
+                        "path": key.path, "attr": key.attr, "time": key.time, "exact": true,
+                        "value": bae_model::Value::Time(time)
+                    }),
+                ));
+            }
             KeyDialog::Marker(d) => return Some(d.command(stage)),
             KeyDialog::Sequence(d) => return Some(d.command()),
         };
@@ -591,15 +648,25 @@ pub(super) fn show(ctx: &egui::Context, cx: &mut PanelContext<'_>, session: &Sha
     let id = Id::new("bae-motion-key-dialog");
     let shown = dialog::window(ctx, id, tr(dialog.title()), |ui| {
         dialog::tall(ui);
+        let mut valid = true;
         match &mut dialog {
             KeyDialog::Interpolation(d) => interpolation_body(ui, stage, d),
             KeyDialog::Velocity(d) => velocity_body(ui, stage, d),
+            KeyDialog::TimeRemap { key, text } => {
+                let label = tr("Source Time:");
+                dialog::row(ui, 95., label, |ui| {
+                    ui.add(dialog::text_edit(text, 105.0))
+                        .labeled(egui::WidgetType::TextEdit, label);
+                });
+                valid =
+                    remap_info(stage, key).is_some_and(|(_, format)| format.parse(text).is_some());
+            }
             KeyDialog::Marker(d) => {
                 super::markers::marker_body(ui, d, &crate::prefs::current(cx.resources))
             }
             KeyDialog::Sequence(d) => sequence_body(ui, d),
         }
-        dialog::buttons(ui, true)
+        dialog::buttons(ui, valid)
     });
     match shown {
         Some(Outcome::Ok) => {

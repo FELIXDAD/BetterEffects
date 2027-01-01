@@ -8,7 +8,8 @@
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-3B6BFF?style=flat" alt="支持 macOS、Windows 和 Linux">
   <a href="https://www.bilibili.com/video/BV1cbSGz1EgS"><img src="https://img.shields.io/badge/B%20%E7%AB%99-%E8%A7%86%E9%A2%91%E4%BB%8B%E7%BB%8D-3B6BFF?style=flat&labelColor=24292f&logo=bilibili&logoColor=white" alt="B 站上的视频介绍"></a>
   <a href="https://rimlight.studio/"><img src="https://img.shields.io/badge/%E4%B8%AA%E4%BA%BA%E4%B8%BB%E9%A1%B5-rimlight.studio-3B6BFF?style=flat&labelColor=24292f&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSIxMCIvPjxwYXRoIGQ9Ik0yIDEyaDIwTTEyIDJjMyAzIDQgNi41IDQgMTBzLTEgNy00IDEwYy0zLTMtNC02LjUtNC0xMHMxLTcgNC0xMHoiLz48L3N2Zz4%3D&logoColor=white" alt="作者的个人主页 rimlight.studio"></a>
-  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://img.shields.io/badge/QQ%20%E7%BE%A4-1141870662-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 1 群，QQ 群号 1141870662，点开加入"></a>
+  <a href="https://qm.qq.com/q/HYsLePH8US"><img src="https://img.shields.io/badge/QQ%202%20%E7%BE%A4-619894043-3B6BFF?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 2 群，QQ 群号 619894043，点开加入"></a>
+  <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://img.shields.io/badge/QQ%201%20%E7%BE%A4-1141870662%EF%BC%88%E5%BF%AB%E6%BB%A1%E4%BA%86%EF%BC%89-57606A?style=flat&labelColor=24292f&logo=qq&logoColor=white" alt="BAE 交流 1 群（快满了），QQ 群号 1141870662，点开加入"></a>
 </p>
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>

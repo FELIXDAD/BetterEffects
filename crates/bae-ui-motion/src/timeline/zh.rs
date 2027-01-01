@@ -331,6 +331,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("degrees/sec", "度/秒"),
     ("percent/sec", "百分比/秒"),
     ("units/sec", "单位/秒"),
+    ("seconds/sec", "秒/秒"),
     (
         "Continuous (Lock Outgoing to Incoming)",
         "连续（锁定传出到传入）",
