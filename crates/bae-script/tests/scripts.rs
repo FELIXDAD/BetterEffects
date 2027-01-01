@@ -539,6 +539,40 @@ fn removed_references_throw_even_for_cached_fields() {
     assert_eq!(out, json!(vec![true; 15]));
 }
 
+#[test]
+fn removed_references_follow_deleted_sources() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("Parent", 64, 64, 1, 1, 24);
+        var a = c.layers.addSolid([1,0,0], "A", 64, 64, 1), src = a.source;
+        var b = c.layers.add(src), op = b.opacity;
+        var nested = app.project.items.addComp("Nested", 64, 64, 1, 1, 24);
+        var n = c.layers.add(nested), other = c.layers.addNull(), child = n.transform.opacity;
+        function gone(o, key) {
+            try { var read = o[key]; return false; }
+            catch (e) { return !isValid(o) && e.number === 45 && e.name === "ReferenceError"; }
+        }
+        src.remove();
+        var result = [gone(a, "id"), gone(b, "name"), gone(op, "value"), c.numLayers];
+        nested.remove();
+        result.concat([gone(n, "id"), gone(child, "matchName"), c.numLayers, other.index])
+    "#);
+    assert_eq!(out, norm(json!([true, true, true, 2, true, true, 1, 1])));
+}
+
+#[test]
+fn reading_properties_after_deletion() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("Loop", 64, 64, 1, 1, 24);
+        var l = c.layers.addSolid([1,0,0], "A", 64, 64, 1), p = l.opacity;
+        c.layers.addNull().remove();
+        var warm = p.value, sum = 0, t = $.hiresTimer;
+        for (var i = 0; i < 10000; ++i) sum += p.value;
+        [$.hiresTimer, sum === warm * 10000]
+    "#);
+    eprintln!("10,000 opacity reads after deletion: {} us", out[0]);
+    assert_eq!(out[1], true);
+}
+
 /// Scripts ask whether what they hold is still there (AE 26.2.1 has two functions for it, which
 /// answer other questions of what is no object of its own).
 #[test]
