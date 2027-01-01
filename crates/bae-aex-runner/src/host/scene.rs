@@ -90,7 +90,13 @@ impl FrameCall {
     }
 
     /// The comp `scene` says.
-    pub(crate) fn of_scene(mut scene: Scene) -> FrameCall {
+    pub(crate) fn of_scene(scene: Scene) -> FrameCall {
+        Self::with_layers(scene).0
+    }
+
+    /// Keep the input list for a resident effect call without recursively
+    /// cloning every nested layer and property.
+    pub(super) fn with_layers(mut scene: Scene) -> (FrameCall, Vec<CompLayer>) {
         tree::learn(&mut scene.layers);
         let info = &scene.comp;
         let [scale, step] = info.frame_rate.map(|n| n.max(1));
@@ -133,7 +139,7 @@ impl FrameCall {
             places: ids.zip(0..).collect(),
         });
         frame.comp_info = Some(scene.comp);
-        frame
+        (frame, scene.layers)
     }
 
     /// The comp's item, when nothing of it is drawn.

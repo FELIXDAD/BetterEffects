@@ -83,6 +83,39 @@ fn told(caller: &FrameCall, layer: u32, place: u32) -> Option<(&BesideEffect, Fr
     Some((effect, context))
 }
 
+/// An idle hook has no effect frame of its own. Use a temporary frame of
+/// the requested composition, keeping the evaluated layer list alive.
+///
+/// # Safety
+/// The caller supplied extra for the destination's generic command.
+pub(crate) unsafe fn from_idle(
+    scene: bae_aex_host::ipc::Scene,
+    stacks: Vec<LayerStack>,
+    layer: u32,
+    place: u32,
+    time: Option<ae::A_Time>,
+    extra: *mut std::ffi::c_void,
+) -> ae::A_Err {
+    let (mut frame, layers) = FrameCall::with_layers(scene);
+    frame.layers = layers.as_slice();
+    frame.other_stacks = Some(stacks.into_boxed_slice());
+    let mut caller = Call {
+        frame: Some(frame),
+        ..Default::default()
+    };
+    // SAFETY: the snapshot and extra remain valid for the duration of the call.
+    unsafe {
+        call(
+            &raw mut caller,
+            layer,
+            place,
+            time,
+            ae::PF_Cmd_COMPLETELY_GENERAL as _,
+            extra,
+        )
+    }
+}
+
 /// Runs command `cmd` of effect `place` of the requested layer, at `time` (the frame's when
 /// `None`), with `extra`. An error is the plug-in's, or AE's for one that is not there.
 ///
@@ -105,7 +138,7 @@ pub(crate) unsafe fn call(
         frame.want_layers(LayerDetail::OtherEffects);
         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
     }
-    if frame.beside.is_empty() {
+    if !on_other && frame.beside.is_empty() {
         frame.want_layers(LayerDetail::Effects);
         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
     }
