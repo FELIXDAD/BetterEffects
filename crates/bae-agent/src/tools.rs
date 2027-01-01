@@ -291,14 +291,15 @@ pub fn input_schema(schema: &Json) -> Arc<serde_json::Map<String, Json>> {
         map.insert("type".into(), "object".into());
         map.insert("properties".into(), Json::Object(Default::default()));
     }
-    any_as_object(&mut map);
-    Arc::new(map)
+    let mut schema = schemars::Schema::from(map);
+    any_as_object(&mut schema);
+    Arc::new(std::mem::take(schema.ensure_object()))
 }
 
 /// Writes "any value" for a property as `{}` instead of `true`. Both mean the
 /// same in JSON Schema, but some MCP clients take only objects there
 /// (`@modelcontextprotocol/sdk`) and refuse the whole list of tools.
-fn any_as_object(schema: &mut serde_json::Map<String, Json>) {
+fn any_as_object(schema: &mut schemars::Schema) {
     if let Some(Json::Object(properties)) = schema.get_mut("properties") {
         for value in properties.values_mut() {
             if *value == Json::Bool(true) {
@@ -306,16 +307,8 @@ fn any_as_object(schema: &mut serde_json::Map<String, Json>) {
             }
         }
     }
-    for value in schema.values_mut() {
-        match value {
-            Json::Object(nested) => any_as_object(nested),
-            Json::Array(schemas) => schemas
-                .iter_mut()
-                .filter_map(Json::as_object_mut)
-                .for_each(any_as_object),
-            _ => {}
-        }
-    }
+    // Visit only schemas. A default or example may contain literal "properties" data.
+    schemars::transform::transform_subschemas(&mut any_as_object, schema);
 }
 
 fn schema_of<T: JsonSchema>(id: &'static str) -> Arc<serde_json::Map<String, Json>> {
@@ -640,12 +633,26 @@ mod tests {
                 _ => {}
             }
         }
-        let mut any = serde_json::json!({
+        let any = serde_json::json!({
             "type": "object",
-            "properties": { "value": true, "list": { "items": { "properties": { "x": true } } } }
+            "properties": {
+                "event": true,
+                "list": { "items": { "anyOf": [ { "properties": { "x": true } } ] } }
+            },
+            "$defs": { "nested": { "properties": { "y": true } } },
+            "additionalProperties": false,
+            "default": { "properties": { "visible": true } }
         });
-        any_as_object(any.as_object_mut().unwrap());
-        look("made up", &any);
+        let result = input_schema(&any);
+        let empty = serde_json::json!({});
+        assert_eq!(result["properties"]["event"], empty);
+        assert_eq!(
+            result["properties"]["list"]["items"]["anyOf"][0]["properties"]["x"],
+            empty
+        );
+        assert_eq!(result["$defs"]["nested"]["properties"]["y"], empty);
+        assert_eq!(result["additionalProperties"], false);
+        assert_eq!(result["default"], any["default"]);
         for tool in catalog(&registry(), Permission::AnyLayer) {
             look(&tool.name, &Json::Object((*tool.input_schema).clone()));
         }
