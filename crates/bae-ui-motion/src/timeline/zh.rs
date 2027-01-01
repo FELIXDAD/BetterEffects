@@ -221,6 +221,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "表示应用于此属性的表达式中存在错误。",
     ),
     ("Expression language menu", "表达式语言菜单"),
+    ("Show Post-Expression Graph", "显示表达式执行后的图表"),
     ("Expression:", "表达式:"),
     (
         "Expression pick whip (insert reference to target)",
