@@ -13,10 +13,10 @@
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>
 
-<h2 align="center">开源、免费的 AE 替代品。</h2>
+<h2 align="center">开源、免费的动画和合成软件。</h2>
 
 <p align="center">
-  直接打开你的 .aep，AE 的插件和脚本接着用。<br>
+  直接打开你的 .aep，接着用 AE 脚本。Windows 和 macOS 还可运行兼容的 AE 插件。<br>
   几个人能一起改同一个项目，AI 也能动手帮忙。
 </p>
 

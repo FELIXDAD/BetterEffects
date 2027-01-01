@@ -83,12 +83,17 @@ pub const ZH: &[(&str, &str)] = &[
     ("Copied", "已复制"),
     ("What's New", "更新了什么"),
     (
-        "A free, open-source After Effects alternative.",
-        "开源、免费的 AE 替代品。",
+        "Free, open-source software for motion graphics and compositing.",
+        "开源、免费的动画和合成软件。",
     ),
     (
         "Open your .aep directly and keep your AE plug-ins and scripts.",
         "直接打开你的 .aep，AE 的插件和脚本接着用。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "Open .aep projects. Native AE plug-ins cannot run on Linux.",
+        "可打开 .aep 工程，Linux 暂不能运行 AE 原生插件。",
     ),
     ("Version", "版本"),
     ("License", "许可证"),
@@ -386,9 +391,15 @@ impl About {
             let full = egui::RichText::new(FULL_NAME).size(16.0);
             ui.label(full.color(color::TEXT));
         });
-        let what = egui::RichText::new(tr("A free, open-source After Effects alternative."));
+        let what = egui::RichText::new(tr(
+            "Free, open-source software for motion graphics and compositing.",
+        ));
         ui.label(what.font(bold(ui, 13.0)).color(color::TEXT_STRONG));
-        let more = tr("Open your .aep directly and keep your AE plug-ins and scripts.");
+        let more = tr(if cfg!(target_os = "linux") {
+            "Open .aep projects. Native AE plug-ins cannot run on Linux."
+        } else {
+            "Open your .aep directly and keep your AE plug-ins and scripts."
+        });
         ui.add(egui::Label::new(more).wrap());
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
