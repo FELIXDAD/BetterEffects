@@ -1,0 +1,223 @@
+name: Linux 018 verification
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64-preview
+          run-id: 53106497165
+          github-token: ${{ github.token }}
+          path: package
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-018-results
+          run-id: 53106497165
+          github-token: ${{ github.token }}
+          path: fixture
+      - run: |
+          mkdir -p results/desktop
+          cp fixture/desktop/Shapes.bae results/desktop
+      - name: Prepare desktop with software Vulkan and input methods
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 \
+            libxkbcommon-x11-0 fonts-noto-cjk desktop-file-utils shared-mime-info libglib2.0-bin ffmpeg xz-utils locales \
+            dbus-x11 sway x11-utils gnome-shell gnome-settings-daemon gsettings-desktop-schemas fcitx5 fcitx5-chinese-addons ibus ibus-libpinyin > /dev/null
+          sudo locale-gen zh_CN.UTF-8
+          cd package
+          sha256sum -c SHA256SUMS-linux.txt
+      - name: Type pinyin in the Wayland viewer with X11 app fallback disabled
+        if: always() && hashFiles('results/desktop/Shapes.bae') != ''
+        run: |
+          cat > "$RUNNER_TEMP/ime" <<'IMETEST'
+          #!/bin/bash
+          set -euo pipefail
+          out="$(realpath results)/$1"
+          mkdir -p "$out"
+          work="$(mktemp -d)"
+          trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+          export HOME="$work/home" BAE_HOME="$work/bae" XDG_RUNTIME_DIR="$work/run"
+          export PREFIX="$HOME/.local" XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+          export VK_LOADER_DRIVERS_SELECT='*lvp*' DISPLAY=:93 BAE_LANG=zh
+          unset WAYLAND_DISPLAY
+          export LANG=zh_CN.UTF-8 LC_ALL=zh_CN.UTF-8 XDG_SESSION_TYPE=x11
+          mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$work/build"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          tar -xzf package/BAE-*-linux.tar.gz -C "$work/build" --strip-components=1
+          "$work/build/install.sh"
+          bae="$PREFIX/bin/bae"
+          cp results/desktop/Shapes.bae "$work/Input.bae"
+          Xvfb "$DISPLAY" -screen 0 1600x1000x24 >"$out/x.log" 2>&1 &
+          for _ in $(seq 50); do xdotool getdisplaygeometry 2>/dev/null && break; sleep 0.2; done
+          export XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1
+          dbus-update-activation-environment HOME XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_DATA_HOME DISPLAY XDG_SESSION_TYPE LANG LC_ALL
+          if [[ $1 = fcitx ]]; then
+            export WLR_BACKENDS=x11 WLR_X11_OUTPUTS=1 WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1
+            cat > "$work/sway.conf" <<'SWAY'
+          xwayland disable
+          default_border none
+          default_floating_border none
+          output * bg #323232 solid_color
+          SWAY
+            sway -c "$work/sway.conf" > "$out/sway.txt" 2>&1 &
+          else
+            export XDG_CURRENT_DESKTOP=GNOME MUTTER_DEBUG_DUMMY_MODE_SPECS=1600x1000
+            dbus-update-activation-environment XDG_CURRENT_DESKTOP
+            gsettings set org.gnome.desktop.interface enable-animations false
+            gsettings set org.gnome.desktop.input-sources sources "[('ibus','libpinyin'),('xkb','us')]"
+            gsettings get org.gnome.desktop.input-sources sources
+            gsettings set org.gnome.shell welcome-dialog-last-shown-version 999 || true
+            gnome-shell --nested --wayland > "$out/gnome.txt" 2>&1 &
+          fi
+          wm=$!
+          socket=
+          for _ in $(seq 80); do
+            for s in "$XDG_RUNTIME_DIR"/wayland-*; do if [[ -S "$s" ]]; then socket="$s"; break; fi; done
+            [[ -n "$socket" ]] && break
+            kill -0 "$wm"
+            sleep 0.5
+          done
+          [[ -S "$socket" ]]
+          export WAYLAND_DISPLAY="$(basename "$socket")"
+          dbus-update-activation-environment WAYLAND_DISPLAY
+          sleep 5
+          xdotool search --onlyvisible --name . getwindowname %@ || true
+          xwininfo -root -tree > "$out/tree.txt"
+          outer=$(xwininfo -root -tree | awk '/[0-9][0-9][0-9]+x[0-9][0-9][0-9]+\+/{ print $1; exit }')
+          echo "Nested desktop: $outer"
+          test -n "$outer"
+          xdotool windowsize "$outer" 1600 1000 windowmove "$outer" 0 0 windowfocus "$outer"
+          sleep 1
+          if [[ $1 = ibus ]]; then xdotool key Escape; fi
+          import -window root "$out/0-desktop.png"
+          if [[ $1 = fcitx ]]; then
+            export XMODIFIERS=@im=fcitx
+            mkdir -p "$XDG_CONFIG_HOME/fcitx5"
+            cat > "$XDG_CONFIG_HOME/fcitx5/profile" <<'PROFILE'
+          [Groups/0]
+          Name=Default
+          Default Layout=us
+          DefaultIM=pinyin
+
+          [Groups/0/Items/0]
+          Name=keyboard-us
+          Layout=
+
+          [Groups/0/Items/1]
+          Name=pinyin
+          Layout=
+
+          [GroupOrder]
+          0=Default
+          PROFILE
+            printf '[Behavior]\nActiveByDefault=True\n' > "$XDG_CONFIG_HOME/fcitx5/config"
+            env -u DISPLAY WAYLAND_DEBUG=client fcitx5 -d > "$out/ime.log" 2>&1
+          else
+            export XMODIFIERS=@im=ibus
+            env -u DISPLAY ibus engine || true
+          fi
+          sleep 3
+          env -u DISPLAY WAYLAND_DEBUG=client "$bae" "$work/Input.bae" > >(grep --line-buffered -E "text_input|\.key\(|\.modifiers\(|keyboard.*(enter|leave)\(|engine|opened|saved" > "$out/bae.log") 2>&1 &
+          pid=$!
+          sleep 12
+          kill -0 "$pid"
+          if [[ $1 = fcitx ]]; then
+            export SWAYSOCK="$(find "$XDG_RUNTIME_DIR" -type s -name 'sway-ipc*.sock' -print -quit)"
+            swaymsg -t get_tree | jq -r '.. | .name? // empty' > "$out/wl-tree.txt" || true
+          else
+            xdotool key Escape sleep 0.5 key Super_L+Up
+          fi
+          shot() { sleep 1; import -window root "$out/$1.png"; }
+          xprop -root XIM_SERVERS || true
+          shot 1-opened
+          if [[ $1 = fcitx ]]; then
+            xdotool mousemove 352 43 sleep 0.6 click 1
+          else
+            xdotool mousemove 355 103 sleep 0.6 click 1
+          fi
+          xdotool sleep 1 mousemove 730 421 sleep 1 click 1 sleep 2
+          shot 1-caret
+          if [[ $1 = fcitx ]]; then
+            remote() { env -u DISPLAY fcitx5-remote "$@"; }
+            remote || true
+            remote -s pinyin || true
+            remote -o || true
+            sleep 1
+            state="$(remote || true)"
+            echo "fcitx state $state"
+            if [[ "$state" = 1 ]]; then xdotool key --delay 200 ctrl+space sleep 1; fi
+            remote || true
+          else
+            gsettings get org.gnome.desktop.input-sources sources
+            env -u DISPLAY ibus engine || true
+            env -u DISPLAY ibus engine libpinyin || true
+            sleep 2
+            env -u DISPLAY ibus engine || true
+          fi
+          xdotool key --delay 300 n i h a o
+          shot 2-composing
+          xdotool key space
+          shot 3-committed
+          xdotool key --delay 160 ctrl+Return sleep 1 key --delay 160 ctrl+s
+          shot 4-saved
+          xdotool key --delay 160 ctrl+q
+          for _ in $(seq 60); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+          if kill -0 "$pid" 2>/dev/null; then shot 5-exit; exit 1; fi
+          wait "$pid"
+          python3 -B - "$bae" "$work/Input.bae" <<'PY'
+          from tools.market.mcp import Mcp, first, read_json
+          import os, sys
+          m = Mcp(sys.argv[1], os.environ["BAE_HOME"], sys.argv[2], "--permission", "any-layer")
+          try:
+              result = m.text("script_run", source="""
+          var c;
+          for(var i=1;i<=app.project.numItems;i++) {
+            var x=app.project.item(i);
+            if(x.name==='Shapes') c=x;
+          }
+          var t=c.layer(1).property("ADBE Text Properties").property("ADBE Text Document");
+          t.value.text;""")
+              print(result[:400])
+              assert first(read_json(result), "result") == "你好"
+          finally:
+              m.close()
+          PY
+          echo "PASS $1"
+          IMETEST
+          failed=0
+          for im in fcitx ibus; do
+            timeout 180 dbus-run-session -- bash "$RUNNER_TEMP/ime" "$im" 2>&1 | tee "results/$im.txt" || failed=1
+          done
+          exit "$failed"
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-018-results
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
