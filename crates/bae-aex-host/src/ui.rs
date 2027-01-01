@@ -80,6 +80,8 @@ pub enum Window {
     Comp,
     /// The layer on its own.
     Layer,
+    /// A separate preview port, when opened by a client.
+    Preview,
 }
 
 /// How the panel shows the layer.

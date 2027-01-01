@@ -5734,8 +5734,8 @@ pub struct Module {
     _strings: Vec<CString>,
     /// The plug-in's set-up GPU (GPU_DEVICE_SETUP), once asked.
     gpu: std::sync::OnceLock<Option<GpuSetup>>,
-    /// Where it wants to hear of events (`PF_CustomEFlag_*`).
-    ui_events: i32,
+    /// The registered picture windows and their requested port sizes.
+    ui_registration: Option<Box<ae::PF_CustomUIInfo>>,
     /// Its global setup succeeded: only then is there one to set down.
     set_up: bool,
     /// What each instance is handed (0: commands of none), kept while the
@@ -5803,7 +5803,7 @@ impl Module {
             params: Vec::new(),
             _strings: Vec::new(),
             gpu: std::sync::OnceLock::new(),
-            ui_events: 0,
+            ui_registration: None,
             set_up: false,
             handed: std::sync::Mutex::new(Vec::new()),
             _library: std::mem::ManuallyDrop::new(library),
@@ -5833,7 +5833,7 @@ impl Module {
             .command(ae::PF_Cmd_PARAMS_SETUP as u32, "PARAMS_SETUP", &mut setup)
             .map_err(lacks)?;
         module.options_button = setup.options_button;
-        module.ui_events = setup.custom_ui.map_or(0, |info| info.events as i32);
+        module.ui_registration = setup.custom_ui.map(Box::new);
         module.params = setup.added;
         module._strings = setup.strings;
         Ok(module)

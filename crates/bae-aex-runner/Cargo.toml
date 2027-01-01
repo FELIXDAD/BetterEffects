@@ -167,5 +167,9 @@ crate-type = ["cdylib"]
 name = "sampling_answers"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "port_answers"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
