@@ -804,7 +804,7 @@ impl Workspace {
         self.settings.set(key, value);
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(test, windows, target_os = "macos"))]
     pub fn dock_mut(&mut self) -> &mut bae_ui::dock::Dock {
         self.workbench.dock_mut()
     }

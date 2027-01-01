@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn packages_say_what_they_are() {
-        let of = |file| named(file).map(|(p, v)| format!("{p} {v}"));
+        let of = |file: &str| named(file).map(|(p, v)| format!("{p} {v}"));
         assert_eq!(of("BAE-0.2.7-x86_64-windows.zip").unwrap(), "BAE 0.2.7");
         assert_eq!(of("BAE-0.2.7-aarch64-macos.dmg").unwrap(), "BAE 0.2.7");
         for suffix in ["linux.tar.gz", "linux.AppImage"] {
