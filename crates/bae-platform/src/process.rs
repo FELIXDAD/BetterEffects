@@ -579,7 +579,14 @@ pub fn arguments(pid: u32) -> Option<Vec<String>> {
     }
     #[cfg(target_os = "linux")]
     {
-        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let path = format!("/proc/{pid}/cmdline");
+        let mut bytes = std::fs::read(&path).ok()?;
+        // A newly spawned child may still be setting up its argument pages in exec.
+        // Only retry an empty cmdline, never an inaccessible or vanished process.
+        if bytes.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            bytes = std::fs::read(path).ok()?;
+        }
         let words = bytes.strip_suffix(&[0])?;
         Some(
             words

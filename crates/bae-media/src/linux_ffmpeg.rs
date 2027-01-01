@@ -230,6 +230,42 @@ impl Layout {
     }
 }
 
+/// Keep unfinished files private. A cancellation must never remove an existing
+/// movie, even when it appeared after the render was started.
+struct MovieOutput {
+    file: tempfile::TempPath,
+    _directory: tempfile::TempDir,
+}
+
+impl MovieOutput {
+    fn new(path: &Path) -> Result<Self, MediaError> {
+        let write = |error| MediaError::write(path, error);
+        if path.try_exists().map_err(write)? {
+            return Err(write(io::ErrorKind::AlreadyExists.into()));
+        }
+        let name = path
+            .file_name()
+            .ok_or_else(|| MediaError::Unsupported("missing output name".into()))?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(parent).map_err(write)?;
+        let directory = tempfile::tempdir_in(parent).map_err(write)?;
+        let file = tempfile::TempPath::try_from_path(directory.path().join(name)).map_err(write)?;
+        Ok(Self {
+            file,
+            _directory: directory,
+        })
+    }
+
+    fn publish(self, path: &Path) -> Result<(), MediaError> {
+        self.file
+            .persist_noclobber(path)
+            .map_err(|e| MediaError::write(path, e.error))
+    }
+}
+
 struct FfmpegEncoder {
     settings: EncodeSettings,
     layout: Layout,
@@ -237,6 +273,7 @@ struct FfmpegEncoder {
     /// The frame that is being sent, as [`Layout::Nv12`].
     planes: Vec<u8>,
     running: Running,
+    output: MovieOutput,
     pictures: Option<BufWriter<ChildStdin>>,
     /// The sound goes to `ffmpeg` on a thread: it takes picture and sound in
     /// the order it needs them.
@@ -251,9 +288,7 @@ impl FfmpegEncoder {
         if settings.codec == VideoCodec::Hevc && settings.has_alpha() {
             return Err(MediaError::NoEncoder(NO_ALPHA));
         }
-        if let Some(folder) = settings.path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(folder).map_err(|e| MediaError::write(folder, e))?;
-        }
+        let output = MovieOutput::new(&settings.path)?;
         let layout = Layout::of(settings);
         let alpha = match settings.has_alpha() {
             true => settings.alpha,
@@ -261,6 +296,7 @@ impl FfmpegEncoder {
         };
         let mut command = ffmpeg();
         arguments(&mut command, settings, layout, encoder);
+        command.arg(&output.file);
         command.stdin(Stdio::piped());
         let sound = match &settings.audio {
             Some(_) => Some(sound_pipe(&mut command)?),
@@ -282,6 +318,7 @@ impl FfmpegEncoder {
             alpha,
             planes: Vec::new(),
             running,
+            output,
             pictures: Some(BufWriter::with_capacity(1 << 20, pictures)),
             sound,
             frames: 0,
@@ -526,7 +563,6 @@ fn arguments(command: &mut Command, settings: &EncodeSettings, layout: Layout, e
     if mp4 {
         command.args(["-movflags", "+faststart"]);
     }
-    command.arg(&settings.path);
 }
 
 /// Whether the movie gets the same bit rate all the time.
@@ -610,13 +646,18 @@ impl Encoder for FfmpegEncoder {
         self.frames
     }
 
+    fn bytes_written(&self) -> u64 {
+        self.output.file.metadata().map_or(0, |m| m.len())
+    }
+
     fn finish(mut self: Box<Self>) -> Result<EncodeOutput, MediaError> {
         let start = Instant::now();
         self.sound = None;
         self.pictures = None;
         self.running.end(&self.settings.path)?;
-        self.stats.write += start.elapsed();
         self.stats.bytes = self.bytes_written();
+        self.output.publish(&self.settings.path)?;
+        self.stats.write += start.elapsed();
         Ok(EncodeOutput {
             files: vec![self.settings.path.clone()],
             frames: self.frames,
@@ -625,9 +666,7 @@ impl Encoder for FfmpegEncoder {
     }
 
     fn abort(self: Box<Self>) {
-        let path = self.settings.path.clone();
         drop(self);
-        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -658,24 +697,9 @@ impl Trimmer for FfmpegTrimmer {
         let sync = source.sync_frames();
         let mut plan = plan_trim(&info, sync.as_deref(), request)?;
         let output = &request.output;
-        let parent = output
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        std::fs::create_dir_all(parent).map_err(|e| MediaError::write(parent, e))?;
-        if output.exists() && output.canonicalize().ok() == request.source.canonicalize().ok() {
-            return Err(MediaError::Unsupported(format!(
-                "trimming {} would overwrite it",
-                output.display()
-            )));
-        }
-        let temp = tempfile::tempdir_in(parent).map_err(|e| MediaError::write(parent, e))?;
+        let temp = MovieOutput::new(output)?;
         let request = &TrimRequest {
-            output: temp.path().join(
-                output
-                    .file_name()
-                    .ok_or_else(|| MediaError::Unsupported("missing output name".into()))?,
-            ),
+            output: temp.file.to_path_buf(),
             ..request.clone()
         };
         if plan.passthrough
@@ -695,7 +719,7 @@ impl Trimmer for FfmpegTrimmer {
         if !plan.passthrough {
             encode_again(source.as_mut(), request, &plan, rate)?;
         }
-        std::fs::rename(&request.output, output).map_err(|e| MediaError::write(output, e))?;
+        temp.publish(output)?;
         Ok(TrimResult {
             files: vec![output.clone()],
             source_range: plan.source_range(rate),
@@ -805,6 +829,22 @@ mod tests {
     use crate::ColorPrimaries;
 
     #[test]
+    fn a_cancel_or_a_late_conflict_preserves_the_existing_movie() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.mp4");
+        let first = MovieOutput::new(&path).unwrap();
+        let second = MovieOutput::new(&path).unwrap();
+        std::fs::write(&first.file, b"unfinished").unwrap();
+        std::fs::write(&second.file, b"another render").unwrap();
+        std::fs::write(&path, b"original").unwrap();
+        drop(first);
+        assert!(second.publish(&path).is_err());
+        assert!(MovieOutput::new(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
     fn encoders_are_found_in_the_list() {
         let list = "Encoders:\n V..... = Video\n ------\n \
                     V....D h264_nvenc           NVIDIA NVENC H.264 encoder (codec h264)\n \
@@ -862,7 +902,6 @@ mod tests {
             [16.0 + 219.0 * y, 128.0 + 224.0 * cb, 128.0 + 224.0 * cr]
         };
         let prores = VideoCodec::ProRes(ProResProfile::Hq);
-        let folder = tempfile::tempdir().unwrap();
         for (codec, bits, name) in [
             (VideoCodec::H264, 8, "colour.mp4"),
             (VideoCodec::Hevc, 10, "colour.mp4"),
@@ -880,6 +919,7 @@ mod tests {
                     [255, 255, 255],
                     [0, 0, 0],
                 ] {
+                    let folder = tempfile::tempdir().unwrap();
                     let path = folder.path().join(name);
                     let rate = FrameRate::FPS_24;
                     let mut settings = EncodeSettings::new(&path, codec, width, height, rate);
