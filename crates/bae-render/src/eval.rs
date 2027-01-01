@@ -92,6 +92,33 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
         self.stage.revision()
     }
 
+    #[cfg(feature = "media")]
+    fn item_audio(&self, id: u32) -> crate::effect::ItemAudio {
+        use crate::effect::{ItemAudio, SourceSound};
+        let mut todo = self.stage.children(&PrimPath::root());
+        while let Some(path) = todo.pop() {
+            let Some(item) = self.stage.prim(&path) else {
+                continue;
+            };
+            let comp = item.is_a(&PrimType::COMP);
+            if !comp && !item.is_a(&PrimType::LAYER) {
+                todo.extend(self.stage.children(&path));
+            }
+            if !(comp || item.is_a(&PrimType::ASSET)) || self.ae_id(&path) != Some(id) {
+                continue;
+            }
+            if comp {
+                return self
+                    .comp_sound(&path, None)
+                    .map_or(ItemAudio::Missing, ItemAudio::Comp);
+            }
+            let mut source = SourceSound::of(&item);
+            source.file = self.evaluator.footage_file(&item);
+            return ItemAudio::Footage(source);
+        }
+        ItemAudio::Missing
+    }
+
     fn comp_facts(&self, comp: &PrimPath) -> Option<crate::effect::CompFacts> {
         let mut facts = comp_facts(self.stage, comp)?;
         facts.project = self.evaluator.project_file();
