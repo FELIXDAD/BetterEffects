@@ -3420,7 +3420,7 @@ fn memory_sample(reserve: u64) -> (MemorySample, Option<u64>) {
     static SAID: Mutex<Option<SystemSaid>> = Mutex::new(None);
     // Those being given back too: they are not other programs' memory.
     let ram = bae_media::memory::preview_ram();
-    let cached = ram.bytes() + bae_media::pictures::bytes() + ram::freeing();
+    let cached = bae_media::memory::cached_preview_bytes();
     let helpers = bae_platform::memory::helpers();
     let free = bae_platform::memory::available_bytes();
     let mut said = SAID.lock().unwrap();
