@@ -2836,24 +2836,39 @@ impl AexEffect {
     /// layer with its masks and first effects at that comp time. Nothing for a
     /// collapsed comp without effects (AE 26.2.1 has no pixels for it).
     fn render_dependency(params: &EffectParams<'_>, r: LayerRender) -> Option<LayerDependency> {
-        let layer = params
-            .comp_layers
-            .iter()
-            .find(|l| l.ae_id.unwrap_or_else(|| layer_id(&l.path)) == r.layer)?;
-        let stage = match layer.effects.get(r.effects as usize) {
-            Some((effect, _)) => LayerStage::BeforeEffect {
-                effect: effect.clone(),
+        fn find(layers: &[SceneLayer], id: u32) -> Option<(&SceneLayer, Option<&PrimPath>)> {
+            if let Some(layer) = layers
+                .iter()
+                .find(|l| l.ae_id.unwrap_or_else(|| layer_id(&l.path)) == id)
+            {
+                return Some((layer, None));
+            }
+            layers.iter().find_map(|l| {
+                let comp = l.nested.as_ref()?;
+                let (layer, inside) = find(&comp.layers, id)?;
+                Some((layer, inside.or(Some(&comp.comp.path))))
+            })
+        }
+        let (layer, nested) = find(params.comp_layers, r.layer)?;
+        if layer.effects.is_empty()
+            && layer
+                .facts
+                .as_deref()
+                .is_some_and(|f| f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp"))
+        {
+            return None;
+        }
+        let before = layer
+            .effects
+            .get(r.effects as usize)
+            .map(|(p, _)| p.clone());
+        let stage = match (nested, before) {
+            (Some(comp), before) => LayerStage::Nested(Box::new((comp.clone(), before))),
+            (None, Some(effect)) => LayerStage::BeforeEffect {
+                effect,
                 native_motion_blur: true,
             },
-            None => {
-                let shows_comp = |f: &bae_render::effect::LayerFacts| {
-                    f.collapse && f.source.as_ref().is_some_and(|s| s.kind == "comp")
-                };
-                if layer.effects.is_empty() && layer.facts.as_deref().is_some_and(shows_comp) {
-                    return None;
-                }
-                LayerStage::Rendered
-            }
+            (None, None) => LayerStage::Rendered,
         };
         Some(LayerDependency {
             layer: layer.path.clone(),

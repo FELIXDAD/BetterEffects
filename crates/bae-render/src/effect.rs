@@ -1131,7 +1131,7 @@ impl EffectParams<'_> {
 /// space: its transform, opacity, visibility and track matte do not apply.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LayerDependency {
-    /// The layer (of the comp the effect's layer is in).
+    /// The layer in the effect's comp or an explicitly addressed nested comp.
     pub layer: PrimPath,
     /// The comp time to sample it at (another time: previous / next frames).
     pub time: Time,
@@ -1214,6 +1214,9 @@ pub enum LayerStage {
     /// text, shapes and other layers whose effects see them placed in the comp
     /// are, also without effects.
     Rendered,
+    /// A layer in a nested comp. Its owning comp and the optional effect to stop before.
+    /// The dependency time is local to that comp.
+    Nested(Box<(PrimPath, Option<PrimPath>)>),
     /// The prefix of the layer’s effect stack, stopping at this effect prim.
     BeforeEffect {
         /// Stop before this effect.
