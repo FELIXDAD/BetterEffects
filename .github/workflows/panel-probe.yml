@@ -1,0 +1,84 @@
+name: full-window-018c
+on: { push: { branches: ['tmp/feedback018-full-window-018c'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Generate local state for the Windows dialogs and controls
+        if: success()
+        run: |
+          powershell -Command 'Set-DisplayResolution -Width 2560 -Height 1600 -Force' || true
+          python tools/ci/review/prepare.py
+      - name: Build one native client from the assembled revision
+        if: success()
+        run: |
+          cargo build --locked -p bae --bin bae
+      - name: Capture whole windows
+        continue-on-error: true
+        id: windows
+        if: success()
+        run: |
+          mkdir -p screenshots
+          python -u tools/ci/review/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-desktop
+          path: |
+            screenshots/**/*.png
+            screenshots/**/*.txt
+          retention-days: 2
+      - name: Prepare comparison of the two painters on the same desktop
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- apps/bae/src/{shell/mod,ui/workspace}.rs crates/bae-ui-collab/src/{invite,teams,lib,setup,members}.rs crates/bae-ui-market/src/{panel,ask,scanned}.rs crates/bae-ui/src/{dialog,settings/skins}.rs crates/bae-ui-motion/src/{tools/toolbar,viewer/guides}.rs
+          powershell -Command 'Set-DisplayResolution -Width 1600 -Height 900 -Force' || true
+          python tools/ci/capture.py
+      - name: Build the temporary native recorder once
+        if: success()
+        run: |
+          cargo build --locked -p bae --bin bae
+      - name: Capture the idle frame and sixty presented motion frames per version
+        if: success()
+        run: |
+          set -euo pipefail
+          export BAE_LANG=zh-CN
+          export BAE_LEVEL=high
+          for pass in before after; do
+            export BAE_HOME="$RUNNER_TEMP/window-$pass"
+            export CAPTURE_DIR="$PWD/screenshots/$pass"
+            mkdir -p "$BAE_HOME" "$CAPTURE_DIR"
+            if [[ $pass = before ]]; then export BAE_ORIGINAL=1; else unset BAE_ORIGINAL; fi
+            python -u tools/ci/normal_motion.py 2>&1 | tee "$RUNNER_TEMP/$pass.log"
+            test "$(ls "$CAPTURE_DIR"/frame-*.png | wc -l)" = 61
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motion-desktop
+          path: |
+            screenshots/before/*.png
+            screenshots/after/*.png
+          retention-days: 2
+      - name: Time the assembled 200-layer timeline with and without motion and glyph snapping
+        if: success()
+        run: |
+          export BAE_LANG=zh-CN
+          export BAE_LEVEL=high
+          src=crates/bae-ui-motion/src/timeline
+          git restore --source=HEAD --worktree -- "$src/mod.rs" "$src/peer_motion.rs"
+          cat tools/ci/frame_probe.rs >> "$src/tests/peer_motion.rs"
+          cat tools/ci/font_rows.rs >> "$src/tests/input.rs"
+          cargo test --locked -p bae-ui-motion --lib measure018_ -- --ignored --nocapture --test-threads=1
+      - name: Report incomplete scenes
+        if: steps.windows.outcome == 'failure'
+        run: exit 1
