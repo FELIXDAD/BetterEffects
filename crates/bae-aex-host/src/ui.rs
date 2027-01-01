@@ -31,16 +31,31 @@ pub struct UiEvent {
     pub interface: Interface,
     /// Where the pointer is, in the coordinates of `frame`.
     pub point: [i32; 2],
+    /// Local (0,0) in global logical points, when the window position is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_origin: Option<[i32; 2]>,
     /// Which click it is in a row (2: a double-click).
     pub clicks: u32,
     /// Keys held.
     pub modifiers: Modifiers,
 }
 
+/// A square of display pixels in the BAE window receiving the event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenArea {
+    /// Center in global logical points.
+    pub point: [i32; 2],
+    /// Side in physical pixels.
+    pub side: u16,
+}
+
 /// Colours of BAE's interface, which a control is to fit into: red, green,
 /// blue. They change with the skin and the Color Theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Interface {
+    /// Current extended tool ID as of the input event.
+    #[serde(default = "arrow")]
+    pub tool: u8,
     /// Behind the controls.
     pub panel: [u8; 3],
     /// Text.
@@ -63,9 +78,14 @@ pub struct Interface {
     pub dont_draw: bool,
 }
 
+const fn arrow() -> u8 {
+    1
+}
+
 impl Interface {
     /// As it is without a skin.
     pub const DARK: Self = Interface {
+        tool: arrow(),
         panel: [0x1d; 3],
         text: [0xb1; 3],
         disabled: [0x5a; 3],
@@ -196,6 +216,9 @@ pub struct UiAnswer {
     /// The pointer it wants there (AE's number of it, 0: any).
     #[serde(default)]
     pub cursor: i32,
+    /// A toolbar selection requested by the plug-in, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<u8>,
     /// What it writes into the Info panel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub info: Option<Info>,

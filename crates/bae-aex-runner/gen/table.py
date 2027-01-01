@@ -51,6 +51,11 @@ line_of = {}
 for file, text in code.items():
     for m in re.finditer(r"\bfn (\w+)", text):
         line_of.setdefault((file, m.group(1)), text.count("\n", 0, m.start()) + 1)
+    for m in re.finditer(r"^field!\((\w+),\s*(\w+),", text, re.M):
+        for function in m.groups():
+            line_of[file, function] = text.count("\n", 0, m.start()) + 1
+    for m in re.finditer(r"^query!\((\w+),", text, re.M):
+        line_of[file, m.group(1)] = text.count("\n", 0, m.start()) + 1
 given = collections.defaultdict(list)
 for file, text in code.items():
     for name, function in re.findall(r'"(\w+)",\s*(?:slot!\(\s*)?(?:\w+::)*(\w+)', text):
@@ -79,6 +84,33 @@ for file, text in code.items():
         for slot, function in re.findall(r"table\[(\d+)\] = .*?\((\w+)\)", text):
             numbered["PF Color Settings Suite", functions[int(slot)]] = file, function
 HOME = {"Keyframe": "keyframes", "Layer": "layers", "Comp": "comp.rs", "Item": "items", "Proj": "project", "Stream": "streams", "Dynamic Stream": "dynamic", "Layer Mask": "masks", "Mask Outline": "masks", "Camera": "camera", "Render": "render", "Layer Render Options": "render", "World": "render", "Collection": "collections"}
+
+
+# These tables insert slots in different places in each version. The
+# arithmetic above a call to slot! is not a literal index. Name the
+# implementation for the current version rather than borrowing an older
+# slot number or another suite's same-named entry.
+HOME.update({"Render Options": "pictures", "Tracker Utility": "tracker", "Canvas": "artisan/canvas"})
+for suite, targets in [
+    ("AEGP Layer Render Options Suite", [
+        "new_from_layer", "new_from_effect", "new_from_effect", "duplicate", "dispose",
+        "set_time", "get_time", "set_step", "get_step", "set_world", "get_world",
+        "set_downsample", "get_downsample", "set_matte", "get_matte",
+    ]),
+    ("AEGP Render Suite", [
+        "pictures.render", "render_layer", "later.render_layer", "later.cancel", "checkin",
+        "receipt_world", "rendered_region", "pictures.sufficient", "item_sound.of_render_suite",
+        "script.current_timestamp", "pictures.has_changed", "pictures.worthwhile",
+        "rendered_elsewhere", "receipt_guid",
+    ]),
+]:
+    newest = order[suite, max(v for s, v in order if s == suite)]
+    assert len(newest) == len(targets), (suite, newest)
+    for name, target in zip(newest, targets):
+        module, _, function = target.rpartition(".")
+        implementation = f"aegp/{module or 'render'}.rs", function
+        assert implementation in line_of, implementation
+        numbered[suite, name] = implementation
 
 
 def place(owner, name):

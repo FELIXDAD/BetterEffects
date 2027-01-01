@@ -113,26 +113,71 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
     PF_GetContextAsyncManager: Some(crate::aegp::later::manager),
 };
 
-/// Which of AE's tools is chosen: a control in Effect Controls only ever sees
-/// the arrow.
-unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
-    if out.is_null() {
-        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+// A runner handles one interactive command at a time. A selection made
+// by the plug-in is visible to subsequent queries in the same command.
+static TOOL: AtomicI32 = AtomicI32::new(ae::PF_ExtendedSuiteTool_ARROW as i32);
+const UNCHANGED: i32 = -1;
+static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(UNCHANGED);
+
+fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
+    let choice = match id {
+        1 => ae::PF_SuiteTool_ARROW,
+        2 => ae::PF_SuiteTool_ROTATE,
+        3..=6 | 30 => ae::PF_SuiteTool_PEN,
+        7 | 8 => ae::PF_SuiteTool_SHAPE,
+        12 => ae::PF_SuiteTool_PAN,
+        13 => ae::PF_SuiteTool_HAND,
+        14 => ae::PF_SuiteTool_MAGNIFY,
+        21 | 31 | 32 => ae::PF_SuiteTool_PIN,
+        22 => ae::PF_SuiteTool_PIN_STARCH,
+        23 => ae::PF_SuiteTool_PIN_DEPTH,
+        24 => ae::PF_SuiteTool_ROUNDED_RECT,
+        25 => ae::PF_SuiteTool_POLYGON,
+        26 => ae::PF_SuiteTool_STAR,
+        _ => ae::PF_SuiteTool_NONE,
+    };
+    choice as _
+}
+
+fn active_tool() -> i32 {
+    if !CAPTURING.load(Ordering::Relaxed)
+        && let Some(id) = crate::general::tool(None)
+    {
+        return id.into();
     }
-    // SAFETY: the plug-in's out value.
-    unsafe { out.write(ae::PF_SuiteTool_ARROW as _) };
-    ae::PF_Err_NONE as ae::PF_Err
+    TOOL.load(Ordering::Relaxed)
+}
+
+unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
+    // SAFETY: the plug-in's output for this call.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    };
+    *out = legacy_tool(active_tool());
+    0
 }
 
 unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
-    const _: () = assert!(ae::PF_SuiteTool_ARROW as u32 == ae::PF_ExtendedSuiteTool_ARROW as u32);
-    // SAFETY: the same number.
-    unsafe { tool(out.cast()) }
+    // SAFETY: the plug-in's output for this call.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    };
+    *out = active_tool() as _;
+    0
 }
 
-unsafe extern "C" fn set_tool(_: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
-    crate::gaps::not_yet("tools chosen by themselves");
-    ae::PF_Err_NONE as ae::PF_Err
+unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
+    let id = id as i32;
+    if !matches!(id, 0..=15 | 17..=27 | 29..=44) {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    if CAPTURING.load(Ordering::Relaxed) {
+        CHOSEN_TOOL.store(id, Ordering::Relaxed);
+    } else if crate::general::tool(Some(id as u8)) != Some(id as u8) {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    TOOL.store(id, Ordering::Relaxed);
+    0
 }
 
 unsafe extern "C" fn parse_clipboard() -> ae::PF_Err {
@@ -435,6 +480,8 @@ impl Module {
             extra
         };
 
+        let during = During::begin();
+        TOOL.store(i32::from(event.interface.tool), Ordering::Relaxed);
         if !editor.begun {
             editor.begun = true;
             // AE opens the context with an empty port, even when a draw
@@ -450,7 +497,6 @@ impl Module {
         }
         let mut result = DialogResult::default();
         let mut answer = UiAnswer::default();
-        let during = During::begin();
         if event.kind.is_quiet() {
             let (kind, about_pointer) = match event.kind {
                 UiEventKind::Left => (ae::PF_Event_MOUSE_EXITED, true),
@@ -828,6 +874,7 @@ impl During {
             #[cfg(test)]
             _guard: ONE.lock().unwrap_or_else(|e| e.into_inner()),
         };
+        CHOSEN_TOOL.store(UNCHANGED, Ordering::Relaxed);
         CURSOR.store(0, Ordering::Relaxed);
         CAPTURING.store(true, Ordering::Relaxed);
         during
@@ -844,6 +891,10 @@ impl During {
         let set = CURSOR.load(Ordering::Relaxed);
         if set != 0 {
             answer.cursor = set;
+        }
+        let selection = CHOSEN_TOOL.swap(UNCHANGED, Ordering::Relaxed);
+        if selection != UNCHANGED {
+            answer.tool = Some(selection as u8);
         }
         answer.info = self.take_info();
     }
@@ -991,6 +1042,67 @@ pub(super) mod tests {
         CANVAS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn helper_tools_match_ae_26_and_none_is_an_explicit_choice() {
+        let interaction = During::begin();
+        let initial = TOOL.load(Ordering::Relaxed);
+        for (long, short) in [(13, 7), (14, 8), (4, 5), (19, 0), (2, 2), (28, 0), (1, 1)] {
+            assert_eq!(legacy_tool(long) as i32, short);
+        }
+        let mut answer = UiAnswer::default();
+        for (id, legacy) in [(13, 7), (0, 0)] {
+            let (mut current, mut old) = (99, 99);
+            // SAFETY: the suite writes only to the two live locals.
+            unsafe {
+                assert_eq!(set_tool(id), 0);
+                assert_eq!(extended_tool(&mut current), 0);
+                assert_eq!(tool(&mut old), 0);
+            }
+            assert_eq!((current, old), (id, legacy));
+        }
+        TOOL.store(initial, Ordering::Relaxed);
+        interaction.end(&mut answer);
+        assert_eq!(answer.tool, Some(0));
+    }
+
+    #[test]
+    fn tool_selection_is_observable_and_returned_only_once() {
+        let interaction = During::begin();
+        let initial = TOOL.swap(ae::PF_ExtendedSuiteTool_HAND as i32, Ordering::Relaxed);
+        let mut answer = UiAnswer::default();
+        // SAFETY: these are live output values and the test holds the
+        // interaction guard for both suite calls.
+        unsafe {
+            let mut short = 0;
+            let mut long = 0;
+            assert_eq!(HELPER_SUITE.PF_GetCurrentTool.unwrap()(&mut short), 0);
+            assert_eq!(short, ae::PF_SuiteTool_HAND as ae::PF_SuiteTool);
+            assert_eq!(
+                HELPER_SUITE2.PF_SetCurrentExtendedTool.unwrap()(
+                    ae::PF_ExtendedSuiteTool_PEN_ADD_POINT as _
+                ),
+                0
+            );
+            assert_eq!(
+                HELPER_SUITE2.PF_GetCurrentExtendedTool.unwrap()(&mut long),
+                0
+            );
+            assert_eq!(
+                long,
+                ae::PF_ExtendedSuiteTool_PEN_ADD_POINT as ae::PF_ExtendedSuiteTool
+            );
+            assert_eq!(HELPER_SUITE.PF_GetCurrentTool.unwrap()(&mut short), 0);
+            assert_eq!(short, ae::PF_SuiteTool_PEN as ae::PF_SuiteTool);
+            assert_ne!(set_tool(100), 0);
+        }
+        TOOL.store(initial, Ordering::Relaxed);
+        interaction.end(&mut answer);
+        assert_eq!(answer.tool, Some(4));
+        let mut next = UiAnswer::default();
+        During::begin().end(&mut next);
+        assert_eq!(next.tool, None);
     }
 
     // Checked outside the C callback so a mismatch cannot unwind across the ABI.
@@ -1157,6 +1269,22 @@ pub(super) mod tests {
                         k if k == ae::PF_Event_DO_CLICK as i64 => {
                             assert_eq!(context.plugin_state[0], 7);
                             let click = &mut e.u.do_click;
+                            if (3..=6).contains(&click.num_clicks) {
+                                let (side, mode) = SAMPLES[click.num_clicks as usize - 3];
+                                let app: &ae::PFAppSuite4 =
+                                    suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
+                                let mut global = ae::PF_Point { h: 0, v: 0 };
+                                let mut pixel: ae::PF_PixelFloat = std::mem::zeroed();
+                                let convert = app.PF_ConvertLocalToGlobal.unwrap();
+                                let sample = app.PF_GetColorAtGlobalPoint.unwrap();
+                                if convert(&click.screen_point, &mut global) == 0
+                                    && sample(&global, side, mode, &mut pixel) == 0
+                                    && pixel.alpha == 1.0
+                                {
+                                    set(f64::from(pixel.green));
+                                }
+                                return 0;
+                            }
                             if click.num_clicks == 2 {
                                 let app: &ae::PFAppSuite4 =
                                     suite(i, ae::kPFAppSuite, ae::kPFAppSuiteVersion4 as i32);
@@ -1206,6 +1334,32 @@ pub(super) mod tests {
             }
         }
         0
+    }
+
+    // Examiner on AE 26.2.1, PF AE App Suite. Only status and alpha were recorded.
+    const SAMPLES: [(ae::A_short, ae::PF_EyeDropperSampleMode); 4] =
+        [(1, 0), (3, 1), (5, 2), (0, 0)];
+
+    #[test]
+    fn a_control_samples_a_pixel_at_its_global_position() {
+        let _canvas = canvas();
+        let module = set_up("Sample", bar);
+        let mut editors = Editors::default();
+        for (index, (size, _)) in SAMPLES.into_iter().enumerate() {
+            let mut click = event(UiEventKind::Click, 12, 3 + index as u32);
+            click.screen_origin = Some([-250, 18]);
+            let request = dialog(DialogAction::Event(click), vec![ParamValue::Float(3.)]);
+            let asks = Asks {
+                sample: Box::new(move |at| {
+                    (at.point == [-238, 28] && at.side == size.max(1) as u16)
+                        .then_some([0., 0.75, 0., 1.])
+                }),
+                ..Asks::none()
+            };
+            let done = module.event(&mut editors, request, click, asks).unwrap();
+            assert_eq!(done.values, [(1, Value::Float(0.75))], "side {size}");
+        }
+        module.close_all(editors);
     }
 
     pub(in crate::host) unsafe fn suite<'a, T>(
@@ -1634,6 +1788,7 @@ pub(super) mod tests {
 
     pub(in crate::host) fn event(kind: UiEventKind, x: i32, clicks: u32) -> UiEvent {
         UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,
@@ -1744,6 +1899,12 @@ pub(super) mod tests {
                         t if t == ae::PF_Event_KEYDOWN as ae::PF_EventType => {
                             let key = e.u.key_down;
                             assert_eq!((key.screen_point.h, key.screen_point.v), (7, 10));
+                            if key.keycode == 0x8000_0042u32 as ae::PF_KeyCode {
+                                let v1: &ae::PF_AdvAppSuite1 = suite(i, ae::kPFAdvAppSuite, 1);
+                                let v2: &ae::PF_AdvAppSuite2 = suite(i, ae::kPFAdvAppSuite, 2);
+                                assert_eq!(v1.PF_RefreshAllWindows.unwrap()(), 0);
+                                assert_eq!(v2.PF_RefreshAllWindows.unwrap()(), 0);
+                            }
                             if key.keycode == 0x8000_0041u32 as ae::PF_KeyCode {
                                 assert!(key.modifiers & ae::PF_Mod_SHIFT_KEY as i32 != 0);
                                 let slider = &mut **params.add(1);
@@ -1772,6 +1933,28 @@ pub(super) mod tests {
             }
         }
         0
+    }
+
+    #[test]
+    fn both_app_suites_refresh_once_without_a_parameter_change() {
+        let _canvas = canvas();
+        let module = set_up("Keys", keys);
+        let mut editors = Editors::default();
+        for kind in [
+            UiEventKind::Draw,
+            UiEventKind::Key(0x8000_0042),
+            UiEventKind::Draw,
+        ] {
+            let _ = wants_panels_again();
+            let input = event(kind, 7, 1);
+            let question = dialog(DialogAction::Event(input), vec![ParamValue::Float(4.0)]);
+            let done = module
+                .event(&mut editors, question, input, Asks::none())
+                .unwrap();
+            assert!(done.values.is_empty());
+            assert_eq!(wants_panels_again(), matches!(kind, UiEventKind::Key(_)));
+            assert!(!wants_panels_again());
+        }
     }
 
     /// Keys go to the plug-in, which says whether they were for it; idle events and those

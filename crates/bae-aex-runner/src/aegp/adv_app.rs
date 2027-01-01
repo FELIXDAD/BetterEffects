@@ -34,8 +34,8 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
 mod focus;
 use focus::{foreground, restore_background, save_background};
 
-/// PF_RefreshAllWindows: BAE redraws its views after every command.
 unsafe extern "C" fn refresh_all_windows() -> ae::PF_Err {
+    crate::host::refresh_panels();
     none()
 }
 

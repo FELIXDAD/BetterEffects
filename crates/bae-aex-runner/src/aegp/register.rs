@@ -32,6 +32,7 @@ pub fn over() {
             }
         }
     }
+    super::script::report_leaks();
 }
 
 unsafe extern "C" fn death_hook(

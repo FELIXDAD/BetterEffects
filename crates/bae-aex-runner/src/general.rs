@@ -171,6 +171,18 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
         && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
 }
 
+/// Outside a custom control's event, go directly to the live toolbar.
+pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_TOOLS").is_some()) {
+        return None;
+    }
+    match ask(Question::Tool(id))? {
+        Answer::Tool(current) => current,
+        _ => None,
+    }
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -609,6 +621,16 @@ fn number(plugin: Numbered) -> ae::AEGP_PluginID {
 fn of<T>(id: ae::AEGP_PluginID, read: impl FnOnce(&mut Numbered) -> T) -> Option<T> {
     let at = usize::try_from(id).ok()?.checked_sub(1)?;
     numbered().get_mut(at).map(read)
+}
+
+/// A plug-in ID for registration tests, without loading a library.
+#[cfg(test)]
+pub(crate) fn test_general(guest: bool) -> ae::AEGP_PluginID {
+    number(Numbered {
+        library: Some("renderer.plugin".into()),
+        refcon: 0,
+        guest,
+    })
 }
 
 /// A number for an effect, with what its hooks are handed.
