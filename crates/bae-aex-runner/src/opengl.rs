@@ -139,6 +139,37 @@ mod mac {
     mod tests {
         use super::*;
 
+        // A device context is a loan to the plug-in, not the current
+        // context of this thread or the one a panel uses for drawing.
+        #[test]
+        fn metal_device_lends_one_offscreen_context_without_binding_it() {
+            let library = c"/System/Library/Frameworks/OpenGL.framework/OpenGL";
+            // SAFETY: system GL and a fresh test thread, with no external windows.
+            unsafe {
+                dlopen(library.as_ptr(), RTLD_LAZY);
+                let gl = Gl::loaded().unwrap();
+                let previous = (gl.current)();
+                let info = crate::gpu::GPU_DEVICE_SUITE.GetDeviceInfo.unwrap();
+                let mut device: ae::PF_GPUDeviceInfo = std::mem::zeroed();
+                assert_eq!(info(null_mut(), 0, &mut device), 0);
+                assert_eq!(device.device_framework, ae::PF_GPU_Framework_METAL as _);
+                assert!(!device.devicePV.is_null() && !device.command_queuePV.is_null());
+                assert!(device.platformPV.is_null() && device.contextPV.is_null());
+                assert!(device.offscreen_opengl_devicePV.is_null());
+                let offscreen = device.offscreen_opengl_contextPV;
+                assert!(!offscreen.is_null());
+                assert_ne!(offscreen, previous);
+                assert_eq!((gl.current)(), previous);
+                assert_eq!((gl.set)(offscreen), 0);
+                let bound = (gl.current)();
+                assert_eq!((gl.set)(previous), 0);
+                assert_eq!(bound, offscreen);
+                assert_eq!(info(null_mut(), 0, &mut device), 0);
+                assert_eq!(device.offscreen_opengl_contextPV, offscreen);
+                assert_eq!((gl.current)(), previous);
+            }
+        }
+
         /// As in AE: one is current when a control is drawn, none in a frame, and it
         /// is the same one after it.
         #[test]
