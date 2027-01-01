@@ -2595,14 +2595,40 @@ impl TimelinePanel {
                     .find(|(_, p, a)| p == path && a == attr)
                     .map(|(r, _, _)| r.center().y)
             };
-            let place = |at: &PointerAt| -> Option<Pos2> {
-                match at {
+            use bae_ui::pointers::{Pointer, PointerKind};
+            // Start with the logical destination. The spring below supplies the
+            // painted sample only for the lifetime of the actual edit.
+            let bar_at = |layer: &PrimPath, attr: &str, x: f32| {
+                let (bar, _) = self.bars.iter().find(|(_, l)| l == layer)?;
+                let x = if matches!(attr, "in_point" | "out_point") {
+                    let timing = query::layer_timing(stage, layer);
+                    if (attr == "in_point") == (timing.in_point <= timing.out_point) {
+                        bar.left()
+                    } else {
+                        bar.right()
+                    }
+                } else {
+                    x.clamp(bar.left(), bar.right())
+                };
+                Some(pos2(x, bar.top()))
+            };
+            let place = |p: &Pointer| -> Option<Pos2> {
+                let agent = p.kind == PointerKind::Agent && p.has_actor();
+                match &p.at {
                     PointerAt::Timeline {
                         comp: c,
                         layer,
                         prop,
                         time,
                     } if *c == comp => {
+                        if agent
+                            && prop.is_none()
+                            && let Some(layer) = layer
+                        {
+                            let x = axis.x(*time);
+                            return bar_at(layer, "", x)
+                                .or_else(|| self.motion_anchor(layer, None, pos2(x, 0.)));
+                        }
                         let y = prop.as_ref().and_then(|(p, a)| prop_y(p, a)).or_else(|| {
                             let layer = layer.as_ref()?;
                             layer_rows
@@ -2614,12 +2640,48 @@ impl TimelinePanel {
                     }
                     // An agent changing a property: its row at the current time.
                     PointerAt::Property { path, attr } => {
-                        prop_y(path, attr).map(|y| pos2(axis.x(now), y))
+                        let x = axis.x(now);
+                        if !agent {
+                            return prop_y(path, attr).map(|y| pos2(x, y));
+                        }
+                        if let Some(y) = prop_y(path, attr) {
+                            let key = key_rects
+                                .iter()
+                                .filter(|(_, key)| key.path == *path && key.attr == *attr)
+                                .map(|(r, _)| r.center())
+                                .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()));
+                            return Some(key.unwrap_or(pos2(x, y)));
+                        }
+                        let layer = query::owning_layer(stage, path)?;
+                        bar_at(&layer, attr, x)
                     }
                     _ => None,
                 }
             };
-            let _drawn = crate::presence::row_pointers(&over, cx, Some(&mine), Some(&place));
+            let grip = |p: &Pointer, target: Pos2| {
+                if p.kind != PointerKind::Agent {
+                    return None;
+                }
+                match &p.at {
+                    PointerAt::Timeline {
+                        layer: Some(layer), ..
+                    } => self.motion_anchor(layer, None, target),
+                    PointerAt::Property { path, attr } if prop_y(path, attr).is_some() => {
+                        self.motion_anchor(path, Some(attr), target)
+                    }
+                    PointerAt::Property { path, .. } => {
+                        self.motion_anchor(&query::owning_layer(stage, path)?, None, target)
+                    }
+                    _ => None,
+                }
+            };
+            let view = crate::presence::Placement {
+                place: &place,
+                grip: &grip,
+                blocked: &|tag| key_rects.iter().any(|(r, _)| r.intersects(tag)),
+                row_height: row_h,
+            };
+            let _drawn = crate::presence::row_pointers(&over, cx, Some(&mine), Some(view));
             #[cfg(test)]
             {
                 self.last_pointers = _drawn;
