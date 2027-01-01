@@ -531,6 +531,9 @@ pub struct KeyPreview {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct KeyClipboard {
     pub props: Vec<CopiedProp>,
+    /// Copy-time geometry for conversion between a path and Position.
+    #[serde(skip)]
+    pub(crate) spatial: Option<crate::path_paste::Source>,
     /// Values (one key at offset 0 each), not keyframes: Paste sets them, or
     /// keys them at the current time on animated properties.
     pub values: bool,
@@ -1487,6 +1490,22 @@ impl Session {
     pub(crate) fn copied_items(&mut self, items: Vec<bae_motion::items::CopiedItem>) {
         self.set_expression_clipboard(Vec::new());
         self.item_clipboard = items;
+    }
+
+    /// Property rows which light up their containing group, even after
+    /// Shift has released the last key. A pin has its own Position below an
+    /// effect, distinct from a layer transform or an effect parameter.
+    pub(crate) fn property_groups(&self) -> impl Iterator<Item = &PrimPath> {
+        self.selected_props.iter().filter_map(|(p, attr)| {
+            let group = match attr.as_str() {
+                bae_motion::path::PATH_ATTR | "feather" => true,
+                "position" => {
+                    p.as_str().rsplit('/').nth(2) == Some(bae_motion::effect::EFFECTS_FOLDER)
+                }
+                _ => false,
+            };
+            group.then_some(p)
+        })
     }
 
     /// Edit ▸ Deselect All, and a click on an empty place: the layers and all
@@ -3603,6 +3622,7 @@ mod tests {
             // Copied.
             s.clipboard = Some(KeyClipboard {
                 props: vec![],
+                spatial: None,
                 values: true,
             });
             s.content_clipboard = vec![bae_motion::CopiedContent {

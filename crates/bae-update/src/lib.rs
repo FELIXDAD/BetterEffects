@@ -67,9 +67,9 @@ use std::time::{Duration, Instant};
 
 /// Puts the Chinese of what this crate says into the table.
 pub fn register_words() {
-    bae_i18n::register(others::ZH);
-    bae_i18n::register(problem::ZH);
-    bae_i18n::register(updater::ZH);
+    bae_i18n::packed!(others::ZH).register();
+    bae_i18n::packed!(problem::ZH).register();
+    bae_i18n::packed!(updater::ZH).register();
 }
 
 /// First of all in every program that is brought up to date: whether it was started for the

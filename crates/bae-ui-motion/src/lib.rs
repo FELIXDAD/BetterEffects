@@ -75,6 +75,7 @@ mod panel_columns;
 mod panels;
 mod path_menu;
 mod path_nulls;
+mod path_paste;
 mod pick;
 mod playback;
 mod prefs;
@@ -248,32 +249,32 @@ impl AppModule for MotionUiModule {
     fn build(&self, app: &mut AppBuilder) {
         app.add_module(bae_motion::MotionModule);
         app.add_module(bae_script::ScriptModule);
-        bae_ui::i18n::register(scripts::ZH);
-        bae_ui::i18n::register(scriptui::ZH);
+        bae_ui::i18n::register_table!(scripts::ZH);
+        bae_ui::i18n::register_table!(scriptui::ZH);
         // Every module registers its own Chinese strings and panels.
         for register in MODULES {
             register(app);
         }
-        bae_ui::i18n::register(tools::ZH);
-        bae_ui::i18n::register(attr_names::ZH);
+        bae_ui::i18n::register_table!(tools::ZH);
+        bae_ui::i18n::register_table!(attr_names::ZH);
         bae_ui::names::set_property_names(attr_name_of);
         bae_ui::names::set_effect_names(effects::named);
         bae_ui::i18n::register(catalog::menu_zh());
-        bae_ui::i18n::register(ae_panels::ZH);
-        bae_ui::i18n::register(ae_shells::ZH);
+        bae_ui::i18n::register_table!(ae_panels::ZH);
+        bae_ui::i18n::register_table!(ae_shells::ZH);
         // The Character panel's font list, scanned before it is first opened.
         ae_panels::character::prewarm();
         effects::register_i18n();
-        bae_ui::i18n::register(text_outlines::ZH);
-        bae_ui::i18n::register(dialogs::auto_trace::ZH);
-        bae_ui::i18n::register(dialogs::photoshop_layers::ZH);
-        bae_ui::i18n::register(data_layers::ZH);
-        bae_ui::i18n::register(model_layers::ZH);
-        bae_ui::i18n::register(why::ZH);
-        bae_ui::i18n::register(unprecompose::ZH);
+        bae_ui::i18n::register_table!(text_outlines::ZH);
+        bae_ui::i18n::register_table!(dialogs::auto_trace::ZH);
+        bae_ui::i18n::register_table!(dialogs::photoshop_layers::ZH);
+        bae_ui::i18n::register_table!(data_layers::ZH);
+        bae_ui::i18n::register_table!(model_layers::ZH);
+        bae_ui::i18n::register_table!(why::ZH);
+        bae_ui::i18n::register_table!(unprecompose::ZH);
         // A shared project's other people: marks in the panels, Window ▸
         // Collaborators.
-        bae_ui::i18n::register(presence::ZH);
+        bae_ui::i18n::register_table!(presence::ZH);
         if app.resource::<bae_ui::presence::Collaborators>().is_none() {
             app.insert_resource(bae_ui::presence::Collaborators::default());
         }

@@ -957,8 +957,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(bae_import::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(bae_import::ZH);
     let watcher = Arc::new(auto_reload::FocusReload::default());
     app.insert_resource(watcher.clone());
     let _ = app.register_arc::<dyn bae_gpu::WarmUp>("bae.media/focus-reload", watcher);

@@ -4776,7 +4776,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     #[cfg(windows)]
     probe_movie_formats();
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     templates::register(app);
     crate::register_panel(
         app,
