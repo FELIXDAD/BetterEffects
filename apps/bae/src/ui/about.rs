@@ -426,7 +426,20 @@ impl About {
             if dialog::button(ui, tr("What's New"), 0.0).clicked() {
                 open(&links::github_downloads(Some(bae_platform::VERSION)));
             }
-            for place in super::downloads::places(None) {
+            let places = super::downloads::places(None);
+            #[cfg(target_os = "linux")]
+            {
+                // Both download sites belong on the same line, even with a
+                // wide desktop font. Reserve room before laying out either.
+                let needed: f32 = places
+                    .iter()
+                    .map(|p| dialog::widest(ui, &[tr(p.name)]) + 4.0 + ui.spacing().item_spacing.x)
+                    .sum();
+                if needed > ui.available_size_before_wrap().x {
+                    ui.end_row();
+                }
+            }
+            for place in places {
                 ui.add_space(4.0);
                 if widgets::link(ui, tr(place.name)).clicked() {
                     open(&place.page);
@@ -596,6 +609,26 @@ mod tests {
     use super::*;
     use bae_platform::Launch;
     use egui_kittest::kittest::Queryable as _;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_download_links_wrap_together() {
+        for width in [410.0, 620.0] {
+            let mut about = About::default();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(vec2(width, 420.0))
+                .build_ui(move |ui| {
+                    if !bae_ui::testing::first_pass_installs_fonts(ui.ctx()) {
+                        about.head(ui, &mut None);
+                    }
+                });
+            h.run();
+            let left = h.get_by_label(tr("GitHub Downloads")).rect();
+            let right = h.get_by_label(tr("rimlight.studio Downloads")).rect();
+            assert!((left.center().y - right.center().y).abs() <= 0.5);
+            assert!(left.right() < right.left() && right.right() <= width);
+        }
+    }
 
     #[test]
     fn every_button_of_the_page_does_what_it_says() {
