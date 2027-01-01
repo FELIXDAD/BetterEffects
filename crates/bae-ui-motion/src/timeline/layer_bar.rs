@@ -375,7 +375,7 @@ impl TimelinePanel {
                         self.drag = Some(slip_drag(
                             stage,
                             p.x,
-                            session.lock().selected_layers.clone(),
+                            super::layer_progress::drag_layers(cx, session),
                         ));
                     }
                 }
@@ -474,7 +474,7 @@ impl TimelinePanel {
                 select_layer(session, stage, layer, egui::Modifiers::NONE);
             }
             let (origin, layer) = (p.x, layer.clone());
-            let layers = session.lock().selected_layers.clone();
+            let layers = super::layer_progress::drag_layers(cx, session);
             self.drag = Some(match edge {
                 Some(1) => Drag::TrimIn {
                     origin,
