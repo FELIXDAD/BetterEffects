@@ -255,6 +255,94 @@ fn startup_remembers_the_question_after_the_window_is_gone() {
     assert!(!asked(Path::new("other/Question.aex")));
 }
 
+/// Host UI changes. Runners send only the part that changed.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Panel {
+    /// Replace the lines in Info.
+    Lines(Vec<String>),
+    /// Continue the last line, including text from a preceding command.
+    Append(String),
+    /// Straight RGBA sample.
+    Sample([u8; 4]),
+    /// Paint front/back (0,1), Character fill/stroke (2,3) as RGBA.
+    Palette(u8, [f64; 4]),
+}
+
+/// Coalesce writes from different callbacks before a panel's next frame.
+#[derive(Default)]
+pub struct Notices {
+    /// Replacement text, if any.
+    pub lines: Option<Vec<String>>,
+    /// Text following the previous message.
+    pub suffix: String,
+    /// Last change to the swatch.
+    pub sample: Option<[u8; 4]>,
+    /// Latest change to each of the four swatches, independently.
+    pub palette: [Option<[f64; 4]>; 4],
+}
+
+impl Notices {
+    fn record(&mut self, update: Panel) {
+        match update {
+            Panel::Lines(lines) => {
+                self.lines = Some(lines);
+                self.suffix.clear();
+            }
+            Panel::Append(text) => self.suffix.push_str(&text),
+            Panel::Sample(sample) => self.sample = Some(sample),
+            Panel::Palette(slot, rgba) => {
+                if let Some(value) = self.palette.get_mut(usize::from(slot))
+                    && rgba.iter().all(|n| n.is_finite())
+                {
+                    *value = Some(rgba);
+                }
+            }
+        }
+    }
+}
+
+static NOTICES: Mutex<Option<Notices>> = Mutex::new(None);
+static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn post(update: Panel) {
+    lock(&NOTICES).get_or_insert_default().record(update);
+    if !UNREAD.swap(true, std::sync::atomic::Ordering::Release) {
+        changed();
+    }
+}
+
+/// UI thread only. No queue allocation or locking in the absence of requests.
+pub fn notices() -> Option<Notices> {
+    use std::sync::atomic::Ordering;
+    if !UNREAD.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut pending = lock(&NOTICES);
+    UNREAD.store(false, Ordering::Release);
+    pending.take()
+}
+
+#[test]
+fn info_messages_cross_the_wire_in_command_order() {
+    let mut state = Notices::default();
+    for change in [
+        Panel::Append("old".into()),
+        Panel::Lines(vec!["first".into(), "second".into()]),
+        Panel::Append("!".into()),
+        Panel::Sample([1, 2, 3, 255]),
+        Panel::Append("?".into()),
+    ] {
+        let wire = serde_json::to_string(&crate::general::Question::Panel(change)).unwrap();
+        let crate::general::Question::Panel(change) = serde_json::from_str(&wire).unwrap() else {
+            panic!("not a panel update")
+        };
+        state.record(change);
+    }
+    assert_eq!(state.lines.unwrap(), ["first", "second"]);
+    assert_eq!(state.suffix, "!?");
+    assert_eq!(state.sample, Some([1, 2, 3, 255]));
+}
+
 /// One progress dialog. Only its owner may update or dispose it.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Progress {
@@ -449,4 +537,18 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
     assert_eq!(work().unwrap().id, first.id);
     update(41, Progress::End(1));
     assert!(work().is_none());
+}
+
+#[test]
+fn palette_slots_coalesce_without_overwriting_other_colors() {
+    let mut pending = Notices::default();
+    for slot in 0..4 {
+        pending.record(Panel::Palette(slot, [0., 0., 0., 0.]));
+        pending.record(Panel::Palette(slot, [f64::from(slot), 0.2, 0.3, 1.]));
+    }
+    pending.record(Panel::Palette(4, [1.; 4]));
+    pending.record(Panel::Palette(3, [f64::NAN; 4]));
+    for (i, color) in pending.palette.into_iter().enumerate() {
+        assert_eq!(color, Some([i as f64, 0.2, 0.3, 1.]));
+    }
 }

@@ -25,23 +25,34 @@ struct List {
 impl CompList {
     /// `layers` at `time` (comp seconds). Two lists with one number are the same: it goes by
     /// all that is in them, their order and the time.
-    pub fn new(layers: Vec<CompLayer>, time: f64) -> Self {
+    pub fn new(mut layers: Vec<CompLayer>, time: f64) -> Self {
         if layers.is_empty() {
             return CompList(None);
         }
-        // (Keyframes have a number of their own.)
-        let mut bare = layers.clone();
-        each(&mut bare, &mut |set| set.streams = None);
-        let mut said = Said(DefaultHasher::new());
-        time.to_bits().hash(&mut said.0);
-        bare.len().hash(&mut said.0);
-        if serde_json::to_writer(&mut said, &bare).is_err() {
+        // Share the IPC serializer instead of instantiating the whole
+        // layer and Value codecs for a second writer. Move out only the
+        // streams (their IDs are sufficient), without cloning a layer tree.
+        let mut streams = Vec::new();
+        each(&mut layers, &mut |set| streams.push(set.streams.take()));
+        let mut bytes = Vec::with_capacity(layers.len() * 256);
+        let encoded = serde_json::to_writer(&mut bytes, &layers);
+        let mut restore = streams.into_iter();
+        each(&mut layers, &mut |set| {
+            set.streams = restore.next().unwrap()
+        });
+
+        let mut said = DefaultHasher::new();
+        time.to_bits().hash(&mut said);
+        layers.len().hash(&mut said);
+        if encoded.is_ok() {
+            said.write(&bytes);
+        } else {
             // Not to be told from others: a number nothing else has.
             static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let one = LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            ("no other", one).hash(&mut said.0);
+            ("no other", one).hash(&mut said);
         }
-        let id = said.0.finish().max(1);
+        let id = said.finish().max(1);
         CompList(Some(Arc::new(List { id, layers })))
     }
 
@@ -68,20 +79,6 @@ impl PartialEq for CompList {
 impl std::fmt::Debug for CompList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.iter()).finish()
-    }
-}
-
-/// Takes what is written as its number.
-struct Said(DefaultHasher);
-
-impl std::io::Write for Said {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.write(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 
@@ -133,6 +130,27 @@ mod tests {
             layer
         };
         names.iter().enumerate().map(one).collect()
+    }
+
+    #[test]
+    fn list_identity_skips_stream_payload_and_preserves_every_checkout() {
+        use crate::keys::{KeySet, StreamKeys};
+        let mut input = layers(&["camera", "source"]);
+        let streams: Arc<[StreamKeys]> = vec![StreamKeys::default()].into();
+        for (i, layer) in input.iter_mut().enumerate() {
+            layer.keys = Some(KeySet {
+                id: i as u64 + 1,
+                streams: (i == 1).then(|| streams.clone()),
+            });
+        }
+        let list = CompList::new(input.clone(), 1.);
+        assert!(list[0].keys.as_ref().unwrap().streams.is_none());
+        let kept = list[1].keys.as_ref().unwrap().streams.as_ref().unwrap();
+        assert!(Arc::ptr_eq(kept, &streams));
+        input[1].keys.as_mut().unwrap().streams = None;
+        assert_eq!(list, CompList::new(input.clone(), 1.));
+        input[1].keys.as_mut().unwrap().id += 1;
+        assert_ne!(list, CompList::new(input, 1.));
     }
 
     /// Whatever is another one makes it another list: a layer more or less, another order,

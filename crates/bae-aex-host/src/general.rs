@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 pub enum Question {
     /// A frame command has requested a panel redraw.
     Refresh,
+    /// A change to a host panel outside a custom control's event.
+    Panel(crate::windows::Panel),
     /// Progress of a long command in the runner.
     Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
@@ -46,7 +48,7 @@ impl Question {
     /// The answer where nothing is known of other plug-ins.
     pub fn unknown(&self) -> Answer {
         match self {
-            Question::Refresh | Question::Progress(_) => Answer::Noted,
+            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
             Question::Offered => Answer::Noted,
             Question::Effects { .. } => Answer::Effects(Vec::new()),
@@ -145,7 +147,7 @@ impl General {
     /// Answers `question`.
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
-            Question::Refresh | Question::Progress(_) => Answer::Noted,
+            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
             }

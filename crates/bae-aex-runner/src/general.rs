@@ -24,9 +24,22 @@ use bae_aex_host::general::{Answer, General, Question};
 use bae_aex_host::ipc::{Reply, Request};
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_host::scan::{ARCH, ae_folders, scan};
-use bae_ipc::write_message;
 
 use crate::host::{open_library, suites};
+
+/// Both the resident and the frame loop use this exact codec. Keeping the
+/// entry points in the library avoids a second copy of every request and
+/// reply visitor in the executable. Script scenes already use read_json.
+#[inline(never)]
+pub fn read_request(bytes: &[u8]) -> serde_json::Result<Request> {
+    bae_model::read_json(bytes)
+}
+
+/// Write one framed reply to the protocol output.
+#[inline(never)]
+pub fn write_reply(output: &mut File, reply: &Reply) -> std::io::Result<()> {
+    bae_ipc::write_message(output, reply)
+}
 
 /// AE's codes of these functions.
 const NOT_FOUND: ae::SPErr = i32::from_be_bytes(*b"S!Fd");
@@ -95,7 +108,7 @@ impl Turn {
     /// Says `reply` to BAE. Whether BAE is there.
     pub(crate) fn say(&mut self, reply: &Reply) -> bool {
         let output = self.0.pipes.as_mut().map(|(output, _)| output);
-        output.is_some_and(|output| write_message(output, reply).is_ok())
+        output.is_some_and(|output| write_reply(output, reply).is_ok())
     }
 
     /// Says `reply` to BAE and waits for its answer.
@@ -148,6 +161,14 @@ pub(crate) fn request_refresh() {
     if render_ui() {
         let _ = ask(Question::Refresh);
     }
+}
+
+/// Older hosts do not know about panel updates. Do not send an
+/// unrecognized question or enter a nested host call.
+pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PANELS").is_some())
+        && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
 }
 
 /// Only a host that advertises progress understands this question.
