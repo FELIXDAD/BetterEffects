@@ -1142,6 +1142,9 @@ pub struct LayerFacts {
     /// Per-character 3D on a text layer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub per_char_3d: bool,
+    /// Authored camera film axis (horizontal, vertical, diagonal) and size in millimeters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub film: Option<(u8, f64)>,
     /// `off`, `frame_mix`, `pixel_motion`.
     pub frame_blending: String,
     /// `off`, `along_path`, `towards_point_of_interest`.
