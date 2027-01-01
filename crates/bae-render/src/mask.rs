@@ -252,6 +252,10 @@ struct Sample {
 /// Samples of a closed path, at a corner one for each of its sides; empty for an open or
 /// degenerate path.
 fn path_samples(path: &BezierPath) -> Vec<Sample> {
+    samples_along(path, FEATHER_SAMPLE)
+}
+
+fn samples_along(path: &BezierPath, spacing: f64) -> Vec<Sample> {
     let n = path.vertices.len();
     if !path.closed || n < 2 {
         return Vec::new();
@@ -269,7 +273,7 @@ fn path_samples(path: &BezierPath) -> Vec<Sample> {
         let far = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
         let long = far(p0, p1) + far(p1, p2) + far(p2, p3);
         let (fewest, most) = FEATHER_SAMPLES;
-        let steps = (long / FEATHER_SAMPLE).clamp(fewest, most).ceil() as usize;
+        let steps = (long / spacing).clamp(fewest, most).ceil() as usize;
         for k in 0..=steps {
             // (Evenly along a straight one.)
             let s = match (path.is_straight(i), k as f64 / steps as f64) {
@@ -716,6 +720,10 @@ pub fn feather_frame(path: &BezierPath, point: &bae_model::FeatherPoint) -> Opti
 /// variable-width feather boundaries (its `feather` points), for one fraction after
 /// the other, layer pixels. One can be in several parts, or nowhere.
 pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> {
+    feather_offsets_at(path, fractions, 0.0)
+}
+
+fn feather_offsets_at(path: &BezierPath, fractions: &[f64], expansion: f64) -> Vec<Vec<Point>> {
     let samples = path_samples(path);
     if samples.is_empty() || path.feather.is_empty() {
         return Vec::new();
@@ -742,7 +750,9 @@ pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> 
     outer.sort_by(|a, b| a.at.total_cmp(&b.at));
     inner.sort_by(|a, b| a.at.total_cmp(&b.at));
     let [outer, inner] = [&outer, &inner].map(|points| Radii::new(points, around));
-    let beside = Beside::new(&samples, |s| [&outer, &inner].map(|radii| radii.at(s.way)));
+    let beside = Beside::new(&samples, |s| {
+        [outer.at(s.way) + expansion, inner.at(s.way) - expansion]
+    });
     let outlines = fractions.iter().flat_map(|f| outlines_beside(&beside, *f));
     outlines.collect()
 }
@@ -753,20 +763,47 @@ pub fn feather_offsets(path: &BezierPath, fractions: &[f64]) -> Vec<Vec<Point>> 
 /// spaces them by the inverse of smoothstep, so the ramp is `3t² − 2t³` (both
 /// measured in AE 26.2.1 across a 30 px feather point, 2026-12-02).
 pub fn feather_contours(m: &RenderMask) -> Vec<Vec<Point>> {
-    feather_contours_of(m, &m.shape)
+    feather_contours_of(m, &m.shape, 0.)
 }
 
-/// The paths a mask's coverage averages: its motion-blur samples, or its path.
-fn shapes(m: &RenderMask) -> Vec<&BezierPath> {
-    if m.motion.is_empty() {
-        vec![&m.shape]
-    } else {
-        m.motion.iter().collect()
+/// Geometry at each shutter time, or just the frame when the mask is still.
+fn samples(m: &RenderMask) -> impl Iterator<Item = (&BezierPath, f32)> {
+    let frame = m.motion.is_empty().then_some((&m.shape, m.expansion));
+    frame
+        .into_iter()
+        .chain(m.motion.iter().map(|s| (&s.shape, s.expansion)))
+}
+
+/// When only expansion moves, the normals, corners and nearest-edge index
+/// are the same for every sample. Reuse them across the entire shutter.
+fn expanded<'a>(
+    shape: &'a BezierPath,
+    distance: f64,
+    reach: f64,
+    cached: &mut Option<(&'a BezierPath, Beside)>,
+) -> Vec<Vec<Point>> {
+    let fraction = 0.5 + 0.5 * distance / reach;
+    if let Some((previous, beside)) = cached
+        && *previous == shape
+    {
+        return outlines_beside(beside, fraction);
     }
+    // A hard edge needs finer spacing than a feathered band.
+    let points = samples_along(shape, 2.);
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let beside = Beside::new(&points, |_| [reach; 2]);
+    let contours = outlines_beside(&beside, fraction);
+    *cached = Some((shape, beside));
+    contours
 }
 
 /// [`feather_contours`] of one of the mask's paths (a motion-blur sample).
-fn feather_contours_of(m: &RenderMask, shape: &BezierPath) -> Vec<Vec<Point>> {
+fn feather_contours_of(m: &RenderMask, shape: &BezierPath, expansion: f64) -> Vec<Vec<Point>> {
+    if shape.feather.is_empty() {
+        return Vec::new();
+    }
     let fractions: Vec<f64> = (1..=FEATHER_STEPS)
         .map(|k| {
             let y = (k as f64 - 0.5) / FEATHER_STEPS as f64;
@@ -778,7 +815,7 @@ fn feather_contours_of(m: &RenderMask, shape: &BezierPath) -> Vec<Vec<Point>> {
             }
         })
         .collect();
-    feather_offsets(shape, &fractions)
+    feather_offsets_at(shape, &fractions, expansion)
 }
 
 /// How a mask's expansion outline modifies its coverage.
@@ -1258,13 +1295,16 @@ fn mask_support(m: &RenderMask, unit: f64) -> Option<Rect> {
 /// Bounds of a mask's (expanded, feathered) coverage, ignoring inversion and
 /// opacity; `None` for an empty path.
 fn geometry_support(m: &RenderMask, unit: f64) -> Option<Rect> {
-    let b = shapes(m)
-        .into_iter()
-        .filter_map(path_bounds)
+    let mut largest = m.expansion;
+    let b = samples(m)
+        .filter_map(|(shape, expansion)| {
+            largest = largest.max(expansion);
+            path_bounds(shape)
+        })
         .reduce(|a, b| union(&a, &b))?;
     let s = sigma_px(m, unit);
     // (Between feather points the band can be a little wider than at both.)
-    let grow = f64::from(m.expansion).max(0.0) + 1.25 * feather_reach(m).0 + unit.max(1.0);
+    let grow = f64::from(largest).max(0.0) + 1.25 * feather_reach(m).0 + unit.max(1.0);
     Some(Rect::new(
         b.x0 - grow - 3.0 * s[0],
         b.y0 - grow - 3.0 * s[1],
@@ -1612,17 +1652,37 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
     let mut xmax = f32::NEG_INFINITY;
     // Motion blur: every sample's path at 1/N of the winding, so the coverage
     // is their average.
-    let samples = shapes(m);
-    let share = 1.0 / samples.len().max(1) as f32;
-    for (k, shape) in samples.into_iter().enumerate() {
+    let share = 1.0 / m.motion.len().max(1) as f32;
+    // A fixed expansion still uses the single distance outline below, even
+    // for a moving path. A varying one must be applied BEFORE averaging.
+    let varying = m.motion.iter().any(|s| s.expansion != m.expansion);
+    let reach = if varying {
+        m.motion
+            .iter()
+            .map(|s| f64::from(s.expansion.abs()))
+            .fold(0., f64::max)
+    } else {
+        0.
+    };
+    let mut cached = None;
+    for (k, (shape, expansion)) in samples(m).enumerate() {
+        let shifted = varying && expansion != 0.;
         let mut contours = if empty {
             Vec::new()
+        } else if shifted && shape.feather.is_empty() {
+            expanded(shape, f64::from(expansion), reach, &mut cached)
         } else {
-            feather_contours_of(m, shape)
+            feather_contours_of(m, shape, if shifted { f64::from(expansion) } else { 0. })
         };
-        let weight = match contours.is_empty() {
-            true => share,
-            false => share / FEATHER_STEPS as f32,
+        // A contraction can remove a sample entirely. Its share stays in
+        // the denominator and it contributes no winding.
+        if shifted && contours.is_empty() {
+            continue;
+        }
+        let weight = if shape.feather.is_empty() || contours.is_empty() {
+            share
+        } else {
+            share / FEATHER_STEPS as f32
         };
         if !empty {
             let path = to_bez_path(shape);
@@ -1653,7 +1713,7 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
                 touched(points, unit, &mut edge);
             }
             // The expansion outline: of the frame's path only.
-            if m.expansion.abs() > 1e-6 && k == 0 {
+            if !varying && m.expansion.abs() > 1e-6 && k == 0 {
                 let mut segments: Vec<[f64; 4]> = Vec::new();
                 let (mut start, mut last) = (Point::ZERO, Point::ZERO);
                 let mut segment = |a: Point, b: Point| {
@@ -1689,7 +1749,7 @@ fn make_raster(m: &RenderMask, region: IRect, pixel_scale: f64, unit: f64) -> (M
             }
         }
     }
-    let expansion = if empty || m.expansion.abs() <= 1e-6 {
+    let expansion = if varying || empty || m.expansion.abs() <= 1e-6 {
         Expansion::None
     } else if m.expansion > 0.0 {
         Expansion::Grow
@@ -1961,6 +2021,60 @@ mod tests {
         );
     }
 
+    /// Compare the same scene on both sides of changes to mask sampling.
+    #[test]
+    #[ignore = "benchmark"]
+    fn fixed_expansion_shutter_cost() {
+        use crate::fixture::{SceneBuilder, ellipse_path};
+        use crate::{AnimEvaluator, CompEvaluator};
+        use bae_model::{FrameRate, Time, Value};
+        let fps = FrameRate::from_fps(25.);
+        let region = IRect::new(0, 0, 1920, 1080);
+        for (moving, expansion) in [(false, 0.), (true, 0.), (true, 16.)] {
+            let mut b = SceneBuilder::new();
+            let comp = b
+                .comp("main", 1920, 1080, fps, Time::from_seconds(5.))
+                .unwrap();
+            b.set(&comp, "motion_blur", Value::Bool(true)).unwrap();
+            let layer = b
+                .solid_layer(&comp, "l", [1.; 4], [1920, 1080], [0., 0.])
+                .unwrap();
+            b.set(&layer, "motion_blur", Value::Bool(true)).unwrap();
+            let circle = |x| ellipse_path(x, 100., x + 880., 980.);
+            let mask = b.mask(&layer, "mask", circle(0.), "add").unwrap();
+            b.set(&mask, "expansion", Value::Float(expansion)).unwrap();
+            if moving {
+                for (frame, x) in [(0, 0.), (120, 900.)] {
+                    b.key(
+                        &mask,
+                        "path",
+                        fps.frame_to_time(frame),
+                        Value::Bezier(circle(x).into()),
+                    )
+                    .unwrap();
+                }
+            }
+            let stage = b.into_stage();
+            let mut eval = AnimEvaluator::new(None);
+            let mut times = Vec::new();
+            for frame in 1..=100 {
+                let start = std::time::Instant::now();
+                let rc = eval
+                    .evaluate(&stage, &comp, fps.frame_to_time(frame))
+                    .unwrap();
+                let m = &rc.layers[0].masks[0];
+                assert_eq!(!m.motion.is_empty(), moving);
+                std::hint::black_box(plan_raster(m, region, 1., 1.));
+                times.push(start.elapsed());
+            }
+            times.sort_unstable();
+            eprintln!(
+                "motion={moving} fixed expansion={expansion}: median {:?}, p95 {:?}",
+                times[50], times[94]
+            );
+        }
+    }
+
     /// How long the outlines of one frame take. Run with
     /// `cargo test --release -p bae-render feather_outlines_cost -- --ignored --nocapture`.
     #[test]
@@ -2129,10 +2243,18 @@ mod tests {
         same(&m, region, 1.0);
         m.shape.vertices[2][0] += 0.25;
         same(&m, region, 1.0);
-        m.motion = vec![
+        m.motion = [
             m.shape.clone(),
             some_path(5, [300.0, 200.0], 1, 30.0, 0.5, 4),
-        ];
+        ]
+        .into_iter()
+        .map(|shape| crate::MaskSample {
+            shape,
+            expansion: m.expansion,
+        })
+        .collect();
+        same(&m, region, 1.0);
+        m.motion[1].expansion = 8.0;
         same(&m, region, 1.0);
     }
 
