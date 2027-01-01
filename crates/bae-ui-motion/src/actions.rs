@@ -3138,6 +3138,13 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Handle a motion action. Returns `false` for ids it does not know.
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
+    if matches!(id, "viewer.zoom_in" | "viewer.zoom_out")
+        && matches!(cx.panel.kind(), "timeline" | "effect_controls")
+    {
+        crate::tools::shared(cx.resources).lock().view_request =
+            Some(crate::tools::ViewRequest::Step(id == "viewer.zoom_in"));
+        return true;
+    }
     if id == ids::PASTE {
         if crate::artwork::paste(cx, session) {
             return true;
