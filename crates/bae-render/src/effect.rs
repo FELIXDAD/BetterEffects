@@ -1187,6 +1187,17 @@ pub enum Colors {
     PerPixel,
 }
 
+/// A layer render with its own resolution or composition.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LayerCheckout {
+    /// The nested composition to sample at the requested time, or the current one.
+    pub comp: Option<PrimPath>,
+    /// Stop before this effect, or draw the whole stack.
+    pub before: Option<PrimPath>,
+    /// Use full resolution even for a reduced preview.
+    pub full: bool,
+}
+
 /// How much of a referenced layer an effect reads (AE's layer popup).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LayerStage {
@@ -1203,6 +1214,8 @@ pub enum LayerStage {
     /// text, shapes and other layers whose effects see them placed in the comp
     /// are, also without effects.
     Rendered,
+    /// An independent layer checkout with an optional resolution override.
+    Checkout(Box<LayerCheckout>),
     /// The prefix of the layer’s effect stack, stopping at this effect prim.
     BeforeEffect {
         /// Stop before this effect.
