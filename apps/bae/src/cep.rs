@@ -731,10 +731,7 @@ impl bae_ui::DialogHost for Modals {
             if cfg!(target_os = "linux") {
                 ui.put(
                     rect.shrink(12.0),
-                    egui::Label::new(tr(
-                        "This panel needs a WebView, which BAE for Linux does not support yet.",
-                    ))
-                    .wrap(),
+                    egui::Label::new(tr(bae_ui_market::PANEL_UNAVAILABLE)).wrap(),
                 );
                 return;
             }
@@ -841,9 +838,7 @@ impl Panel for CepPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
         if cfg!(target_os = "linux") {
-            ui.label(tr(
-                "This panel needs a WebView, which BAE for Linux does not support yet.",
-            ));
+            ui.add(egui::Label::new(tr(bae_ui_market::PANEL_UNAVAILABLE)).wrap());
             return;
         }
         let trust = match &mut self.source {

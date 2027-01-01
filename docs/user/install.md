@@ -68,7 +68,7 @@ Wayland 下没有候选框时，有 XWayland 的桌面可用 `env -u WAYLAND_DIS
 - 安装包不带 FFmpeg。首次导入需要解码器的视频时，会提示下载约 49 MB 的组件，GitHub 和官网可以自动切换。请安装 `curl` 和 `xz-utils`。离线时可在另一台电脑下载提示中的 `.tar.xz`，点“选择下载好的文件…”，直接选原包，BAE 校验通过后才安装。
 - 导出 H.264 或 HEVC 使用系统的 `ffmpeg`，Ubuntu 上运行 `sudo apt install ffmpeg`。HEVC 没有透明通道，带透明通道可选 ProRes 4444。BAE 内置 ProRes 读写。
 - Windows 的 `.aex` 和 Mac 的 `.plugin` 不能在 Linux 上执行。缺失插件及其参数会随工程保留，预览和导出跳过缺少的效果。要交付相同画面，请在装有原插件的电脑上渲染或先把那部分预渲染成素材。
-- AE 的 CEP 面板和 BAE 的网页扩展面板需要 WebView。Linux 版尚未接入 WebKitGTK，单独安装浏览器也无法启用这些面板。内置面板、脚本、协作、命令行和 MCP 不依赖 WebView。
+- Linux 版暂不支持扩展面板。BAE 网页面板和 AE 的 CEP 面板都需要 WebView，单独安装 WebKitGTK 也无法启用它们。插件市场里的替换工具、预设、素材等可以照常安装。内置面板、脚本、协作、命令行和 MCP 不依赖 WebView。
 
 ## 更新
 
