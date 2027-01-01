@@ -1040,7 +1040,7 @@ fn aim(ctx: &egui::Context, id: Id) {
 }
 
 /// The pixel at `pos` (points) of a screenshot.
-fn sample(image: &egui::ColorImage, pos: Pos2, pixels_per_point: f32) -> Option<[f64; 3]> {
+pub fn sample(image: &egui::ColorImage, pos: Pos2, pixels_per_point: f32) -> Option<[f64; 3]> {
     let [w, h] = image.size;
     let x = (pos.x * pixels_per_point).floor() as isize;
     let y = (pos.y * pixels_per_point).floor() as isize;

@@ -1832,7 +1832,7 @@ pub enum Request {
         /// changed the project).
         stamp: u64,
     },
-    /// The answer to [`Reply::PickColor`].
+    /// The answer to [`Reply::PickColor`] or [`Reply::ScreenArea`].
     Picked(Option<Rgba>),
     /// The answer to [`Reply::SoundBefore`].
     SoundIs(Pcm),
@@ -1879,6 +1879,8 @@ pub enum Reply {
     DialogFrame(LayerTime, u32),
     /// An explicit layer parameter or composition view.
     DialogItem(LayerTime, u32, ItemView),
+    /// Opaque display pixels from one readback of the originating window.
+    ScreenArea(crate::ui::ScreenArea),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
         /// What the picker says it is for.
@@ -2407,6 +2409,7 @@ impl Runner {
             ("BAE_AEX_RENDER_UI", "1"),
             ("BAE_AEX_ITEM_VIEW", "1"),
             ("BAE_AEX_TOOLS", "1"),
+            ("BAE_AEX_AREAS", "1"),
         ];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
@@ -2676,8 +2679,23 @@ impl Runner {
         pick: PickColor<'_>,
         script: RunScript<'_>,
     ) -> Result<DialogResult, RunnerError> {
+        self.dialog_with_area(plugin, effect, dialog, input, pick, script, &mut |_| None)
+    }
+
+    /// As [`Self::dialog`], with a sampler for a control's own window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dialog_with_area(
+        &mut self,
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Dialog,
+        input: impl FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)>,
+        pick: PickColor<'_>,
+        script: RunScript<'_>,
+        sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
+    ) -> Result<DialogResult, RunnerError> {
         let silence = &mut |_, count: i64| vec![0.0; count.max(0) as usize * 2];
-        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence)
+        self.dialog_with_sound(plugin, effect, dialog, input, pick, script, silence, sample)
     }
 
     /// Has the plug-in change a stretch of sound ([`DialogAction::Sound`]); `before` is asked
@@ -2692,7 +2710,16 @@ impl Runner {
     ) -> Result<Vec<f32>, RunnerError> {
         let pick = &mut |_: &str, _| None;
         let nothing = |_, _, _| None;
-        let done = self.dialog_with_sound(plugin, effect, dialog, nothing, pick, script, before)?;
+        let done = self.dialog_with_sound(
+            plugin,
+            effect,
+            dialog,
+            nothing,
+            pick,
+            script,
+            before,
+            &mut |_| None,
+        )?;
         done.sound
             .map(|Pcm(sound)| sound)
             .ok_or_else(|| RunnerError::Failed("it gave no sound".into()))
@@ -2708,6 +2735,7 @@ impl Runner {
         pick: PickColor<'_>,
         script: RunScript<'_>,
         before: SoundBefore<'_>,
+        sample: &mut dyn FnMut(crate::ui::ScreenArea) -> Option<Rgba>,
     ) -> Result<DialogResult, RunnerError> {
         let drawing =
             matches!(dialog.action, DialogAction::Event(e) if e.kind == UiEventKind::Draw);
@@ -2763,6 +2791,10 @@ impl Runner {
                         self.kept.insert(instance, Kept::id(data));
                     }
                     return Ok(result);
+                }
+                Reply::ScreenArea(area) => {
+                    let picked = sample(area);
+                    self.send(&Request::Picked(picked))?;
                 }
                 Reply::PickColor { title, color } => {
                     let picked = pick(&title, color);
@@ -4049,6 +4081,7 @@ mod tests {
         let ask = |action| run(action, "quiet-hang", "sleep 1; exit 3");
         let event = |kind| {
             DialogAction::Event(UiEvent {
+                screen_origin: None,
                 param: 1,
                 panel: 1,
                 over: None,
