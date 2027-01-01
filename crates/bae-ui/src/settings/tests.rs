@@ -380,6 +380,25 @@ fn grid_and_safe_margins_follow_preferences() {
 }
 
 #[test]
+fn skin_cards_click_to_preview_and_cancel_without_saving() {
+    let prefs = Preferences::default();
+    let mut h = harness("appearance", &prefs);
+    let next = &crate::skin::presets()[1];
+    h.get_by_label(next.display_name()).click();
+    h.run();
+    let dialog = &mut h.state_mut().dialog;
+    assert_eq!(dialog.draft().str(keys::SKIN), next.id);
+    assert_eq!(
+        dialog.take_display_preview().unwrap().str(keys::SKIN),
+        next.id
+    );
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(h.state().outcomes.last(), Some(&Outcome::Cancel));
+    assert_eq!(prefs.str(keys::SKIN), crate::skin::ADOBE);
+}
+
+#[test]
 fn skins_duplicate_export_import_and_delete() {
     use crate::skin::{self, Skin};
     let mut prefs = Preferences::default();
