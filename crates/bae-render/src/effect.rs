@@ -1120,7 +1120,7 @@ impl EffectParams<'_> {
 /// space: its transform, opacity, visibility and track matte do not apply.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LayerDependency {
-    /// The layer (of the comp the effect's layer is in).
+    /// The layer in the effect's comp or an explicitly addressed nested comp.
     pub layer: PrimPath,
     /// The comp time to sample it at (another time: previous / next frames).
     pub time: Time,

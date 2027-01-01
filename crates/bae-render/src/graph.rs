@@ -7240,6 +7240,22 @@ impl Builder<'_, '_> {
     ) -> Result<Option<(NodeId, bool)>, RenderError> {
         self.gently(false, |b| {
             if let LayerStage::Checkout(target) = &dep.stage {
+                let other;
+                let owner = if let Some(path) = &target.comp {
+                    match crate::sample::find_comp(comp, path, dep.time, &dep.layer) {
+                        Some(found) => found,
+                        None => {
+                            other = b.then(path, dep.time, Some(&dep.layer))?;
+                            let Some(found) = other.as_deref() else {
+                                return Ok(None);
+                            };
+                            b.time_dependent = true;
+                            found
+                        }
+                    }
+                } else {
+                    comp
+                };
                 let scale = if target.full { 1. } else { scale };
                 let stage = target.before.as_ref().map_or(LayerStage::Rendered, |p| {
                     LayerStage::BeforeEffect {
@@ -7252,7 +7268,7 @@ impl Builder<'_, '_> {
                     ..dep.clone()
                 };
                 // The caller's ROI belongs to a different comp or resolution.
-                return b.plan_layer_input(comp, &local, by, None, scale, depth + 1);
+                return b.plan_layer_input(owner, &local, by, None, scale, depth + 1);
             }
             b.plan_layer_input(comp, dep, by, region, scale, depth)
         })
