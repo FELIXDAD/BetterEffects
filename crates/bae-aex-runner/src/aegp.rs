@@ -2077,6 +2077,24 @@ unsafe extern "C" fn effect_call(
     // SAFETY: a handle the runner gave out, in a command; the plug-in's time.
     let (caller, time, other) =
         unsafe { (running(), time.as_ref().copied(), another_effect(effect)) };
+    if caller.as_ref().is_none_or(|c| c.frame.is_none())
+        && let Some(number) = idle_effects::number(effect)
+    {
+        if cmd as u32 != ae::PF_Cmd_COMPLETELY_GENERAL as u32 {
+            return bad();
+        }
+        let Some((layer, place)) = idle_effects::placed(number) else {
+            return bad();
+        };
+        let (scene, stacks) = match idle_effects::call_scene(number, time) {
+            Ok(snapshot) => snapshot,
+            Err(e) => return e,
+        };
+        // SAFETY: extra stays in this process and is valid through this synchronous call.
+        return unsafe {
+            crate::host::beside::from_idle(scene, stacks, layer, place - 1, time, extra)
+        };
+    }
     let Some(caller) = caller else {
         return bad();
     };
