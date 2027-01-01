@@ -1,0 +1,44 @@
+name: Skin linux7
+on:
+  push:
+    branches: [tmp/skin-018-linux7]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: skin-018-linux
+          save-if: false
+      - name: Install system font discovery and development files
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-noto-cjk libasound2-dev libudev-dev
+      - name: Show both old layout failures using the same two regression tests
+        run: |
+          git restore --source=5f39d5ab135 --worktree -- crates/bae-ui/src/settings/skins.rs crates/bae-ui/src/settings.rs
+          if cargo test --locked -p bae-ui --lib -- settings::tests::skin_cards_wrap_inside settings::tests::suggested_layout_shares --test-threads=1 2>&1 | tee "$RUNNER_TEMP/red.log"; then exit 1; fi
+          grep -F '0 passed; 2 failed' "$RUNNER_TEMP/red.log"
+      - name: Verify the grid, action alignment, brightness and custom skin navigation
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings/skins.rs crates/bae-ui/src/settings.rs
+          cargo test --locked -p bae-ui --lib -- settings::tests::skin_cards_wrap_inside settings::tests::suggested_layout_shares settings::tests::color_theme_cards settings::tests::skins_duplicate_export --test-threads=1
+      - name: Check the updated appearance controls
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-ui --all-targets --no-deps -- -D warnings
