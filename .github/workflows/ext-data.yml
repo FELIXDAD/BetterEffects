@@ -1,0 +1,72 @@
+name: Measure an agent read on 1 GiB and unextended workbench costs
+on:
+  push:
+    branches: [tmp/ext-data-linux18c]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: never
+  BAE_LANG: en
+  BAE_LEVEL: high
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 135
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          mkdir -p "$RUNNER_TEMP/proof" "$RUNNER_TEMP/home"
+          echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "PROOF=$RUNNER_TEMP/proof" >> "$GITHUB_ENV"
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Measure one warmed Agent command on 1 GiB with both read paths
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path("crates/bae-plugin/tests/market_data.rs")
+          old = file.read_text()
+          code = old[:old.index("#[test]")] + old[old.index("#[test]\nfn skills_clamp"):old.index("    let run = |stage:")]
+          code = code.replace("fn skills_clamp_queries_inside_write_packages_and_unload_together", "fn measure_data_query_gib").replace("let id = runtime.load", "let _id = runtime.load").replace("    let mut stage = Stage::new();", "")
+          Path("crates/bae-plugin/tests/data_cost.rs").write_text(code + Path("tools/ci/agent_cost.rs").read_text() + "}\n")
+          PY
+          cargo test --locked -p bae-plugin --test data_cost measure_data_query_gib -- --nocapture 2>&1 | tee "$PROOF/api.log"
+          test "$(grep -c QUERY_GIB "$PROOF/api.log")" = 2
+      - name: Workbench and Keyboard Shortcuts timing before installing the extension changes
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git restore --source=69c7e01e4d5 -- crates apps Cargo.toml Cargo.lock
+          cat tools/ci/data_frame.rs >> crates/bae-ui/src/workbench/shortcuts/tests.rs
+          CASE=before cargo test --locked -p bae-ui --lib ext_data_frame_time -- --nocapture 2>&1 | tee "$PROOF/before.log"
+          test "$(grep -c DATA_FRAME "$PROOF/before.log")" = 6
+      - name: Same timing after integration without installed packages
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git restore -- crates apps Cargo.toml Cargo.lock
+          cat tools/ci/data_frame.rs >> crates/bae-ui/src/workbench/shortcuts/tests.rs
+          CASE=after cargo test --locked -p bae-ui --lib ext_data_frame_time -- --nocapture 2>&1 | tee "$PROOF/after.log"
+          test "$(grep -c DATA_FRAME "$PROOF/after.log")" = 6
+      - name: Empty footage list in Effects and Project
+        if: ${{ !cancelled() }}
+        run: |
+          git restore -- crates apps Cargo.toml Cargo.lock
+          PROOF="$PROOF" bash tools/ci/footage-speed.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: data-inspection
+          path: ${{ runner.temp }}/proof
