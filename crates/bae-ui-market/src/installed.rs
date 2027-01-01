@@ -152,11 +152,13 @@ impl MarketPanel {
         let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
         let line = |y: f32| pos2(left, rect.center().y + y);
         widgets::clipped_text(p, line(-9.0), name, bold, ink, room);
+        let speed = service.state().jobs.get(id).map(|job| job.speed());
         let failed = service.state().failed.get(id).cloned();
-        let (about, ink) = match failed.or(moved.map(|(_, said)| said)) {
-            Some(problem) => (problem, color::TRAFFIC_CLOSE),
-            None if plugin.too_slow => (tr(TOO_SLOW).to_owned(), color::TRAFFIC_CLOSE),
-            None => (about(service, plugin), color::TEXT_DIM),
+        let (about, ink) = match (failed.or(moved.map(|(_, said)| said)), speed) {
+            (Some(problem), _) => (problem, color::TRAFFIC_CLOSE),
+            (_, Some(speed)) => (speed, color::TEXT_DIM),
+            _ if plugin.too_slow => (tr(TOO_SLOW).to_owned(), color::TRAFFIC_CLOSE),
+            _ => (about(service, plugin), color::TEXT_DIM),
         };
         widgets::clipped_text(p, line(9.0), &about, theme::body(), ink, room);
         if resp.clicked() && listed {

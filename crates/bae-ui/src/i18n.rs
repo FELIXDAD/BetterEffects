@@ -56,6 +56,8 @@ macro_rules! tr {
 
 /// Shell strings. Keep in sync with docs/glossary.md.
 const ZH: &[(&str, &str)] = &[
+    ("Switched to the backup server", "已换到备用下载点"),
+    ("rimlight.studio Downloads", "rimlight.studio 下载页"),
     ("Theme name", "主题名称"),
     (
         crate::read_only::READ_ONLY,

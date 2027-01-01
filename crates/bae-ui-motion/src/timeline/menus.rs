@@ -271,7 +271,7 @@ pub(crate) fn property_menu(
 }
 
 /// Runs the entry `title` of a property's right-click menu.
-fn run_property_entry(
+pub(super) fn run_property_entry(
     cx: &mut PanelContext<'_>,
     session: &SharedSession,
     path: &PrimPath,
@@ -367,7 +367,7 @@ fn run_property_entry(
             crate::essential_graphics::add_from_timeline(cx, session, path, attr, &label);
         }
         "Reset" => {
-            if let Some((value, reset_layer_stage)) = reset_default(cx, path, attr) {
+            if let Some((value, reset_layer_stage)) = reset_default(cx, path, attr, now) {
                 if let Some(stage_attr) = reset_layer_stage {
                     cx.invoke_with(
                         "attr.set_many",
@@ -423,8 +423,8 @@ fn run_property_entry(
     }
 }
 
-/// Default value for `Reset` on `attr` of `path`: built-in schema attributes
-/// first, then effect parameters (including third-party `.aex` plug-ins) via
+/// Layer-dependent transform defaults, then built-in schema attributes
+/// and effect parameters (including third-party `.aex` plug-ins) via
 /// `bae_motion::effect::instance_default`. For a layer parameter that also has
 /// a companion stage attribute (`Source / Masks / Effects & Masks`), returns
 /// that attribute name so both reset together.
@@ -432,8 +432,57 @@ fn reset_default(
     cx: &PanelContext<'_>,
     path: &PrimPath,
     attr: &str,
+    now: Time,
 ) -> Option<(bae_model::Value, Option<String>)> {
+    use bae_model::Value;
     let stage = cx.stage;
+    // Shape groups also have transform attributes, in their own local space.
+    if attr.starts_with("transform:") && query::is_layer(stage, path) {
+        let comp = query::owning_comp(stage, path)?;
+        let position = || {
+            let info = query::comp_info(stage, &comp)?;
+            let mut p = actions::reset_position(&info);
+            match query::layer_kind(stage, path)?.as_str() {
+                "camera" => {
+                    p.z = -common::action_eval(cx.resources)
+                        .value(stage, path, "camera:zoom", now)?
+                        .as_f64()?;
+                }
+                "light" => p = bae_motion::layer::default_light_position(&info),
+                _ => {}
+            }
+            Some(p)
+        };
+        let value = match attr {
+            "transform:point_of_interest" => {
+                let info = query::comp_info(stage, &comp)?;
+                Some(Value::Vec3(actions::reset_position(&info).to_array()))
+            }
+            "transform:position" => Some(Value::Vec3(position()?.to_array())),
+            "transform:position_x" => Some(Value::Float(position()?.x)),
+            "transform:position_y" => Some(Value::Float(position()?.y)),
+            "transform:position_z" => Some(Value::Float(position()?.z)),
+            "transform:opacity" => {
+                let kind = query::layer_kind(stage, path)?;
+                Some(Value::Float(actions::reset_opacity(&kind)))
+            }
+            "transform:anchor_point" => {
+                let evaluated = common::action_eval(cx.resources)
+                    .evaluate_comp(stage, &comp, now)
+                    .ok()?;
+                let a = actions::reset_anchor(evaluated.layer(path)?);
+                let time = query::to_key_time(stage, path, now);
+                Some(match query::sample_attr(stage, path, attr, time) {
+                    Some(Value::Vec2(_)) => Value::Vec2([a.x, a.y]),
+                    _ => Value::Vec3(a.to_array()),
+                })
+            }
+            _ => None,
+        };
+        if let Some(value) = value {
+            return Some((value, None));
+        }
+    }
     if let Some(value) = stage
         .prim(path)
         .and_then(|v| v.prim_type().cloned())

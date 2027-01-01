@@ -1375,6 +1375,7 @@ dependencies = [
  "bae-app",
  "bae-model",
  "bae-motion",
+ "bae-platform",
  "bae-sync",
  "bae-ui",
  "chrono",
