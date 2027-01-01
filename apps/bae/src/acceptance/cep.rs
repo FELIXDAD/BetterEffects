@@ -28,6 +28,48 @@ fn write_extension(home: &Path, id: &str, name: &str) {
 }
 
 #[test]
+fn startup_choices_apply_before_panel_registration_and_warmup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(tmp.path());
+    let scripts = dirs.data.join("Scripts");
+    let panel = scripts.join("ScriptUI Panels/Example.jsx");
+    let script = scripts.join("Nested/Example.jsx");
+    for path in [&panel, &script] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "1").unwrap();
+    }
+    write_extension(tmp.path(), "example.one", "First");
+    write_extension(tmp.path(), "example.two", "Second");
+    let settings = bae_plugin::PluginSettings::file(&dirs.config);
+    for off in [true, false] {
+        let mut choices = bae_plugin::PluginSettings::default();
+        if off {
+            choices.scripts.extend([panel.clone(), script.clone()]);
+            choices.extensions.insert("example.one.panel".into());
+        }
+        settings.save(&choices).unwrap();
+        let mut builder = AppBuilder::new();
+        builder.insert_resource(dirs.clone());
+        let mut app = crate::assemble_modules(builder).build();
+        let menu = app.registry::<bae_ui::MenuItemSpec>();
+        let named = |title: &str| {
+            menu.snapshot()
+                .iter()
+                .filter(|e| e.item().title == title)
+                .count()
+        };
+        assert_eq!(named("First"), usize::from(!off));
+        assert_eq!(named("Second"), 1);
+        assert_eq!(named("Example.jsx"), if off { 0 } else { 2 });
+        let file = app
+            .resource::<bae_ui_motion::scripts::ScriptMenus>()
+            .unwrap();
+        file.search(|| vec![(bae_aex::Whose::Added, scripts.clone())]);
+        assert_eq!(named("Example.jsx"), if off { 0 } else { 2 });
+    }
+}
+
+#[test]
 fn third_party_panel_names_in_chinese() {
     if !in_child(
         "acceptance::cep::third_party_panel_names_in_chinese",

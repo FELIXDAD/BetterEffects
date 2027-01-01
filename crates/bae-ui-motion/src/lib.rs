@@ -399,12 +399,16 @@ impl AppModule for MotionUiModule {
         // (Those added in the preferences come once these are read.)
         let folders = dirs.map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
         let folders = folders.unwrap_or_default();
-        scriptui::install(app, &folders);
+        let disabled = std::sync::Arc::new(
+            app.remove_resource::<scripts::DisabledScripts>()
+                .unwrap_or_default(),
+        );
+        scriptui::install(app, &folders, &disabled);
         script_services::install(app);
         // (It draws with the scripts' renderer.)
         frames::register(app);
         let menu = app.registry::<MenuItemSpec>();
-        scripts::register_menu(&menu, &owner, &folders);
+        scripts::register_enabled(&menu, &owner, &folders, &disabled);
         let _ = app.register(
             scripts::REPEAT_SCRIPT,
             ActionInfo::new(scripts::REPEAT_TITLE),
@@ -421,16 +425,18 @@ impl AppModule for MotionUiModule {
             bae_ui::menu::MenuPos::new(0, 3),
         ]);
         let _ = app.register("motion.file.script_editor", editor);
-        let recent = scripts::RecentScripts::load(
+        let mut recent = scripts::RecentScripts::load(
             app.resource::<bae_platform::AppDirs>()
                 .map(|d| d.config_file("recent-scripts.json")),
         );
+        recent.exclude(&disabled);
         recent.publish(&menu, &owner);
         recent.check_files();
         let windows = app.resource::<bae_script::ScriptWindows>();
         let windows = windows.cloned().unwrap_or_default();
         let panels = app.registry::<PanelKind>();
         app.insert_resource(scripts::ScriptMenus {
+            disabled,
             menu: menu.clone(),
             panels: panels.clone(),
             owner: owner.clone(),

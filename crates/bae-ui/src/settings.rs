@@ -449,6 +449,7 @@ pub struct SettingsDialog {
     skin_edit: Option<skins::SkinEdit>,
     /// Draws the page called About ([`Self::with_about`]).
     about: Option<HostPage>,
+    plugin_startup: Option<HostPage>,
 }
 
 /// A page only the host can draw; what was pressed on it that the host has to run.
@@ -479,6 +480,12 @@ impl SettingsDialog {
     /// The page called About: it has pictures and links of the program's own.
     pub fn with_about(mut self, page: HostPage) -> Self {
         self.about = Some(page);
+        self
+    }
+
+    /// Inline list in Plug-in & Script Folders.
+    pub fn with_plugin_startup(mut self, page: HostPage) -> Self {
+        self.plugin_startup = Some(page);
         self
     }
 
@@ -1130,6 +1137,10 @@ impl SettingsDialog {
                 }
                 ui.add_space(8.0);
             }
+            Item::Preview("plugin_startup") => {
+                let pressed = self.plugin_startup.as_mut().and_then(|draw| draw(ui));
+                self.requests.extend(pressed.map(str::to_owned));
+            }
             Item::Preview("about") => {
                 let pressed = self.about.as_mut().and_then(|draw| draw(ui));
                 self.requests.extend(pressed.map(str::to_owned));
@@ -1154,7 +1165,7 @@ impl SettingsDialog {
     /// others leave.
     fn table(&mut self, ui: &mut Ui, label: &'static str, columns: &[&str]) {
         const ROW: f32 = 20.0;
-        const LINES: f32 = 13.0;
+        const LINES: f32 = 8.0;
         let font = crate::theme::body();
         let rows = self.tables.iter().find(|(l, _)| *l == label);
         let rows = rows.map(|(_, rows)| rows.clone()).unwrap_or_default();

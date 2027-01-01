@@ -321,7 +321,7 @@ impl Frame {
 
 /// The extension folders: CEP's, or for a relocated BAE (`BAE_HOME`, tests)
 /// `<data>/CEP/extensions` only.
-fn folders(dirs: &AppDirs) -> Vec<PathBuf> {
+pub(crate) fn folders(dirs: &AppDirs) -> Vec<PathBuf> {
     if dirs.portable {
         return vec![dirs.data.join("CEP/extensions")];
     }
@@ -335,6 +335,17 @@ pub fn locale() -> &'static str {
     bae_ui::i18n::lang().locale()
 }
 
+pub(crate) fn discover(folders: &[PathBuf], debug_mode: bool) -> bae_cep::Found {
+    bae_cep::discover::scan(
+        folders,
+        &Rules {
+            host_version: HOST_VERSION,
+            debug_mode,
+            locale: locale(),
+        },
+    )
+}
+
 /// Finds the extensions AE would load and registers a panel and a Window ▸
 /// Extensions item for each one with a panel.
 pub fn install(app: &mut AppBuilder) {
@@ -343,14 +354,18 @@ pub fn install(app: &mut AppBuilder) {
     };
     let debug_mode = debug_mode();
     let folders = folders(&dirs);
-    let found = bae_cep::discover::scan(
-        &folders,
-        &Rules {
-            host_version: HOST_VERSION,
-            debug_mode,
-            locale: locale(),
-        },
-    );
+    let mut found = discover(&folders, debug_mode);
+    if let Some(settings) = app.resource::<bae_plugin::PluginSettings>()
+        && !settings.extensions.is_empty()
+    {
+        for bundle in &mut found.bundles {
+            bundle
+                .extensions
+                .retain(|e| !settings.extensions.contains(&e.id));
+        }
+        // Do not enqueue signature checks or open pages for disabled bundles.
+        found.bundles.retain(|bundle| !bundle.extensions.is_empty());
+    }
     let mut discovery = vec![format!(
         "CEP extension folders {folders:?}, PlayerDebugMode {}",
         if debug_mode { "on" } else { "off" }
@@ -843,7 +858,7 @@ pub fn without(size: [f64; 2], holes: &[[f64; 4]]) -> Vec<[f64; 4]> {
 
 /// `PlayerDebugMode` of CEP 12 is `1`: unsigned extensions load, as in AE.
 #[cfg(target_os = "macos")]
-fn debug_mode() -> bool {
+pub(crate) fn debug_mode() -> bool {
     use objc2::AnyThread as _;
     use objc2_foundation::{NSString, NSUserDefaults};
     let defaults = NSUserDefaults::initWithSuiteName(
@@ -857,7 +872,7 @@ fn debug_mode() -> bool {
 
 /// `PlayerDebugMode` of CEP 12 is `1` (`HKCU\Software\Adobe\CSXS.12`).
 #[cfg(windows)]
-fn debug_mode() -> bool {
+pub(crate) fn debug_mode() -> bool {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
     use windows::core::w;
     let mut buf = [0u16; 8];
@@ -878,7 +893,7 @@ fn debug_mode() -> bool {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn debug_mode() -> bool {
+pub(crate) fn debug_mode() -> bool {
     false
 }
 

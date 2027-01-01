@@ -19,6 +19,7 @@ pub mod startup;
 pub mod stay;
 mod tree;
 
+pub use bae_aex_host::scan::{is_adobes, plugin_files};
 pub use bae_aex_host::windows;
 
 use std::path::PathBuf;
@@ -251,6 +252,11 @@ impl Again {
         self.turn.is_locked()
     }
 
+    /// Effect match names keyed by the file that actually provided them.
+    pub fn effect_files(&self) -> std::collections::BTreeMap<PathBuf, Vec<String>> {
+        self.known.effect_files()
+    }
+
     /// Says once more that the plug-in with the effect `match_name` could not be loaded, and why;
     /// whether that is known.
     pub fn say_why(&self, match_name: &str) -> bool {
@@ -352,9 +358,7 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
     let stays = dirs.cache.join("aex-stays.json");
     let dirs = dirs.clone();
-    let startup = Arc::new(startup::Startup::new(
-        dirs.config_file("plug-in-startup.json"),
-    ));
+    let startup = Arc::new(startup::Startup::for_app(&dirs));
     let known = catalog::Known::with_startup(startup.clone());
     let again = Again {
         packages: runtime.clone(),

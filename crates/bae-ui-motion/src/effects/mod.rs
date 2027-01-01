@@ -194,7 +194,12 @@ pub(crate) fn is_missing(stage: &bae_model::Stage, effect: &bae_model::PrimPath)
 pub(crate) fn shown_name(stage: &bae_model::Stage, effect: &bae_model::PrimPath) -> String {
     let name = instance_name(stage, effect);
     if is_missing(stage, effect) {
-        format!("{}{name}", i18n::tr("Missing: "))
+        let disabled = stage
+            .prim(effect)
+            .and_then(|p| bae_motion::query::static_value(&p, "match_name"))
+            .is_some_and(|v| v.as_str().is_some_and(manager::skipped));
+        let prefix = if disabled { "Disabled: " } else { "Missing: " };
+        format!("{}{name}", i18n::tr(prefix))
     } else {
         name
     }

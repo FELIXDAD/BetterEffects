@@ -136,13 +136,19 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         prefs.current().str(bae_prefs::keys::AE_VERSION),
     );
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
-        bae_plugin::load_installed(&app);
+        let settings = app.remove_resource::<bae_plugin::PluginSettings>();
+        let disabled = settings
+            .as_ref()
+            .map(|s| s.disabled.clone())
+            .unwrap_or_default();
+        bae_plugin::load_installed_with(&app, settings);
         let reading = match cli::asks_for_plugins(&invocation, &registry) {
             true => bae_aex::Reading::AsAsked,
             false if is_subcommand => bae_aex::Reading::First,
             false => bae_aex::Reading::InBackground,
         };
         bae_aex::load_installed(&mut app, reading);
+        bae_ui_motion::effects::manager::startup_choices(&app, disabled);
     }
     if !is_subcommand {
         let runtime = app.resource::<bae_plugin::PluginRuntime>().cloned();

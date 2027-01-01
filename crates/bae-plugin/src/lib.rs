@@ -59,7 +59,10 @@ pub use host::{
     Scope,
 };
 pub use manifest::{EffectDecl, ParamDecl, PluginManifest};
-pub use module::{PluginFile, PluginModule, PluginRuntime, built_in, load_installed, plugin_dirs};
+pub use module::{
+    PluginFile, PluginModule, PluginRuntime, built_in, load_installed, load_installed_with,
+    plugin_dirs,
+};
 pub use native::{NativeConfig, NativeEffect, NativePlugin, Notice, NoticeKind, Notices};
 pub use package::{DirSource, EffectPackage, MemorySource, Package, PackageSource};
 pub use settings::PluginSettings;

@@ -101,6 +101,13 @@ impl PluginRuntime {
     /// The host, with what the user decided about plug-ins as it is on the disk now.
     fn host_as_set(&self) -> parking_lot::MutexGuard<'_, PluginHost> {
         let settings = self.settings.as_ref().map(|file| file.load().value);
+        self.host_with(settings)
+    }
+
+    fn host_with(
+        &self,
+        settings: Option<PluginSettings>,
+    ) -> parking_lot::MutexGuard<'_, PluginHost> {
         let mut host = self.host.lock();
         if let Some(settings) = settings {
             let slow = settings.disabled.iter().filter(|id| settings.too_slow(id));
@@ -166,8 +173,13 @@ impl PluginRuntime {
 
     /// Scans `dirs`, selects the active versions and loads them.
     pub fn load_dirs(&self, dirs: &[PluginDir]) -> Vec<String> {
+        let settings = self.settings.as_ref().map(|file| file.load().value);
+        self.load_with(dirs, settings)
+    }
+
+    fn load_with(&self, dirs: &[PluginDir], settings: Option<PluginSettings>) -> Vec<String> {
         let mut target = self.registries.clone();
-        let (loaded, problems) = self.host_as_set().load_dirs(dirs, &mut target);
+        let (loaded, problems) = self.host_with(settings).load_dirs(dirs, &mut target);
         *self.problems.lock() = problems;
         loaded
     }
@@ -228,12 +240,20 @@ pub fn plugin_dirs(dirs: &AppDirs) -> Vec<PluginDir> {
 /// after `AppDirs` is in the resources and logging is initialized; problems are
 /// logged and kept in [`PluginRuntime::problems`], never fatal.
 pub fn load_installed(app: &App) {
+    load_installed_with(app, None);
+}
+
+/// Reuse the settings already read for script menus and extension panels.
+pub fn load_installed_with(app: &App, settings: Option<PluginSettings>) {
     let (Some(runtime), Some(dirs)) = (app.resource::<PluginRuntime>(), app.resource::<AppDirs>())
     else {
         return;
     };
     let dirs = plugin_dirs(dirs);
-    let loaded = runtime.load_dirs(&dirs);
+    let loaded = match settings {
+        Some(settings) => runtime.load_with(&dirs, Some(settings)),
+        None => runtime.load_dirs(&dirs),
+    };
     for (path, diags) in runtime.problems() {
         for d in diags {
             tracing::warn!("plugin {}: {d}", path.display());

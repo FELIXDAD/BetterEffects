@@ -178,6 +178,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Remove All Effects", "移除全部效果"),
     // AE 26.2 EGG/LStr/0085.
     ("Missing: ", "缺失: "),
+    ("Disabled: ", "已停用: "),
+    ("Plug-in disabled", "插件已停用"),
     (
         "This effect works in 8 bits per channel",
         "此效果仅支持每通道 8 位",

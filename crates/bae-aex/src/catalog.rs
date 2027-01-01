@@ -482,12 +482,21 @@ impl Known {
         (of.path.clone(), of.effect, stamp(&of.path))
     }
 
+    pub(crate) fn effect_files(&self) -> BTreeMap<PathBuf, Vec<String>> {
+        let mut files = BTreeMap::<PathBuf, Vec<String>>::new();
+        for (name, (path, ..)) in self.effects.lock().iter() {
+            files.entry(path.clone()).or_default().push(name.clone());
+        }
+        files
+    }
+
     /// What the last search found and BAE does not use, as far as it is.
     pub fn unused(&self) -> Vec<Unused> {
         let mut unused = self.unused.lock().clone();
         if let Some(startup) = &self.startup {
             let disabled = startup.disabled();
-            unused.retain(|file| !disabled.iter().any(|d| d.path == file.path));
+            let paths: std::collections::HashSet<_> = disabled.iter().map(|d| &d.path).collect();
+            unused.retain(|file| !paths.contains(&file.path));
             unused.extend(disabled);
         }
         unused

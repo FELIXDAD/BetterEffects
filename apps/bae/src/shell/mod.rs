@@ -205,6 +205,14 @@ impl AppModule for ShellModule {
         app.add_module(bae_gpu::GpuModule);
         app.add_module(bae_ui::UiModule);
         script_bindings::install(app);
+        // Script and CEP menus are built before startup::run loads packages.
+        if let Some(dirs) = app.resource::<AppDirs>() {
+            let mut settings = bae_plugin::PluginSettings::file(&dirs.config).load().value;
+            app.insert_resource(bae_ui_motion::scripts::DisabledScripts(std::mem::take(
+                &mut settings.scripts,
+            )));
+            app.insert_resource(settings);
+        }
         // Agent panels: tool-call log and proposals (bae-agent, workstream 17).
         // The MCP endpoint agents connect to (started by the shell).
         let audit = Arc::new(bae_agent::AuditLog::new());
@@ -1657,7 +1665,7 @@ impl Shell {
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
             crate::plugin_failures::MANAGE => {
                 self.set_notice(String::new());
-                self.show_startup_choices();
+                self.workspace.show_settings(Some(crate::folders::PAGE));
             }
             crate::plugin_failures::SHOW => {
                 self.set_notice(String::new());
@@ -3237,10 +3245,6 @@ impl Shell {
         let draft = self.workspace.settings_draft();
         let changed = match request {
             LIST => None,
-            crate::plugin_failures::MANAGE => {
-                self.show_startup_choices();
-                return true;
-            }
             AGAIN => {
                 self.folders_tried = self.workspace.preferences_open();
                 let added = if self.folders_tried {
@@ -3419,12 +3423,6 @@ impl Shell {
     fn offer(&mut self, offer: crate::autosave::Offer) {
         self.workspace.alert(offer.alert());
         self.request_redraw();
-    }
-
-    fn show_startup_choices(&mut self) {
-        if let Some(startup) = self.app.resource::<Arc<bae_aex::startup::Startup>>() {
-            self.workspace.plugin_choices = Some(crate::plugin_failures::Choices::new(startup));
-        }
     }
 
     /// Plugin problems (a plugin failed to load, crashed or was disabled) in
@@ -6257,9 +6255,13 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.request_redraw();
                 }
             }
-            UserEvent::Folders(crate::folders::Told::List(folders, unused)) => {
-                self.workspace.set_folders(&folders, &unused);
-                self.request_redraw();
+            UserEvent::Folders(crate::folders::Told::Superseded) => {}
+            UserEvent::Folders(crate::folders::Told::List(folders, unused, inventory)) => {
+                if self.workspace.preferences_open() {
+                    self.workspace.set_folders(&folders, &unused);
+                    self.workspace.plugin_choices.replace(inventory);
+                    self.request_redraw();
+                }
             }
             UserEvent::Folders(crate::folders::Told::Searched(text)) => {
                 self.set_notice(text);

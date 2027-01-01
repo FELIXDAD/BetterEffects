@@ -1,4 +1,4 @@
-//! Startup failures belong to files, not effect names or the disposable description cache.
+//! Startup choices are keyed by file, independently of the disposable description cache.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,12 @@ pub struct Failure {
     pub asked: bool,
 }
 
+impl Failure {
+    pub fn effects(&self) -> &[String] {
+        &self.effects
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Choices(Vec<Failure>);
 
@@ -35,6 +41,7 @@ impl VersionedSettings for Choices {
 #[derive(Default)]
 struct List {
     saved: BTreeMap<PathBuf, Failure>,
+    skipped: std::collections::BTreeSet<String>,
     rows: BTreeMap<PathBuf, Failure>,
 }
 
@@ -42,6 +49,7 @@ struct List {
 pub struct Startup {
     file: SettingsFile<Choices>,
     list: Mutex<List>,
+    writes: Mutex<()>,
     pending: AtomicUsize,
     retry: Mutex<Vec<PathBuf>>,
 }
@@ -51,12 +59,18 @@ impl Startup {
         Self {
             file: SettingsFile::new(file),
             list: Mutex::default(),
+            writes: Mutex::default(),
             pending: AtomicUsize::new(0),
             retry: Mutex::default(),
         }
     }
 
+    pub fn for_app(dirs: &bae_platform::AppDirs) -> Self {
+        Self::new(dirs.config_file("plug-in-startup.json"))
+    }
+
     pub(crate) fn begin(&self) {
+        let _turn = self.writes.lock();
         let saved = self
             .file
             .load()
@@ -77,10 +91,14 @@ impl Startup {
         let Some(old) = self.list.lock().saved.get(path).cloned() else {
             return true;
         };
-        if old.enabled || old.stamp != stamp(path) {
+        // A failed revision gets a fresh chance after an update. A deliberate
+        // opt-out of a working file remains in force until the user undoes it.
+        if old.enabled || (!old.why.is_empty() && old.stamp != stamp(path)) {
             return true;
         }
-        self.list.lock().rows.insert(path.to_owned(), old);
+        let mut list = self.list.lock();
+        list.skipped.extend(old.effects.iter().cloned());
+        list.rows.insert(path.to_owned(), old);
         false
     }
 
@@ -101,6 +119,7 @@ impl Startup {
         let new: Vec<_> = list
             .rows
             .values()
+            .filter(|row| row.enabled)
             .filter(|row| {
                 list.saved
                     .get(&row.path)
@@ -111,7 +130,7 @@ impl Startup {
         drop(list);
         // Remember the notice even when the user never opens the list.
         if !new.is_empty()
-            && let Err(e) = self.save(&new)
+            && let Err(e) = self.persist(&new, false)
         {
             tracing::warn!("Could not remember plug-in failures: {e}");
         }
@@ -147,17 +166,69 @@ impl Startup {
         std::mem::take(&mut *self.retry.lock())
     }
 
-    /// Save only revisions the user saw. Return whether the checkmarks changed.
+    /// Called only by the Preferences worker. Include working files without
+    /// writing a settings entry or creating a startup notice for each one.
+    pub fn choices(&self, files: BTreeMap<PathBuf, Vec<String>>) -> Vec<Failure> {
+        let mut rows: BTreeMap<_, _> = self
+            .file
+            .load()
+            .value
+            .0
+            .into_iter()
+            .filter(|f| !f.enabled && (f.why.is_empty() || f.stamp == stamp(&f.path)))
+            .map(|f| (f.path.clone(), f))
+            .collect();
+        for f in self.rows() {
+            rows.insert(f.path.clone(), f);
+        }
+        for (path, names) in files {
+            let item = rows.entry(path.clone()).or_insert_with(|| Failure {
+                stamp: stamp(&path),
+                path,
+                enabled: true,
+                why: String::new(),
+                asked: false,
+                effects: Vec::new(),
+            });
+            item.effects.extend(names);
+            item.effects.sort_unstable();
+            item.effects.dedup();
+        }
+        rows.into_values().collect()
+    }
+
+    /// Only consulted for effects with no active definition.
+    pub fn disabled_effect(&self, name: &str) -> bool {
+        self.list.lock().skipped.contains(name)
+    }
+
     pub fn save(&self, rows: &[Failure]) -> std::io::Result<bool> {
-        let mut saved = self.list.lock().saved.clone();
+        self.persist(rows, true)
+    }
+
+    fn persist(&self, rows: &[Failure], user: bool) -> std::io::Result<bool> {
+        let _turn = self.writes.lock();
+        // In safe mode the scanner never ran. Preserve choices for unseen files.
+        let mut saved: BTreeMap<_, _> = self
+            .file
+            .load()
+            .value
+            .0
+            .into_iter()
+            .map(|f| (f.path.clone(), f))
+            .collect();
         let mut changed = false;
         let mut unseen = false;
         let mut retry = Vec::new();
         for row in rows {
+            if user && row.why.is_empty() && row.enabled {
+                changed |= saved.remove(&row.path).is_some();
+                continue;
+            }
             if let Some(old) = saved.get(&row.path)
                 && old.stamp == row.stamp
             {
-                if old.enabled == row.enabled {
+                if !user || old.enabled == row.enabled {
                     continue;
                 }
                 changed = true;
@@ -166,6 +237,7 @@ impl Startup {
                 }
             } else {
                 unseen = true;
+                changed |= !row.enabled;
             }
             saved.insert(row.path.clone(), row.clone());
         }
@@ -178,7 +250,14 @@ impl Startup {
         let mut list = self.list.lock();
         list.saved = saved;
         for row in rows {
-            if let Some(item) = list.rows.get_mut(&row.path)
+            if user && row.why.is_empty() {
+                if row.enabled {
+                    list.rows.remove(&row.path);
+                } else {
+                    list.rows.insert(row.path.clone(), row.clone());
+                }
+            } else if user
+                && let Some(item) = list.rows.get_mut(&row.path)
                 && item.stamp == row.stamp
             {
                 item.enabled = row.enabled;
@@ -191,6 +270,36 @@ impl Startup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_choices_working_file_keeps_all_names_and_has_no_failure_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = || Startup::new(dir.path().join("choices.json"));
+        let path = dir.path().join("Effects.aex");
+        let copy = dir.path().join("other/Effects.aex");
+        std::fs::write(&path, "working").unwrap();
+        let first = make();
+        first.begin();
+        let files = [(path.clone(), vec!["One".into(), "Two".into()])];
+        let mut rows = first.choices(BTreeMap::from(files));
+        rows[0].enabled = false;
+        assert!(first.save(&rows).unwrap());
+        std::fs::write(&path, "updated").unwrap();
+        let next = make();
+        next.begin();
+        assert!(!next.enabled(&path));
+        assert!(next.enabled(&copy));
+        assert!(next.disabled_effect("One") && next.disabled_effect("Two"));
+        next.finish();
+        assert_eq!(next.take_new_count(), 0);
+        let mut rows = next.choices(BTreeMap::new());
+        assert_eq!(rows.len(), 1);
+        rows[0].enabled = true;
+        assert!(next.save(&rows).unwrap());
+        next.begin();
+        assert!(next.enabled(&path));
+        assert!(!next.disabled_effect("One"));
+    }
 
     #[test]
     fn notice_once_even_if_the_list_is_ignored() {

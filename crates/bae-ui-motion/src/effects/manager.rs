@@ -46,6 +46,32 @@ impl Installed {
     }
 }
 
+/// The timeline also builds labels without an app context. Only an effect
+/// with no active definition needs to consult this startup snapshot.
+#[derive(Default)]
+struct Skipped {
+    packages: BTreeSet<String>,
+    ae: std::sync::Weak<bae_aex::startup::Startup>,
+}
+
+static SKIPPED: std::sync::OnceLock<Skipped> = std::sync::OnceLock::new();
+
+pub fn startup_choices(app: &App, packages: BTreeSet<String>) {
+    let ae = app
+        .resource::<Arc<bae_aex::startup::Startup>>()
+        .map(Arc::downgrade)
+        .unwrap_or_default();
+    let _ = SKIPPED.set(Skipped { packages, ae });
+}
+
+pub(crate) fn skipped(name: &str) -> bool {
+    SKIPPED.get().is_some_and(|s| {
+        name.split_once('/')
+            .is_some_and(|(id, _)| s.packages.contains(id))
+            || s.ae.upgrade().is_some_and(|ae| ae.disabled_effect(name))
+    })
+}
+
 /// Snapshots installed effects, then withdraws disabled definitions, render kernels and menu entries.
 pub fn configure(app: &mut App, packages: HashMap<String, PathBuf>) {
     let Some(dirs) = app.resource::<bae_platform::AppDirs>() else {

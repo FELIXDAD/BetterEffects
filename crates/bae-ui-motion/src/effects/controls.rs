@@ -753,6 +753,9 @@ pub(crate) fn show(
                     ui.add_space(24.0);
                     let text = match bae_model::effect::left_out(&match_name) {
                         Some(name) => tr("BAE does not support {name}").replace("{name}", name),
+                        None if super::manager::skipped(&match_name) => {
+                            tr("Plug-in disabled").to_owned()
+                        }
                         None => tr("Missing effect").to_owned(),
                     };
                     ui.colored_label(color::TEXT_DISABLED, text);

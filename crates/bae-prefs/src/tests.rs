@@ -8,7 +8,7 @@ fn startup_choices_can_be_reopened_after_the_notice_is_gone() {
         folders
             .items
             .iter()
-            .any(|i| matches!(i, schema::Item::Button("folders.failures", _))),
+            .any(|i| matches!(i, schema::Item::Preview("plugin_startup"))),
         "no way to re-enable a disabled plug-in"
     );
 }

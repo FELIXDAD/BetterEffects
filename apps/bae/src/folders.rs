@@ -2,6 +2,8 @@
 //! are in each folder, the folders the user adds, the plug-ins found that are not used and why,
 //! and searching again while BAE runs.
 
+pub(crate) mod plugins;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,7 +12,7 @@ use bae_aex::catalog::Unused;
 use bae_platform::AppDirs;
 use bae_prefs::{Preferences, keys};
 use bae_ui::settings::{Note, TableRow};
-use bae_ui_motion::scripts::{ScriptMenus, count_scripts};
+use bae_ui_motion::scripts::{ScriptMenus, script_files};
 
 use crate::i18n::tr;
 
@@ -75,32 +77,42 @@ pub fn without(prefs: &Preferences, path: &Path) -> String {
     setting(&folders)
 }
 
-/// The plug-ins in a folder: in BAE's own are also some made for BAE.
-fn count_plugins(whose: Whose, folder: &Path) -> usize {
-    let own = if whose == Whose::Bae {
-        bae_plugin::PluginHost::discover(folder).len()
-    } else {
-        0
-    };
-    bae_aex::count_plugins(folder) + own
-}
-
-/// The folders with those `added`, and what is in them. Reads the disk.
-fn list(dirs: &AppDirs, added: &[PathBuf]) -> Vec<Folder> {
-    let folder = |scripts: bool, count: fn(Whose, &Path) -> usize| {
-        move |(whose, path): (Whose, PathBuf)| Folder {
-            found: path.is_dir().then(|| count(whose, &path)),
-            path,
-            scripts,
-            whose,
+/// List and inventory share one directory walk, off the UI thread.
+fn list(dirs: &AppDirs, added: &[PathBuf], files: &mut plugins::Files) -> Vec<Folder> {
+    let mut all = Vec::new();
+    for (scripts, paths) in [
+        (false, bae_aex::plugin_folders(dirs, added)),
+        (true, bae_aex::script_folders(dirs, added)),
+    ] {
+        for (whose, path) in paths {
+            let found = path.is_dir().then(|| {
+                if scripts {
+                    let paths = script_files(&path);
+                    let count = paths.len();
+                    files.scripts.extend(paths);
+                    count
+                } else {
+                    let paths = bae_aex::plugin_files(&path);
+                    let mut count = paths.len();
+                    for path in paths {
+                        if !bae_aex::is_adobes(&path) {
+                            files.ae.entry(path).or_default();
+                        }
+                    }
+                    if whose == Whose::Bae {
+                        count += bae_plugin::PluginHost::discover(&path).len();
+                    }
+                    count
+                }
+            });
+            all.push(Folder {
+                scripts,
+                whose,
+                path,
+                found,
+            });
         }
-    };
-    let plug_ins = bae_aex::plugin_folders(dirs, added).into_iter();
-    let scripts = bae_aex::script_folders(dirs, added).into_iter();
-    let mut all: Vec<Folder> = plug_ins
-        .map(folder(false, count_plugins))
-        .chain(scripts.map(folder(true, |_, path| count_scripts(path))))
-        .collect();
+    }
     // A folder of the user's is looked through for both: one line, for what is in it.
     let both = all.clone();
     all.retain(|f| {
@@ -184,9 +196,10 @@ pub fn rows(folders: &[Folder]) -> Vec<TableRow> {
 /// The plug-ins that are not used as the page shows them, each file once.
 pub fn notes(unused: &[Unused]) -> Vec<Note> {
     let mut notes: Vec<Note> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for unused in unused {
         let path = unused.path.display().to_string();
-        if notes.iter().all(|n| n.path != path) {
+        if seen.insert(&unused.path) {
             notes.push(Note {
                 name: unused.name(),
                 text: if unused.why == bae_aex::startup::DISABLED {
@@ -205,7 +218,8 @@ pub fn notes(unused: &[Unused]) -> Vec<Note> {
 /// What a worker says.
 #[derive(Debug)]
 pub enum Told {
-    List(Vec<Folder>, Vec<Unused>),
+    Superseded,
+    List(Vec<Folder>, Vec<Unused>, plugins::Inventory),
     /// A search is over: a notice.
     Searched(String),
 }
@@ -217,6 +231,8 @@ pub struct Searcher {
     /// Not in Safe Mode, which has no plug-ins.
     plug_ins: Option<bae_aex::Again>,
     scripts: Option<ScriptMenus>,
+    startup: Option<Arc<bae_aex::startup::Startup>>,
+    generation: Arc<std::sync::atomic::AtomicUsize>,
     tell: Arc<dyn Fn(Told) + Send + Sync>,
 }
 
@@ -226,6 +242,8 @@ impl Searcher {
             dirs: app.resource::<AppDirs>()?.clone(),
             plug_ins: app.resource::<bae_aex::Again>().cloned(),
             scripts: app.resource::<ScriptMenus>().cloned(),
+            startup: app.resource::<Arc<bae_aex::startup::Startup>>().cloned(),
+            generation: Arc::default(),
             tell: Arc::new(tell),
         })
     }
@@ -244,11 +262,24 @@ impl Searcher {
 
     /// Tells the folders there are with those `added`.
     pub fn list(&self, added: Vec<PathBuf>) {
+        use std::sync::atomic::Ordering;
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         self.run("bae-folders", move |me| {
-            Told::List(
-                list(&me.dirs, &added),
-                bae_aex::unused(me.plug_ins.as_ref()),
-            )
+            let mut files = plugins::Files::default();
+            let folders = list(&me.dirs, &added, &mut files);
+            if let Some(again) = &me.plug_ins {
+                files.ae.extend(again.effect_files());
+            }
+            let mut unused = bae_aex::unused(me.plug_ins.as_ref());
+            let startup = me
+                .startup
+                .clone()
+                .unwrap_or_else(|| Arc::new(bae_aex::startup::Startup::for_app(&me.dirs)));
+            let inventory = plugins::Inventory::read(&me.dirs, files, &startup, &mut unused);
+            if generation != me.generation.load(Ordering::Relaxed) {
+                return Told::Superseded;
+            }
+            Told::List(folders, unused, inventory)
         });
     }
 
@@ -343,7 +374,7 @@ mod tests {
         make(&format!("{inner}/Scripts/b.jsx"), false);
         make(&format!("{inner}/Plug-ins"), true);
         let mine = ["scripts", "empty", "ae"].map(|f| root.path().join(f));
-        let all = list(&dirs, &mine);
+        let all = list(&dirs, &mine, &mut plugins::Files::default());
         let own: Vec<_> = all.iter().filter(|f| f.whose == Whose::Bae).collect();
         assert!(
             own.iter()

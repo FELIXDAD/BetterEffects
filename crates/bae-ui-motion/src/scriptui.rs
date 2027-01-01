@@ -11,7 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// `folders`: those with scripts, the first first.
-pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
+pub(crate) fn install(
+    app: &mut AppBuilder,
+    folders: &[(Whose, PathBuf)],
+    disabled: &crate::scripts::DisabledScripts,
+) {
     let windows = ScriptWindows::default();
     app.insert_resource(windows.clone());
     let dialogs: Arc<dyn bae_ui::DialogHost> = Arc::new(Host(windows.clone()));
@@ -19,7 +23,7 @@ pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
     let owner = app.current_owner();
     let panels = app.registry::<PanelKind>();
     let menu = app.registry::<bae_ui::MenuItemSpec>();
-    for file in panel_files(folders) {
+    for file in panel_files(folders, disabled) {
         register_panel(&panels, &menu, &owner, &windows, &file);
     }
 }
@@ -35,7 +39,10 @@ pub(crate) struct PanelFile {
 }
 
 /// The panels in `folders`, of each name the first.
-pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PanelFile> {
+pub(crate) fn panel_files(
+    folders: &[(Whose, PathBuf)],
+    disabled: &crate::scripts::DisabledScripts,
+) -> Vec<PanelFile> {
     let mut names = std::collections::HashSet::new();
     let all = folders.iter().flat_map(|(whose, dir)| {
         let files = super::scripts::installed_scripts(&dir.join(PANELS_FOLDER));
@@ -48,7 +55,8 @@ pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PanelFile> {
     all.filter_map(|(whose, with_ae, path)| {
         let name = path.file_name()?.to_string_lossy().into_owned();
         let own = whose == Whose::AfterEffects && BAES_OWN.contains(&name.as_str());
-        (!own && names.insert(name)).then_some(PanelFile { path, with_ae })
+        (!own && disabled.enabled(&path) && names.insert(name))
+            .then_some(PanelFile { path, with_ae })
     })
     .collect()
 }

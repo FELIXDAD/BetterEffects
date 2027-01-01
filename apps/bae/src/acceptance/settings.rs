@@ -377,3 +377,12 @@ fn transparency_settings_change_the_checkerboard_cells() {
     });
     assert!(tiled);
 }
+
+#[test]
+fn startup_choices_inline_in_folders() {
+    let mut h = gui();
+    h.state_mut().workspace.show_settings(Some("folders"));
+    settle(&mut h);
+    h.get_by_label("Plug-in Startup");
+    assert!(h.query_by_label("Plug-in Startup...").is_none());
+}

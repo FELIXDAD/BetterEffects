@@ -256,13 +256,30 @@ pub use bae_aex::Whose;
 
 /// How many scripts and panels are in a folder of scripts.
 pub fn count_scripts(dir: &Path) -> usize {
-    let panels = installed_scripts(&dir.join(crate::scriptui::PANELS_FOLDER));
-    scripts_below(dir).len() + panels.len()
+    script_files(dir).len()
+}
+
+/// Inventory before filtering and menu name resolution, including alternate copies.
+pub fn script_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files = scripts_below(dir);
+    files.extend(installed_scripts(&dir.join(crate::scriptui::PANELS_FOLDER)));
+    files
+}
+
+/// Per-file exclusions applied before duplicate menu names are resolved.
+#[derive(Default, Clone)]
+pub struct DisabledScripts(pub std::collections::BTreeSet<PathBuf>);
+
+impl DisabledScripts {
+    pub(crate) fn enabled(&self, path: &Path) -> bool {
+        self.0.is_empty() || !self.0.contains(path)
+    }
 }
 
 /// The scripts and panels in the menus, to look for them again while the app runs.
 #[derive(Clone)]
 pub struct ScriptMenus {
+    pub(crate) disabled: Arc<DisabledScripts>,
     pub(crate) menu: Arc<Registry<MenuItemSpec>>,
     pub(crate) panels: Arc<Registry<bae_ui::PanelKind>>,
     pub(crate) owner: Owner,
@@ -277,8 +294,8 @@ impl ScriptMenus {
     pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
         let _turn = self.turn.lock();
         let folders = folders();
-        let items = menu_items(&folders);
-        let panels = crate::scriptui::panel_files(&folders);
+        let items = menu_items(&folders, &self.disabled);
+        let panels = crate::scriptui::panel_files(&folders, &self.disabled);
         let old = self.menu.snapshot();
         let old = old.iter().map(|e| e.id()).filter(|id| id.starts_with(ITEM));
         let old: Vec<String> = old.map(|id| id.to_string()).collect();
@@ -359,7 +376,16 @@ fn menu_item(whose: Whose, path: &Path, order: i32) -> (String, MenuItemSpec) {
 
 /// Registers the scripts in `folders` under File ▸ Scripts.
 pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(Whose, PathBuf)]) {
-    let items = menu_items(folders);
+    register_enabled(menu, owner, folders, &DisabledScripts::default());
+}
+
+pub(crate) fn register_enabled(
+    menu: &Registry<MenuItemSpec>,
+    owner: &Owner,
+    folders: &[(Whose, PathBuf)],
+    disabled: &DisabledScripts,
+) {
+    let items = menu_items(folders, disabled);
     menu.batch(|tx| {
         for (id, spec) in items {
             if !tx.contains(&id) {
@@ -370,11 +396,14 @@ pub fn register_menu(menu: &Registry<MenuItemSpec>, owner: &Owner, folders: &[(W
 }
 
 /// The menu items of the scripts in `folders`, of each name the first. Reads the disk.
-fn menu_items(folders: &[(Whose, PathBuf)]) -> Vec<(String, MenuItemSpec)> {
+fn menu_items(
+    folders: &[(Whose, PathBuf)],
+    disabled: &DisabledScripts,
+) -> Vec<(String, MenuItemSpec)> {
     let all = (folders.iter())
         .flat_map(|(whose, dir)| scripts_below(dir).into_iter().map(|path| (*whose, path)));
     let mut seen = std::collections::HashSet::new();
-    let items = all.enumerate();
+    let items = all.filter(|(_, path)| disabled.enabled(path)).enumerate();
     let items = items.map(|(i, (whose, path))| menu_item(whose, &path, i as i32));
     items.filter(|(id, _)| seen.insert(id.clone())).collect()
 }
@@ -413,6 +442,10 @@ impl RecentScripts {
             entries: paths.into_iter().map(RecentScript::new).collect(),
             file,
         }
+    }
+
+    pub(crate) fn exclude(&mut self, disabled: &DisabledScripts) {
+        self.entries.retain(|entry| disabled.enabled(&entry.path));
     }
 
     pub(crate) fn check_files(&self) {
@@ -859,6 +892,7 @@ mod tests {
             std::fs::write(file, "1").unwrap();
         };
         let menus = ScriptMenus {
+            disabled: Default::default(),
             menu: Arc::new(Registry::new()),
             panels: Arc::new(Registry::new()),
             owner: Owner::Core,

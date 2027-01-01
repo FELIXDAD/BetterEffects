@@ -142,9 +142,12 @@ pub fn ae_in_folder(folder: &Path) -> Option<PathBuf> {
 
 /// How many plug-in files are in `folder`, as [`scan`] looks for them.
 pub fn count(folder: &Path) -> usize {
-    files_in(std::slice::from_ref(&folder.to_owned()), &[])
-        .files
-        .len()
+    plugin_files(folder).len()
+}
+
+/// Inventory for Preferences. Walking a folder never starts a plug-in.
+pub fn plugin_files(folder: &Path) -> Vec<PathBuf> {
+    files_in(std::slice::from_ref(&folder.to_owned()), &[]).files
 }
 
 /// Where After Effects finds scripts, the newest first: with the program, then the user's own
