@@ -91,8 +91,8 @@ callback	app	none	报错并写日志
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
 callback	info_draw_color	part	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调
 callback	info_draw_text	part	自绘控件事件期间写入信息面板，按本次交互返回，其他时段不提供事件回调
-callback	begin_sampling	nothing	不用准备
-callback	end_sampling	nothing	不用准备
+callback	begin_sampling	part	校验参数块，透明边缘同步返回，待核对旧采样表
+callback	end_sampling	part	校验参数块，透明边缘同步返回，待核对旧采样表
 callback	checkin_layer_pixels	nothing	
 AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	插件自己记得住，合成面板的栏不变（日志说一次）
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	插件自己记得住，合成面板的栏不变（日志说一次）
@@ -128,3 +128,5 @@ field	value_str	part	回传登记文字，在参数名提示中保留文字和�
 field	value_desc	part	回传登记文字，在参数名提示中保留文字和描述，AE 显示位置待核
 field	useExponent	part	启用正指数时展开滑块双向换算，数值输入仍用原单位，AE 曲线待核
 field	exponent	part	启用正指数时展开滑块双向换算，数值输入仍用原单位，AE 曲线待核
+field	samp_behave	part	公开模式 ZERO 按图外透明采样，未公开值待实测
+field	allow_asynch	part	允许异步时也在调用内算完，参数保持原值，待实测
