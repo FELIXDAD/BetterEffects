@@ -1,0 +1,49 @@
+# Deletes the GitHub Actions caches that branches other than main and dev saved
+# (tools/ci/prune_caches.py).
+#
+# CI keeps one build cache per platform (ci.yml, ci-fast.yml, ci-warm.yml), saved only on
+# main and dev. Any other branch with a workflow that saves caches fills the repository's
+# 10 GiB quota on its own: on 2026-12-31 all 17 caches (10.45 GiB) belonged to tmp/*
+# branches that had already been deleted, so GitHub evicted the main/dev caches by last
+# use and every pull request compiled from cold. This runs daily and on demand; the
+# workflow_dispatch input lists the caches of a dry run without deleting anything.
+
+name: CI cache cleanup
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List the caches that would be deleted without deleting them
+        type: boolean
+        default: false
+
+concurrency:
+  group: cache-cleanup
+  cancel-in-progress: false
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  prune:
+    name: prune
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: List the caches of other branches (dry run)
+        if: ${{ inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/prune_caches.py --repo "$GITHUB_REPOSITORY" --dry-run
+
+      - name: Delete the caches of other branches
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/prune_caches.py --repo "$GITHUB_REPOSITORY"

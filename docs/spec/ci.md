@@ -8,6 +8,8 @@
 |---|---|---|
 | `fast / Windows x64`（macOS 只在 full 里跑） | `.github/workflows/ci-fast.yml` | PR 的 opened、synchronize（推送、update-branch）、reopened、ready_for_review（草稿转正）。草稿不跑，加标签不触发 |
 | `full / macOS arm64`、`full / Windows x64` | `.github/workflows/ci.yml` | 推送到 dev、main 或 `v*` 标签，或手动运行完整检查 |
+| `warm / Windows x64` | `.github/workflows/ci-warm.yml` | 推送到 dev、main，每天定时，或手动运行。构建缓存的键在就结束，不在才编译并保存（见下面“缓存”） |
+| `prune` | `.github/workflows/ci-cache-clean.yml` | 每天定时，或手动运行。删掉 main、dev 以外分支的缓存（`tools/ci/prune_caches.py`）；手动运行可选 `dry_run`，只列出不删 |
 | `package / macOS arm64`、`package / Windows x64` | `.github/workflows/ci.yml` | 手动运行并选择 `packages_only`，或推送 `v*` 标签（标签打在全量通过的提交上，不再跑一遍测试）。生成 DMG 与 Windows ZIP |
 | `window / paste_keys`、`window / press_keys`、`window / use_mouse` | `.github/workflows/ci.yml` | 出安装包的那两种运行，安装包编好以后。拿包里的 `bae.exe` 开真窗口，真的按键、真的用鼠标（`tools/windows/README.md`）：粘贴，最常用的 25 个快捷键，最常用的 23 件鼠标操作。三台机器同时跑，约 10 分钟 |
 | `window-full / us`、`window-full / pinyin` | `.github/workflows/window-full.yml` | 只有手动运行，大版本前跑一次。填出安装包那次运行的编号，按全部快捷键：美式键盘在时间轴和合成面板各一遍，微软拼音开着一遍，约 40 分钟 |
@@ -20,7 +22,7 @@
 ## 快检查（目标约 5 分钟）
 
 只在 Windows 上跑：
-1. `changes` job（ubuntu）用 `tools/ci/affected.py` 算出要测哪些 crate，结果是三种之一：
+1. `changes` job（ubuntu）在 Linux 上跑 `cargo fmt --all --check`（不再等合进 dev 后全量的 macOS job；那份全量常被取消或超时，格式错误到那时才被发现），再用 `tools/ci/affected.py` 算出要测哪些 crate，结果是三种之一：
    - `none`：没有改到任何 crate，比如只改了 `docs/` 里没人读的文件、根目录的 `.md`、`tools/ae` 这类脚本。快检查跳过编译。
    - `crates`：只测改到的 crate，以及（用 `cargo metadata` 算出的）所有直接或间接依赖它们的 crate，正常、dev、build 依赖都算。
    - `full`：改了根 `Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml` 等根目录的配置，或者 `.github/`、`.cargo/`、`xtask/`、`vendor/`，或者 `crates/`、`apps/`、`services/` 下不属于现有成员的路径（新增、删除、改名 crate），就测整个工作区。
@@ -30,7 +32,9 @@
 
 **代码读的文档不算纯文档。** crate 源码里的字符串字面量提到的仓库路径（`include_str!("../../../../docs/reference/ae/menus.json")`、`concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ui/ae-commands.md")`）改了，就当作那个 crate 改了。例如改 `docs/agent-guide/mcp-instructions/` 会测 `bae-agent` 和它的下游，改 `tools/size-budget/budget.toml` 会测 `xtask`。只认字符串里带 `/` 的路径，单独的 `"tools"`、`"docs"` 这种词不算。
 
-缓存：两档都用 `Swatinem/rust-cache`（固定版本），按平台共用一份缓存。只有 dev/main 上的全量会保存，PR 只恢复。
+缓存：两档都用 `Swatinem/rust-cache`（固定版本），按平台共用一份缓存。只有 dev/main 上的全量会保存，PR 只恢复。全量在 job 收尾（post step）才保存，要跑两小时以上、常先被取消或超时，所以另有一个 `ci-warm.yml`：dev/main 推送和每天定时，先用 `lookup-only` 查缓存键，在就结束，缺了（或清单、锁文件、工具链改了）才编译 `clippy` 和工作区测试（只编译不运行）并保存；缓存键和两档的 `shared-key` 相同。
+
+`ci-cache-clean.yml` 每天删掉 main、dev 以外分支的缓存（`tools/ci/prune_caches.py`）。别的分支的工作流保存的缓存照样占仓库的 10 GiB：2026-12-31 时 17 条缓存共 10.45 GiB，全是已删除的 `tmp/*` 分支留下的，main/dev 的缓存被 GitHub 按最后使用时间挤掉，每个 PR 都以 `No cache found` 冷编译（21–27 分钟；命中缓存约 8 分钟）。
 
 单独测一部分 crate 时，cargo 按这几个 crate 重新做特性合并，和整个工作区一起编译时的特性可能不同，一部分依赖会重新编译。这是用 `-p` 只测改到的 crate 的代价；快检查的耗时见引入分档的 PR。
 

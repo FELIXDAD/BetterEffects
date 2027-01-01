@@ -1,0 +1,93 @@
+# BAE continuous integration, build cache warming (docs/spec/ci.md).
+#
+# The fast tier (ci-fast.yml) only restores Swatinem/rust-cache's Windows cache, and the full
+# tier (ci.yml) saves it in the post step of a job that runs for two hours or more and is
+# often cancelled or times out first: a dev push whose full run did not finish left the next
+# pull request to compile from cold. With the cache pool also filled by caches of temporary
+# branches (see ci-cache-clean.yml) there was no dev cache to restore at all: 17 entries,
+# 10.45 GiB, and every fast run started with "No cache found" (21-27 minutes instead of 8).
+#
+# This workflow checks the cache on every push to main/dev (and once a day) and, only when
+# the exact key is missing, compiles what the fast tier needs and saves the cache. When the
+# cache is there the job ends after the lookup.
+#
+# The key is Swatinem/rust-cache's shared key plus the hash of the manifests, the lockfile,
+# the toolchain and .cargo/config.toml, the rustc version and the host target. It does not
+# include the job: ci.yml and ci-fast.yml restore and save exactly this key.
+
+name: CI warm
+
+on:
+  push:
+    branches: [main, dev]
+  # Catches a cache evicted while dev does not move.
+  schedule:
+    - cron: '41 19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  # One warm run at a time per branch: with the cache missing, later pushes queue up and
+  # find the cache the first one saved instead of compiling in parallel.
+  group: warm-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  warm:
+    name: warm / Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install || rustup show
+          rustc -vV
+
+      - name: Check host target
+        run: |
+          host="$(rustc -vV | tr -d '\r' | sed -n 's/^host: //p')"
+          test "$host" = "$TARGET"
+
+      - name: Is the cache there?
+        id: cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ env.TARGET }}-build
+          # Only asks whether the exact key exists; downloads nothing.
+          lookup-only: true
+          save-if: false
+
+      - name: Restore the cache to save it after the build
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ env.TARGET }}-build
+          save-if: true
+
+      - name: Clippy
+        # The check artefacts the fast tier's clippy step restores.
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build the tests without running them
+        # What the full tier's Test step builds (and the fast tier's per-crate tests reuse).
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --workspace --locked --no-run --no-fail-fast
+
+      - name: Nothing to build
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: echo "The $TARGET build cache exists; nothing to compile."
