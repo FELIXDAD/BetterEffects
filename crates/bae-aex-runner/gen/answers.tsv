@@ -112,7 +112,7 @@ event out_flags	PF_EO_HANDLED_EVENT	part	按键看；点画面里的手柄不看
 out_flags	PF_OutFlag_REFRESH_UI	part	点控件、改参数、弹窗口时看；画帧时不看
 out_flags	PF_OutFlag_AUDIO_FLOAT_ONLY	nothing	一律给 32 位浮点立体声，AE 也这样
 out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也这样
-AEGP Camera Suite	AEGP_SetCameraFilmSize	part	插件自己记得住，BAE 的摄像机没有这一项（日志说一次）
+AEGP Camera Suite	AEGP_SetCameraFilmSize	part	用摄像机命令保存胶片尺寸和量度方向，设置面板与脚本读回，渲染期跨进程的读回待核
 AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份

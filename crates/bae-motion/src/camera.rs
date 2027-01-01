@@ -14,8 +14,8 @@ use crate::keys::{SetAt, SetAtParams};
 use crate::query;
 use crate::util::{fail, set};
 
-/// AE's lens math (docs/spec/ae AE-CMP-418/419). Only Zoom, Focus Distance
-/// and Aperture are stored (pixels); the rest is derived for display.
+/// AE's lens math (docs/spec/ae AE-CMP-418/419). Focal length and angle
+/// of view are derived from zoom and the stored film size.
 pub mod lens {
     /// AE's camera presets: name and focal length in mm (36 mm film).
     pub const PRESETS: [(&str, f64); 9] = [
@@ -92,6 +92,12 @@ pub struct CameraSettings {
     /// one_node or two_node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_type: Option<String>,
+    /// Measured film size in millimeters, independent of display units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub film_size: Option<f64>,
+    /// Horizontal, vertical or diagonal dimension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub film_axis: Option<String>,
     /// Zoom in pixels (≥ 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
@@ -150,6 +156,16 @@ impl CameraSettings {
             out.push((
                 "camera:type",
                 one_of(t, &["one_node", "two_node"], "camera_type")?,
+            ));
+        }
+        if let Some(mm) = self.film_size {
+            let mm = at_least(mm, f64::MIN_POSITIVE, "film_size")?;
+            out.push(("camera:film_size", Value::Float(mm)));
+        }
+        if let Some(axis) = &self.film_axis {
+            out.push((
+                "camera:film_axis",
+                one_of(axis, &["horizontal", "vertical", "diagonal"], "film_axis")?,
             ));
         }
         if let Some(v) = self.zoom {
@@ -412,5 +428,27 @@ mod tests {
         let a = aperture(50.0, 2.8);
         assert!(close(f_stop(50.0, a), 2.8, 1e-9));
         assert!(close(f_stop(50.0, DEFAULT_APERTURE), 5.6, 0.01));
+    }
+
+    #[test]
+    fn film_settings_validate_the_measurement_axis_and_size() {
+        use super::{CameraSettings, Value};
+        let mut settings = CameraSettings {
+            film_size: Some(24.0),
+            film_axis: Some("vertical".into()),
+            ..CameraSettings::default()
+        };
+        assert_eq!(
+            settings.attrs().unwrap(),
+            [
+                ("camera:film_size", Value::Float(24.)),
+                ("camera:film_axis", Value::Enum("vertical".into()))
+            ]
+        );
+        settings.film_size = Some(0.0);
+        assert!(settings.attrs().is_err());
+        settings.film_size = Some(24.0);
+        settings.film_axis = Some("unknown".into());
+        assert!(settings.attrs().is_err());
     }
 }
