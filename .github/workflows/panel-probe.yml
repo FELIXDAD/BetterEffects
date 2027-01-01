@@ -1,0 +1,89 @@
+name: Held clicks and tracker widths
+on: { push: { branches: ['tmp/feedback018-panel-mouse-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - name: Install the test fonts and libraries
+        if: always() && !cancelled()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core fonts-noto-cjk
+      - name: Reproduce the two regressions with the previous code
+        if: always() && !cancelled()
+        run: |
+          files='crates/bae-ui/src/clicks.rs crates/bae-ui/src/form.rs crates/bae-ui/src/widgets.rs crates/bae-ui-motion/src/tracker/mod.rs'
+          git restore --source=HEAD~3 --worktree -- $files
+          trap 'git restore --source=HEAD --worktree -- $files' EXIT
+          if cargo test --locked -p bae-ui -p bae-ui-motion --lib --no-fail-fast -- held_mouse_clicks_once tracker_shrinks_fields_before_scrolling --nocapture --test-threads=1 >before.out 2>&1; then
+            tail -48 before.out
+            exit 1
+          fi
+          tail -48 before.out
+          grep -E 'held_mouse_clicks_once.*(FAILED|panicked)' before.out
+          grep -E 'tracker_shrinks_fields_before_scrolling.*(FAILED|panicked)' before.out
+      - name: Check holds, drag, touch, tool menus and tracker thresholds
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked -p bae-ui -p bae-ui-motion --lib --no-fail-fast -- held_mouse_clicks_once tracker_shrinks_fields_before_scrolling a_click_in_one_pass_is_seen_pressed_then_released a_stroke_in_one_pass_is_a_drag_with_all_of_its_way flyout_stationary_release_allows_a_later_click only_the_primary_button_drags_values dragging_an_end_of_the_layer_ruler_trims_the_layer --nocapture --test-threads=1
+      - name: Clippy for the two changed crates
+        if: always() && !cancelled()
+        run: |
+          cargo clippy --locked -p bae-ui -p bae-ui-motion --all-targets -- -D warnings
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Windows access denied before
+        if: always() && !cancelled()
+        run: |
+          export PYTHONUTF8=1
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p screenshots
+          curl -fLsS --retry 2 -o old.zip https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.16/BAE-0.2.16-x86_64-windows.zip
+          echo '42cd8d6b54365643fd9c3b3532e6cef4396d990b363e8c9be1573c63ccf7b298  old.zip' | sha256sum --check
+          python -m zipfile -e old.zip old
+          old=$(find old -name bae.exe | head -1)
+          test -f "$old"
+          python -u tools/windows/panel_access.py "$old" baseline
+      - name: Build only the desktop binary
+        if: always() && !cancelled()
+        run: |
+          cargo build --locked -p bae
+      - name: Tracker panel in English and Chinese at 100 and 150 percent
+        if: always() && !cancelled()
+        run: |
+          python -u tools/windows/tracker_grid.py revised target/debug/bae.exe
+      - name: Hold the scripted button for at least 1.5 seconds
+        if: always() && !cancelled()
+        run: |
+          mkdir -p dist/fixed
+          cp target/debug/bae.exe dist/fixed/
+          python -u tools/windows/probe_draw.py
+      - name: Run a handmade extension with the blocked cache
+        if: always() && !cancelled()
+        run: |
+          python -u tools/windows/panel_access.py target/debug/bae.exe fixed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-desktop
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
