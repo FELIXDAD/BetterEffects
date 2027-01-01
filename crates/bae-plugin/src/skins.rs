@@ -5,16 +5,24 @@ use crate::diag::Diagnostic;
 use crate::manifest::PluginManifest;
 use crate::package::PackageSource;
 
-pub(crate) fn check(manifest: &PluginManifest, source: &dyn PackageSource) -> Vec<Diagnostic> {
-    manifest
-        .skins
-        .iter()
-        .filter_map(|skin| {
-            let text = source.read_text(&skin.file).ok()?;
-            let problem = bae_prefs::skin::resolve_package(&text).err()?;
-            Some(Diagnostic::error(&skin.file, problem))
-        })
-        .collect()
+/// Keep just the two picker flags from the mandatory package validation.
+pub(crate) fn check(
+    manifest: &PluginManifest,
+    source: &dyn PackageSource,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<[bool; 2]> {
+    let mut pickers = Vec::with_capacity(manifest.skins.len());
+    for skin in &manifest.skins {
+        let mut flags = [false; 2];
+        if let Ok(text) = source.read_text(&skin.file) {
+            match bae_prefs::skin::resolve_package(&text) {
+                Ok(data) => flags = [!data.motion_only, data.extension.has_motion()],
+                Err(problem) => diags.push(Diagnostic::error(&skin.file, problem)),
+            }
+        }
+        pickers.push(flags);
+    }
+    pickers
 }
 
 #[cfg(test)]

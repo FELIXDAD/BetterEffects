@@ -102,6 +102,13 @@ pub struct Extension {
     pub tables: Table,
 }
 
+impl Extension {
+    /// Keep the catalog metadata and the decoded card in the same picker.
+    pub fn has_motion(&self) -> bool {
+        !self.actors.is_empty() || self.tables.contains_key("motion")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub left: Vec<String>,
