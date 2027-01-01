@@ -232,6 +232,31 @@ fn background_export_rejects_another_document_even_with_an_identical_clock() {
 }
 
 #[test]
+fn background_export_flush_includes_the_last_edit_even_with_a_pending_job() {
+    let source = LoroDoc::new();
+    source.get_map("m").insert("one", 1).unwrap();
+    let mut data = docs(&source);
+    let doc = data.document(&key()).unwrap();
+    let mut sender = SyncSession::new(SessionConfig::new(client("sender")));
+    sender.export_in_background(std::sync::Arc::new(|| {}));
+    let (mut a, mut b) = MemoryTransport::pair();
+    b.send(Message::hello(client("reader"), vec![])).unwrap();
+    sender.pump(&mut data, &mut a).unwrap();
+    assert_eq!(sender.stats().bytes_sent, 0);
+    doc.get_map("m").insert("last", 2).unwrap();
+    doc.commit();
+    sender.flush(&data, &mut a).unwrap();
+    let copy = LoroDoc::new();
+    while let Some(msg) = b.recv().unwrap() {
+        if let Message::Updates { data, .. } = msg {
+            copy.import(&data).unwrap();
+        }
+    }
+    assert_eq!(copy.oplog_vv(), doc.oplog_vv());
+    assert_eq!(copy.get_deep_value(), doc.get_deep_value());
+}
+
+#[test]
 fn background_export_sends_a_single_large_edit_before_the_requested_snapshot() {
     let source = LoroDoc::new();
     source

@@ -9,6 +9,7 @@ use std::{
 
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
+type Job = Box<dyn FnOnce() + Send>;
 type Part = (Batches, Result<Message, SyncError>);
 
 // Do not retain a replaced project just to identify a warm document.
@@ -29,7 +30,7 @@ struct Pending {
 
 #[derive(Default)]
 pub(crate) struct Exporter {
-    wake: Option<Wake>,
+    worker: Option<mpsc::SyncSender<Job>>,
     pending: Option<Pending>,
     warm: Option<Identity>,
 }
@@ -44,11 +45,26 @@ impl std::fmt::Debug for Exporter {
 
 impl Exporter {
     pub fn enable(&mut self, wake: Wake) {
-        self.wake = Some(wake);
+        // Starting a thread in the first send can itself miss a frame.
+        // Keep one worker until the session closes. Dropping its sender
+        // ends it without making the stage join an outstanding export.
+        let (worker, jobs) = mpsc::sync_channel::<Job>(1);
+        self.worker = std::thread::Builder::new()
+            .name("bae-sync-export".into())
+            .spawn(move || {
+                for job in jobs {
+                    job();
+                    // A reset may already have discarded this job's receiver.
+                    // Wake a new link that found the slot occupied, too.
+                    wake();
+                }
+            })
+            .ok()
+            .map(|_| worker);
     }
 
     pub fn enabled(&self) -> bool {
-        self.wake.is_some()
+        self.worker.is_some()
     }
 
     pub fn key(&self) -> Option<&DocKey> {
@@ -70,7 +86,7 @@ impl Exporter {
         plan: Option<&Batches>,
         limit: usize,
     ) -> Poll<Option<Part>> {
-        let Some(wake) = &self.wake else {
+        let Some(worker) = &self.worker else {
             return Poll::Ready(None);
         };
         let id = identity(source);
@@ -106,20 +122,15 @@ impl Exporter {
         }
         let mut job = plan.cloned().unwrap_or_else(|| Batches::new(known, local));
         let (tx, ready) = mpsc::channel();
-        let wake = wake.clone();
         let doc = source.clone();
         let name = key.clone();
-        if std::thread::Builder::new()
-            .name("bae-sync-export".into())
-            .spawn(move || {
-                let msg = job.next(&doc, &name, limit);
-                if tx.send((job, msg)).is_ok() {
-                    wake();
-                }
-            })
-            .is_err()
-        {
-            return Poll::Ready(None);
+        match worker.try_send(Box::new(move || {
+            let msg = job.next(&doc, &name, limit);
+            let _ = tx.send((job, msg));
+        })) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(_)) => return Poll::Pending,
+            Err(mpsc::TrySendError::Disconnected(_)) => return Poll::Ready(None),
         }
         self.pending = Some(Pending {
             source: id,
