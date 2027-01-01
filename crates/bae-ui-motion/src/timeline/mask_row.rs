@@ -71,7 +71,7 @@ impl TimelinePanel {
             // The layer's lock column.
             let r = Rect::from_min_size(
                 pos2(rect.left() + cols.x(Column::Av) + SW * 3.0, rect.top()),
-                vec2(SW, ROW_H),
+                vec2(SW, rect.height()),
             );
             let resp = ui
                 .interact(r, row.base.with("mask_lock"), Sense::click())
