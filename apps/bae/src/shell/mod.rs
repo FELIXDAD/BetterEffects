@@ -54,6 +54,7 @@ mod redraws;
 mod save_guard;
 mod script_bindings;
 mod seen;
+pub(crate) mod skin_files;
 pub(crate) mod system_color;
 mod template;
 mod upkeep;
@@ -290,6 +291,7 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 /// Events delivered to the event loop from other threads.
 #[derive(Debug)]
 enum UserEvent {
+    SkinFile(skin_files::Loaded),
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -753,6 +755,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .resource::<bae_ui::files::ProjectFile>()
         .expect("script project location");
     document.tell(project_file);
+    skin_files::restore(app.resource::<AppDirs>(), &prefs.current());
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
     bae_ui::settings::apply(&prefs.current());
     document.set_undo_limit(prefs.current().levels_of_undo());
@@ -1355,6 +1358,7 @@ impl Shell {
             }
             made => made?,
         };
+        crate::graphics_card::sync_skin_level();
         self.workspace.set_graphics_cards(&gpu);
         let size = window.inner_size();
         let options = SurfaceOptions {
@@ -2756,6 +2760,7 @@ impl Shell {
         self.prefs_generation = generation;
         let prefs = self.prefs.current();
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
+        crate::graphics_card::sync_skin_level();
         bae_ui::settings::apply(&prefs);
         #[cfg(target_os = "macos")]
         {
@@ -3284,41 +3289,45 @@ impl Shell {
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
         let _away = dialogs::in_a_window();
-        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
+        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml", "zip"]);
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        let imported = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| self.workspace.import_skin(&text).map_err(|e| e.to_string()));
-        if let Err(error) = imported {
-            let text = tr("Could not import the skin: {error}").replace("{error}", &error);
-            self.workspace
-                .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
+        let id = bae_ui::skin::new_custom_id(self.workspace.settings_draft());
+        match skin_files::Watch::start(self.proxy.clone(), id, path) {
+            Ok(watch) => self.workspace.skin_watch = Some(watch),
+            Err(error) => self.skin_error(&error.to_string()),
         }
+    }
+
+    fn skin_error(&mut self, error: &str) {
+        let text = tr("Could not import the skin: {error}").replace("{error}", error);
+        self.workspace
+            .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         self.request_redraw();
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Export…: the selected skin as a file.
     fn export_skin(&mut self) {
-        let Some((name, text)) = self.workspace.skin_to_export() else {
+        let Some((name, skin)) = self.workspace.skin_to_export() else {
             return;
         };
         let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new()
-            .add_filter(tr("BAE Skin"), &["toml"])
-            .set_file_name(format!("{name}.toml"));
+            .add_filter(tr("BAE Skin"), &[skin.file_extension()])
+            .set_file_name(format!("{name}.{}", skin.file_extension()));
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         if let Some(path) = dialog.save_file()
-            && let Err(error) = std::fs::write(&path, text)
+            && let Err(error) = skin.export_bytes().and_then(|data| {
+                bae_platform::settings::write_atomic(&path, &data).map_err(|e| e.to_string())
+            })
         {
-            let text =
-                tr("Could not export the skin: {error}").replace("{error}", &error.to_string());
+            let text = tr("Could not export the skin: {error}").replace("{error}", &error);
             self.workspace
                 .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         }
@@ -6276,6 +6285,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     menu.set_recent(paths);
                 }
             }
+            UserEvent::SkinFile(loaded) => self.accept_skin_file(loaded),
             UserEvent::CacheVolume { dir, mut free } => {
                 if self
                     .app

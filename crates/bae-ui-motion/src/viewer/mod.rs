@@ -1695,7 +1695,7 @@ impl Panel for CompositionViewer {
             if let Some(gpu) = self.gpu.as_mut() {
                 gpu.playback.stop();
             }
-            ui.painter().rect_filled(area, 0.0, Color32::BLACK);
+            paint_base(ui.painter(), area, Color32::BLACK);
             bar::bottom_bar(ui, cx, bar, self, &info, time, mag, &session, None);
             return;
         }
@@ -1720,7 +1720,7 @@ impl Panel for CompositionViewer {
             }
         }
         let pasteboard = session.lock().panel_background.color();
-        painter.rect_filled(area, 0.0, pasteboard);
+        paint_base(&painter, area, pasteboard);
         let comp_rect = render::comp_rect(&view, info.width, info.height);
         // Region of interest: only it shows the comp.
         let comp_rect = match self.display.roi() {
@@ -1735,9 +1735,9 @@ impl Panel for CompositionViewer {
             checkerboard(&painter, comp_rect.intersect(area), cx.resources);
         } else {
             let c = info.bg_color;
-            painter.rect_filled(
+            paint_base(
+                &painter,
                 comp_rect,
-                0.0,
                 Color32::from_rgb(
                     (c[0] * 255.0) as u8,
                     (c[1] * 255.0) as u8,
@@ -3658,8 +3658,57 @@ fn layer_label(stage: &bae_model::Stage, layer: &PrimPath) -> usize {
 mod zh;
 pub(crate) use zh::ZH;
 
+// Preserve the viewer's own pasteboard choice and the composition color.
+// In a skin, ordinary gray rectangles are palette tokens.
+type PaintBase = fn(&egui::Painter, Rect, Color32);
+thread_local! {
+    static VIEW_BASE: std::cell::Cell<PaintBase> = const { std::cell::Cell::new(stock_base) };
+}
+
+fn stock_base(painter: &egui::Painter, rect: Rect, color: Color32) {
+    painter.rect_filled(rect, 0.0, color);
+}
+
+fn paint_base(painter: &egui::Painter, rect: Rect, color: Color32) {
+    VIEW_BASE.get()(painter, rect, color);
+}
+
+#[test]
+fn skin_viewer_keeps_an_opaque_neutral_surround_and_restores_classic() {
+    register(&mut bae_app::AppBuilder::new());
+    let ctx = bae_ui::testing::ctx_with_fonts();
+    let area = Rect::from_min_size(Pos2::ZERO, vec2(120., 96.));
+    let gray = Color32::from_gray(29);
+    let draw = || {
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            paint_base(ui.painter(), area, gray)
+        });
+        out.textures_delta.clear();
+        out
+    };
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.background.opacity = 0.8;
+    theme::with_skin_style(style, || {
+        let out = draw();
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Mesh(mesh) if mesh.calc_bounds() == area
+                && mesh.texture_id == theme::true_color_texture(&ctx)
+                && mesh.vertices.iter().all(|v| v.color == gray))));
+    });
+    assert!(draw().shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Rect(r) if r.rect == area && r.fill == gray)));
+}
+
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
+    theme::on_skin_style_change(|style| {
+        VIEW_BASE.set(if style.custom {
+            theme::paint_true_color
+        } else {
+            stock_base
+        });
+    });
     bae_ui::i18n::register(ZH);
     bae_ui::i18n::register(view_options::ZH);
     bae_ui::i18n::register(start::ZH);
