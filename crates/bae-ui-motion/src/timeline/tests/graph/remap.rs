@@ -251,7 +251,7 @@ fn remap_drag_retimes_footage_and_nested_picture_and_sound_together() {
         };
         let audio = |h: &H| {
             let mut mix = bae_media::mix::AudioMix::from_stage(&h.stage, &h.comp);
-            let mut out = [[0f32; 2]; 4800];
+            let mut out = vec![[0f32; 2]; 4800];
             mix.render(12_000, 48_000, &mut out).unwrap();
             out
         };
