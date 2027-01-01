@@ -151,3 +151,59 @@ fn new_bar_expands_and_a_removed_bar_has_no_hit_box() {
     assert!(short(&h));
     assert!(tl.last_bars.iter().all(|(l, _)| l != &layer));
 }
+
+#[test]
+fn typing_holds_the_bar_until_release() {
+    let (mut h, mut tl) = shared();
+    let before = tl.last_bars[0].1;
+    let layer = h.layer.clone();
+    tl.rename = Some((layer.clone(), "draft".to_owned()));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":[layer],"delta":SEC}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.time += 0.4;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == before));
+    assert_ne!(tl.last_bars[0].1, before);
+    tl.rename = None;
+    h.ctx.memory_mut(|m| m.stop_text_input());
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.time += 0.2;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == tl.last_bars[0].1));
+}
+
+#[test]
+fn bulk_changes_across_the_viewport_fade_once() {
+    let (mut h, _) = shared();
+    let layers = vec![json!({"comp":h.comp,"kind":"solid"}); 200];
+    h.run("layer.create_many", json!({"layers":layers}));
+    let all = query::comp_layers(&h.stage, &h.comp);
+    assert_eq!(all.len(), 201);
+    let mut tl = TimelinePanel::default();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(tl.last_bars.len() < all.len());
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":all,"delta":SEC}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let fade_count = |h: &H| {
+        h.painted_fills
+            .iter()
+            .filter(|(r, c)| {
+                r.height() > 300. && *c == bae_ui::theme::color::PANEL.gamma_multiply(0.5)
+            })
+            .count()
+    };
+    assert_eq!(fade_count(&h), 1);
+    h.time += 0.31;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert_eq!(fade_count(&h), 0);
+}
