@@ -1,0 +1,136 @@
+name: Panel review
+on: { push: { branches: ['tmp/feedback018-panels-017base'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 21 }
+      - run: rustup toolchain install || rustup show
+      - name: Linux packages
+        if: always() && !cancelled()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Show the original shared height
+        if: always() && !cancelled()
+        run: |
+          git restore --source=ba76d03cd30 --worktree -- crates/bae-ui/src/dock.rs
+          test_name=stacked_panel_handles_resize_only_their_panel_and_survive_layout_restore
+          if cargo test --locked -p bae-ui --lib "$test_name" >before.txt 2>&1; then
+            tail -28 before.txt
+            exit 1
+          fi
+          tail -28 before.txt
+          grep "$test_name .*FAILED" before.txt
+      - name: Stack resize and editing after
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/dock.rs
+          cargo test --locked -p bae-ui --lib -- stacked_panel_handles_resize_only_their_panel_and_survive_layout_restore first_stack_resize_keeps_scroll_caret_and_uncommitted_text solo_and_multi_panel_modes_retain_the_visible_panels --nocapture --test-threads=1
+      - name: Script syntax and panel draw paths
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/dock.rs
+          ret=0
+          cargo fmt --check -p bae-ui -p bae-host -p bae-shell -p bae-ui-motion -p bae-extendscript -p bae-platform -p bae-cep -p bae-script || ret=$?
+          cargo test --locked -p bae-script --lib -- a_page_can_use_accessors_without_host_privileges errors_identify_the_file_and_line_in_panels a_failed_panel_releases_progress_before_drawing a_drawn_custom_button_paints_and_acts_once --nocapture --test-threads=1 || ret=$?
+          cargo test --locked -p bae-extendscript --test engine host_code || ret=$?
+          cargo clippy --locked -p bae-ui -p bae-script -p bae-extendscript --all-targets -- -D warnings || ret=$?
+          exit $ret
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 130
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 21 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Windows access denied before
+        if: always() && !cancelled()
+        run: |
+          export PYTHONUTF8=1
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p screenshots
+          curl -fLsS --retry 2 -o old.zip https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.16/BAE-0.2.16-x86_64-windows.zip
+          echo '42cd8d6b54365643fd9c3b3532e6cef4396d990b363e8c9be1573c63ccf7b298  old.zip' | sha256sum --check
+          python -m zipfile -e old.zip old
+          old=$(find old -name bae.exe | head -1)
+          test -f "$old"
+          python -u tools/windows/panel_access.py "$old" baseline
+      - name: Original tracker before
+        if: always() && !cancelled()
+        run: |
+          old=$(find old -name bae.exe | head -1)
+          test -f "$old"
+          python -u tools/windows/tracker_grid.py before "$old"
+      - name: Single combined Windows build and size
+        if: always() && !cancelled()
+        run: |
+          mkdir -p screenshots
+          cargo xtask size --no-breakdown --json screenshots/total-size.json
+      - name: Live WebView2 access and alert tests
+        if: always() && !cancelled()
+        run: |
+          ret=0
+          python -u tools/windows/panel_access.py target/release/bae.exe fixed || ret=$?
+          python -u tools/windows/alert_check.py target/release/bae.exe screenshots/notice || ret=$?
+          exit $ret
+      - name: A plug-in menu command and the custom button
+        if: always() && !cancelled()
+        run: |
+          ret=0
+          cargo build --locked --release -p bae-aex-runner --example stays && python -u tools/windows/panel_command.py target/release/bae.exe target/release/examples/stays.dll || ret=$?
+          mkdir -p dist/fixed
+          cp target/release/bae.exe dist/fixed/
+          python -u tools/windows/probe_draw.py || ret=$?
+          exit $ret
+      - name: Tracker windows after
+        if: always() && !cancelled()
+        run: |
+          python -u tools/windows/tracker_grid.py after target/release/bae.exe
+      - name: Tracker and first paint before
+        if: always() && !cancelled()
+        run: |
+          git config core.autocrlf false
+          git restore --source=0c9794af48b --worktree -- crates/bae-ui-motion/src/tracker/mod.rs crates/bae-ui/src/form.rs
+          python -c 'from pathlib import Path;p=Path("apps/bae/src/cep.rs");p.write_bytes(p.read_bytes().replace(b"\r\n",b"\n"))'
+          git diff f2e232abcb9 80c0a67105b -- apps/bae/src/cep.rs | sed '/^@@.*1565/,$d' | git apply -R
+          ret=0
+          for spec in bae-ui-motion:tracker_buttons_and_choices_fit_at_desktop_scales bae-shell:the_first_page_warning_already_paints_its_message; do
+            crate="${spec%:*}"
+            test_name="${spec#*:}"
+            if cargo test --locked -p "$crate" --lib "$test_name" -- --nocapture > "$crate.txt" 2>&1; then
+              echo "expected a failure before correction"
+              ret=1
+            fi
+            tail -27 "$crate.txt"
+            grep "$test_name .*FAILED" "$crate.txt" || ret=1
+          done
+          exit $ret
+      - name: Final desktop checks and Clippy
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui-motion/src/tracker/mod.rs crates/bae-ui/src/form.rs apps/bae/src/cep.rs
+          ret=0
+          cargo test --locked -p bae-host --lib the_shortcuts_in_use_are_read || ret=$?
+          cargo test --locked -p bae-ui-motion --lib -- tracker_buttons_and_choices_fit_at_desktop_scales scripts_find_registered_plugin_commands shortcut_preference_uses_the_host_only_until_a_script_saves_its_own a_panel_cut_with_selected_keys_leaves_the_layer_for_the_timeline --test-threads=1 || ret=$?
+          cargo test --locked -p bae-shell --lib -- the_first_page_warning_already_paints_its_message modal_dialog_extensions_open_as_modal_dialogs a_panel_copies_and_moves_only_selected_keys a_page_can_ask_for_the_pointer_without_running_a_command a_panel_never_starts_webview_with_a_blocked_profile --test-threads=1 || ret=$?
+          cargo clippy --locked -p bae-ui-motion -p bae-shell -p bae-platform -p bae-cep -p bae-host --all-targets -- -D warnings || ret=$?
+          exit $ret
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-desktop
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
