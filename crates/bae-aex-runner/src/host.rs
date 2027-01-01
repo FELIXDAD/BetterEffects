@@ -484,7 +484,7 @@ fn plugin_pointer(h: ae::PF_Handle) -> *mut c_void {
         } else {
             "unreadable"
         };
-        format!("plug-in handle {h:p} is {state}")
+        format!("plug-in handle {h:p} and its data are {state}")
     });
     data.unwrap_or(std::ptr::null_mut())
 }
@@ -497,8 +497,11 @@ fn plugin_data(
     if !read(h.cast(), &mut bytes) {
         return None;
     }
-    let data = std::ptr::with_exposed_provenance_mut(usize::from_ne_bytes(bytes));
-    Some(data)
+    let data = std::ptr::with_exposed_provenance_mut::<c_void>(usize::from_ne_bytes(bytes));
+    // A readable slot may contain unrelated bytes. Check just the first byte
+    // of its target: the plug-in can own a buffer smaller than a pointer.
+    // This does not guarantee its lifetime after this callback returns.
+    read(data, &mut [0]).then_some(data)
 }
 
 #[cfg(windows)]
