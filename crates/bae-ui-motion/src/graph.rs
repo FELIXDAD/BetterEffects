@@ -548,9 +548,11 @@ fn value_at(curve: &Curve, t: Time, dims: usize) -> Vec<f64> {
 fn speed_at(p: &Prop, curve: &Curve, t: Time, ta: Time, tb: Time) -> Vec<f64> {
     // Differencing rounded source times can turn a constant playback rate
     // into a jagged line when the graph auto-fits the rounding error.
-    if p.attr == "time_remap" {
-        let a = &p.spec.keyframes[&ta];
-        let b = &p.spec.keyframes[&tb];
+    if p.attr == "time_remap"
+        && ta < tb
+        && let Some(a) = p.spec.keyframes.get(&ta)
+        && let Some(b) = p.spec.keyframes.get(&tb)
+    {
         if a.interp_out == Interpolation::Linear
             && b.interp_in == Interpolation::Linear
             && let (Value::Time(from), Value::Time(to)) = (&a.value, &b.value)
@@ -865,8 +867,13 @@ fn key_points(p: &Prop, pi: usize, axis: &TimeAxis, va: &VAxis, data: &Sampled) 
     let dims = p.curves();
     for (i, v) in data.arriving.iter().enumerate() {
         for a in points(v, true) {
-            let b = &out[(i + 1) * dims + a.dim];
-            if (a.pos.y - b.pos.y).abs() > 0.5 {
+            // A partial drag preview can omit a key or a dimension.
+            let same = |b: &&KeyPt| !b.arrives && b.key == a.key && b.dim == a.dim;
+            let outgoing = out
+                .get((i + 1) * dims + a.dim)
+                .filter(same)
+                .or_else(|| out.iter().find(same));
+            if outgoing.is_some_and(|b| (a.pos.y - b.pos.y).abs() > 0.5) {
                 out.push(a);
             }
         }
@@ -3668,6 +3675,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(e.ease_out.unwrap()[0].influence, 100.0);
+    }
+
+    #[test]
+    fn partial_preview_keeps_matching_key_points_and_falls_back_to_sampling() {
+        let one = Time::from_seconds(1.);
+        let two = Time::from_seconds(2.);
+        let p = prop(
+            "time_remap",
+            vec![
+                (0., Keyframe::linear(Value::Time(Time::ZERO))),
+                (2., Keyframe::linear(Value::Time(two))),
+            ],
+            false,
+            true,
+        );
+        let speed = speed_at(&p, &p.curve().unwrap(), one, Time::ZERO, one);
+        assert!((speed[0] - 1.).abs() < 0.001);
+        let axis = TimeAxis {
+            left: 0.,
+            width: 400.,
+            start: Time::ZERO,
+            span: two,
+        };
+        let va = VAxis {
+            lo: 0.,
+            hi: 4.,
+            top: 0.,
+            bottom: 100.,
+        };
+        // The missing first dimension shifts every subsequent point. The
+        // arriving sample at two seconds is outside the outgoing vector.
+        let mut data = Sampled::new(
+            vec![],
+            vec![(Time::ZERO, vec![]), (one, vec![1.]), (two, vec![2.])],
+        );
+        data.arriving = vec![
+            (one, vec![2.]),
+            (two, vec![2.]),
+            (Time::from_seconds(3.), vec![1.]),
+        ];
+        let points = key_points(&p, 0, &axis, &va, &data);
+        let arrivals: Vec<_> = points
+            .iter()
+            .filter(|p| p.arrives)
+            .map(|p| p.key.time)
+            .collect();
+        assert_eq!(arrivals, [one]);
     }
 
     #[test]

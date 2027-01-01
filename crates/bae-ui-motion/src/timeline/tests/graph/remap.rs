@@ -121,33 +121,43 @@ fn remap_transform_box_changes_source_values_and_playback_rates() {
 
 #[test]
 fn remap_edit_value_uses_the_clicked_key_even_away_from_the_playhead() {
-    let mut h = remapped();
-    let before = h.spec(REMAP);
-    let mut tl = h.graph();
-    let end = h.key(REMAP, 4.);
-    let at = key_pos(&mut tl, &end, 0);
-    h.click(&mut tl, at, Modifiers::NONE);
-    h.click(&mut tl, at, Modifiers::NONE);
-    {
-        let session = h.session();
-        let mut s = session.lock();
-        let Some(crate::timeline::KeyDialog::TimeRemap { key, seconds }) = &mut s.key_dialog else {
-            panic!("Time Remap dialog missing");
-        };
-        assert_eq!(*key, end);
-        assert_eq!(*seconds, 4.);
-        *seconds = 1.25;
+    for (mode, original, input) in [
+        ("timecode", "0:00:04:00", "0:00:02:08"),
+        ("frames", "00120", "68"),
+    ] {
+        let mut h = remapped();
+        h.run(
+            "project.set_settings",
+            json!({"time_display": mode, "frame_count": "start_0"}),
+        );
+        let before = h.spec(REMAP);
+        let mut tl = h.graph();
+        let end = h.key(REMAP, 4.);
+        let at = key_pos(&mut tl, &end, 0);
+        h.click(&mut tl, at, Modifiers::NONE);
+        h.click(&mut tl, at, Modifiers::NONE);
+        {
+            let session = h.session();
+            let mut s = session.lock();
+            let Some(crate::timeline::KeyDialog::TimeRemap { key, text }) = &mut s.key_dialog
+            else {
+                panic!("Time Remap dialog missing");
+            };
+            assert_eq!(*key, end);
+            assert_eq!(text.as_str(), original);
+            *text = input.into();
+        }
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let r = h.frame(&mut tl, vec![press(egui::Key::Enter)], Modifiers::NONE);
+        assert_eq!(r.invocations.len(), 1);
+        h.apply(&r);
+        assert_eq!(
+            h.spec(REMAP).keyframes[&end.time].value,
+            Value::Time(Time(68 * SEC / 30))
+        );
+        h.undo();
+        assert_eq!(h.spec(REMAP), before);
     }
-    h.frame(&mut tl, vec![], Modifiers::NONE);
-    let r = h.frame(&mut tl, vec![press(egui::Key::Enter)], Modifiers::NONE);
-    assert_eq!(r.invocations.len(), 1);
-    h.apply(&r);
-    assert_eq!(
-        h.spec(REMAP).keyframes[&end.time].value,
-        Value::Time(Time::from_seconds(1.25))
-    );
-    h.undo();
-    assert_eq!(h.spec(REMAP), before);
 }
 
 #[test]
