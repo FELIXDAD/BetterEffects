@@ -705,7 +705,14 @@ pub(crate) fn frame(
         state.on_screen.clear();
         return out;
     }
-    let now = session.lock().time(&info.path);
+    let now = {
+        let s = session.lock();
+        if s.dragging_time {
+            comp.time
+        } else {
+            s.time(&info.path)
+        }
+    };
     let pointer = ui.input(|i| i.pointer.interact_pos());
     let (selected_layers, points) = if let Some(layer) = anchor_layer {
         // A pinned Layer panel can show a layer outside the selection.

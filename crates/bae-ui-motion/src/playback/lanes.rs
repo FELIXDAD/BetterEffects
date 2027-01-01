@@ -279,7 +279,7 @@ impl Evaluate {
         epoch: u64,
         time: Time,
         stride: i64,
-    ) -> Result<Job, String> {
+    ) -> Result<(Job, bae_anim::EvaluatedComp), String> {
         let stage = &version.stage;
         let (started, had) = (Instant::now(), bae_platform::process::thread_cpu_time());
         let (mut comp, mut rc, mut reads) = self.evaluate(stage, time)?;
@@ -306,21 +306,24 @@ impl Evaluate {
                 .map_err(|e| e.to_string())?;
             (comp, rc, reads) = self.evaluate(stage, time)?;
         }
-        Ok(Job {
-            stride,
-            disk_revision: version.disk_revision,
-            epoch,
-            scene: version.scene,
-            stage: version.stage,
-            time,
-            rc: Arc::new(rc),
-            errors: comp.all_errors(),
-            reads: if version.dynamic {
-                FrameReads::untracked()
-            } else {
-                reads
+        Ok((
+            Job {
+                stride,
+                disk_revision: version.disk_revision,
+                epoch,
+                scene: version.scene,
+                stage: version.stage,
+                time,
+                rc: Arc::new(rc),
+                errors: comp.all_errors(),
+                reads: if version.dynamic {
+                    FrameReads::untracked()
+                } else {
+                    reads
+                },
             },
-        })
+            comp,
+        ))
     }
 
     /// Has the pictures of the next second made ready ([`Demand::soon`]): a shot that
@@ -431,6 +434,7 @@ impl Coming {
 }
 
 enum Task {
+    Controls(Version, Arc<Slot>),
     Edit(Arc<[bae_model::StageEvent]>),
     /// Compile the comp with its frame at `time`, before frames are asked for.
     Ready {
@@ -606,6 +610,37 @@ fn run_lane(
     let mut local: Option<Evaluate> = None;
     for task in work {
         let (version, epoch, time, stride, urgent, result) = match task {
+            Task::Controls(version, slot) => {
+                let scene = version.scene.clone();
+                let local = local.get_or_insert_with(|| Evaluate::new(scene.clone(), gpu.clone()));
+                local.retarget(&scene);
+                let result = local.frame(version, 0, slot.time, 1);
+                let mut state = shared.state.lock().unwrap();
+                if state
+                    .demand
+                    .as_ref()
+                    .is_some_and(|d| Arc::ptr_eq(&d.scene, &scene))
+                    && let Some(ruler) = state.ruler.as_mut()
+                    && ruler
+                        .pending
+                        .as_ref()
+                        .is_some_and(|p| Arc::ptr_eq(p, &slot))
+                {
+                    if let Ok((_, comp)) = result {
+                        ruler.ready = Some(Arc::new(comp));
+                    } else {
+                        ruler.pending = None;
+                    }
+                    let repaint = state.demand.as_ref().map(|d| d.repaint.clone());
+                    drop(state);
+                    if let Some(ctx) = repaint {
+                        ctx.request_repaint();
+                    }
+                }
+                load.fetch_sub(1, Ordering::Relaxed);
+                shared.changed.notify_all();
+                continue;
+            }
             Task::Edit(events) => {
                 if let Some(local) = &mut local {
                     local.edited(&events);
@@ -627,7 +662,7 @@ fn run_lane(
                         local.get_or_insert_with(|| Evaluate::new(scene.clone(), gpu.clone()));
                     local.retarget(&scene);
                     // (An error comes again with the frame itself.)
-                    let done = local.frame(version, epoch, time, 1).and_then(|job| {
+                    let done = local.frame(version, epoch, time, 1).and_then(|(job, _)| {
                         local.plan(job, None, Vec::new(), Duration::ZERO).map(drop)
                     });
                     tracing::debug!(
@@ -680,13 +715,22 @@ fn run_lane(
                 });
                 (state.soon(time), frame)
             };
-            let prepared = local.frame(version, epoch, time, stride).and_then(|job| {
-                // Superseded meanwhile: no graph for it.
-                let soon = soon.clone();
-                wanted()
-                    .then(|| local.plan(job, disk, soon, frame))
-                    .transpose()
-            });
+            let prepared = local
+                .frame(version, epoch, time, stride)
+                .and_then(|(job, controls)| {
+                    // Superseded meanwhile: no graph for it.
+                    let soon = soon.clone();
+                    {
+                        let mut state = shared.state.lock().unwrap();
+                        if state.shutdown || state.epoch != epoch {
+                            return Ok(None);
+                        }
+                        if let Some(ruler) = state.ruler.as_mut() {
+                            ruler.fresh = Some(Arc::new(controls));
+                        }
+                    }
+                    local.plan(job, disk, soon, frame).map(Some)
+                });
             knows.store(comp, Ordering::Relaxed);
             match prepared {
                 Ok(Some(planned)) => {
@@ -756,6 +800,7 @@ pub(super) fn worker(
     loop {
         // Since when there is nothing to do.
         let mut quiet: Option<Instant> = None;
+        let mut controls = None;
         let (epoch, scene, time, stride, cached, show, urgent, count, until) = {
             let mut state = shared.state.lock().unwrap();
             loop {
@@ -799,6 +844,25 @@ pub(super) fn worker(
                 });
                 state.ahead = ahead.iter().map(|c| c.time).collect();
                 let urgent = state.demand.as_ref().is_some_and(|d| d.idle.is_none());
+                if let Some(ruler) = state.ruler.as_mut()
+                    && !ruler.dispatched
+                    && let Some(slot) = ruler.pending.clone()
+                {
+                    ruler.dispatched = true;
+                    controls = Some(slot);
+                    let d = state.demand.as_ref().unwrap();
+                    break (
+                        state.epoch,
+                        d.scene.clone(),
+                        d.at,
+                        1,
+                        None,
+                        false,
+                        true,
+                        state.lanes,
+                        0,
+                    );
+                }
                 match state.next_frame(limit) {
                     Work::Render(scene, time, stride) => {
                         state.queued.push(time);
@@ -862,7 +926,9 @@ pub(super) fn worker(
         };
         bae_gpu::warm_up::raise_priority(urgent);
         let prepared = ahead.iter().position(|c| c.time == time);
-        let prepared = prepared.map(|i| ahead.swap_remove(i));
+        let prepared = prepared
+            .filter(|_| controls.is_none())
+            .map(|i| ahead.swap_remove(i));
         if let Some(cached) = cached {
             match cached.upload(&gpu, &registry, &spares, time) {
                 Ok(slot) => ready(&shared, epoch, &scene, slot),
@@ -925,6 +991,13 @@ pub(super) fn worker(
                 continue;
             }
         };
+        if let Some(slot) = controls {
+            let index = lanes.choose(&scene, count, true);
+            let lane = &lanes.list[index];
+            lane.load.fetch_add(1, Ordering::Relaxed);
+            let _ = lane.tasks.send(Task::Controls(version, slot));
+            continue;
+        }
         let mut coming = lanes.prepare(count, version, time, stride, epoch, urgent, show);
         if !show {
             coming.until = until;
