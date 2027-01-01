@@ -1,0 +1,89 @@
+name: Skin windows1
+on:
+  push:
+    branches: [tmp/skin-018-windows1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Save verification driver outside source revisions
+        run: cp .github/skin-qa.py run-skin-qa.py
+      - name: Release full
+        if: always() && !cancelled()
+        run: python run-skin-qa.py build full 1
+      - name: BAE full screen and appearance cards
+        if: always() && !cancelled() && runner.os == 'Windows'
+        run: python run-skin-qa.py demo
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && runner.os == 'Windows'
+        with:
+          name: skin-018-screen-${{ runner.os }}
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Six Classic captures
+        if: always() && !cancelled() && runner.os == 'Windows'
+        run: python run-skin-qa.py capture classic
+      - name: Integrated release benchmark binary
+        if: always() && !cancelled() && runner.os == 'Windows'
+        run: python run-skin-qa.py bench_build full
+      - name: Test Shift recovery and file source lifetime
+        if: always() && !cancelled()
+        env:
+          BAE_GPU_VALIDATION: "0"
+        run: |
+          out-skin/full.exe shift_recovery_only_changes_the_skin an_external_save_cannot_replace closing_preferences_stops_unselected --test-threads=1 | tee out-skin/frames/startup.log
+          grep -F '3 passed; 0 failed' out-skin/frames/startup.log
+      - name: Check desktop integration on a supported platform
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-shell -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Release 3863
+        if: always() && !cancelled()
+        run: python run-skin-qa.py build 3863 2
+      - name: Six reference captures
+        if: always() && !cancelled() && runner.os == 'Windows'
+        run: python run-skin-qa.py capture parent
+      - name: Compare every pixel
+        if: always() && !cancelled() && runner.os == 'Windows'
+        run: python run-skin-qa.py pixels
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && runner.os == 'Windows'
+        with:
+          name: skin-018-pixels-${{ runner.os }}
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Reference benchmark binary
+        if: always() && !cancelled() && runner.os == 'Windows'
+        run: python run-skin-qa.py bench_build parent
+      - name: Interleaved 600-layer frames
+        if: always() && !cancelled() && runner.os == 'Windows'
+        run: python run-skin-qa.py replay
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && runner.os == 'Windows'
+        with:
+          name: skin-018-600-${{ runner.os }}
+          path: out-skin/frames
+          if-no-files-found: warn
+          retention-days: 7
+
