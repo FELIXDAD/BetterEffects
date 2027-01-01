@@ -491,6 +491,35 @@ pub struct PreparedFrame {
     plan: Built,
 }
 
+impl PreparedFrame {
+    /// Whether a matching finished preview may stand in for this plan.
+    /// Sampling another frame and depending on its parameters are separate.
+    pub fn allows_preview_reuse(&self) -> bool {
+        let plan = &self.plan;
+        !plan.graph.time_dependent
+            && !plan.graph.incomplete
+            && !plan.graph.later
+            && plan.graph.coarse.is_empty()
+            && plan.warnings.is_empty()
+            && plan.failures.is_empty()
+            && plan.undrawn.is_empty()
+    }
+}
+
+impl RenderedFrame {
+    /// Only complete, faithful output can seed another preview time.
+    pub fn allows_preview_reuse(&self) -> bool {
+        !self.incomplete
+            && !self.retry_effect
+            && self.image.coarse.is_none()
+            && self.warnings.is_empty()
+            && self.effect_failures.is_empty()
+            && self.effect_shortages.is_empty()
+            && self.footage_failures.is_empty()
+            && self.undrawn_text.is_empty()
+    }
+}
+
 /// How much of the GPU's memory an image an effect asks for may take: a third of what BAE
 /// may use of the card's own, a gigabyte at least. (Not of what the system lets it use
 /// now, which gets less as other programs take theirs; nor does the performance level

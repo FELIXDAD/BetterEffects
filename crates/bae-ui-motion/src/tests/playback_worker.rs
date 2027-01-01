@@ -2442,6 +2442,77 @@ fn frames_that_show_the_same_picture_are_drawn_once() {
 }
 
 #[test]
+fn preview_reuse_follows_the_edited_remap_curve() {
+    use bae_model::{PrimPath, Value};
+    use serde_json::json;
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let rate = FrameRate::FPS_60;
+    let at = |n| rate.frame_to_time(n);
+    let mut p = Playing::new(&gpu, rate, 90);
+    let _colors = stay_as_in(&p.h.stage);
+    // Use a fresh pair of comps without the fixture's expression.
+    let path = |v: serde_json::Value| PrimPath::new(v["path"].as_str().unwrap()).unwrap();
+    let comp = json!({"width": 64, "height": 64});
+    let inner = path(p.h.run("comp.create", comp.clone()));
+    let solid = path(p.h.run(
+        "layer.create",
+        json!({"comp": inner, "kind": "solid", "color": [1., 0., 0., 1.]}),
+    ));
+    p.h.run(
+        "attr.set_animated",
+        json!({"path": solid, "attr": "transform:opacity", "animated": true, "time": 0}),
+    );
+    p.h.run(
+        "attr.set_at",
+        json!({"path": solid, "attr": "transform:opacity", "time": at(30),
+               "value": Value::Float(20.)}),
+    );
+    p.path = path(p.h.run("comp.create", comp));
+    let layer = path(p.h.run(
+        "layer.create",
+        json!({"comp": p.path, "kind": "pre_comp", "source": inner}),
+    ));
+    p.h.run(
+        "layer.time_remap",
+        json!({"layers": [layer], "enabled": true}),
+    );
+    let remap = |p: &mut Playing, n, source| {
+        p.h.run(
+            "attr.set_at",
+            json!({"path": layer, "attr": "time_remap", "time": at(n),
+                   "value": Value::Time(at(source))}),
+        );
+    };
+    let show = |p: &mut Playing, n| {
+        p.settles(n, TimeRange::new(at(n), at(n + 1)));
+        assert!(p.worker.ram_has(at(n)));
+        let shown = p.worker.shown_texture().unwrap();
+        bae_gpu::transfer::read_texture(&gpu, &shown.texture)
+            .unwrap()
+            .data
+    };
+    remap(&mut p, 30, 30);
+    remap(&mut p, 60, 0);
+    let a = show(&mut p, 0);
+    let b = show(&mut p, 30);
+    assert_ne!(a, b);
+    let drawn = p.worker.frames_rendered();
+    assert_eq!(show(&mut p, 60), a);
+    assert_eq!(p.worker.frames_rendered(), drawn);
+    // The old B at 30 must now show A, even if the edit marked A suspect.
+    remap(&mut p, 30, 0);
+    assert_eq!(show(&mut p, 30), a);
+    assert_eq!(p.worker.frames_rendered(), drawn);
+    remap(&mut p, 30, 15);
+    let changed = show(&mut p, 30);
+    assert!(changed != a && changed != b);
+    assert!(p.worker.frames_rendered() > drawn);
+}
+
+#[test]
 fn scrubbing_past_a_shown_picture_keeps_its_pending_ram_copy() {
     let Some(gpu) = bae_gpu::testing::shared_context() else {
         return;

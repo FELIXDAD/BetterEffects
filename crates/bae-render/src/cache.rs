@@ -335,6 +335,13 @@ impl<T> FrameCache<T> {
         self.entries.get(key).map(|e| e.content_hash)
     }
 
+    /// Look up pixels by a freshly evaluated content key, even across an
+    /// edit. This does not confirm the old time or reuse its dependencies.
+    pub fn by_content(&self, key: &FrameKey, content: u64) -> Option<&T> {
+        let entry = self.entries.get(key)?;
+        (content != 0 && entry.content_hash == content).then_some(&entry.value)
+    }
+
     /// Stores the frame's content hash again (the content changed but not
     /// the picture).
     pub fn set_content_hash(&mut self, key: &FrameKey, hash: u64) {
