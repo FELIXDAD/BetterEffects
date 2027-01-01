@@ -1,0 +1,35 @@
+name: Verify selected command, preset and guide changes on dev
+on:
+  push:
+    branches: [tmp/size-019-selected-tests]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_VALIDATION: 0
+jobs:
+  checks:
+    timeout-minutes: 65
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - run: |
+          rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth fonts-noto-cjk dbus-x11 > /dev/null
+          printf '[profile.dev.package."*"]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Error wording, hooks and rollback
+        if: '!cancelled()'
+        run: cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-model --test command_tail --test stage -- registry_metadata_and_param_validation only_successful_commands_run_the_hook
+      - name: Stable keys, reversed preset selections and guide templates
+        if: '!cancelled()'
+        run: |
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-model --lib -- cold_sort::tests
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-motion --test ffx -- what_is_selected_is_what_is_saved saved_presets_bring_what_the_layer_had
+          dbus-run-session -- xvfb-run -a cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-ui-motion --lib -- guides_are_kept_as_a_template template_names_use_folded_keys
