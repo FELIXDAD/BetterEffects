@@ -1,0 +1,80 @@
+name: Extensions in a Mac window tmp/market018-realmac2
+on:
+  push:
+    branches: [tmp/market018-realmac2]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  desktop:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+
+      - name: Prepare disposable host-only test hooks and input safeguards
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          mkdir -p evidence scan-case/ae/Scripts scan-case/home/config
+          python3 -m venv "$RUNNER_TEMP/window-python"
+          "$RUNNER_TEMP/window-python/bin/python" -m pip install -q Pillow
+          echo "$RUNNER_TEMP/window-python/bin" >> "$GITHUB_PATH"
+          clang -fobjc-arc -framework AppKit -framework Carbon -framework ApplicationServices mt.m -o mt
+          clang -fobjc-arc -framework AppKit -framework ApplicationServices mbar.m -o mbar
+          echo '{"kind":"bae-preferences","version":1,"data":{"updates.check_automatically":false,"startup_repair.enable_home_screen":false}}' > scan-case/home/config/preferences.json
+          python3 tools/windows/panel_api.py --instrument
+          bash tools/ci/data-mac/check-data.sh prepare
+      - name: Build once for all native window cases
+        id: host
+        run: cargo build --locked -p bae
+      - name: Exercise permission-gated panel and 4K viewer
+        if: always() && !cancelled() && steps.host.outcome == 'success'
+        run: python3 -u tools/windows/panel_api.py target/debug/bae panel-out
+      - name: Draw with a replacement pen and show two guides
+        if: always() && !cancelled() && steps.host.outcome == 'success'
+        run: bash tools/ci/data-mac/guard.sh --wait 30 --max-hold 120 -- python3 -u guarded.py guide-mac.py
+      - name: Verify the language, workspace, gradient menu and shortcut pack
+        if: always() && !cancelled() && steps.host.outcome == 'success'
+        run: bash tools/ci/data-mac/check-data.sh proof/data
+      - name: Use a picture on a layer, save, uninstall and open elsewhere
+        if: always() && !cancelled() && steps.host.outcome == 'success'
+        run: bash tools/ci/data-mac/guard.sh --wait 30 --max-hold 120 -- python3 -u guarded.py footage-mac.py
+      - name: Try an invalid invitation in a clean session
+        if: always() && !cancelled() && steps.host.outcome == 'success'
+        run: bash tools/ci/data-mac/guard.sh --wait 30 --max-hold 60 -- python3 -u guarded.py share_mac.py
+      - name: Remove and restore matching script names and a signed CEP panel
+        if: always() && !cancelled() && steps.host.outcome == 'success'
+        run: |
+          cargo run --locked -p bae-cep --features test-signing --example market_fixture -- scan-case/home scan-case/ae/Scripts
+          bash tools/ci/data-mac/guard.sh --wait 30 --max-hold 160 -- python3 -u guarded.py ae-mac.py
+      - name: Verify the four guide examples
+        if: always() && !cancelled() && steps.host.outcome == 'success'
+        run: python3 -u doc-examples.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: mac-extension-evidence
+          path: |
+            evidence/*.json
+            evidence/*.png
+            panel-out/*.png
+            panel-out/probe.json
+            panel-out/bae.txt
+            proof/data/frames
+          retention-days: 2
