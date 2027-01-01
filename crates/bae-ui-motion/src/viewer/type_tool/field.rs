@@ -88,6 +88,24 @@ impl Editing {
         self.preview.as_deref().map(|p| &p.layout)
     }
 
+    /// The click is released over the viewer, so focus can only be claimed
+    /// after TextEdit has emitted its output. Tell Wayland about that change
+    /// in this frame, before it delivers a first letter as plain text.
+    #[cfg(target_os = "linux")]
+    pub(super) fn start_ime(&self, ui: &Ui, view: &View) {
+        let [a, b] = self.screen_edge(view, self.caret(self.caret).0);
+        let cursor_rect = Rect::from_two_pos(a, b).expand(1.0);
+        ui.ctx().output_mut(|out| {
+            out.ime = Some(egui::output::IMEOutput {
+                purpose: egui::IMEPurpose::Normal,
+                rect: cursor_rect,
+                cursor_rect,
+                should_interrupt_composition: false,
+            });
+        });
+        ui.ctx().request_repaint();
+    }
+
     fn screen_edge(&self, view: &View, points: [[f64; 2]; 2]) -> [Pos2; 2] {
         points.map(|p| self.screen(view, p))
     }
