@@ -5,6 +5,8 @@
 //! only when asked for it, and takes half a second for that when it is busy.
 
 mod ahead;
+#[cfg(any(test, windows))]
+mod bitmap;
 mod pictures;
 mod placement;
 
@@ -38,6 +40,12 @@ pub trait Source: Send + Sync {
     /// That, and whether there is artwork; never waits for another program.
     fn glance(&self) -> (Option<u64>, bool);
     /// A private format shared by BAE windows, independent of Illustrator.
+    fn has_picture(&self) -> bool {
+        false
+    }
+    fn picture(&self, _kind: bae_platform::clipboard::Picture, _number: u64) -> Option<Vec<u8>> {
+        None
+    }
     fn has_styles(&self) -> bool {
         false
     }
@@ -74,6 +82,14 @@ pub trait Source: Send + Sync {
 pub struct System;
 
 impl Source for System {
+    #[cfg(all(windows, not(test)))]
+    fn has_picture(&self) -> bool {
+        bae_platform::clipboard::has_picture()
+    }
+    #[cfg(all(windows, not(test)))]
+    fn picture(&self, kind: bae_platform::clipboard::Picture, number: u64) -> Option<Vec<u8>> {
+        bae_platform::clipboard::picture(kind, number)
+    }
     fn has_styles(&self) -> bool {
         bae_platform::clipboard::has_layer_styles()
     }
@@ -224,6 +240,14 @@ impl Clipboard {
         let source = self.source.as_deref()?;
         let now = source.glance().0?;
         (self.ahead.own() != Some(now) && source.has_styles()).then_some(source)
+    }
+
+    pub(crate) fn external(&self) -> bool {
+        self.is_last()
+            || self
+                .source
+                .as_ref()
+                .is_some_and(|s| s.has_picture() && s.glance().0 != self.ahead.own())
     }
 
     /// Whether Paste pastes another program's artwork.
@@ -475,7 +499,7 @@ pub(crate) fn paste_nothing(cx: &PanelContext<'_>) {
 
 /// Edit ▸ Paste. False: another program's artwork is not what was copied last. Whatever else
 /// keeps it from the comp is said.
-pub(crate) fn paste(cx: &PanelContext<'_>, session: &SharedSession) -> bool {
+pub(crate) fn paste(cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     if session.lock().artwork.is_lost() {
         let text = "Another program interrupted Illustrator's copy. Copy once more in Illustrator.";
         say(cx, text);
@@ -495,6 +519,25 @@ pub(crate) fn paste(cx: &PanelContext<'_>, session: &SharedSession) -> bool {
             .as_ref()
             .map_or((None, false), |s| s.glance());
         let own = s.artwork.ahead.own();
+        #[cfg(any(test, windows))]
+        if now != own
+            && let (Some(source), Some(number)) = (s.artwork.source.clone(), now)
+            && !source.has_styles()
+        {
+            let comp = s.active_comp.clone();
+            drop(s);
+            if let Some(image) = bitmap::read(|kind| source.picture(kind, number)) {
+                crate::footage_data::import_copy(
+                    cx,
+                    bae_ui::tr("Image").to_owned(),
+                    None,
+                    comp,
+                    false,
+                    move |dir| image.keep(dir),
+                );
+                return true;
+            }
+        }
         tracing::info!(
             "Paste: artwork on the clipboard: {artwork}, its number {now:?}, at BAE's copy {own:?}"
         );

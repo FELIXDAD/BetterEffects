@@ -182,6 +182,20 @@ pub(crate) fn start(
         }
         _ => {}
     }
+    let path = entry.path.clone();
+    import_copy(cx, entry.name.clone(), parent, comp, create, move |dir| {
+        bae_package::footage::keep(&path, dir).map_err(|e| e.to_string())
+    });
+}
+
+pub(crate) fn import_copy(
+    cx: &mut PanelContext<'_>,
+    name: String,
+    parent: Option<PrimPath>,
+    comp: Option<PrimPath>,
+    create: bool,
+    keep: impl FnOnce(&Path) -> Result<PathBuf, String> + Send + 'static,
+) {
     let project = project(cx);
     let Some(dir) = project
         .as_deref()
@@ -195,23 +209,20 @@ pub(crate) fn start(
         return crate::dialogs::alert(cx, tr("Import File"), tr("File not found.").to_owned());
     };
     let dir = dir.to_owned();
-    let path = entry.path.clone();
     let (send, receive) = mpsc::channel();
     let defaults = bae_import::ImportDefaults::of(&crate::prefs::current(cx.resources));
     let settings = defaults.clone();
     let task = std::thread::Builder::new()
         .name("bae-import-footage".into())
         .spawn(move || {
-            let ready = bae_package::footage::keep(&path, &dir)
-                .map(|copy| {
-                    let found = bae_import::probe_selected(
-                        std::slice::from_ref(&copy),
-                        &settings,
-                        bae_media::SequenceMode::Single,
-                    );
-                    (copy, found)
-                })
-                .map_err(|e| e.to_string());
+            let ready = keep(&dir).map(|copy| {
+                let found = bae_import::probe_selected(
+                    std::slice::from_ref(&copy),
+                    &settings,
+                    bae_media::SequenceMode::Single,
+                );
+                (copy, found)
+            });
             let _ = send.send(ready);
             bae_gpu::warm_up::request_redraw();
         });
@@ -222,7 +233,7 @@ pub(crate) fn start(
         result: Arc::new(parking_lot::Mutex::new(receive)),
         stage: cx.stage.instance_id(),
         project,
-        name: entry.name.clone(),
+        name,
         defaults,
         parent,
         comp,
