@@ -269,7 +269,7 @@ fn fit(window: &Window) {
             let s = monitor.size();
             [p.x, p.y, p.x + s.width as i32, p.y + s.height as i32]
         };
-        (bounds(monitor), |x, y| {
+        (bounds(monitor), move |x, y| {
             window
                 .available_monitors()
                 .any(|m| contains(bounds(m), x, y))
