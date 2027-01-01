@@ -17,17 +17,19 @@ use std::cell::Cell;
 type PaintBar = fn(&egui::Painter, Rect, Color32, bool, f32);
 
 thread_local! {
-    static PAINT: Cell<PaintBar> = const { Cell::new(bevel) };
+    static PAINT: Cell<(PaintBar, f32)> = const { Cell::new((bevel, 0.)) };
     static INSET: Cell<f32> = const { Cell::new(0.) };
 }
 
 pub(super) fn bind(style: SkinStyle) {
     let timeline = style.timeline;
-    PAINT.set(match timeline.bar {
+    let paint: PaintBar = match timeline.bar {
+        Bar::Bevel if timeline.bar_radius > 0. => rounded_bevel,
         Bar::Bevel => bevel,
         Bar::Flat => flat,
         Bar::Outline => outline,
-    });
+    };
+    PAINT.set((paint, timeline.bar_radius));
     // Split the extra height between the bar and its margins. A 25 pt row
     // has a 20 pt bar, two 2 pt margins and the original 1 pt separator.
     INSET.set((timeline.row_height - ROW_H) * 0.25);
@@ -48,14 +50,22 @@ fn outline(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, radius: f32
     p.rect_stroke(bar, radius, stroke, egui::StrokeKind::Inside);
 }
 
-fn bevel(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, radius: f32) {
+fn bevel(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, _: f32) {
+    p.rect_filled(bar, 0.0, c);
+    bevel_edges(p, bar, c, selected);
+}
+
+fn rounded_bevel(p: &egui::Painter, bar: Rect, c: Color32, selected: bool, radius: f32) {
     p.rect_filled(bar, radius, c);
     let inset = radius.min(bar.width() * 0.5);
-    let span = bar.left() + inset..=bar.right() - inset;
+    bevel_edges(p, bar.shrink2(vec2(inset, 0.)), c, selected);
+}
+
+fn bevel_edges(p: &egui::Painter, bar: Rect, c: Color32, selected: bool) {
     let top = theme::lerp(c, Color32::WHITE, if selected { 0.35 } else { 0.02 });
-    p.hline(span.clone(), bar.top() + 0.5, Stroke::new(1.0, top));
+    p.hline(bar.x_range(), bar.top() + 0.5, Stroke::new(1.0, top));
     p.hline(
-        span,
+        bar.x_range(),
         bar.bottom() - 0.5,
         Stroke::new(1.0, theme::lerp(c, Color32::BLACK, 0.2)),
     );
@@ -433,13 +443,8 @@ impl TimelinePanel {
         self.last_bars.push((layer.clone(), bar));
         let c = theme::layer_bar_color(label_of(stage, layer), selected);
         let p = ui.painter().with_clip_rect(graph);
-        PAINT.get()(
-            &p,
-            bar,
-            c,
-            selected,
-            theme::skin_style().timeline.bar_radius,
-        );
+        let (paint, radius) = PAINT.get();
+        paint(&p, bar, c, selected, radius);
         let edge = 5.0;
         // An edge is caught from just outside the bar, too.
         let resp = ui
