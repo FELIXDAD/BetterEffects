@@ -2808,6 +2808,84 @@ mod tests {
         assert!(names.iter().any(|n| n == "Again"), "{names:?}");
     }
 
+    // AE 26.2.1, a 640 x 360 solid with Numbers at its defaults. Look up controls by their
+    // displayed identities, but check the file by the original stream IDs.
+    #[test]
+    fn numbers_edits_only_change_the_selected_ae_stream() {
+        use bae_model::{AuthorId, CommandRegistry, PrimType, Value, effect::param_attr};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Numbers.aep");
+        let mut bytes = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(
+            &include_bytes!("../../bae-interop-ae/tests/aep/numbers.aep.gz")[..],
+        );
+        std::io::Read::read_to_end(&mut packed, &mut bytes).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
+        let def = defs("ADBE Numbers2").unwrap();
+        let (opened, (source, report)) = load_ae(&path, &defs).unwrap();
+        assert!(
+            report
+                .entries
+                .iter()
+                .all(|e| !e.detail.contains("another type")),
+            "{report:?}"
+        );
+        let (mut project, mut source) = (opened.project, Some(source));
+        let registry = CommandRegistry::with_builtins();
+        let read = |stage: &Stage| {
+            let effect = stage.prims_of(&PrimType::EFFECT)[0].clone();
+            let prim = stage.prim(&effect).unwrap();
+            (1..=14)
+                .map(|id| prim.attr(&param_attr(id)).cloned())
+                .collect::<Vec<_>>()
+        };
+        let effect = project.stage.prims_of(&PrimType::EFFECT)[0].clone();
+        let mut expected = read(&project.stage);
+        for (index, attr) in expected.iter().enumerate() {
+            let param = def.param(index as u32 + 1).unwrap();
+            assert_eq!(
+                attr.as_ref().and_then(|a| a.value.as_ref()),
+                param.default.as_ref(),
+                "{}",
+                param.name
+            );
+        }
+        for (name, id, value) in [
+            ("Size", 6, Value::Float(55.)),
+            ("Proportional Spacing", 11, Value::Bool(false)),
+            ("Position", 7, Value::Vec2([120., 80.])),
+            ("Stroke Width", 13, Value::Float(2.5)),
+            ("Stroke Color", 14, Value::Color([0., 1., 0., 1.])),
+        ] {
+            let p = def.params.iter().find(|p| p.name == name).unwrap();
+            let attr = param_attr(p.id);
+            let edit = serde_json::json!({"path":effect, "attr":attr, "value":value});
+            registry
+                .execute(&mut project.stage, &AuthorId::system(), "attr.set", edit)
+                .unwrap();
+            let new = Some(bae_model::AttrSpec::with_value(value));
+            assert_ne!(expected[id - 1], new, "{name} must change");
+            expected[id - 1] = new;
+            save_ae(&project, &mut source, &path).unwrap();
+            let saved = std::fs::read(&path).unwrap();
+            for id in [3, 4, 6, 10, 13] {
+                let key = format!("ADBE Numbers2-{id:04}");
+                let kinds: Vec<_> = saved
+                    .windows(64)
+                    .filter(|w| w.starts_with(key.as_bytes()) && &w[40..44] == b"pard")
+                    .map(|w| w[63])
+                    .collect();
+                assert!(
+                    !kinds.is_empty() && kinds.iter().all(|&k| k == if id == 4 { 1 } else { 2 }),
+                    "{key} {kinds:?}"
+                );
+            }
+            let (again, _) = load_ae(&path, &defs).unwrap();
+            assert_eq!(read(&again.project.stage), expected, "{name}");
+        }
+    }
+
     /// A parameter that cannot be written does not cost the project what BAE does not know of
     /// the file: the effect stays there as it was, nothing is written anew, and the user hears it.
     #[test]

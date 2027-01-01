@@ -109,6 +109,8 @@ objc2-foundation = { workspace = true, features = ["NSArray", "NSError", "NSGeom
 cc.workspace = true
 
 [dev-dependencies]
+# Independently re-encode the About page QR codes in tests only.
+qrcodegen = "1.8.0"
 # Signs test extensions as ZXPSignCmd does (bae-cep's test key).
 bae-cep = { workspace = true, features = ["test-signing"] }
 # Two documents sharing a project through a running hub (document tests).

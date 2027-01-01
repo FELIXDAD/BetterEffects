@@ -1191,9 +1191,21 @@ impl RunState<'_, '_, '_> {
                 .flatten()
         });
         let (value_type, interpolates) = match sampled {
+            _ if attr == "marker" => ("MARKER", false),
             _ if self.is_layer_param(path, attr) => ("LAYER_INDEX", false),
             _ if self.is_path_param(path, attr) => ("MASK_INDEX", false),
+            // Menus also store integers. Only a slider counts between keys,
+            // including when the instance still uses its implicit default.
+            Some(Value::Int(_)) | None
+                if self.effect_param(path, attr, |p| {
+                    !p.flags.cannot_animate
+                        && matches!(p.kind, bae_model::ParamKind::Slider { integer: true, .. })
+                }) == Some(true) =>
+            {
+                ("OneD", true)
+            }
             None => ("NO_VALUE", false),
+            Some(Value::Time(_)) if attr == "time_remap" => ("OneD", true),
             Some(Value::Float(_) | Value::FloatList(_)) => ("OneD", true),
             Some(Value::Int(_) | Value::Bool(_) | Value::Enum(_)) => ("OneD", false),
             Some(Value::Vec2(_)) => (if spatial { "TwoD_SPATIAL" } else { "TwoD" }, true),
@@ -1715,6 +1727,26 @@ impl RunState<'_, '_, '_> {
             props: self.selected_props.clone(),
             ..Default::default()
         };
+        // A layer marker is a prim, not a key in an attribute spec. Scripts
+        // see all selected markers on a layer as keys of one Marker property.
+        for group in &self.selected_groups {
+            if self
+                .stage()
+                .prim(group)
+                .is_some_and(|p| p.is_a(&PrimType::MARKER))
+                && let Some(layer) = query::owning_layer(self.stage(), group)
+            {
+                if !rows.layers.contains(&layer) {
+                    rows.layers.push(layer.clone());
+                }
+                let prop = (layer, "marker".to_owned());
+                if !rows.props.contains(&prop) {
+                    rows.props.push(prop);
+                }
+            } else {
+                rows.groups.push(group.clone());
+            }
+        }
         if self.selected_keys.ordered.is_empty() {
             return rows;
         }
@@ -1731,6 +1763,21 @@ impl RunState<'_, '_, '_> {
                 seen.insert(prop);
                 if !explicit.contains(&prop) {
                     rows.props.push((key.path.clone(), key.attr.clone()));
+                }
+                // Include containing groups for a key-only selection without
+                // making those groups targets for Delete in the timeline.
+                for path in std::iter::once(key.path.clone())
+                    .chain(key.path.ancestors())
+                    .take_while(|p| *p != layer)
+                {
+                    if self.stage().prim(&path).is_some_and(|p| {
+                        p.is_a(&PrimType::SHAPE_GROUP)
+                            || p.is_a(&PrimType::MASK)
+                            || p.is_a(&PrimType::EFFECT)
+                    }) && !rows.groups.contains(&path)
+                    {
+                        rows.groups.push(path);
+                    }
                 }
                 if layers.insert(layer.clone()) {
                     rows.layers.push(layer);
@@ -1893,7 +1940,7 @@ impl RunState<'_, '_, '_> {
                         "zh": zh.map(|(_, name)| name),
                         "matchName": p.match_name,
                         "attr": bae_model::effect::param_attr(p.id),
-                        "range": param_range(&p.kind),
+                        "range": param_range(p),
                         "menu": match &p.kind {
                             bae_model::ParamKind::Popup { options } => json!(options),
                             _ => Json::Null,
@@ -1926,8 +1973,9 @@ impl RunState<'_, '_, '_> {
 
 /// What AE says of an effect parameter's least and greatest value and unit
 /// (`property_data.js` has the other properties').
-fn param_range(kind: &bae_model::ParamKind) -> Json {
+fn param_range(param: &bae_model::EffectParamDef) -> Json {
     use bae_model::ParamKind;
+    let kind = &param.kind;
     let plain = |unit: &str, expression: bool| json!({"unit": unit, "varies": expression, "expression": expression});
     let range = |unit: &str| match kind.range() {
         Some([min, max]) => {
@@ -1936,14 +1984,20 @@ fn param_range(kind: &bae_model::ParamKind) -> Json {
         None => plain(unit, true),
     };
     match kind {
-        ParamKind::Slider { display, .. } => {
+        ParamKind::Slider {
+            display, integer, ..
+        } => {
             let unit = match display.as_str() {
                 "percent" | "fraction" => "%",
                 "pixels" => "px",
                 "degrees" => "deg",
                 _ => "",
             };
-            range(unit)
+            let mut limits = range(unit);
+            if *integer && param.flags.cannot_animate {
+                limits["varies"] = json!(false);
+            }
+            limits
         }
         ParamKind::Checkbox | ParamKind::Popup { .. } | ParamKind::Color => range(""),
         ParamKind::Angle => plain("deg", true),
@@ -2273,7 +2327,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 "activeComp": s.active_comp().map(PrimPath::as_str),
                 "selected": rows.layers,
                 "selectedProps": rows.props,
-                "selectedGroups": s.selected_groups.iter().map(PrimPath::as_str).collect::<Vec<_>>(),
+                "selectedGroups": rows.groups,
                 "selectedItems": s.selected_items.iter().filter(|i| s.stage().has_prim(i)).map(PrimPath::as_str).collect::<Vec<_>>(),
                 "version": env!("CARGO_PKG_VERSION"),
                 "file": s.file,
