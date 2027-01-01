@@ -1,0 +1,43 @@
+name: Check layer trim, markers and the shared atlas
+on:
+  push:
+    branches: [tmp/short-bars-019-perf*]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  BAE_GPU_VALIDATION: "0"
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: System libraries
+        run: |
+          mkdir -p reports
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core libasound2-dev libudev-dev pkg-config
+      - name: Time interleaved timeline batches on one processor
+        run: |
+          bash tools/ci/check-bars.sh 2>&1 | tee reports/perf.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: timeline-checks
+          path: reports
+          retention-days: 3
