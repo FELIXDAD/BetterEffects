@@ -386,7 +386,7 @@ impl Market {
         found: &Found,
         catalog: Option<&Catalog>,
         stop: &AtomicBool,
-        at: &dyn Fn(u64),
+        at: &dyn Fn(bae_platform::download::Progress),
     ) -> Result<Staged, Problem> {
         let repository = &found.repository;
         let staged = match &found.note {
@@ -415,7 +415,7 @@ impl Market {
         &self,
         found: &Found,
         stop: &AtomicBool,
-        at: &dyn Fn(u64),
+        at: &dyn Fn(bae_platform::download::Progress),
     ) -> Result<Staged, Problem> {
         let (site, repository) = (&self.source.github, &found.repository);
         let tag = encoded(&found.tag);

@@ -22,7 +22,7 @@ mod install;
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub use download::Progress;
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use install::{DOWNLOAD, install};
+pub use install::{ARCHIVE, DOWNLOAD, install};
 mod pixels;
 mod queue;
 mod reader;

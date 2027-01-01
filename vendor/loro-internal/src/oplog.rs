@@ -1779,11 +1779,6 @@ impl OpLog {
             .flush_and_compact(self.dag.vv(), self.dag.frontiers());
     }
 
-    /// BAE patch: see `ChangeStore::flush_some`.
-    pub(crate) fn flush_change_blocks(&self, from: Option<ID>, limit: usize) -> Option<ID> {
-        self.change_store.flush_some(from, limit)
-    }
-
     #[inline]
     pub fn change_store_kv_size(&self) -> usize {
         self.change_store.kv_size()
