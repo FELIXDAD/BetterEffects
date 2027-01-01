@@ -531,15 +531,16 @@ fn sync(
         }
     };
     let max_incoming = transport.peer_max_incoming();
+    let token = grant.name.clone();
     let link = PeerLink::new(transport, access, shared.config.peer_timeout);
     #[cfg(feature = "team")]
     let link = {
         let mut link = link;
-        link.revoked = grant.revoked;
+        link.live = Some(shared.members.connected(id, grant));
         link
     };
     let info = PeerInfo {
-        token: grant.name.clone(),
+        token,
         access,
         addr,
         connected: SystemTime::now(),

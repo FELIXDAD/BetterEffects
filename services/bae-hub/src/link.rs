@@ -1,10 +1,7 @@
 //! [`PeerLink`]: one client connection as the relay sees it.
 
 #[cfg(feature = "team")]
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use std::time::Duration;
 
 use bae_sync::{HubTransport, Message, SyncError, Transport};
@@ -36,17 +33,13 @@ pub(crate) struct PeerLink {
     access: Access,
     dropped_writes: u64,
     #[cfg(feature = "team")]
-    pub(crate) revoked: Option<Arc<AtomicBool>>,
+    pub(crate) live: Option<Arc<crate::members::Live>>,
 }
 
 impl PeerLink {
     #[cfg(feature = "team")]
     fn check_access(&self) -> Result<(), SyncError> {
-        if self
-            .revoked
-            .as_ref()
-            .is_some_and(|r| r.load(Ordering::Acquire))
-        {
+        if self.live.as_ref().is_some_and(|link| link.revoked()) {
             return Err(SyncError::Hub("membership revoked".into()));
         }
         Ok(())
@@ -59,7 +52,7 @@ impl PeerLink {
             access,
             dropped_writes: 0,
             #[cfg(feature = "team")]
-            revoked: None,
+            live: None,
         }
     }
 }
@@ -94,6 +87,10 @@ impl Transport for PeerLink {
             self.check_access()?;
             match self.inner.recv()? {
                 Some(msg) => {
+                    #[cfg(feature = "team")]
+                    if self.live.as_ref().is_some_and(|link| !link.accepts(&msg)) {
+                        continue;
+                    }
                     if self.access == Access::Read && is_write(&msg) {
                         if self.dropped_writes == 0 {
                             tracing::info!("read-only client sent edits; dropping them");
