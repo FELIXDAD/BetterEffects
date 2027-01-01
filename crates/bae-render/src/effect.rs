@@ -823,8 +823,9 @@ pub struct EffectParams<'a> {
     /// Echo after the effect does at earlier times.
     pub aside: bool,
     /// Comp times rendered next, in order (export, RAM preview), when the
-    /// effect is in the rendered comp at its time: an effect may start on
-    /// them now ([`crate::graph::CompFrames::next_times`]).
+    /// effect is in the rendered comp at its time. When preparing the next
+    /// input of a second instance on the same layer, this can contain the
+    /// following time even with [`Self::aside`] set. See [`crate::graph::CompFrames::next_times`].
     pub ahead: &'a [Time],
     /// Comp-time seconds per layer-time second (AE time stretch).
     pub layer_time_scale: f64,
