@@ -27,7 +27,7 @@ fn v2_skins_use_classic_defaults_and_validate_before_activation() {
     }
 }
 
-/// Every preset but Adobe (AE's measured look, kept as it is).
+/// Every preset but Classic (AE's measured look, kept as it is).
 fn designed() -> impl Iterator<Item = &'static Skin> {
     presets().iter().filter(|s| s.id != ADOBE)
 }
@@ -376,7 +376,7 @@ fn look_maps_each_token_to_its_role() {
     assert!(luminance(light.map(color::PANEL_DARK_TEXT)) < 0.1);
 }
 
-/// Duplicating the Adobe skin as a custom one keeps AE's look.
+/// Duplicating the Classic skin as a custom one keeps AE's look.
 #[test]
 fn adobe_palette_maps_tokens_to_themselves() {
     let look = Look::new(skin(ADOBE));
@@ -454,7 +454,7 @@ fn a_partial_file_takes_the_rest_from_its_base() {
 
 #[test]
 fn key_colors_move_their_family() {
-    let mut s = skin("bae").clone();
+    let mut s = skin("indigo-night").clone();
     let before = s.colors;
     let new_panel = Color32::from_rgb(0x2a, 0x1d, 0x1d);
     s.set_key_color(KeyColor::Background, new_panel);
@@ -472,11 +472,11 @@ fn key_colors_move_their_family() {
     assert!(s.light, "a light background makes a light skin");
 
     // A light accent gets dark text on its buttons.
-    let mut s = skin("bae").clone();
+    let mut s = skin("indigo-night").clone();
     s.set_key_color(KeyColor::Accent, Color32::from_rgb(0xff, 0xd0, 0x60));
     assert_eq!(s.colors.accent, Color32::from_rgb(0xff, 0xd0, 0x60));
     assert!(contrast(s.colors.on_accent, s.colors.accent_fill) >= 4.5);
-    assert_eq!(s.colors.playhead, skin("bae").colors.playhead);
+    assert_eq!(s.colors.playhead, skin("indigo-night").colors.playhead);
 }
 
 #[test]
@@ -490,6 +490,55 @@ fn color_math_matches_known_values() {
     ] {
         let (l, a, b) = oklab(c);
         assert_eq!(from_oklab(l, a, b), c);
+    }
+}
+
+#[test]
+fn versioned_metrics_and_assets_round_trip_and_bind_together() {
+    use crate::theme;
+    let text = "skin_version = 2
+[shape]
+density = 'compact'
+[parts]
+header_fill = '#232326'
+tab_ink = '#fd3701'
+[timeline]
+row_height = 25
+[layout]
+center = ['composition']
+toolbar = ['Pen']
+[icons]
+Eye = 'icons/Eye.svg'
+[background]
+file = 'background.jpg'";
+    let skin = Skin::from_toml("custom-2", text).unwrap();
+    let data = bae_prefs::skin::resolve_toml(text).unwrap();
+    assert_eq!(data.assets, ["icons/Eye.svg", "background.jpg"]);
+    assert_eq!(data.extension.layout.toolbar[0], "Pen");
+    assert_eq!(data.extension.layout.toolbar.len(), 17);
+    assert_eq!(skin.style(), data.extension.style);
+    assert_eq!(skin, Skin::from_json(&skin.id, &skin.to_json()).unwrap());
+    assert_eq!(skin, Skin::from_toml(&skin.id, &skin.to_toml()).unwrap());
+    let look = Look::new(&skin);
+    assert_eq!(look.map(color::SKIN_HEADER_FILL), rgb(35, 35, 38));
+    assert_eq!(look.map(color::SKIN_TAB_INK), rgb(253, 55, 1));
+    let before = theme::skin_style();
+    theme::with_skin_style(skin.style(), || {
+        assert_eq!(theme::skin_style().shape.density, Density::Compact);
+        assert_eq!(theme::skin_style().timeline.row_height, 25.0);
+    });
+    assert_eq!(theme::skin_style(), before);
+}
+
+#[test]
+fn publication_checks_run_after_inheritance() {
+    let bad = "skin_version = 2\n[colors]\ntext = '#1d1d1d'";
+    let data = bae_prefs::skin::resolve_toml(bad).unwrap();
+    assert!(data.issues.iter().any(|e| e.contains("text on panel")));
+    for preset in designed() {
+        let text = preset.to_toml();
+        let data = bae_prefs::skin::resolve_toml(&text).unwrap();
+        assert!(data.issues.is_empty(), "{} {:?}", preset.id, data.issues);
     }
 }
 
@@ -510,6 +559,12 @@ fn skin_ids_survive_the_name_change() {
         let custom = Skin::from_toml("custom-1", text).unwrap();
         assert_eq!(custom.colors, night.colors);
         assert_eq!(custom.labels, night.labels);
+        let stored = serde_json::json!({"base": custom.base});
+        assert_eq!(
+            Skin::from_json("custom-1", &stored).unwrap().colors,
+            night.colors
+        );
+        let imported = bae_prefs::skin::resolve_toml(text).unwrap();
+        assert_eq!(imported.base, "indigo-night");
     }
 }
-

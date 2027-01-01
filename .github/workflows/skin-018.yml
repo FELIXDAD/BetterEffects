@@ -1,15 +1,17 @@
-name: Skin red-base
+name: Skin linux1
 on:
   push:
-    branches: [tmp/skin-018-red-base]
+    branches: [tmp/skin-018-linux1]
 permissions:
   contents: read
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   verify:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 75
     defaults:
       run:
@@ -17,19 +19,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 2
       - run: rustup toolchain install || rustup show
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: x86_64-pc-windows-msvc-build
+          shared-key: x86_64-unknown-linux-gnu-build
           save-if: false
-      - name: Confirm the two regressions
+      - name: Confirm both failures on the old reader
         run: |
-          set +e
-          cargo test --locked -p bae-ui --lib -- skin::tests::v2_skins_use_classic_defaults skin::tests::skin_ids_survive > result.log 2>&1
-          rc=$?
-          set -e
+          git checkout --detach "$GITHUB_SHA~1"
+          status=0
+          cargo test --locked -p bae-ui --lib -- skin::tests::v2_skins_use_classic_defaults skin::tests::skin_ids_survive > result.log 2>&1 || status=$?
           tail -70 result.log
-          test "$rc" = 101
+          test "$status" = 101
           grep -F 'v2_skins_use_classic_defaults_and_validate_before_activation ... FAILED' result.log
           grep -F 'skin_ids_survive_the_name_change ... FAILED' result.log
+      - name: Switch to the proposed reader
+        run: git checkout --detach "$GITHUB_SHA"
+      - name: Check shared and UI targets
+        run: cargo clippy --locked -p bae-prefs -p bae-ui --all-targets -- -D warnings
+      - name: Check static icon parsing
+        if: always() && !cancelled()
+        run: cargo test --locked -p bae-prefs --features skin --lib -- skin::icon::tests
+      - name: Check presets, switching, the existing atlas, and preferences
+        if: always() && !cancelled()
+        run: cargo test --locked -p bae-ui --lib -- skin::tests icons::vector::tests settings::tests::skins_duplicate

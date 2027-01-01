@@ -30,7 +30,7 @@ const AA: f32 = 4.5;
 impl SettingsDialog {
     pub(super) fn skin_control(&mut self, ui: &mut Ui) {
         let skins = skin::all(&self.draft);
-        let current = self.draft.str(keys::SKIN).to_owned();
+        let current = skin::selection_id(&self.draft).to_owned();
         let mut index = skins.iter().position(|s| s.id == current).unwrap_or(0);
         let names: Vec<&str> = skins.iter().map(Skin::display_name).collect();
         let presets = skin::presets().len();
@@ -75,7 +75,8 @@ impl SettingsDialog {
             self.custom_skin_editor(ui, selected);
         } else if selected.id != skin::ADOBE {
             ui.label(
-                RichText::new(tr("Color Theme applies to the Adobe skin.")).color(color::TEXT_DIM),
+                RichText::new(tr("Color Theme applies to the Classic skin."))
+                    .color(color::TEXT_DIM),
             );
         }
         ui.add_space(4.0);
@@ -221,7 +222,7 @@ impl SettingsDialog {
     /// The selected skin for Export…: a file name (without extension) and
     /// the file's text.
     pub fn skin_to_export(&self) -> Option<(String, String)> {
-        let id = self.draft.str(keys::SKIN);
+        let id = skin::selection_id(&self.draft);
         let skin = skin::all(&self.draft).into_iter().find(|s| s.id == id)?;
         let stem: String = skin
             .display_name()
