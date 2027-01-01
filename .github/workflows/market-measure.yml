@@ -1,0 +1,35 @@
+name: Market release bytes combined
+on:
+  push:
+    branches: [tmp/market018-combined]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+        shell: bash
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure full
+        shell: bash
+        run: |
+          git checkout -q 50a4329f24ae219c4537d0223fd870c7f042714b
+          cargo xtask size --no-breakdown --json size-full.json || test -s size-full.json
+          echo "SIZE full $(stat -c %s target/release/bae.exe)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bytes
+          path: size-*.json
