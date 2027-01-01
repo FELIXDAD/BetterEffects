@@ -361,7 +361,7 @@ incremental = false
 # Cold-path dependencies are optimized for size (ARCHITECTURE §11): CLI, MCP/async
 # runtime, JSON and schemas, archives and hashing, menus/clipboard, URL/Unicode tables,
 # image codecs used at import time, and BAE's own UI/agent/platform glue. Per-frame paths (wgpu, naga, vello, egui painting,
-# loro, bae-render/bae-anim, the png export encoder) keep opt-level 3. Measured in the PR that added this.
+# loro-internal, bae-render/bae-anim, the png export encoder) keep opt-level 3. Measured in the PR that added this.
 # The application crate itself (apps/bae). Its level is also the level of the last
 # step of the whole program: with `lto = "fat"` the crates come unvectorized and
 # the link optimizes all of them together, as the binary's package says. At "s"
@@ -438,6 +438,26 @@ opt-level = "s"
 [profile.release.package.bae-package]
 opt-level = "z"
 [profile.release.package.bae-sync]
+opt-level = "s"
+# Keep loro-internal at 3 for edits, merges and undo. Optimize only its support
+# crates and the public wrapper for size.
+[profile.release.package.generic-btree]
+opt-level = "s"
+[profile.release.package.loro]
+opt-level = "s"
+[profile.release.package.loro-common]
+opt-level = "s"
+[profile.release.package.loro-delta]
+opt-level = "s"
+[profile.release.package.loro-kv-store]
+opt-level = "s"
+[profile.release.package.loro-rle]
+opt-level = "s"
+[profile.release.package.loro-thunderdome]
+opt-level = "s"
+[profile.release.package.loro_fractional_index]
+opt-level = "s"
+[profile.release.package.serde_columnar]
 opt-level = "s"
 # The Version History panel (UI, like bae-ui). Not bae-interop-ai or bae-interop-psd:
 # measured larger at "s" (+87 KB, +25 KB). (2026-12-19 size cleanup.)
