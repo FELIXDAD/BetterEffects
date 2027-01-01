@@ -5168,3 +5168,34 @@ fn expression_diagnostic_names_the_effect_and_parameter() {
     let text = crate::viewer::errors::describe(&fx.stage, &error);
     assert!(text.contains("Slider Control ▸ Slider"), "{text}");
 }
+
+#[test]
+fn feedback019_effect_category_and_effect_highlight_inside_their_rows() {
+    let mut fx = Fx::new();
+    fx.comp_with_layer();
+    let mut panel = browser::EffectsPanel::default();
+    panel.search("Gaussian Blur");
+    let draw =
+        |panel: &mut browser::EffectsPanel, events| fx.frame_with_input("effects", panel, events).1;
+    let label = |out: &egui::FullOutput, name: &str| {
+        out.shapes
+            .iter()
+            .rev()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let before = draw(&mut panel, vec![]);
+    let category = category_title("Blur & Sharpen");
+    let name = effect_name("ADBE Gaussian Blur 2", None);
+    for text in [category, name.as_str()] {
+        let r = label(&before, text);
+        let point = r.center();
+        let out = draw(&mut panel, vec![egui::Event::PointerMoved(point)]);
+        assert_eq!(label(&out, text), r);
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(boxed)
+            if boxed.rect.contains(point) && boxed.rect.height() <= 26. && boxed.fill != egui::Color32::TRANSPARENT)), "no hover on {text}");
+    }
+}
