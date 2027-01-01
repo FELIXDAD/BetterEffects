@@ -1,0 +1,109 @@
+name: Recheck panel scripts and plug-in calls on windows
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-windows*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 40
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install || rustup show
+          cp tools/ci/measure.py tools/windows/{probe_draw,cep_probe}.py "$RUNNER_TEMP/"
+          echo "FIXED=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          echo "BASE=329a08593b17a80772a053f87ad8b4e58d1880a3" >> "$GITHUB_ENV"
+          mkdir -p .cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Recheck callbacks and panel interactions
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cases="scripts_find_registered_plugin_commands custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click a_drawn_custom_button_paints_and_acts_once a_failed_panel_releases_progress_before_drawing an_already_shown_palette_can_close_before_its_first_draw_after_an_error errors_identify_the_file_and_line_in_panels the_first_page_warning_already_paints_its_message modal_dialog_extensions_open_as_modal_dialogs shift_deselecting_the_last_slider_key_keeps_its_row_and_effect shift_releases_keys_but_keeps_their_property_rows_and_layer script_selection_lists_the_mask_and_path_without_the_outer_shape_group script_selection_lists_the_same_mesh_and_pin_rows_as_the_timeline picture_controls_read_the_image_before_listening_for_clicks a_dialog_that_raises_an_alert_goes_on_after_it plugin_palette_edits_selected_text_in_one_step_or_just_the_defaults info_messages_cross_the_wire_in_command_order palette_slots_coalesce_without_overwriting_other_colors list_identity_skips_stream_payload_and_preserves_every_checkout a_list_has_the_number_of_what_is_in_it both_sides_hold_the_same_lists effect_activity_from_open_to_close_is_local_to_the_live_context disabled_context_survives_another_panel_but_not_its_close premiere_ui_hints_do_not_change_ae_parameter_definitions the_list_has_what_the_runner_knows what_was_compared_is_there suites_are_given_as_ae_gives_them foreground_returns_only_to_the_saved_window"
+          cargo test --locked -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-script -p bae-extendscript -p bae-ui-motion -p bae-shell --lib --no-fail-fast -- $cases --test-threads=1 --nocapture 2>&1 | tee results/focused.log
+          for test in $cases; do grep -F "$test ..." results/focused.log; done
+      - name: Recheck script API
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-script --test scripts -- key_selected_reports_the_actual_index_range scriptui_custom_controls_work 2>&1 | tee results/scripts.log
+          grep -F 'test result: ok. 2 passed' results/scripts.log
+      - name: Record native interface results
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib interface::list -- --ignored --nocapture > results/tables.log
+          python crates/bae-aex-runner/gen/interface.py ~/.cargo/registry/src/*/after-effects-sys-0.4.0 results/tables.log
+          python crates/bae-aex-runner/gen/table.py
+          cp target/aex-interface-bae.tsv docs/reference/ae/plugin-interface.tsv docs/spec/aex-interface.tsv results/
+      - name: Probe the optional foreground suite and compare three exported frames
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example asks_facts --example window_answers
+          cargo test --locked -p bae-aex-runner --test export_facts --test suites --no-fail-fast -- optional_windows_keep_working_without_a_desktop_host three_exported_frames_match_sending_facts_from_the_start --nocapture 2>&1 | tee results/export.log
+          grep -F 'request to first setup with facts:' results/export.log
+      - name: Lint changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-script -p bae-extendscript -p bae-ui-motion -p bae-shell --no-deps --all-targets --message-format short -- -D warnings 2>&1 | tee results/lint.log
+      - name: Measure both executables
+        id: after
+        if: always() && !cancelled()
+        run: |
+          git restore --worktree -- .cargo/config.toml docs/reference/ae/plugin-interface.tsv docs/spec/aex-interface.tsv
+          python -u "$RUNNER_TEMP/measure.py" fixed "$FIXED"
+      - name: Real panel fixtures
+        if: always() && steps.after.outcome == 'success' && !cancelled()
+        run: |
+          set -euo pipefail
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          cp "$RUNNER_TEMP/probe_draw.py" "$RUNNER_TEMP/cep_probe.py" tools/windows/
+          mkdir -p screenshots
+          failed=0
+          python -u tools/windows/probe_draw.py 2>&1 | tee results/button.log || failed=1
+          python -u tools/windows/cep_probe.py dist/fixed/bae.exe screenshots 2>&1 | tee results/page.log || failed=1
+          exit "$failed"
+      - name: Same machine baseline
+        if: always() && steps.after.outcome == 'success' && !cancelled()
+        run: python -u "$RUNNER_TEMP/measure.py" base "$BASE"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclaim-pair
+          path: dist/
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclaim-images
+          path: screenshots/**/*.png
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclaim-windows
+          path: results
+          retention-days: 3
+          if-no-files-found: error
