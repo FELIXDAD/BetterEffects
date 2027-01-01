@@ -7,10 +7,35 @@
   var CONTROLS = /^(panel|tabbedpanel|tab|group|button|iconbutton|image|statictext|edittext|checkbox|radiobutton|dropdownlist|listbox|treeview|scrollbar|slider|progressbar)$/;
 
   // ---- images ----------------------------------------------------------------
-  // A source is PNG bytes in a string (as scripts embed their icons), a path or a
+  // A source is PNG or JPEG bytes in a string (embedded icons), a path or a
   // File. Each gets a number; a tree sends the sources the host has not had yet.
   var imageIds = new Map(), imageList = [], imagesSent = 0;
-  function readPng(path) {
+  function format(data) {
+    if (!data) return "";
+    if (data.charCodeAt(0) === 0x89 && data.substr(1, 3) === "PNG") return "PNG";
+    if (data.charCodeAt(0) === 0xff && data.charCodeAt(1) === 0xd8 && data.charCodeAt(2) === 0xff) return "JPEG";
+    return "";
+  }
+  // Inspect the retained bytes, never the file a second time. A script can
+  // delete that file as soon as it has called ScriptUI.newImage().
+  function imageSize(data) {
+    function word(i) { return data.charCodeAt(i) * 256 + data.charCodeAt(i + 1); }
+    if (format(data) === "PNG" && data.length >= 24 && data.substr(12, 4) === "IHDR")
+      return new Dimension(word(16) * 65536 + word(18), word(20) * 65536 + word(22));
+    if (format(data) === "JPEG") {
+      // Skip marker segments until SOF. Do not scan the compressed pixels.
+      for (var i = 2; i + 4 <= data.length && data.charCodeAt(i) === 255;) {
+        while (data.charCodeAt(i) === 255) i++;
+        var marker = data.charCodeAt(i++), length = word(i);
+        if (marker === 0xda || marker === 0xd9 || !(length >= 2 && i + length <= data.length)) break;
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc && length >= 7)
+          return new Dimension(word(i + 5), word(i + 3));
+        i += length;
+      }
+    }
+    return new Dimension(0, 0);
+  }
+  function readPicture(path) {
     if (typeof g.File !== "function" || !path) return null;
     try {
       var f = new g.File(path);
@@ -18,7 +43,7 @@
       if (!f.open("r")) return null;
       var data = f.read();
       f.close();
-      if (data.charCodeAt(0) === 0x89 && data.substr(1, 3) === "PNG") return data;
+      if (format(data)) return data;
     } catch (e) {}
     return null;
   }
@@ -26,41 +51,49 @@
     if (typeof g.File !== "function") return s;
     try { return new g.File(s).fsName; } catch (e) { return s; }
   }
-  function imageSource(v) {
+  function imageSource(v, resolved) {
     if (v && typeof v === "object" && typeof v.fsName === "string") {
-      var fileBytes = readPng(v.fsName);
+      var fileBytes = readPicture(v.fsName);
       return fileBytes !== null ? { data: fileBytes } : { path: v.fsName };
     }
     var s = String(v);
-    if (s.charCodeAt(0) === 0x89 && s.substr(1, 3) === "PNG") return { data: s };
-    var path = imagePath(s);
-    var pathBytes = readPng(path);
+    if (format(s)) return { data: s };
+    var path = resolved || imagePath(s);
+    var pathBytes = readPicture(path);
     return pathBytes !== null ? { data: pathBytes } : { path: path };
   }
-  function imageId(v) {
+  function imageId(v, resolved) {
     if (v === undefined || v === null || v === "") return null;
-    var src = imageSource(v), key = src.data !== undefined ? "d" + src.data : "p" + src.path;
+    var src = imageSource(v, resolved), key = src.data !== undefined ? "d" + src.data : "p" + src.path;
     if (!imageIds.has(key)) { imageIds.set(key, imageList.length); imageList.push(src); }
     return imageIds.get(key);
   }
   function ScriptUIImage(normal, disabled, pressed, rollover) {
+    var path = normal && normal.fsName;
+    var name = typeof normal === "string" && !format(normal) ? normal : "";
+    this._name = path ? path.split(/[\\/]/).pop() : name;
+    this._pathname = path || (name ? imagePath(name) : "");
     this.normal = normal;
     this.disabled = disabled;
     this.pressed = pressed;
     this.rollover = rollover;
     // Capture image bytes eagerly so temporary files removed right after
     // `ScriptUI.newImage(file)` still display.
-    this._states = { normal: imageId(normal) };
+    this._states = { normal: imageId(normal, this._pathname) };
     if (disabled !== undefined && disabled !== null) this._states.disabled = imageId(disabled);
     if (pressed !== undefined && pressed !== null) this._states.pressed = imageId(pressed);
     if (rollover !== undefined && rollover !== null) this._states.rollover = imageId(rollover);
   }
-  // The states of an `image`/`icon` value: a ScriptUI image, or one source.
-  function imageStates(v) {
-    if (v === undefined || v === null || v === "") return null;
-    if (v instanceof ScriptUIImage) return v._states;
-    return { normal: imageId(v) };
-  }
+  // AE 26 keeps the input string as the name but a File's basename.
+  // The display source can be shared by two files with different names.
+  Object.defineProperties(ScriptUIImage.prototype, {
+    format: { get: function () { return format((imageList[this._states.normal] || {}).data); } },
+    size: { get: function () {
+      return this._size || (this._size = imageSize((imageList[this._states.normal] || {}).data));
+    } },
+    name: { get: function () { return this._name; } },
+    pathname: { get: function () { return this._pathname; } }
+  });
 
   // ---- graphics: the colors of a control ---------------------------------------
   function ScriptUIGraphics() {
@@ -135,7 +168,8 @@
     gr._drawn = [];
     gr.currentPath = null;
     try {
-      c.onDraw({ mouseOver: !!c._over, leftButtonPressed: !!c._pressed, middleButtonPressed: false, rightButtonPressed: false,
+      c.onDraw({ mouseOver: !!c._over, leftButtonPressed: !!c._pressed && !c._button,
+        middleButtonPressed: !!c._pressed && c._button === 1, rightButtonPressed: !!c._pressed && c._button === 2,
         hasFocus: false, altKeyPressed: keys.altKey, cmdKeyPressed: keys.metaKey, ctrlKeyPressed: keys.ctrlKey,
         shiftKeyPressed: keys.shiftKey, capsLockKeyPressed: false, numLockKeyPressed: false });
       return gr._drawn;
@@ -191,7 +225,7 @@
     this._selection = null;
     this.properties = options || {};
     this.helpTip = "";
-    this.image = null;
+    if (this.type === "image" || this.type === "iconbutton") this._title = "";
     var items = Array.isArray(text) ? text : this.properties.items;
     if (Array.isArray(items)) items.forEach(function (s) { this.add("item", s); }, this);
   }
@@ -205,8 +239,9 @@
   Object.defineProperty(Control.prototype, "image", {
     get: function () { return this._image; },
     set: function (v) {
-      this._image = v;
-      this._icon = imageStates(v);
+      var empty = v === undefined || v === null || v === "";
+      this._image = empty ? undefined : v instanceof ScriptUIImage ? v : new ScriptUIImage(v);
+      this._icon = empty ? null : this._image._states;
     }
   });
   Object.defineProperty(Control.prototype, "icon", {
@@ -608,7 +643,7 @@
     switch (c.type) {
       case "button": return [Math.max(80, w + 28), 31];
       case "iconbutton": return [37, 37];
-      case "image": return [0, 0];
+      case "image": return c.image ? [c.image.size.width, c.image.size.height] : [0, 0];
       case "checkbox": case "radiobutton": return [w + 28, 23];
       case "edittext":
         var chars = c.characters || c.properties.characters;
@@ -830,6 +865,14 @@
     Class.prototype.constructor = Class;
     expose(Class, Class.prototype.constructor.name);
   });
+  // A title remains text even on a picture control. Only icon aliases image.
+  [Image, IconButton].forEach(function (Class) {
+    Object.defineProperty(Class.prototype, "title", {
+      get: function () { return this._title; },
+      set: function (v) { this._title = String(v); }
+    });
+  });
+  Object.defineProperty(ListItem.prototype, "image", Object.getOwnPropertyDescriptor(Control.prototype, "image"));
   classes.panel = Panel;
   classes.tab = classes.tabbedpanel = Tab;
   Tab.prototype = Object.create(Panel.prototype);
@@ -923,7 +966,8 @@
       background: gr ? solid(gr.backgroundColor) : null, foreground: gr ? solid(gr.foregroundColor) : null,
       font: gr && gr.font ? { size: fontSize(gr.font), bold: styled(gr.font, 1, /bold/i), italic: styled(gr.font, 2, /italic/i) } : null,
       hover: !!draw || heard("mouseover") || heard("mouseout"),
-      presses: !!draw || heard("mousedown") || heard("mouseup"),
+      presses: !!draw || heard("mousedown") || heard("mouseup") || heard("click") ||
+        (node.type === "image" && asks("onClick")),
       moves: heard("mousemove"),
       keys: heard("keydown") || heard("keyup"), focus: node.active && node.window._focus || null,
       activates: asks("onActivate") || asks("onDeactivate"), enters: asks("onEnterKey"), doubles: asks("onDoubleClick"),
@@ -941,7 +985,7 @@
     var list = c._listeners && c._listeners[type];
     if (!list) return;
     var e = { type: type, target: c, currentTarget: c, shiftKey: event.shiftKey, altKey: event.altKey,
-      ctrlKey: event.ctrlKey, metaKey: event.metaKey, button: 0, detail: 1, eventPhase: 2 };
+      ctrlKey: event.ctrlKey, metaKey: event.metaKey, button: at && at[2] || 0, detail: 1, eventPhase: 2 };
     if (at) { e.clientX = at[0]; e.clientY = at[1]; }
     if (event.keyName) e.keyName = e.keyIdentifier = event.keyName;
     e.preventDefault = e.stopPropagation = function () {};
@@ -995,10 +1039,17 @@
         }
         continue;
       }
-      if (/^mouse/.test(event.kind)) {
+      if (event.kind === "click" || /^mouse/.test(event.kind)) {
         if (event.kind === "mouseover" || event.kind === "mouseout") c._over = event.kind === "mouseover";
-        else if (event.kind !== "mousemove") c._pressed = event.kind === "mousedown";
-        try { listen(c, event.kind, g.ScriptUI.environment.keyboardState, event.value); } catch (e) {
+        else if (event.kind === "mousedown" || event.kind === "mouseup") {
+          c._pressed = event.kind === "mousedown";
+          c._button = event.value && event.value[2] || 0;
+        }
+        try {
+          if (event.kind === "click" && c.type === "image" && !event.value[2] && typeof c.onClick === "function")
+            c.onClick();
+          listen(c, event.kind, g.ScriptUI.environment.keyboardState, event.value);
+        } catch (e) {
           if (!open()) throw e;
           error = describe(e);
         }

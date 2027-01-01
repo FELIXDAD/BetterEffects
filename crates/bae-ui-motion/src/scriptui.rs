@@ -613,7 +613,18 @@ fn image(ui: &egui::Ui, window: &ScriptWindow, n: u64) -> Option<egui::TextureHa
             (None, Some(path)) => std::fs::read(path).ok()?,
             _ => return None,
         };
-        let pixels = decode_png(&bytes)?;
+        let pixels = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            use image::ImageDecoder as _;
+            let jpeg = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
+            let (w, h) = jpeg.dimensions();
+            if u64::from(w) * u64::from(h) > 16 * 1024 * 1024 {
+                return None;
+            }
+            let rgba = image::DynamicImage::from_decoder(jpeg).ok()?.into_rgba8();
+            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)
+        } else {
+            decode_png(&bytes)?
+        };
         Some(ui.ctx().load_texture(
             format!("scriptui {n}"),
             pixels,
@@ -891,6 +902,8 @@ struct Pointer {
     over: bool,
     /// Its button went down over the control and is not up yet.
     held: bool,
+    /// Keep the button that started the gesture through its release.
+    button: Option<egui::PointerButton>,
     /// Where it was last, in the control.
     at: egui::Vec2,
 }
@@ -939,12 +952,33 @@ fn follow(
     let key = ui.id().with("scriptui follow");
     let was: Pointer = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
     let over = ui.rect_contains_pointer(rect);
-    let (pressed, down, at) = ui.input(|i| {
-        let pointer = &i.pointer;
-        // (Pressed and let go between two frames is both.)
-        let down = pointer.primary_down() && !pointer.primary_released();
-        (pointer.primary_pressed(), down, pointer.interact_pos())
+    use egui::PointerButton::{Middle, Primary, Secondary};
+    let (button, pressed, down, click, at) = ui.input(|i| {
+        let p = &i.pointer;
+        let button = was.button.unwrap_or_else(|| {
+            if p.secondary_pressed() {
+                Secondary
+            } else if p.button_pressed(Middle) {
+                Middle
+            } else {
+                Primary
+            }
+        });
+        // Pressed and let go between two frames is both.
+        let down = p.button_down(button) && !p.button_released(button);
+        (
+            button,
+            p.button_pressed(button),
+            down,
+            p.button_clicked(button),
+            p.interact_pos(),
+        )
     });
+    let number = match button {
+        Secondary => 2,
+        Middle => 1,
+        _ => 0,
+    };
     let at = at.map_or(was.at, |p| (p - rect.min).round());
     let mut now = was;
     for kind in now.news((over, at), (pressed, down)) {
@@ -956,9 +990,15 @@ fn follow(
             _ => true,
         };
         if wanted {
-            tell(kind, json!([at.x, at.y]));
+            tell(kind, json!([at.x, at.y, number]));
+            // A secondary click is a MouseEvent, not an activation of the
+            // button. An Image can also listen without being a push button.
+            if kind == "mouseup" && over && click {
+                tell("click", json!([at.x, at.y, number]));
+            }
         }
     }
+    now.button = now.held.then_some(button);
     if now != was {
         ui.ctx().data_mut(|d| d.insert_temp(key, now));
     }
@@ -1138,6 +1178,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             let size = pair(&node["size"]);
             let fixed = size.filter(|s| s.x > 0. && s.y > 0.);
             let mut response = None;
+            let mut activate = false;
             let place = egui::Rect::from_min_size(ui.max_rect().min, size.unwrap_or_default());
             let own = node["draw"].as_array();
             let as_usual = own.is_none_or(|all| all.iter().any(|what| what["os"] == true));
@@ -1151,9 +1192,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         egui::Sense::hover()
                     };
                     let r = ui.allocate_rect(place, sense);
-                    if r.clicked() {
-                        event(cx, "onClick", Value::Null);
-                    }
+                    activate = r.clicked();
                     response = Some(r);
                 }
                 "tabbedpanel" => {
@@ -1221,9 +1260,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                         Some(s) if s.x > 0. => ui.add_sized(s, button),
                         _ => ui.add(button),
                     };
-                    if r.clicked() {
-                        event(cx, "onClick", Value::Null);
-                    }
+                    activate = r.clicked();
                     response = Some(r);
                 }
                 "iconbutton" | "image" => {
@@ -1280,9 +1317,6 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                                 egui::StrokeKind::Inside,
                             );
                             picture(ui, rect, &t, tint);
-                            if r.clicked() {
-                                event(cx, "onClick", Value::Null);
-                            }
                             r
                         }
                         (Some(t), _, _) => {
@@ -1293,24 +1327,15 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                                 egui::Button::image_and_text(picture, rich(text))
                             };
                             let button = button.frame(node["flat"] != true).selected(selected);
-                            let r = match size {
+                            match size {
                                 Some(s) if s.x > 0. => ui.add_sized(s, button),
                                 _ => ui.add(button),
-                            };
-                            if r.clicked() {
-                                event(cx, "onClick", Value::Null);
                             }
-                            r
                         }
                         (None, Some("image"), _) => ui.label(rich(text)),
-                        (None, _, _) => {
-                            let r = ui.button(rich(text));
-                            if r.clicked() {
-                                event(cx, "onClick", Value::Null);
-                            }
-                            r
-                        }
+                        (None, _, _) => ui.button(rich(text)),
                     };
+                    activate = r.clicked();
                     ui.ctx().data_mut(|d| d.insert_temp(hover_key, r.hovered()));
                     response = Some(r);
                 }
@@ -1510,6 +1535,9 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                 let rect = response.as_ref().map_or(place, |r| r.rect);
                 let clicked = response.as_ref().is_some_and(egui::Response::clicked);
                 follow(ui, rect, listens, clicked, |kind, at| event(cx, kind, at));
+            }
+            if activate {
+                event(cx, "onClick", Value::Null);
             }
             let Some(r) = response else {
                 return;
