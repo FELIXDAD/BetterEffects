@@ -1256,6 +1256,7 @@ dependencies = [
  "bae-ui-motion",
  "bae-update",
  "bae-vector",
+ "blake3",
  "cc",
  "chrono",
  "clap",
