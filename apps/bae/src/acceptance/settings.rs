@@ -16,6 +16,20 @@ fn linux_about_names_the_installed_version_and_platform() {
     assert!(h.state().workspace.preferences_open());
     assert!(find_text(&h, bae_platform::VERSION).is_some());
     assert!(find_text(&h, "Linux · macOS · Windows").is_some());
+    assert!(
+        find_text(
+            &h,
+            "Free, open-source software for motion graphics and compositing."
+        )
+        .is_some()
+    );
+    assert!(
+        find_text(
+            &h,
+            "Open .aep projects. Native AE plug-ins cannot run on Linux."
+        )
+        .is_some()
+    );
     assert!(bae_aex::unused(None).is_empty());
 }
 

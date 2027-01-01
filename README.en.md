@@ -12,10 +12,10 @@
 
 <p align="center"><sub><a href="README.md">中文</a> · English</sub></p>
 
-<h2 align="center">A free, open-source After Effects alternative.</h2>
+<h2 align="center">Free, open-source software for motion graphics and compositing.</h2>
 
 <p align="center">
-  Open your .aep directly and keep your AE plug-ins and scripts.<br>
+  Open your .aep directly and keep your scripts. Compatible AE plug-ins run on Windows and macOS.<br>
   Several people can edit one project, and AI can lend a hand.
 </p>
 

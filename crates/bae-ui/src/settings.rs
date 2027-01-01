@@ -802,7 +802,7 @@ impl SettingsDialog {
         let content_x = CONTENT_X + (list_w - LIST_W);
         let content_w = SIZE.x - content_x - CONTENT_GAP - button_w;
         let mut page = part(ui, content_x, content_w);
-        egui::ScrollArea::new([cfg!(target_os = "linux"), true])
+        egui::ScrollArea::vertical()
             .id_salt(PAGES[self.page].id)
             .auto_shrink([false, false])
             .show(&mut page, |ui| {
@@ -1344,9 +1344,12 @@ impl SettingsDialog {
             Kind::GraphicsCard => {
                 self.label(ui, shown);
                 let current = draft.str(p.key);
-                let automatic = match current.is_empty() {
-                    true => format!("{} - {}", tr("Automatic"), self.graphics_card),
-                    false => tr("Automatic").to_owned(),
+                let automatic = if current.is_empty()
+                    && (!cfg!(target_os = "linux") || !self.graphics_card.is_empty())
+                {
+                    format!("{} - {}", tr("Automatic"), self.graphics_card)
+                } else {
+                    tr("Automatic").to_owned()
                 };
                 let mut names = vec![""];
                 names.extend(self.graphics_cards.iter().map(String::as_str));
@@ -1360,7 +1363,7 @@ impl SettingsDialog {
                 if tall(ui, |ui| {
                     // (As wide as the level above it, unless a name is longer.)
                     let width = if cfg!(target_os = "linux") {
-                        CHOICE_W + 120.0
+                        performance_width(ui)
                     } else {
                         crate::form::dropdown_width(ui, &labels).clamp(CHOICE_W, CHOICE_W + 120.0)
                     };
@@ -1427,7 +1430,7 @@ impl SettingsDialog {
                         let mut selected = selected.unwrap_or(0);
                         let r = tall(ui, |ui| {
                             let width = if cfg!(target_os = "linux") {
-                                CHOICE_W + 120.0
+                                performance_width(ui)
                             } else {
                                 CHOICE_W
                             };
@@ -1716,6 +1719,24 @@ fn tall<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let out = add(ui);
     ui.spacing_mut().interact_size.y = before;
     out
+}
+
+/// Keep the two performance dropdowns aligned and leave room for both notes
+/// in the desktop font. Item::Row adds 10 points after each widget.
+fn performance_width(ui: &Ui) -> f32 {
+    let note = ["Previews and speed only", "After a restart"]
+        .into_iter()
+        .map(|key| {
+            ui.painter()
+                .layout_no_wrap(tr(key).to_owned(), crate::theme::body(), color::TEXT_DIM)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    let gaps = 2.0 * (ui.spacing().item_spacing.x + 10.0);
+    (ui.available_width() - note - gaps)
+        .floor()
+        .clamp(150.0, CHOICE_W + 120.0)
 }
 
 /// Whether the button was clicked, greyed unless `enabled`.
