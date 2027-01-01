@@ -1003,6 +1003,7 @@ pub fn ui_font_definitions() -> FontDefinitions {
     let mut defs = FontDefinitions::empty();
     let mut names = Vec::new();
     let mut bold = Vec::new();
+    let mut latin_origin = 0.0;
     for font in system_ui_fonts() {
         let mut data = FontData::from_static(font.data);
         data.index = font.index;
@@ -1015,7 +1016,16 @@ pub fn ui_font_definitions() -> FontDefinitions {
         let body = font.y_offset_factor * metrics::FONT_SIZE;
         if body.abs() < 1.0 {
             let edge = 0.5 - egui::emath::GUI_ROUNDING;
-            data.tweak.y_offset = body.clamp(-edge, edge) - body;
+            let mut origin = body.clamp(-edge, edge);
+            // On fractional Windows scales a nearly aligned fallback can
+            // snap one pixel later than the primary face. Share the body
+            // origin when the measured corrections point the same way.
+            if font.name == "ui-text" {
+                latin_origin = origin;
+            } else if cfg!(windows) && font.name == CJK_TEXT && body * latin_origin > 0.0 {
+                origin = latin_origin;
+            }
+            data.tweak.y_offset = origin - body;
         }
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
