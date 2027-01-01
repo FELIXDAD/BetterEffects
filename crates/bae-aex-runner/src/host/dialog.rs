@@ -726,6 +726,85 @@ pub(super) mod tests {
     use bae_aex_host::ipc::Kept;
     use std::sync::atomic::AtomicUsize;
 
+    unsafe extern "C" fn texture_editor(
+        cmd: ae::PF_Cmd,
+        input: *mut ae::PF_InData,
+        output: *mut ae::PF_OutData,
+        _: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        _: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the test host supplies each command's arguments. Both worlds
+        // must stay readable until their respective check-ins.
+        unsafe {
+            let (i, o) = (&mut *input, &mut *output);
+            match cmd as u32 {
+                c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
+                }
+                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                    for id in [17, 93] {
+                        let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                        def.uu.id = id;
+                        def.param_type = ae::PF_Param_LAYER;
+                        def.flags = ae::PF_ParamFlag_SUPERVISE as _;
+                        i.inter.add_param.unwrap()(i.effect_ref, -1, &mut def);
+                    }
+                    o.num_params = 3;
+                }
+                c if c == ae::PF_Cmd_DO_DIALOG as u32
+                    || c == ae::PF_Cmd_USER_CHANGED_PARAM as u32 =>
+                {
+                    let mut defs: [ae::PF_ParamDef; 3] = std::mem::zeroed();
+                    for (n, def) in defs.iter_mut().enumerate() {
+                        let err =
+                            i.inter.checkout_param.unwrap()(i.effect_ref, n as _, 3, 1, 30, def);
+                        if err != 0 {
+                            return err;
+                        }
+                    }
+                    let [own, empty, texture] = defs.map(|d| d.u.ld);
+                    let correct = empty.data.is_null()
+                        && !own.data.is_null()
+                        && !texture.data.is_null()
+                        && (own.width, texture.width) == (1, 2)
+                        && *own.data.cast::<u8>().add(1) == 11
+                        && *texture.data.cast::<u8>().add(5) == 72;
+                    o.return_msg[0] = if correct { b'Y' } else { b'N' } as _;
+                    for def in &mut defs {
+                        i.inter.checkin_param.unwrap()(i.effect_ref, def);
+                    }
+                }
+                _ => {}
+            }
+        }
+        0
+    }
+
+    #[test]
+    fn an_editor_can_hold_the_input_and_a_selected_texture_at_the_same_time() {
+        let module = set_up("TextureEditor", texture_editor);
+        for action in [DialogAction::Options, DialogAction::Changed(2)] {
+            let mut question = dialog(action, vec![ParamValue::Layer(0), ParamValue::Layer(7)]);
+            question.layer.start = 1.0;
+            question.layer.stretch = 2.0;
+            let mut requests = 0;
+            let asks = Asks {
+                frames: Box::new(move |at, scale| {
+                    requests += 1;
+                    match (requests, at.time, at.scale, scale) {
+                        (1, 36, 30, 1) => Some(([1, 1], vec![255, 11, 0, 0])),
+                        (2, 36, 30, 1) => Some(([2, 1], vec![255, 0, 0, 0, 255, 72, 0, 0])),
+                        _ => None,
+                    }
+                }),
+                ..Asks::none()
+            };
+            let done = module.answer(question, asks).unwrap();
+            assert_eq!(done.message, "Y");
+        }
+    }
+
     /// The effect `entry` as if it were a plug-in's.
     pub(in crate::host) fn set_up(name: &str, entry: EntryPoint) -> Module {
         static NUMBER: AtomicUsize = AtomicUsize::new(0);
