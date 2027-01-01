@@ -252,20 +252,107 @@ pub(super) fn drawn(
     })
 }
 
+/// The desktop draws square pixels. For a rectangular grid, keep both axes
+/// intact until they can be sampled independently.
+pub(super) fn factor([x, y]: [ae::A_short; 2]) -> ae::A_short {
+    if x == y { x.max(1) } else { 1 }
+}
+
 impl Drawn {
+    pub(super) fn editor(size: [u32; 2], bytes: Vec<u8>) -> Self {
+        Self {
+            size: size.map(|n| n as i32),
+            corner: [0.; 2],
+            editor_input: true,
+            bytes,
+        }
+    }
+
+    /// The common square grid was already rendered by the desktop. On an asymmetric grid
+    /// average premultiplied samples and include transparent pixels outside the layer.
+    pub(super) fn grid(self, [x, y]: [ae::A_short; 2]) -> Self {
+        if x == y || self.size.iter().any(|n| *n <= 0) {
+            return self;
+        }
+        let [w, h] = self.size.map(i64::from);
+        let [dx, dy] = [x, y].map(|n| i64::from(n.max(1)));
+        let [ox, oy] = self.corner.map(|n| i64::from(n.floor() as i32));
+        let left = ox.div_euclid(dx) * dx;
+        let top = oy.div_euclid(dy) * dy;
+        let width = (ox + w - left + dx - 1) / dx;
+        let height = (oy + h - top + dy - 1) / dy;
+        let wide = self.bytes.len() as i64 == w * h * 16;
+        let bytes = if wide { 16 } else { 4 };
+        let mut out = Vec::with_capacity((width * height) as usize * bytes);
+        for row in 0..height {
+            let py = top + row * dy - oy;
+            for column in 0..width {
+                let px = left + column * dx - ox;
+                let mut sum = [0f32; 4];
+                for sy in py.max(0)..(py + dy).min(h) {
+                    for sx in px.max(0)..(px + dx).min(w) {
+                        let at = (sy * w + sx) as usize * bytes;
+                        let Some(p) = self.bytes.get(at..at + bytes) else {
+                            continue;
+                        };
+                        let rgba: [f32; 4] = if wide {
+                            std::array::from_fn(|i| {
+                                f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap())
+                            })
+                        } else {
+                            std::array::from_fn(|i| f32::from(p[i]) / 255.)
+                        };
+                        let [r, g, b, a] = match (self.editor_input, rgba) {
+                            (true, [a, r, g, b]) => [r, g, b, a],
+                            (false, [r, g, b, a]) => [r * a, g * a, b * a, a],
+                        };
+                        for (v, c) in sum.iter_mut().zip([r, g, b, a]) {
+                            *v += c;
+                        }
+                    }
+                }
+                let [r, g, b, a] = sum;
+                let by = if a > 0. { 1. / a } else { 0. };
+                for v in [r * by, g * by, b * by, a / (dx * dy) as f32] {
+                    if wide {
+                        out.extend_from_slice(&v.to_le_bytes());
+                    } else {
+                        out.push((v * 255.).round() as u8);
+                    }
+                }
+            }
+        }
+        Self {
+            size: [width as i32, height as i32],
+            corner: [left as f64, top as f64],
+            editor_input: false,
+            bytes: out,
+        }
+    }
+
     /// Only its `part` (in pixels of full size, each `every`th of which is there), as AE (26.2.1)
     /// gives a frame of which a part was asked: all of it while that is empty.
+    #[cfg(test)]
     fn cut(self, part: &ae::A_LRect, every: ae::A_short) -> Drawn {
-        let every = i32::from(every.max(1));
+        self.cut_grid(part, [every; 2])
+    }
+
+    fn cut_grid(self, part: &ae::A_LRect, down: [ae::A_short; 2]) -> Drawn {
+        let [dx, dy] = down.map(|s| i32::from(s.max(1)));
         let [width, height] = self.size;
-        let ends = |from: ae::A_long, to: ae::A_long, size: i32| {
+        let ends = |from: ae::A_long, to: ae::A_long, size: i32, every: i32| {
             let from = (from.max(0) as i32 / every).min(size);
             let to = (to.max(0) as i32).saturating_add(every - 1) / every;
             [from, to.clamp(from, size)]
         };
-        let [left, right] = ends(part.left, part.right, width);
+        let [left, right] = ends(part.left, part.right, width, dx);
         // (Its rows are whole pairs of the frame's.)
-        let [top, bottom] = ends(part.top & !1, part.bottom.saturating_add(1) & !1, height);
+        let [top, bottom] = ends(
+            part.top & !1,
+            part.bottom.saturating_add(1) & !1,
+            height,
+            dy,
+        );
         if left == right || top == bottom {
             return self;
         }
@@ -277,7 +364,7 @@ impl Drawn {
         Drawn {
             editor_input: self.editor_input,
             size: [right - left, bottom - top],
-            corner: [left * every, top * every].map(f64::from),
+            corner: [left * dx, top * dy].map(f64::from),
             bytes: rows.copied().collect(),
         }
     }
@@ -287,7 +374,7 @@ impl Drawn {
     pub(super) fn receipt(
         &self,
         format: u32,
-        every: ae::A_short,
+        down: [ae::A_short; 2],
         straight: bool,
         turned: bool,
     ) -> ae::AEGP_FrameReceiptH {
@@ -326,9 +413,9 @@ impl Drawn {
                 unsafe { store_pixel(&world, x, y, v) };
             }
         }
-        let [left, top] = self
-            .corner
-            .map(|at| (at / f64::from(every.max(1))).floor() as ae::A_long);
+        let [left, top] = std::array::from_fn(|i| {
+            (self.corner[i] / f64::from(down[i].max(1))).floor() as ae::A_long
+        });
         let at = ae::A_LRect {
             left,
             top,
@@ -357,7 +444,7 @@ pub(super) unsafe extern "C" fn render(
         return bad();
     };
     let time = f64::from(asked.time.value) / f64::from(asked.time.scale.max(1));
-    let every = asked.down[0].max(asked.down[1]);
+    let every = factor(asked.down);
     // Rendering this comp through the script would wait for the same editor.
     // Take the input just before its effect, then use the normal crop and receipt.
     // SAFETY: the plug-in is in a callback and no call or frame is borrowed.
@@ -377,22 +464,17 @@ pub(super) unsafe extern "C" fn render(
         let Some((size, bytes)) = editor.pixels(at, every.max(1) as u32) else {
             return bad();
         };
-        Drawn {
-            size: size.map(|n| n as i32),
-            corner: [0.0; 2],
-            editor_input: true,
-            bytes,
-        }
+        Drawn::editor(size, bytes)
     } else {
         match drawn(&idle::comp_expr(asked.item), time, every, format, None) {
             Ok(picture) => picture,
             Err(e) => return e,
         }
     };
-    let picture = picture.cut(&asked.region, every);
+    let picture = picture.grid(asked.down).cut_grid(&asked.region, asked.down);
     let straight = asked.matte as u32 == ae::AEGP_MatteMode_STRAIGHT as u32;
     let turned = asked.order as u32 == ae::AEGP_ChannelOrder_BGRA as u32;
-    *out = picture.receipt(format, every, straight, turned);
+    *out = picture.receipt(format, asked.down, straight, turned);
     ok()
 }
 
@@ -653,6 +735,43 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn asymmetric_item_grids_preserve_the_other_axis_and_alpha() {
+        let picture = || {
+            Drawn::editor(
+                [2, 2],
+                vec![255, 255, 0, 0, 0, 0, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0],
+            )
+        };
+        let x = picture().grid([2, 1]);
+        assert_eq!(x.size, [1, 2]);
+        assert_eq!(x.bytes, [255, 0, 0, 128, 0, 255, 0, 255]);
+        let y = picture().grid([1, 2]);
+        assert_eq!(y.size, [2, 1]);
+        assert_eq!(y.bytes, [128, 128, 0, 255, 0, 255, 0, 128]);
+        let mut signed = picture();
+        signed.corner = [-1., 1.];
+        let split = signed.grid([2, 1]);
+        assert_eq!((split.size, split.corner), ([2, 2], [-2., 1.]));
+        let wide = Drawn {
+            editor_input: false,
+            corner: [0.; 2],
+            size: [2, 1],
+            bytes: [4f32, 0., 0., 1., 0., 0., 0., 0.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes)
+                .collect(),
+        }
+        .grid([2, 1]);
+        assert_eq!(
+            wide.bytes,
+            [4f32, 0., 0., 0.5]
+                .into_iter()
+                .flat_map(f32::to_le_bytes)
+                .collect::<Vec<_>>()
+        );
+    }
+
     use super::*;
 
     /// A part of a frame is as large as it is, and begins where it does (AE 26.2.1); one that
