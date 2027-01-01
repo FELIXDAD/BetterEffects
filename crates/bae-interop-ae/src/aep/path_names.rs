@@ -36,10 +36,56 @@ fn extension(path: &str, name: &str) -> bool {
         || (path == "/project" && name.starts_with("extension:effect:"))
 }
 
+#[derive(Default)]
+struct ExtensionLimits<'a> {
+    plugins: HashMap<&'a str, usize>,
+    data: usize,
+    definitions: usize,
+    count: usize,
+}
+
+impl<'a> ExtensionLimits<'a> {
+    fn add(&mut self, attr: &'a str, size: usize) -> Result<(), crate::Error> {
+        if let Some(key) = attr.strip_prefix("extension:data:") {
+            let (id, _) = key
+                .split_once(':')
+                .ok_or_else(|| super::format_error("invalid extension data key"))?;
+            let used = self.plugins.entry(id).or_default();
+            *used += size;
+            self.data += size;
+            let limit = if size > 256 << 10 {
+                "256 KiB"
+            } else if *used > 1 << 20 {
+                "1 MiB"
+            } else if self.data > 4 << 20 {
+                "4 MiB"
+            } else {
+                return Ok(());
+            };
+            // The attribute spelling escapes the dots of a reverse-DNS id.
+            return Err(super::format_error(format!(
+                "extension {} exceeds the .aep data limit ({limit})",
+                id.replace('_', ".")
+            )));
+        }
+        self.definitions += size;
+        self.count += 1;
+        if self.count > 64 || self.definitions > 1 << 20 || size > 256 << 10 {
+            return Err(super::format_error("project effect limit exceeded"));
+        }
+        Ok(())
+    }
+}
+
 /// Keep extension data alongside the existing path names, independently of
 /// whether the writer reused a body or encoded it from scratch.
 pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crate::Error> {
-    fn collect(tree: &PrimTree, path: &mut String, list: &mut Vec<Named>) {
+    fn collect<'a>(
+        tree: &'a PrimTree,
+        path: &mut String,
+        list: &mut Vec<Named>,
+        limits: &mut ExtensionLimits<'a>,
+    ) -> Result<(), crate::Error> {
         let at = path.len();
         path.push('/');
         path.push_str(&tree.name);
@@ -48,13 +94,15 @@ pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crat
                 && let Some(Value::String(data)) = &spec.value
                 && !data.is_empty()
             {
+                limits.add(attr, data.len())?;
                 list.push((format!("@{path}"), attr.to_string(), data.clone()));
             }
         }
         for child in &tree.children {
-            collect(child, path, list)
+            collect(child, path, list, limits)?;
         }
         path.truncate(at);
+        Ok(())
     }
     let mut list = listed(&file).unwrap_or_default();
     let before = list.len();
@@ -62,21 +110,12 @@ pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crat
     let old = list.len() != before;
     let kept = list.len();
     let mut path = String::new();
+    let mut limits = ExtensionLimits::default();
     for tree in &doc.prims {
-        collect(tree, &mut path, &mut list)
+        collect(tree, &mut path, &mut list, &mut limits)?;
     }
     if !old && kept == list.len() {
         return Ok(file);
-    }
-    let definitions = list[kept..]
-        .iter()
-        .filter(|(_, key, _)| key.starts_with("extension:effect:"));
-    let mut size = 0;
-    for (index, (_, _, data)) in definitions.enumerate() {
-        size += data.len();
-        if index >= 64 || size > 1 << 20 || data.len() > 256 << 10 {
-            return Err(super::format_error("project effect limit exceeded"));
-        }
     }
     let bare = without(file);
     if list.is_empty() {

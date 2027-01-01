@@ -119,3 +119,59 @@ fn extension_data_offline_edits_merge_by_key() {
         assert_eq!(get(&a, OWNER, None, key).unwrap(), Some(json!(n)));
     }
 }
+
+#[test]
+fn extension_data_ten_thousand_layer_sparse_quota() {
+    use bae_model::{CommandError, Op, PrimType};
+    let mut stage = Stage::new();
+    let layer = |i| PrimPath::new(&format!("/layer{i}")).unwrap();
+    stage
+        .transact(&author(), "Create layers", |tx| {
+            for i in 0..10_000 {
+                tx.apply(Op::CreatePrim {
+                    path: layer(i),
+                    specifier: Default::default(),
+                    prim_type: Some(PrimType::LAYER),
+                    index: None,
+                })?;
+            }
+            Ok::<_, CommandError>(())
+        })
+        .unwrap();
+    let edit = |s: &mut Stage, i, v: Option<&Value>| {
+        s.transact(&author(), "Write", |tx| {
+            set(tx, OWNER, Some(&layer(i)), "pen.1", v)
+        })
+    };
+    let small = json!(1);
+    edit(&mut stage, 9999, Some(&small)).unwrap();
+    let start = std::time::Instant::now();
+    edit(&mut stage, 9999, Some(&json!(2))).unwrap();
+    let elapsed = start.elapsed();
+    eprintln!("store.set 10,000 layers including transaction {elapsed:?}");
+    if !cfg!(debug_assertions) {
+        assert!(elapsed <= std::time::Duration::from_millis(1));
+    }
+    let full = json!("x".repeat(MAX_SCOPE - 2));
+    for i in 9996..10_000 {
+        edit(&mut stage, i, Some(&full)).unwrap();
+    }
+    assert!(edit(&mut stage, 0, Some(&small)).is_err());
+    edit(&mut stage, 9999, None).unwrap();
+    assert_eq!(
+        stage
+            .sublayers()
+            .map(|s| s.extension_data().count())
+            .sum::<usize>(),
+        3
+    );
+    stage.undo(&author()).unwrap();
+    assert!(edit(&mut stage, 0, Some(&small)).is_err());
+    let root = SublayerId::root();
+    let bytes = stage.sublayer(&root).unwrap().export_snapshot().unwrap();
+    let mut peer =
+        Stage::from_sublayers(vec![Sublayer::from_snapshot(root, &bytes).unwrap()]).unwrap();
+    assert!(edit(&mut peer, 0, Some(&small)).is_err());
+    edit(&mut peer, 9999, None).unwrap();
+    edit(&mut peer, 0, Some(&small)).unwrap();
+}

@@ -194,10 +194,10 @@ pub fn set(
     // Count only composed entries, excluding the key being replaced. This
     // work happens on writes only, never on a frame tick or a lookup.
     for sub in stage.sublayers() {
-        for p in sub.paths() {
-            for (name, spec) in &sub.spec(p).expect("existing path").attrs {
+        for (p, prim) in sub.extension_data() {
+            for (name, spec) in prim.attrs.with_prefix(&prefix) {
                 let name = name.as_str();
-                if !name.starts_with(&prefix) || (p == &path && name == attr) {
+                if p == &path && name == attr {
                     continue;
                 }
                 if let Some(Value::String(s)) = &spec.value

@@ -215,3 +215,132 @@ fn project_effects_reject_unsafe_shaders_bad_ids_and_oversize_defs() {
     let diag = effects.prepare(&stage, PLUGIN, bad).err().unwrap();
     assert!(diag.line.is_some() && diag.column.is_some(), "{diag}");
 }
+
+fn verify_capacity(stage: &Stage) {
+    let (fresh, reader) = registries();
+    reader.sync(stage);
+    let attr = PrimPath::new("/project").unwrap();
+    let project = stage.prim(&attr).unwrap();
+    let names = project.attr_names();
+    let names: Vec<_> = names
+        .into_iter()
+        .filter_map(|s| s.strip_prefix(bae_plugin::project_effects::PREFIX))
+        .collect();
+    assert_eq!(names.len(), 64);
+    for name in names {
+        assert!(fresh.effects.get(name).is_some(), "{name}");
+    }
+    let comp = &bae_motion::query::comps(stage)[0];
+    let layers = bae_motion::query::comp_layers(stage, comp);
+    assert_eq!(layers.len(), 3);
+    for scope in std::iter::once(None).chain(layers.iter().map(Some)) {
+        let blob = extension_data::get(stage, PLUGIN, scope, "capacity.data")
+            .unwrap()
+            .unwrap();
+        assert_eq!(blob, json!("x".repeat(extension_data::MAX_SCOPE - 2)));
+    }
+}
+
+#[test]
+fn project_effects_check_external_resave() {
+    if let Some(path) = std::env::var_os("BAE_PANEL_REOPEN_BAE") {
+        verify_capacity(&Project::open(path).unwrap().stage);
+    }
+    if let Some(path) = std::env::var_os("BAE_PANEL_REOPEN_AEP") {
+        let file = std::fs::read(path).unwrap();
+        let data = aep::read_aep(&file, "return.aep").unwrap();
+        let mut stage = Stage::new();
+        open_document_into(&data, Path::new("return.aep"), &mut stage, &|_| None).unwrap();
+        verify_capacity(&stage);
+    }
+}
+
+#[test]
+fn project_effects_capacity_and_aep_total_limit() {
+    let mut project = Project::new();
+    let mut commands = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut commands);
+    let (regs, effects) = registries();
+    effects.watch(&mut project.stage);
+    let comp = commands
+        .execute(
+            &mut project.stage,
+            &author(),
+            "comp.create",
+            json!({"name":"Capacity","width":320,"height":240}),
+        )
+        .unwrap()
+        .output["path"]
+        .clone();
+    let mut layers = Vec::<PrimPath>::new();
+    for i in 0..3 {
+        let path = commands
+            .execute(
+                &mut project.stage,
+                &author(),
+                "layer.create",
+                json!({"comp":comp,"name":format!("Card{i}"),"kind":"solid"}),
+            )
+            .unwrap()
+            .output["path"]
+            .clone();
+        layers.push(serde_json::from_value(path).unwrap());
+    }
+    for i in 0..64 {
+        let mut spec = definition();
+        spec["id"] = json!(format!("gain{i}"));
+        install(&mut project.stage, &effects, spec);
+    }
+    let mut extra = definition();
+    extra["id"] = json!("over");
+    assert!(effects.prepare(&project.stage, PLUGIN, extra).is_err());
+    let fill = |stage: &mut Stage, id: &str| {
+        let full = json!("x".repeat(extension_data::MAX_SCOPE - 2));
+        stage
+            .transact(&author(), "Capacity", |tx| {
+                for scope in std::iter::once(None).chain(layers.iter().map(Some)) {
+                    extension_data::set(tx, id, scope, "capacity.data", Some(&full))?;
+                }
+                Ok::<_, bae_model::CommandError>(())
+            })
+            .unwrap();
+    };
+    fill(&mut project.stage, PLUGIN);
+    if let Some(path) = std::env::var_os("BAE_PANEL_FIXTURE_BAE") {
+        project.save_as(path).unwrap();
+    }
+    let encode = |stage: &Stage| {
+        let model = aep::with_ids(export::export(stage, &Default::default()), None);
+        let defs = |key: &str| regs.definitions.get(key).map(|d| (*d).clone());
+        aep::encode(&model, &defs)
+    };
+    let bytes = encode(&project.stage).unwrap();
+    if let Some(path) = std::env::var_os("BAE_PANEL_FIXTURE_AEP") {
+        std::fs::write(path, &bytes).unwrap();
+    }
+    let back = aep::read_aep(&bytes, "capacity.aep").unwrap();
+    let mut stage = Stage::new();
+    open_document_into(&back, Path::new("capacity.aep"), &mut stage, &|_| None).unwrap();
+    verify_capacity(&stage);
+    for i in 1..4 {
+        fill(&mut project.stage, &format!("com.example.panel{i}"));
+    }
+    encode(&project.stage).unwrap();
+    project
+        .stage
+        .transact(&author(), "Overflow", |tx| {
+            extension_data::set(
+                tx,
+                "com.example.panel4",
+                Some(&layers[0]),
+                "more",
+                Some(&json!(0)),
+            )
+        })
+        .unwrap();
+    let error = encode(&project.stage).unwrap_err().to_string();
+    assert!(
+        error.contains("4 MiB") && error.contains("com.example.panel"),
+        "{error}"
+    );
+}
