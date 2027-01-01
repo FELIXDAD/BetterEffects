@@ -41,8 +41,14 @@ pub struct Interrupt {
     pub opaque: Ptr,
 }
 #[repr(C)]
+pub struct InputFormat {
+    pub name: Text,
+}
+#[repr(C)]
 pub struct Format {
-    _unused: [u8; 44],
+    _class: Ptr,
+    pub input: *const InputFormat,
+    _unused: [u8; 28],
     pub count: u32,
     pub streams: *mut *mut Stream,
     _unused2: [u8; 48],
@@ -81,7 +87,8 @@ pub struct Params {
     pub format: i32,
     _unused2: [u8; 12],
     pub raw_bits: i32,
-    _unused3: [u8; 8],
+    pub profile: i32,
+    _level: i32,
     pub width: i32,
     pub height: i32,
     pub aspect: Rational,
@@ -187,7 +194,9 @@ pub struct Pixel {
 const _: () = {
     use std::mem::offset_of;
     assert!(offset_of!(Packet, pos) == 72);
+    assert!(offset_of!(Format, input) == 8);
     assert!(offset_of!(Format, interrupt) == 216);
+    assert!(offset_of!(Params, profile) == 64);
     assert!(offset_of!(Stream, guessed) == 204);
     assert!(offset_of!(Params, layout) == 128);
     assert!(offset_of!(Frame, timestamp) == 304);

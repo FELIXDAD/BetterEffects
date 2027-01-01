@@ -271,6 +271,17 @@ impl Reader {
                 .into_owned()
         }
     }
+    #[cfg(target_os = "linux")]
+    pub fn is_adts(&self) -> bool {
+        // SAFETY: the open input holds a static demuxer with a terminated name.
+        // Look at the actual format even if the file has been renamed.
+        unsafe {
+            (*self.fmt)
+                .input
+                .as_ref()
+                .is_some_and(|input| !input.name.is_null() && CStr::from_ptr(input.name) == c"aac")
+        }
+    }
     pub fn duration(&self, s: &Stream) -> Option<f64> {
         if s.duration > 0 && s.time_base.valid() {
             return Some(s.duration as f64 * s.time_base.seconds());
