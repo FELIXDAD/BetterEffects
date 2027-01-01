@@ -538,9 +538,8 @@ impl CellPictures {
         // the top down among them.
         now.reverse();
         now.sort_by_key(|m| (m.kind != ItemKind::Comp, m.came));
-        let mut snapshot = None;
         let jobs: Vec<Job> = (now.iter())
-            .filter_map(|m| self.job(ctx, cx, files, m, &mut snapshot))
+            .filter_map(|m| self.job(ctx, cx, files, m))
             .collect();
         *thumbnails.cells.wanted.lock().unwrap() = jobs;
         (self.asked, self.asked_in) = (true, files.generation);
@@ -558,11 +557,10 @@ impl CellPictures {
         cx: &PanelContext<'_>,
         files: &Arc<Snapshot>,
         missing: &Missing,
-        snapshot: &mut Option<Arc<bae_model::Stage>>,
     ) -> Option<Job> {
         let item = &missing.item;
         let (key, of) = if missing.kind == ItemKind::Comp {
-            let comp = items::Job::new(ctx, cx, item, files, LARGE, true, snapshot)?;
+            let comp = items::Job::new(ctx, cx, item, files, LARGE, true)?;
             (0, Of::Comp(Box::new(comp), files.clone()))
         } else {
             let (view, file) = (cx.stage.prim(item)?, files.files.get(item)?);

@@ -118,13 +118,10 @@ impl Job {
         files: &crate::footage_status::Snapshot,
         size: [u32; 2],
         drawn: bool,
-        snapshot: &mut Option<Arc<Stage>>,
     ) -> Option<Self> {
         Some(Self {
             item: item.clone(),
-            stage: snapshot
-                .get_or_insert_with(|| Arc::new(cx.stage.reading_copy()))
-                .clone(),
+            stage: cx.stage.shared_reading_copy(),
             files: files.files.clone(),
             library: crate::media_library::shared(cx.resources)?,
             renderer: match drawn {
@@ -390,7 +387,7 @@ impl Pictures {
         }
         let scale = ctx.pixels_per_point().clamp(1.0, 2.0);
         let size = SIZE.map(|s| (s as f32 * scale).ceil() as u32);
-        let job = Job::new(ctx, cx, item, files, size, drawn, &mut None);
+        let job = Job::new(ctx, cx, item, files, size, drawn);
         let (Some(job), Some(worker)) = (job, thumbnails.worker()) else {
             // It is being warmed up.
             return ctx.request_repaint_after(LATER);
@@ -451,7 +448,7 @@ pub(super) fn make(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
 }
 
 fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
-    let mut stage = job.stage;
+    let stage = job.stage;
     if !wanted() {
         return None;
     }
@@ -494,9 +491,16 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
         (Some(Media::Solid(_) | Media::Data | Media::Placeholder), _) => None,
         (Some(_), _) if file.is_none() => None,
         (media, Some(renderer)) => {
-            let comp = match media {
-                None => Some(job.item.clone()),
-                Some(_) => comp_of(Arc::get_mut(&mut stage)?, &job.item),
+            // Only a footage preview needs its own temporary composition.
+            // Build it here on the worker, never in the common mirror.
+            let mut footage;
+            let (stage, comp) = match media {
+                None => (&*stage, Some(job.item.clone())),
+                Some(_) => {
+                    footage = stage.reading_copy();
+                    let comp = comp_of(&mut footage, &job.item);
+                    (&footage, comp)
+                }
             };
             // Someone else may draw with it (a freeze takes minutes): later.
             let mut renderer = renderer.try_lock().ok()?;
@@ -512,7 +516,7 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
             evaluator.set_preview_files(job.files.clone());
             let drawn = comp.map(|comp| {
                 let evaluator = &mut evaluator;
-                frame(&mut renderer, evaluator, &stage, &comp, job.size, wanted)
+                frame(&mut renderer, evaluator, stage, &comp, job.size, wanted)
             });
             match drawn {
                 Some(Ok(image)) => Some(Picture::Image(image)),

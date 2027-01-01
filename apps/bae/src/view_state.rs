@@ -51,12 +51,7 @@ pub fn restore(app: &mut App, doc: &Document) {
     let stage = doc.stage();
     // Both scans only read effect names. Share the immutable prim specs and
     // one set of indexes, without exporting or importing the Loro history.
-    let snapshot = std::cell::OnceCell::new();
-    let read = || {
-        snapshot
-            .get_or_init(|| Arc::new(stage.reading_copy()))
-            .clone()
-    };
+    let read = || stage.shared_reading_copy();
     #[cfg(windows)]
     prepare_project_effects(app, read);
     read_project_plugins_first(app, read);
