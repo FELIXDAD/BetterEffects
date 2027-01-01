@@ -569,6 +569,28 @@ impl MarqueeBase {
     }
 }
 
+/// What a Timeline tab remembers when another comp comes in front (AE #4020).
+#[derive(Clone)]
+struct CompViewState {
+    zoom: f32,
+    scroll: Time,
+    graph_editor: bool,
+    rows_offset: f32,
+    expanded: HashSet<String>,
+}
+
+impl Default for CompViewState {
+    fn default() -> Self {
+        Self {
+            zoom: 0.0,
+            scroll: Time::ZERO,
+            graph_editor: false,
+            rows_offset: 0.0,
+            expanded: HashSet::new(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct TimelinePanel {
     eval: EvalCache,
@@ -584,6 +606,12 @@ pub struct TimelinePanel {
     waveforms: waveform::Waveforms,
     /// Only the visible sound rows of the current layer in a bar drag.
     bar_audio: Option<waveform::Preview>,
+    /// Per-comp Graph Editor view, scroll and selection state kept across comp switches.
+    comp_views: HashMap<PrimPath, CompViewState>,
+    /// The comp whose view state self.zoom/self.scroll/session.graph_editor currently show.
+    view_comp: Option<PrimPath>,
+    /// Project ([`crate::session::Session::project`]) the cached views belong to.
+    view_project: Option<u64>,
     /// 0 = whole comp, 1 = a few frames.
     zoom: f32,
     /// Start of the visible range when zoomed (comp time).
@@ -2033,6 +2061,12 @@ impl TimelinePanel {
 
     fn contents(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, cols: &Cols) {
         let session = common::session(cx.resources);
+        let project = session.lock().project;
+        if self.view_project != Some(project) {
+            self.comp_views.clear();
+            self.view_comp = None;
+            self.view_project = Some(project);
+        }
         if (self.drag.is_some() || self.pressed_key.is_some() || self.empty_press.is_some())
             && bae_ui::dock::gesture::interrupted(ui.ctx())
         {
@@ -2086,7 +2120,24 @@ impl TimelinePanel {
         // last frame is under it.
         let graph_right = full.right() - markers::BIN_WIDTH;
         let graph_w = (graph_right - graph_left).max(40.0);
+        self.comp_views
+            .retain(|comp, _| query::comp_info(stage, comp).is_some());
         let Some(info) = common::active_comp(stage, &session) else {
+            if let Some(prev) = self.view_comp.take() {
+                let graph_editor = session.lock().graph_editor;
+                if query::comp_info(stage, &prev).is_some() {
+                    self.comp_views.insert(
+                        prev,
+                        CompViewState {
+                            zoom: self.zoom,
+                            scroll: self.scroll,
+                            graph_editor,
+                            rows_offset: self.rows_offset,
+                            expanded: self.expanded.clone(),
+                        },
+                    );
+                }
+            }
             crate::import::drop_files(ui, cx, Some(&session));
             self.without_comp(ui, cx, full, cols, graph_left, graph_left + graph_w);
             ItemDrag::drop_to_new_comp(ui, cx, &session, bands(full)[2]);
@@ -2095,6 +2146,38 @@ impl TimelinePanel {
         crate::import::drop_on_panel(ui, cx);
         {
             let mut s = session.lock();
+            if self.view_comp.as_ref() != Some(&info.path) {
+                if let Some(prev) = self.view_comp.take()
+                    && query::comp_info(stage, &prev).is_some()
+                {
+                    let cv = CompViewState {
+                        zoom: self.zoom,
+                        scroll: self.scroll,
+                        graph_editor: s.graph_editor,
+                        rows_offset: self.rows_offset,
+                        expanded: self.expanded.clone(),
+                    };
+                    self.comp_views.insert(prev, cv);
+                }
+                self.view_comp = Some(info.path.clone());
+                if let Some(cv) = self.comp_views.remove(&info.path) {
+                    self.zoom = cv.zoom;
+                    self.scroll = cv.scroll;
+                    s.graph_editor = cv.graph_editor;
+                    self.pan_rows = Some(cv.rows_offset);
+                    self.rows_offset = cv.rows_offset;
+                    self.expanded = cv.expanded;
+                } else {
+                    // A comp never viewed in this session starts as a fresh
+                    // timeline view: fit to comp, top of outline, Graph Editor off.
+                    self.zoom = 0.0;
+                    self.scroll = Time::ZERO;
+                    s.graph_editor = false;
+                    self.pan_rows = Some(0.0);
+                    self.rows_offset = 0.0;
+                    self.expanded.clear();
+                }
+            }
             s.defer_mask_preview = !self.display.live;
             s.update_preview(cx, &info);
             self.graph_mode = s.graph_editor;

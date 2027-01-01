@@ -571,6 +571,7 @@ fn tool_action(h: &H, id: &str, params: serde_json::Value) -> PanelRequests {
 }
 
 mod comp_length;
+mod comp_view_memory;
 mod context_menu;
 mod continuity;
 mod display;

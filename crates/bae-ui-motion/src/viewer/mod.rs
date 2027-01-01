@@ -425,6 +425,11 @@ pub struct CompositionViewer {
     banner: errors::Banner,
     /// The line about characters that are missing in the picture.
     missing_text: errors::MissingText,
+    /// Per-comp magnification and pan remembered when switching comps (#4020).
+    comp_views: std::collections::HashMap<PrimPath, (Option<f32>, Vec2, bool)>,
+    view_comp: Option<PrimPath>,
+    /// Project ([`crate::session::Session::project`]) the cached views belong to.
+    view_project: Option<u64>,
     /// Magnification (1 = 100%: one comp pixel per screen pixel); `None` =
     /// fitted to the panel.
     zoom: Option<f32>,
@@ -1388,6 +1393,14 @@ impl Panel for CompositionViewer {
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
+        {
+            let s = session.lock();
+            if self.view_project != Some(s.project) {
+                self.comp_views.clear();
+                self.view_comp = None;
+                self.view_project = Some(s.project);
+            }
+        }
         common::sync_session(cx, &session);
         self.select.check_capture(ui, &session);
         if let Some((safe, grid)) = self.restore.take() {
@@ -1421,7 +1434,38 @@ impl Panel for CompositionViewer {
         {
             session.lock().open_comp(&p);
         }
-        let Some(info) = self.shown_comp(cx.stage, &session) else {
+        let shown = self.shown_comp(cx.stage, &session);
+        self.comp_views
+            .retain(|comp, _| query::comp_info(cx.stage, comp).is_some());
+        if let Some(info) = &shown
+            && self.view_comp.as_ref() != Some(&info.path)
+        {
+            if let Some(prev) = self.view_comp.take()
+                && query::comp_info(cx.stage, &prev).is_some()
+            {
+                self.comp_views
+                    .insert(prev, (self.zoom, self.pan, self.fit_all));
+            }
+            if let Some((z, p, fa)) = self.comp_views.remove(&info.path) {
+                self.zoom = z;
+                self.pan = p;
+                self.fit_all = fa;
+            } else {
+                // A comp never viewed in this session starts fitted to the
+                // viewport (default Fit up to 100%, no pan).
+                self.zoom = None;
+                self.pan = Vec2::ZERO;
+                self.fit_all = false;
+            }
+            self.view_comp = Some(info.path.clone());
+        }
+        let Some(info) = shown else {
+            if let Some(prev) = self.view_comp.take()
+                && query::comp_info(cx.stage, &prev).is_some()
+            {
+                self.comp_views
+                    .insert(prev, (self.zoom, self.pan, self.fit_all));
+            }
             crate::import::drop_files(ui, cx, Some(&session));
             start::ui(ui, cx, &session);
             return;

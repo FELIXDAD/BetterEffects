@@ -1348,3 +1348,247 @@ fn graph_filter_defaults_to_selected_and_pinned_properties() {
     assert_eq!(shown(&mut tl).len(), 2);
     assert!(!tl.graph_editor().settings.show_set);
 }
+
+/// #4020: going from a comp into a nested comp and back keeps the outer comp's
+/// time-graph zoom/scroll position and its Graph Editor switch state.
+#[test]
+fn comp_view_position_and_graph_mode_survive_nesting_and_return() {
+    let mut h = H::new();
+    let other = path(
+        &h.run(
+            "comp.create",
+            json!({"width": 640, "height": 360, "name": "Nested"}),
+        )["path"],
+    );
+    let mut tl = h.bars();
+    h.keys(ROT, &[(0.0, float(0.0)), (2.0, float(90.0))]);
+    let outer_key = h.key(ROT, 0.0);
+    let outer_group = format!("{}#effects", h.layer);
+    tl.expanded.insert(outer_group.clone());
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.action(&mut tl, Invocation::new(crate::actions::ids::ZOOM_IN_TIME));
+    h.action(&mut tl, Invocation::new(crate::actions::ids::ZOOM_IN_TIME));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let z1 = tl.zoom;
+    assert!(z1 > 0.0, "outer zoomed in");
+    for _ in 0..60 {
+        h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}));
+    }
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.selected_layers = vec![h.layer.clone()];
+        s.selected_props = vec![(h.layer.clone(), ROT.to_string())];
+        s.selected_keys = vec![outer_key.clone()];
+        s.graph_editor = true;
+    }
+    tl.rows_offset = 123.0;
+    tl.pan_rows = Some(123.0);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let offset1 = tl.rows_offset;
+    assert!(
+        (offset1 - 123.0).abs() < 1.0,
+        "outer rows offset set: {offset1}"
+    );
+    assert!(tl.expanded.contains(&outer_group));
+    let outer_scroll = tl.scroll;
+
+    // Open the nested comp: its own first view starts fresh with Graph Editor off.
+    h.session().lock().open_from(&h.comp, &other);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(
+        tl.zoom, 0.0,
+        "first time in nested comp uses full-length view"
+    );
+    assert_eq!(tl.scroll, Time::ZERO);
+    assert!(!h.session().lock().graph_editor);
+
+    // Turn Graph Editor on inside the nested comp and change the selection.
+    h.session().lock().graph_editor = true;
+    h.session().lock().selected_keys = vec![h.key(ROT, 2.0)];
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!(
+        h.session().lock().graph_editor,
+        "nested graph editor differs from outer"
+    );
+
+    // Return to the outer comp: view and selection restore, nested keeps its own.
+    h.session().lock().open_comp(&h.comp);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!((tl.zoom - z1).abs() < 1e-6, "outer zoom restored");
+    assert!(
+        h.session().lock().graph_editor,
+        "outer graph editor restored"
+    );
+    assert!(tl.graph_mode, "timeline panel draws the graph editor again");
+    assert_eq!(tl.scroll, outer_scroll, "outer scroll restored");
+    assert!((tl.rows_offset - offset1).abs() < 1.0);
+    assert!(
+        tl.expanded.contains(&outer_group),
+        "outer expanded rows restored"
+    );
+    assert_eq!(h.session().lock().selected_layers, vec![h.layer.clone()]);
+    assert_eq!(h.session().lock().selected_keys, vec![outer_key]);
+    assert_eq!(
+        h.session().lock().selected_props,
+        vec![(h.layer.clone(), ROT.to_string())]
+    );
+    assert!(
+        !tl.comp_views.contains_key(&h.comp),
+        "active comp entry consumed from map"
+    );
+}
+
+#[test]
+fn comp_view_closing_last_tab_and_switching_comp_views_survive() {
+    let mut h = H::new();
+    let other = path(&h.run("comp.create", json!({"width": 640, "height": 360}))["path"]);
+    let mut tl = h.bars();
+    h.action(&mut tl, Invocation::new(crate::actions::ids::ZOOM_IN_TIME));
+    h.session().lock().graph_editor = true;
+    h.session().lock().selected_layers = vec![h.layer.clone()];
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let z1 = tl.zoom;
+    let s1 = tl.scroll;
+
+    // Closing the last tab hides the comp; reopening it restores the view.
+    h.session().lock().close_comp(&h.comp);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!(h.session().lock().active_comp.is_none());
+    assert_eq!(tl.view_comp, None);
+    h.session().lock().open_comp(&h.comp);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!((tl.zoom - z1).abs() < 1e-6);
+    assert_eq!(tl.scroll, s1);
+    assert!(h.session().lock().graph_editor);
+    assert_eq!(h.session().lock().selected_layers, vec![h.layer.clone()]);
+    assert!(!tl.comp_views.contains_key(&h.comp));
+
+    // Closing the active tab restores the selection of the tab taking its place.
+    h.session().lock().open_comp(&other);
+    h.session().lock().graph_editor = false;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    h.session().lock().open_comp(&h.comp);
+    assert_eq!(h.session().lock().selected_layers, vec![h.layer.clone()]);
+    h.session().lock().close_comp(&h.comp);
+    assert_eq!(h.session().lock().active_comp.as_ref(), Some(&other));
+    h.session().lock().close_comp(&other);
+    assert!(h.session().lock().active_comp.is_none());
+    assert!(h.session().lock().selected_layers.is_empty());
+}
+
+#[test]
+fn comp_view_recreated_deleted_comp_has_clean_state() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(45.0))]);
+    h.session().lock().selected_layers = vec![h.layer.clone()];
+    h.session().lock().selected_keys = vec![h.key(ROT, 0.0)];
+    h.session().lock().selected_props = vec![(h.layer.clone(), ROT.to_string())];
+    h.session().lock().graph_editor = true;
+    h.action(&mut tl, Invocation::new(crate::actions::ids::ZOOM_IN_TIME));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+
+    let comp = h.comp.clone();
+    h.run("item.delete", json!({"paths": [comp]}));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    {
+        let session = h.session();
+        let s = session.lock();
+        assert!(!s.comp_selections.contains_key(&comp));
+        assert!(!s.open_comps.contains(&comp));
+    }
+    assert!(!tl.comp_views.contains_key(&comp));
+
+    let same_name = "RebuildMe";
+    let named = path(
+        &h.run(
+            "comp.create",
+            json!({"width": 640, "height": 360, "name": same_name}),
+        )["path"],
+    );
+    h.session().lock().open_comp(&named);
+    h.session().lock().graph_editor = true;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    tl.zoom = 0.45;
+    tl.scroll = Time::from_seconds(2.0);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let named_zoom = tl.zoom;
+    assert!(named_zoom > 0.0);
+    h.session().lock().close_comp(&named);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!(tl.comp_views.contains_key(&named));
+
+    // Delete the cached comp while its view and selection are in the maps.
+    h.session().lock().open_comp(&named);
+    h.run("item.delete", json!({"paths": [named]}));
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    {
+        let session = h.session();
+        let s = session.lock();
+        assert!(!s.comp_selections.contains_key(&named));
+    }
+    assert!(!tl.comp_views.contains_key(&named));
+
+    let recreated = path(
+        &h.run(
+            "comp.create",
+            json!({"width": 640, "height": 360, "name": same_name}),
+        )["path"],
+    );
+    assert_eq!(
+        named, recreated,
+        "freed name reuses the exact comp PrimPath"
+    );
+
+    h.session().lock().open_comp(&recreated);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, Vec::<PrimPath>::new());
+    assert!(h.session().lock().selected_keys.is_empty());
+    assert!(h.session().lock().selected_props.is_empty());
+    assert_eq!(tl.zoom, 0.0);
+    assert!(!h.session().lock().graph_editor);
+}
+
+#[test]
+fn comp_view_restored_selection_filters_deleted_layers_and_keys() {
+    let mut h = H::new();
+    let layer2 = path(&h.run("layer.create", json!({"comp": h.comp, "kind": "solid"}))["path"]);
+    h.keys(ROT, &[(0.0, float(0.0)), (1.0, float(45.0))]);
+    h.session().lock().selected_layers = vec![h.layer.clone(), layer2.clone()];
+    h.session().lock().selected_props = vec![(layer2.clone(), ROT.to_string())];
+    h.session().lock().selected_keys = vec![
+        h.key(ROT, 0.0),
+        KeyRef::new(layer2.clone(), ROT, Time::from_seconds(1.0)),
+    ];
+    h.session().lock().open_comp(&h.comp);
+    let other = path(&h.run("comp.create", json!({"width": 320, "height": 180}))["path"]);
+    h.session().lock().open_comp(&other);
+
+    h.run("layer.delete", json!({"layers": [layer2]}));
+    h.run("item.delete", json!({"paths": [other]}));
+    assert!(!h.session().lock().comp_selections.contains_key(&other));
+    // Make the original comp active again: sync filters current selection.
+    h.session().lock().open_comp(&h.comp);
+    h.session().lock().sync(&h.stage);
+    assert_eq!(h.session().lock().selected_layers, vec![h.layer.clone()]);
+    assert_eq!(h.session().lock().selected_keys, vec![h.key(ROT, 0.0)]);
+    assert!(h.session().lock().selected_props.is_empty());
+}
+
+#[test]
+fn comp_view_project_switch_clears_panel_view_cache() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    h.session().lock().graph_editor = true;
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert_eq!(tl.view_comp.as_ref(), Some(&h.comp));
+
+    h.session().replace_project();
+    assert!(h.session().lock().comp_selections.is_empty());
+    h.session().lock().open_comp(&h.comp);
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!(h.session().lock().selected_layers.is_empty());
+    assert!(!h.session().lock().graph_editor);
+    assert_eq!(tl.zoom, 0.0);
+}
