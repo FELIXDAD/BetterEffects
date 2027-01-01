@@ -60,7 +60,7 @@ fn found(card: &str, machine: Machine) -> String {
     let (text, bytes) = match machine.kind {
         Kind::Software => ("No graphics card was found", 0),
         Kind::Card(own) => ("{card}, {n} GB", own),
-        Kind::Integrated | Kind::Unified => ("{card}, {n} GB of memory", machine.ram),
+        _ => ("{card}, {n} GB of memory", machine.ram),
     };
     let n = level::gb(bytes).to_string();
     tr(text).replace("{card}", card).replace("{n}", &n)

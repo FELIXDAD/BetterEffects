@@ -54,10 +54,15 @@ impl Place {
             Some(root) => Place {
                 kind: Kind::Bundle,
                 root: root.to_owned(),
-                waiting: root
-                    .parent()
-                    .ok_or(Problem::NotAPackage)?
-                    .join(format!(".{}-update", product.name)),
+                // A ready update survives a restart. A Mac can run both binaries
+                // under the same name. Only the original build reuses the old path.
+                waiting: root.parent().ok_or(Problem::NotAPackage)?.join(
+                    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+                        format!(".{}-x86_64-update", product.name)
+                    } else {
+                        format!(".{}-update", product.name)
+                    },
+                ),
             },
             // (A build in `target` has no licence beside it.)
             None if folder.join("LICENSE").is_file()

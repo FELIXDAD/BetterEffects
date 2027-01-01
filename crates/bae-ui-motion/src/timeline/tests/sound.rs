@@ -397,3 +397,153 @@ fn the_waveform_follows_the_levels() {
         "its rows stay"
     );
 }
+
+/// A short pulse in the left channel, two level keys and both ends trimmed.
+/// Compare the actual waveform mesh and key hit targets before and after release.
+fn pulse(dir: &std::path::Path) -> (H, TimelinePanel, PrimPath) {
+    let (mut h, layer) = with_sound(dir);
+    let file = dir.join("tone.wav");
+    let mut wav = std::fs::read(&file).unwrap();
+    for (i, sample) in wav[44..].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        if !(3760..4240).contains(&i) {
+            sample.fill(0);
+        }
+    }
+    std::fs::write(file, wav).unwrap();
+    h.width = 2000.;
+    h.layer = layer.clone();
+    h.run(
+        "layer.trim",
+        json!({"layers":[layer],"in_point":SEC/5,"out_point":4*SEC/5}),
+    );
+    h.keys(
+        LEVELS,
+        &[
+            (0.3, json!(Value::Vec2([-18., 0.]))),
+            (0.7, json!(Value::Vec2([0., 0.]))),
+        ],
+    );
+    let mut tl = TimelinePanel::default();
+    super::reveal_keys::press_keys(&mut h, &mut tl, std::slice::from_ref(&layer), "LL Shift+L");
+    h.session().lock().selected_keys = vec![h.key(LEVELS, 0.3)];
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while pulse_frame(&mut h, &mut tl, &layer, Vec::new()).is_none() {
+        assert!(std::time::Instant::now() < until, "no waveform");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    (h, tl, layer)
+}
+
+// Left and right edges, the peak's position and height, and the two level keys.
+fn pulse_frame(
+    h: &mut H,
+    tl: &mut TimelinePanel,
+    layer: &PrimPath,
+    events: Vec<Event>,
+) -> Option<[f32; 6]> {
+    let color = crate::timeline::waveform::tint(&h.stage, layer);
+    h.painted_meshes = Some(Vec::new());
+    let r = h.frame(tl, events, Modifiers::NONE);
+    assert!(r.invocations.is_empty());
+    let (_, mesh) = h
+        .painted_meshes
+        .take()
+        .unwrap()
+        .into_iter()
+        .find(|(_, m)| m.vertices.iter().any(|v| v.color == color))?;
+    let rect = mesh.calc_bounds();
+    let peak = mesh
+        .vertices
+        .iter()
+        .find(|v| v.pos.y < rect.bottom() - 36.)?
+        .pos
+        .x;
+    let mut keys = tl
+        .last_keys
+        .iter()
+        .filter(|(k, _)| k.path == *layer && k.attr == LEVELS)
+        .map(|(_, pos)| pos.x)
+        .collect::<Vec<_>>();
+    keys.sort_by(f32::total_cmp);
+    assert_eq!(keys.len(), 2);
+    Some([
+        rect.left(),
+        rect.right(),
+        peak,
+        rect.height(),
+        keys[0],
+        keys[1],
+    ])
+}
+
+fn check_sound_drag(mode: &str, live: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, mut tl, layer) = pulse(dir.path());
+    tl.display.live = live;
+    if mode == "stretched" {
+        h.run(
+            "layer.time_stretch",
+            json!({"layers":[layer], "stretch":150.}),
+        );
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+    }
+    let bar = bar_rect(&tl, &layer);
+    let from = match mode {
+        "move" | "stretched" => bar.center(),
+        "slip" => pos2(x_of(&tl, 0.9), bar.center().y),
+        "in" => bar.left_center() + vec2(1., 0.),
+        "out" => bar.right_center() - vec2(1., 0.),
+        _ => unreachable!(),
+    };
+    let initial = pulse_frame(&mut h, &mut tl, &layer, Vec::new()).unwrap();
+    let dx = x_of(&tl, 0.2) - x_of(&tl, 0.);
+    let to = from + vec2(dx, 0.);
+    let m = Modifiers::NONE;
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], m);
+    h.frame(&mut tl, vec![button(from, true, m)], m);
+    h.frame(&mut tl, vec![Event::PointerMoved(from.lerp(to, 0.3))], m);
+    let mut held = initial;
+    for p in [from.lerp(to, 0.5), to] {
+        held = pulse_frame(&mut h, &mut tl, &layer, vec![Event::PointerMoved(p)]).unwrap();
+        let delta = p.x - from.x;
+        let expected = match mode {
+            "move" | "stretched" => [delta, delta, delta, delta, delta],
+            "slip" => [0., 0., delta, delta, 0.],
+            "in" => [delta, 0., 0., 0., 0.],
+            _ => [0., delta, 0., 0., 0.],
+        };
+        for (i, d) in [0, 1, 2, 4, 5].into_iter().zip(expected) {
+            assert!(
+                (held[i] - initial[i] - d).abs() < 2.,
+                "{mode} {i} {initial:?} -> {held:?}, expected {d}"
+            );
+        }
+    }
+    let release = h.frame(&mut tl, vec![button(to, false, m)], m);
+    assert_eq!(release.invocations.len(), 1);
+    h.apply(&release);
+    let final_frame = pulse_frame(&mut h, &mut tl, &layer, Vec::new()).unwrap();
+    assert_eq!(final_frame, held, "{mode}");
+    h.undo();
+    assert_eq!(
+        pulse_frame(&mut h, &mut tl, &layer, Vec::new()).unwrap(),
+        initial
+    );
+}
+
+#[test]
+fn sound_bar_moves_waveform_and_level_keys_before_release() {
+    check_sound_drag("move", true);
+    check_sound_drag("stretched", false);
+}
+
+#[test]
+fn sound_bar_slips_the_source_with_only_selected_level_keys() {
+    check_sound_drag("slip", true);
+}
+
+#[test]
+fn sound_bar_trims_both_waveform_edges_without_shifting_levels() {
+    check_sound_drag("in", true);
+    check_sound_drag("out", false);
+}

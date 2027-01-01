@@ -19,6 +19,7 @@ cargo build --release
 | 平台 | 产物 | 放到 |
 |---|---|---|
 | macOS（Apple Silicon） | `target/release/libduotone_rs.dylib` | `bin/macos-aarch64/` |
+| macOS（Intel） | `target/release/libduotone_rs.dylib` | `bin/macos-x86_64/` |
 | Windows（x64） | `target/release/duotone_rs.dll` | `bin/windows-x86_64/` |
 | Linux | `target/release/libduotone_rs.so` | `bin/linux-x86_64/` |
 

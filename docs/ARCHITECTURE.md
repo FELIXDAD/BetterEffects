@@ -266,7 +266,7 @@ Stage ──► bae-anim 在时间 t 求值 ──► EvaluatedComp（这一帧�
 | M0 阶段应用本体 | 15 MB |
 | M1 起应用本体（可执行文件） | 30 MB（2026-11-20 调整：模型、MCP、界面、音频、渲染陆续接入；上面的应用包和安装包上限不变） |
 | M1 和 0.0.1 期间应用本体（可执行文件） | 32 MB（2026-11-21 临时放宽，见下面的说明；已被下一行取代） |
-| 0.0.1 之后应用本体（可执行文件） | Windows 52 MiB，macOS 42 MiB（2026-11-23 用户放宽到 50 和 38，后来的几次见下面的说明） |
+| 0.0.1 之后应用本体（可执行文件） | 仅 0.2.18 经批准，Apple 芯片 Mac 上限为 44 MiB，Windows 和 Intel Mac 各为 53 MiB。其他版本分别为 42、52 和 50 MiB。每项改动仍须控制体积。 |
 
 - release 配置：`lto = "fat"`、`codegen-units = 1`、`strip = true`；性能热点 crate 用 `opt-level = 3`，界面等冷 crate 可以单独设成 `opt-level = "s"`。
 - 不打包：Chromium/CEF、Node.js、Qt、FFmpeg、OpenColorIO、OpenUSD、中文字体。

@@ -73,7 +73,7 @@ pub fn project_zip(file: &fs::File, path: &Path) -> Result<ProjectZip, ProjectEr
 /// decoding next to the regular project reader so the CLI can share it.
 #[inline(never)]
 pub fn project_entry(zip: &mut ProjectZip, index: usize) -> Result<Vec<u8>, ProjectError> {
-    let mut entry = zip.by_index(index)?;
+    let mut entry = tail::zip_entry(zip, index)?;
     let mut bytes = Vec::with_capacity(entry.size().min(MOST_RESERVED) as usize);
     entry
         .read_to_end(&mut bytes)

@@ -996,9 +996,9 @@ pub fn register_quick_apply(app: &mut bae_app::App, file: PathBuf) {
 }
 
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    i18n::register(ZH);
-    i18n::register(settings::ZH);
-    i18n::register(unread::ZH);
+    i18n::register_table!(ZH);
+    i18n::register_table!(settings::ZH);
+    i18n::register_table!(unread::ZH);
     let quick = Arc::new(QuickApply::new(Menus::of(app)));
     app.insert_resource(quick.clone());
     let _ = app.register(OPEN, ActionInfo::new("Quick Apply..."));

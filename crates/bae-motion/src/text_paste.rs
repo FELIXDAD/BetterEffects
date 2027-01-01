@@ -68,6 +68,13 @@ pub struct PasteTextFormattingParams {
 
 impl Command for PasteTextFormatting {
     type Params = PasteTextFormattingParams;
+    bae_model::read_command_params!(PasteTextFormattingParams {
+        layers,
+        time = default,
+        range = default,
+        style,
+        paragraph = default,
+    });
     type Output = ();
     const ID: &'static str = "text.paste_formatting";
     const TITLE: &'static str = "Paste Text Formatting Only";

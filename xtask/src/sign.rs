@@ -208,9 +208,11 @@ fn says_it_is_official(package: &Path) -> Result<()> {
     let (product, version) = file.and_then(named).unwrap_or_default();
     let version: Vec<u32> = version.split('.').flat_map(str::parse).collect();
     let before = product.starts_with("BAE") && version[..] < SAYS_SO[..];
-    // (A disk image can be looked into on a Mac only, and is made there.)
+    // Never sign a BAE disk image without checking both executables on a Mac.
     let image = package.extension().is_some_and(|e| e == "dmg");
-    if before || image && !cfg!(target_os = "macos") {
+    if image && product == "BAE" {
+        ensure!(cfg!(target_os = "macos"), "sign BAE disk images on a Mac");
+    } else if before || image && !cfg!(target_os = "macos") {
         return Ok(());
     }
     is_official(package)
@@ -350,6 +352,7 @@ mod tests {
         let of = |file: &str| named(file).map(|(p, v)| format!("{p} {v}"));
         assert_eq!(of("BAE-0.2.7-x86_64-windows.zip").unwrap(), "BAE 0.2.7");
         assert_eq!(of("BAE-0.2.7-aarch64-macos.dmg").unwrap(), "BAE 0.2.7");
+        assert_eq!(of("BAE-0.2.18-x86_64-macos.dmg").unwrap(), "BAE 0.2.18");
         for suffix in ["linux.tar.gz", "linux.AppImage"] {
             assert_eq!(
                 of(&format!("BAE-0.2.18-x86_64-{suffix}")).unwrap(),

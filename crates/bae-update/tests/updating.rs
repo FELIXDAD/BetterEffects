@@ -594,6 +594,48 @@ fn a_start_in_the_middle_waits() {
     );
 }
 
+/// Even a genuine signature for the other Mac must fail before any bytes of the
+/// package are fetched. The fallback from the delta stays on the same architecture.
+#[test]
+fn intel_mac_and_apple_silicon_reject_each_others_signatures() {
+    for (ours, other) in [("aarch64", "x86_64"), ("x86_64", "aarch64")] {
+        let computer = Computer::new();
+        let exe = program(&computer.install("0.2.17"));
+        let releases = Releases::new("v0.2.18");
+        let product = Product {
+            releases: vec![releases.url.clone()],
+            keys: vec![public_key(SEED)],
+            package: format!("BAE-{{version}}-{ours}-macos.dmg"),
+            ..Product::bae("0.2.17")
+        };
+        let names = [("-from-0.2.17", "zip"), ("", "dmg")].map(|(from, ext)| {
+            let file = |arch| format!("BAE-0.2.18{from}-{arch}-macos.{ext}");
+            releases.publish_named(
+                &exe,
+                ("0.2.18", &file(ours)),
+                ("0.2.18", &file(other)),
+                SEED,
+            );
+            format!("GET /releases/download/v0.2.18/{}.sig ", file(ours))
+        });
+        let result = bae_update::ready(
+            &product,
+            &exe,
+            &computer.at("downloads"),
+            Version(0, 2, 18),
+            false,
+            &bae_update::Go::default(),
+            &|_| {},
+        );
+        assert_eq!(result, Err(Problem::NotSigned));
+        let asked = releases.asked.lock().unwrap();
+        assert_eq!(asked.len(), names.len(), "{asked:?}");
+        for (request, name) in asked.iter().zip(names) {
+            assert!(request.starts_with(&name), "{request}");
+        }
+    }
+}
+
 #[test]
 fn only_what_bae_signed_is_installed() {
     let computer = Computer::new();
@@ -1358,6 +1400,31 @@ fn what_is_in_the_way_is_said() {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
+
+    #[test]
+    fn intel_mac_has_its_own_staging_folder_and_apple_keeps_the_old_one() {
+        let computer = Computer::new();
+        let exe = computer.at("Applications/BAE.app/Contents/MacOS/bae");
+        let product = Product::bae("0.2.17");
+        let place = bae_update::Place::of(&product, &exe).unwrap();
+        let (arch, waiting) = if cfg!(target_arch = "x86_64") {
+            ("x86_64", ".BAE-x86_64-update")
+        } else {
+            ("aarch64", ".BAE-update")
+        };
+        assert_eq!(product.package, format!("BAE-{{version}}-{arch}-macos.dmg"));
+        assert_eq!(place.waiting, computer.at("Applications").join(waiting));
+        // A ready update left by a previous copy must remain visible to the
+        // original arm64 updater only, even after a manual switch to Intel.
+        let legacy = computer.at("Applications/.BAE-update");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("state.json"),
+            r#"{"from":"0.2.17","to":"0.2.18","phase":"ready"}"#,
+        )
+        .unwrap();
+        assert_eq!(place.state().unwrap().is_some(), arch == "aarch64");
+    }
 
     /// `BAE.app` as it is in a disk image.
     fn bundle(at: &Path, version: &str, behave: &str) {

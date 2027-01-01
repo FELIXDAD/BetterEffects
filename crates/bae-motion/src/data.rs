@@ -142,6 +142,10 @@ pub struct CreateKeyframesFromDataOutput {
 
 impl Command for CreateKeyframesFromData {
     type Params = CreateKeyframesFromDataParams;
+    bae_model::read_command_params!(CreateKeyframesFromDataParams {
+        layers = default,
+        properties = default,
+    });
     type Output = CreateKeyframesFromDataOutput;
     const ID: &'static str = "data.create_keyframes";
     const TITLE: &'static str = "Create Keyframes from Data";

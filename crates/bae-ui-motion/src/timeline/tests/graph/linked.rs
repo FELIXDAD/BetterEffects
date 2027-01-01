@@ -161,7 +161,7 @@ fn marquee_and_transform_box_respect_the_chain() {
         );
         h.frame(&mut tl, vec![], Modifiers::NONE);
         let from =
-            tl.graph_editor().last.selection_box.unwrap().center_top() - vec2(0., BOX_MARGIN);
+            tl.graph_editor().last.selection_box.unwrap().center_top() - vec2(0., BOX_GRIP_HALF);
         let after = drag_once(&mut h, &mut tl, from, vec2(0., 35.));
         let Value::Vec3([x, y, _]) = after.keyframes[&k.time].value else {
             panic!()

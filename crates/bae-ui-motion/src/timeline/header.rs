@@ -1087,16 +1087,119 @@ impl TimelinePanel {
                 },
             ),
         );
-        // Horizontal scroll when zoomed: shift+wheel / trackpad.
-        if let Some((_, axis, _)) = comp
-            && self.zoom > 0.0
-            && ui.rect_contains_pointer(Rect::from_min_max(pos2(graph_left, 0.0), foot.max))
-        {
-            let dx = ui.input(|i| i.smooth_scroll_delta.x);
+    }
+}
+
+/// The footer and Time Navigator show the same interval. Keep the hit test
+/// before the ruler and rows, but paint after the footer's background.
+pub(super) struct TimeScroll {
+    track: Rect,
+    width: f32,
+    end: Time,
+    bright: bool,
+}
+
+impl TimeScroll {
+    fn thumb(&self, start: Time) -> Rect {
+        let travel = self.track.width() - self.width;
+        let x = self.track.left() + travel * (start.0 as f64 / self.end.0 as f64) as f32;
+        Rect::from_min_size(
+            pos2(x, self.track.top()),
+            vec2(self.width, self.track.height()),
+        )
+    }
+
+    pub(super) fn paint(self, p: &egui::Painter, start: Time) {
+        let shade = if self.bright {
+            color::ICON
+        } else {
+            color::ICON_DIM
+        };
+        p.rect_filled(self.track, 3.0, color::SEPARATOR);
+        p.rect_filled(self.thumb(start), 3.0, shade);
+    }
+}
+
+impl TimelinePanel {
+    pub(super) fn scroll_time(
+        &mut self,
+        ui: &Ui,
+        graph: Rect,
+        foot: Rect,
+        duration: Time,
+        axis: &mut TimeAxis,
+    ) -> Option<TimeScroll> {
+        let end = duration - axis.span;
+        // Shift+wheel and horizontal trackpads operate over the time pane,
+        // even in a dock too narrow for the thumb.
+        if ui.rect_contains_pointer(graph) {
+            let dx = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.x));
             if dx != 0.0 {
-                self.scroll = axis.start - Time((f64::from(dx) * axis.per_point()) as i64);
+                let by = Time((f64::from(dx) * axis.per_point()) as i64);
+                axis.start = (axis.start - by).clamp(Time::ZERO, end);
+                self.scroll = axis.start;
             }
         }
+        let y = foot.center().y;
+        let track =
+            Rect::from_x_y_ranges(axis.left + 110.0..=foot.right() - 4.0, y - 4.0..=y + 4.0);
+        let width = (track.width() * (axis.span.0 as f64 / duration.0 as f64) as f32).max(16.0);
+        let travel = track.width() - width;
+        if travel <= 0.0 {
+            return None;
+        }
+        let response = ui
+            .interact(
+                track.expand2(vec2(0., 3.)),
+                ui.id().with("time_scroll"),
+                Sense::drag(),
+            )
+            .labeled(egui::WidgetType::ScrollBar, tr("Scroll Timeline"));
+        let primary = egui::PointerButton::Primary;
+        let bar = TimeScroll {
+            track,
+            width,
+            end,
+            bright: response.hovered() || response.dragged_by(primary),
+        };
+        if response.drag_started_by(primary)
+            && let Some(at) = ui
+                .input(|i| i.pointer.press_origin())
+                .or(response.interact_pointer_pos())
+        {
+            let thumb = bar.thumb(axis.start);
+            if thumb.x_range().contains(at.x) {
+                self.drag = Some(Drag::TimeScroll {
+                    origin: at.x,
+                    from: axis.start,
+                });
+            } else {
+                let page = if at.x < thumb.left() {
+                    axis.start - axis.span
+                } else {
+                    axis.start + axis.span
+                };
+                axis.start = page.clamp(Time::ZERO, end);
+                self.scroll = axis.start;
+            }
+        }
+        if let Some(Drag::TimeScroll { origin, from }) = self.drag {
+            if let Some(at) = response.interact_pointer_pos() {
+                let fraction = f64::from(at.x - origin) / f64::from(travel);
+                let by = Time((fraction * end.0 as f64).round() as i64);
+                axis.start = from.saturating_add(by).clamp(Time::ZERO, end);
+                self.scroll = axis.start;
+            }
+            if !response.dragged_by(primary) {
+                self.drag = None;
+            }
+        }
+        if response.hovered() {
+            response.on_hover_text(tr(
+                "Drag to scroll or click beside the slider to move one page.",
+            ));
+        }
+        Some(bar)
     }
 }
 

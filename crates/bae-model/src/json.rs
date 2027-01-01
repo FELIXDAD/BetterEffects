@@ -1,13 +1,32 @@
 //! JSON in bytes.
 
 use serde::de::{DeserializeOwned, Error as _};
+use serde_json::Value;
 
 /// `serde_json::from_slice`, by way of the text. Reading a type from bytes and reading it
 /// from text are two programs in the executable, and most types are read from both: this
 /// way there is one.
 pub fn read_json<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
-    match std::str::from_utf8(bytes) {
-        Ok(text) => serde_json::from_str(text),
-        Err(e) => Err(serde_json::Error::custom(e)),
-    }
+    serde_json::from_str(text(bytes)?)
+}
+
+fn text(bytes: &[u8]) -> serde_json::Result<&str> {
+    std::str::from_utf8(bytes).map_err(serde_json::Error::custom)
+}
+
+/// Read an untyped document, sharing one concrete parser across crates.
+pub fn read_json_value(bytes: &[u8]) -> serde_json::Result<Value> {
+    parse_json_value(text(bytes)?)
+}
+
+/// As in [`read_json_value`], for callers with validated UTF-8.
+#[inline(never)]
+pub fn parse_json_value(text: &str) -> serde_json::Result<Value> {
+    serde_json::from_str(text)
+}
+
+/// Indented JSON for CLI output, without a trailing newline.
+#[inline(never)]
+pub fn pretty_json_value(value: &Value) -> serde_json::Result<String> {
+    serde_json::to_string_pretty(value)
 }

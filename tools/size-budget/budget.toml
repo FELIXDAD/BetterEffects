@@ -9,6 +9,7 @@
 #   enforced     true：超出预算时命令以非零退出码失败；false（默认）：只在报告里提示
 #   targets      按 target triple 覆盖上限：[<名称>.targets."<triple>"] max_mib = …
 #                没有覆盖的 target 用默认 max_mib。
+#   version_max_mib  只对指定的完整版本号生效，其他版本继续用该目标的 max_mib。
 
 # 应用本体：release 构建的 bae 可执行文件（strip 后）。macOS 照打包那样签过名再量，就是用户装到手的大小。
 # M0 是 15 MiB。M1 起调为 30 MiB：数据模型（loro）、MCP（rmcp + tokio）、界面、音频、渲染、
@@ -38,11 +39,18 @@ enforced = true
 
 [app.targets."aarch64-apple-darwin"]
 max_mib = 42.0
+version_max_mib = { "0.2.18" = 44.0 }
+
+# Intel Mac 首次演练签名后主程序为 53,165,376 字节，0.2.18 经批准改为 53 MiB。
+[app.targets."x86_64-apple-darwin"]
+max_mib = 50.0
+version_max_mib = { "0.2.18" = 53.0 }
 
 # 2026-12-31 经用户同意，0.2.16 将 Windows 主程序上限从 51 调到 52 MiB。
 # 批量设置轨道遮罩、复制图层样式等四项改动合测后，旧上限只剩 17,920 字节。
 [app.targets."x86_64-pc-windows-msvc"]
 max_mib = 52.0
+version_max_mib = { "0.2.18" = 53.0 }
 
 # Linux ELF links Vulkan/SPIR-V, X11+Wayland and AT-SPI/zbus (58.19 MiB stripped;
 # 26.58 MiB as tar.gz).
@@ -61,6 +69,9 @@ enforced = false
 
 [app-bundle.targets."aarch64-apple-darwin"]
 max_mib = 44.0
+
+[app-bundle.targets."x86_64-apple-darwin"]
+max_mib = 52.0
 
 [app-bundle.targets."x86_64-pc-windows-msvc"]
 max_mib = 53.0

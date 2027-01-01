@@ -1008,17 +1008,17 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
-    bae_ui::i18n::register(retention::ZH);
-    bae_ui::i18n::register(photoshop::ZH);
-    bae_ui::i18n::register(ae_import::ZH);
-    bae_ui::i18n::register(missing_footage::ZH);
-    bae_ui::i18n::register(scene_edit::ZH);
-    bae_ui::i18n::register(collect_files::ZH);
-    bae_ui::i18n::register(package_project::ZH);
-    bae_ui::i18n::register(delete_items::ZH);
-    bae_ui::i18n::register(replace_files::ZH);
-    bae_ui::i18n::register(styles_lacking::ZH);
+    bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register_table!(retention::ZH);
+    bae_ui::i18n::register_table!(photoshop::ZH);
+    bae_ui::i18n::register_table!(ae_import::ZH);
+    bae_ui::i18n::register_table!(missing_footage::ZH);
+    bae_ui::i18n::register_table!(scene_edit::ZH);
+    bae_ui::i18n::register_table!(collect_files::ZH);
+    bae_ui::i18n::register_table!(package_project::ZH);
+    bae_ui::i18n::register_table!(delete_items::ZH);
+    bae_ui::i18n::register_table!(replace_files::ZH);
+    bae_ui::i18n::register_table!(styles_lacking::ZH);
 }
 
 #[cfg(test)]
