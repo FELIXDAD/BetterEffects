@@ -91,19 +91,33 @@ python3 -B tools/linux/roundtrip.py "$bae" "$out"
 ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$out/shapes.mp4" | grep -Fx h264
 
 echo "== the desktop file association opens the saved project"
+export BAE_LANG=zh
+movie_window() {
+  for _ in $(seq 100); do
+    window="$(xdotool search --onlyvisible --name 'Movie' 2>/dev/null | head -1 || true)"
+    if [[ -n "$window" ]]; then
+      xdotool windowsize "$window" 1600 1000 windowmove "$window" 0 0
+      return
+    fi
+    sleep 0.5
+  done
+  echo "project did not open"
+  return 1
+}
 gio mime application/x-bae-project io.github.felixdad.bae.desktop
 gio open "$out/Movie.bae"
-for _ in $(seq 100); do
-  window="$(xdotool search --onlyvisible --name 'Movie' 2>/dev/null | head -1 || true)"
-  [[ -n "$window" ]] && break
-  sleep 0.5
-done
-[[ -n "$window" ]] || { echo "project did not open"; exit 1; }
-shot 5-reopened 3
+movie_window
+shot 5-reopened 6
 xdotool windowfocus "$window" sleep 0.3 key ctrl+q
 for _ in $(seq 60); do xdotool getwindowname "$window" >/dev/null 2>&1 || break; sleep 0.25; done
+if xdotool getwindowname "$window" > /dev/null 2>&1; then echo "project did not close"; exit 1; fi
 
 echo "== plays the imported movie"
-BAE_PLAY_COMP=Movie BAE_PLAY_REPORT=8 timeout 100 "$bae" "$out/Movie.bae" >"$out/play.txt" 2>&1
+BAE_PLAY_COMP=Movie BAE_PLAY_REPORT=8 timeout 100 "$bae" "$out/Movie.bae" >"$out/play.txt" 2>&1 &
+player=$!
+movie_window
+# PlayReport presses Space after the first five seconds.
+shot 6-playing 6
+wait "$player"
 grep -E 'play report: ([1-9][0-9]*[.][0-9]+|0[.][1-9][0-9]*) pictures/s' "$out/play.txt"
 echo "== the package works"
