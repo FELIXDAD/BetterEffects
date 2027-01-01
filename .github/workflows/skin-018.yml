@@ -1,0 +1,39 @@
+name: Skin linux6
+on:
+  push:
+    branches: [tmp/skin-018-linux6]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: skin-018-linux
+          save-if: false
+      - name: Install system font discovery and development files
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-noto-cjk libasound2-dev libudev-dev
+      - name: Verify that the skin controls fit the new preferences columns
+        run: cargo test --locked -p bae-ui --lib -- settings::tests::skin_cards_click settings::tests::skins_duplicate_export settings::tests::skin_import_offers theme::accessible_contrast_brightens theme::the_title_bar_turns_light --test-threads=1
+      - name: Keep custom skins across serialization and preference resets
+        if: always() && !cancelled()
+        run: cargo test --locked -p bae-prefs --features skin --lib -- custom_skins_are_kept_with_the_file_and_a_reset
+      - name: Check portable skin readers and widgets
+        if: always() && !cancelled()
+        run: cargo clippy --locked -p bae-prefs -p bae-ui --all-targets --no-deps -- -D warnings
