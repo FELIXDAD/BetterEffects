@@ -37,6 +37,20 @@ fn way(parts: &[&str]) -> String {
     parts.join(" > ")
 }
 
+/// Use the same host-defined destinations before and after installation.
+pub(crate) fn destination(listing: &bae_market::Listing) -> String {
+    let kind = listing.primary_kind();
+    match kind {
+        "panel" => of_kind(Kind::AeExtension),
+        "tool" => way(&["Preferences", "Previews", "Built-in Replacements"]),
+        "viewer-guide" => way(&["Grid and Guide Options"]),
+        "skin" if listing.shelves.first().and_then(|s| s.category()) == Some("motion") => {
+            way(&["Preferences", "Appearance", "Motion Packs"])
+        }
+        _ => of_kind(listing.kind),
+    }
+}
+
 /// Where what is mainly a `kind` will be.
 pub(crate) fn of_kind(kind: Kind) -> String {
     match kind {
