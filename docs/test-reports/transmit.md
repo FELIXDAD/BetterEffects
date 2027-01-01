@@ -5,7 +5,7 @@
 - [旧版配置](https://github.com/FELIXDAD/BetterEffects/actions/runs/53111213291)复现了视频设置置灰、快捷键找不到动作。[新版定向检查](https://github.com/FELIXDAD/BetterEffects/actions/runs/53112649243)在 Ubuntu 通过 9 项，在 Windows 通过 13 项和外壳 Clippy。Ubuntu 用 Mesa Vulkan 直接测输出着色器，桌面集成在 Windows 测。
 - [Windows 单屏双窗口](https://github.com/FELIXDAD/BetterEffects/actions/runs/53116346924)使用 DX12 软件适配器。右半屏 960 × 1080，640 × 360 合成等比例显示为 960 × 540，上下各 270 像素黑边。画面没有窗口边框、手柄和文字。首次切换、焦点、Esc 和再次开关通过。关闭后台停用选项后，主窗最小化的四次采样中，红条中心距采样起点分别为 251.5、475.5、274 和 430.5 像素。另用两行模拟设备检查视频页，中英文 100% 和 150% 四张图中的名称、分辨率和复选框都已按列对齐。
 - 第一次模拟设备丢失时，副屏恢复，主窗口的交换链却报错。重建前让旧设备清理已完成的工作，验收脚本也增加了主窗口呈现检查。[Windows 恢复补验](https://github.com/FELIXDAD/BetterEffects/actions/runs/53118614211)中旧线程退出，主窗和副屏均恢复，两秒后仍在更新，恢复提示只出现在主窗。
-- [Mac 单屏双窗口](https://github.com/FELIXDAD/BetterEffects/actions/runs/53121791838)在 Metal 虚拟设备上通过。Control+Shift+/ 开关、Esc、主窗口焦点和模拟丢失后的两窗恢复均通过。右半屏 512 × 768，画面 512 × 288。系统确认主窗最小化后，四帧红条中心距采样起点分别为 371、203.5、156 和 335 像素。部分截屏的顶部黑边在系统菜单栏高度有一个小蓝紫点，实机复核时另看未截屏状态。
+- [Mac 单屏双窗口](https://github.com/FELIXDAD/BetterEffects/actions/runs/53121791838)在 Metal 虚拟设备上通过。Control+Shift+/ 开关、Esc、主窗口焦点和模拟丢失后的两窗恢复均通过。右半屏 512 × 768，画面 512 × 288。系统确认主窗最小化后，四帧红条中心距采样起点分别为 371、203.5、156 和 335 像素。Mac 截图顶部的小蓝紫点是 macOS 自己的录屏或截屏指示点。截图工具开启时，系统会在每块屏的菜单栏高度绘制该点。BAE 输出的画面不含这个指示点。
 
 单屏测试没有测量实机双屏的帧率、异刷新率、混合 HDR、热插拔或睡眠唤醒。发布体积由统一基线测量。
 
