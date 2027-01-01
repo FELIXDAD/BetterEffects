@@ -1358,6 +1358,7 @@ dependencies = [
  "bae-i18n",
  "bae-model",
  "bae-prefs",
+ "blake3",
  "eframe",
  "egui",
  "egui_kittest",
@@ -1371,6 +1372,7 @@ dependencies = [
  "tracing",
  "wgpu",
  "winit",
+ "zip",
 ]
 
 [[package]]

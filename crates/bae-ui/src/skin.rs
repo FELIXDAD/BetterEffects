@@ -24,6 +24,7 @@ use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
+mod archive;
 mod assets;
 mod builtin;
 pub use assets::Resources;
@@ -298,9 +299,12 @@ impl Skin {
     /// Reads a skin stored as JSON (the preferences file).
     pub fn from_json(id: &str, value: &serde_json::Value) -> Result<Skin, SkinError> {
         if value.get("skin_version").is_some() {
-            let table = serde_json::from_value(value.clone())
+            let mut table: toml::Table = serde_json::from_value(value.clone())
                 .map_err(|e| SkinError::Syntax(e.to_string()))?;
-            return Self::from_table(id, table);
+            table.remove(archive::KEY);
+            let mut skin = Self::from_table(id, table)?;
+            skin.restore_resources(value).map_err(SkinError::Syntax)?;
+            return Ok(skin);
         }
         let file: SkinFile =
             serde_json::from_value(value.clone()).map_err(|e| SkinError::Syntax(e.to_string()))?;
@@ -365,6 +369,9 @@ impl Skin {
         let mut file = serde_json::to_value(self.to_file()).unwrap_or_default();
         if let (Some(extra), Some(map)) = (&self.extension, file.as_object_mut()) {
             map.insert("skin_version".to_owned(), 2.into());
+            if let Some(key) = self.keep_resources() {
+                map.insert(archive::KEY.to_owned(), key.into());
+            }
             for (key, value) in &extra.tables {
                 map.insert(key.clone(), serde_json::to_value(value).unwrap_or_default());
             }
