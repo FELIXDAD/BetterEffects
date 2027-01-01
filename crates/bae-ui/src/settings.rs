@@ -439,6 +439,10 @@ pub struct SettingsDialog {
     /// Width of the current group's label column (0: labels stand before
     /// their fields).
     column: f32,
+    /// Shared label edge, dropdown width and whether this group uses them.
+    grid: f32,
+    choice: f32,
+    shared: bool,
     /// The same for the second fields of its rows of two.
     second: f32,
     /// The color a picker opened on, to go back to on Cancel.
@@ -842,7 +846,9 @@ impl SettingsDialog {
             .auto_shrink([false, false])
             .show(&mut page, |ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                self.items(ui, PAGES[self.page].items);
+                let items = PAGES[self.page].items;
+                self.page_columns(ui, items);
+                self.items(ui, items);
             });
         let mut buttons = part(ui, SIZE.x - button_w, button_w);
         buttons.spacing_mut().item_spacing.y = BUTTON_GAP;
@@ -900,24 +906,51 @@ impl SettingsDialog {
         }
     }
 
+    /// One right edge in page coordinates, including the inset of group boxes.
+    /// The fields of unrelated AE groups retain their own columns.
+    fn page_columns(&mut self, ui: &Ui, items: &'static [Item]) {
+        let page = self.page();
+        let mut width = 0.0_f32;
+        for item in items.iter().filter(|item| shared_row(page, item)) {
+            let rows = match item {
+                Item::Group(_, rows) => *rows,
+                item => std::slice::from_ref(item),
+            };
+            width = width.max(widest(ui, rows, column_label));
+        }
+        self.grid = if width > 0.0 {
+            ui.max_rect().left() + 10.0 + width
+        } else {
+            0.0
+        };
+        if page == "memory_cpu" {
+            // Reserve room for the longest note before fitting the card name.
+            let notes = dialog::widest(ui, &[tr("Previews and speed only"), tr("After a restart")]);
+            let room = ui.available_width()
+                - 20.0
+                - width
+                - 2.0 * ui.spacing().item_spacing.x
+                - 10.0
+                - notes;
+            let automatic = format!("{} - {}", tr("Automatic"), self.graphics_card);
+            let mut cards = vec![
+                automatic.as_str(),
+                self.draft.str(bae_prefs::keys::GRAPHICS_CARD),
+            ];
+            cards.extend(self.graphics_cards.iter().map(String::as_str));
+            self.choice = crate::form::dropdown_width(ui, &cards)
+                .max(CHOICE_W)
+                .min(room.floor().max(80.0));
+        }
+    }
+
     /// `items` with the labels of their fields right-aligned in one column.
     fn aligned(&mut self, ui: &mut Ui, items: &'static [Item]) {
-        let widest = |ui: &Ui, label: fn(&'static Item) -> Option<&'static str>| {
-            // (What is shut away lines up with the rest once it is open.)
-            let all = items.iter().flat_map(|item| match item {
-                Item::Fold(_, inside) => inside.iter(),
-                item => std::slice::from_ref(item).iter(),
-            });
-            all.filter_map(label).fold(0.0_f32, |width, text| {
-                let font = crate::theme::body();
-                let galley = ui
-                    .painter()
-                    .layout_no_wrap(text.to_owned(), font, color::TEXT);
-                width.max(galley.size().x.ceil())
-            })
-        };
         let outer = (self.column, self.second);
-        (self.column, self.second) = (widest(ui, column_label), widest(ui, second_label));
+        if !self.shared {
+            self.column = widest(ui, items, column_label);
+            self.second = widest(ui, items, second_label);
+        }
         self.items(ui, items);
         (self.column, self.second) = outer;
     }
@@ -934,9 +967,27 @@ impl SettingsDialog {
     }
 
     fn items(&mut self, ui: &mut Ui, items: &'static [Item]) {
+        let outer = (self.column, self.shared);
         for item in items {
+            self.shared = outer.1 || self.grid > 0.0 && shared_row(self.page(), item);
+            if self.shared {
+                self.column = self.grid - ui.max_rect().left();
+                // A row without a label starts at the same edge as its neighbours' fields.
+                if column_label(item).is_none() && !matches!(item, Item::Group(..) | Item::Fold(..))
+                {
+                    let mut area = ui.available_rect_before_wrap();
+                    area.min.x = self.grid + ui.spacing().item_spacing.x;
+                    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                    self.item(&mut row, item);
+                    ui.advance_cursor_after_rect(row.min_rect());
+                    self.column = outer.0;
+                    continue;
+                }
+            }
             self.item(ui, item);
+            self.column = outer.0;
         }
+        self.shared = outer.1;
     }
 
     fn item(&mut self, ui: &mut Ui, item: &'static Item) {
@@ -979,7 +1030,9 @@ impl SettingsDialog {
                         }
                         // Only the row's first label is in the column.
                         self.column = 0.0;
-                        ui.add_space(10.0);
+                        if !self.shared || i + 1 < list.len() {
+                            ui.add_space(10.0);
+                        }
                     }
                     self.column = column;
                 });
@@ -1002,7 +1055,8 @@ impl SettingsDialog {
                 let mut open = self.open_folds.contains(title);
                 let shut = !open;
                 ui.horizontal(|ui| {
-                    let text = crate::form::label_to(ui, self.column, tr(title));
+                    ui.add_space(self.column + ui.spacing().item_spacing.x);
+                    let text = ui.label(tr(title));
                     let text = ui.interact(text.rect, text.id.with("open"), egui::Sense::click());
                     widgets::disclosure(ui, &mut open);
                     open ^= text.clicked();
@@ -1250,7 +1304,7 @@ impl SettingsDialog {
         let row = ui.scope(|ui| {
             dialog::enabled_ui(ui, enabled, |ui| {
                 line(ui, tall_kind(&p.kind), |ui| {
-                    if p.indent {
+                    if p.indent && !self.shared {
                         ui.add_space(18.0);
                     }
                     self.control(ui, p)
@@ -1392,16 +1446,22 @@ impl SettingsDialog {
                 let mut selected = names.iter().position(|n| *n == current).unwrap_or(0);
                 let mut labels = names.clone();
                 labels[0] = &automatic;
-                if tall(ui, |ui| {
-                    // (As wide as the level above it, unless a name is longer.)
-                    let width = crate::form::dropdown_width(ui, &labels);
-                    let width = width.clamp(CHOICE_W, CHOICE_W + 120.0);
-                    widgets::dropdown_with_source(ui, p.key, &mut selected, &labels, width, |_| {
-                        Some(crate::a11y::VERBATIM_VALUE)
-                    })
-                })
-                .changed()
+                let response = tall(ui, |ui| {
+                    widgets::dropdown_with_source(
+                        ui,
+                        p.key,
+                        &mut selected,
+                        &labels,
+                        self.choice,
+                        |_| Some(crate::a11y::VERBATIM_VALUE),
+                    )
+                });
+                if response.hovered()
+                    && crate::form::dropdown_width(ui, &labels[selected..=selected]) > self.choice
                 {
+                    response.clone().on_hover_text(labels[selected]);
+                }
+                if response.changed() {
                     self.set(p.key, names[selected].to_owned());
                 }
             }
@@ -1458,7 +1518,7 @@ impl SettingsDialog {
                         let selected = shown.iter().position(|option| option.value == current);
                         let mut selected = selected.unwrap_or(0);
                         let r = tall(ui, |ui| {
-                            widgets::dropdown(ui, p.key, &mut selected, &names, CHOICE_W)
+                            widgets::dropdown(ui, p.key, &mut selected, &names, self.choice)
                         });
                         if r.changed() {
                             self.set(p.key, shown[selected].value);
@@ -1505,7 +1565,9 @@ impl SettingsDialog {
                         // As wide as its longest choice (AE), not less than a
                         // short one unless several share the row.
                         let fit = crate::form::dropdown_width(ui, &names);
-                        let width = if self.fit_dropdowns {
+                        let width = if self.shared && self.page() == "memory_cpu" {
+                            self.choice
+                        } else if self.fit_dropdowns {
                             fit
                         } else {
                             fit.clamp(120.0, 300.0)
@@ -1662,6 +1724,43 @@ fn visual_setting(key: &str) -> bool {
         || key.starts_with("scripting_expressions.expr_")
 }
 
+/// BAE additions and the groups that share the same fields with them.
+fn shared_row(page: &str, item: &Item) -> bool {
+    matches!(page, "memory_cpu" | "updates" | "folders")
+        || matches!(
+            item,
+            Item::Group(
+                "Collaboration" | "Version History" | "File Association" | "Built-in Replacements",
+                _
+            ) | Item::Button("startup_repair.import_from_ae", _)
+                | Item::P(Pref {
+                    key: "appearance.language"
+                        | "appearance.floating_panels_are_windows"
+                        | "appearance.skin"
+                        | "appearance.show_effect_dictionary_tips",
+                    ..
+                })
+        )
+}
+
+fn widest(
+    ui: &Ui,
+    items: &'static [Item],
+    label: fn(&'static Item) -> Option<&'static str>,
+) -> f32 {
+    // Folded fields count even when closed so the column never jumps.
+    let all = items.iter().flat_map(|item| match item {
+        Item::Fold(_, inside) => inside.iter(),
+        item => std::slice::from_ref(item).iter(),
+    });
+    all.filter_map(label).fold(0.0_f32, |width, text| {
+        let galley =
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), crate::theme::body(), color::TEXT);
+        width.max(galley.size().x.ceil())
+    })
+}
+
 /// The label `item` puts in its group's label column.
 fn column_label(item: &'static Item) -> Option<&'static str> {
     let label = match item {
@@ -1675,6 +1774,7 @@ fn column_label(item: &'static Item) -> Option<&'static str> {
             } => return None,
             _ => p.label,
         },
+        Item::Preview("graphics_memory") => "GPU Memory:",
         Item::Info(_, "") => return None,
         Item::Info(label, _) => label,
         Item::Row(list) => return column_label(list.first()?),
