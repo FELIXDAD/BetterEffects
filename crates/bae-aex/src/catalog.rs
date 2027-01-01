@@ -481,8 +481,8 @@ impl Known {
         self.unused.lock().push(unused);
     }
 
-    fn source(of: &Installed) -> Source {
-        (of.path.clone(), of.effect, stamp(&of.path))
+    fn source(&self, of: &Installed) -> Source {
+        (of.path.clone(), of.effect, self.products.stamp(&of.path))
     }
 
     /// What the last search found and BAE does not use, as far as it is.
@@ -527,8 +527,11 @@ impl Known {
 
     /// Whether that very effect is registered.
     fn has(&self, found: &Installed) -> bool {
-        let known = self.effects.lock();
-        known.get(found.descriptor.match_name.as_str()) == Some(&Self::source(found))
+        let source = self.source(found);
+        self.effects
+            .lock()
+            .get(found.descriptor.match_name.as_str())
+            == Some(&source)
     }
 }
 
@@ -760,7 +763,7 @@ fn register_known(
     };
     let fewer_or_more = general.len() != cache.general.len();
     let as_known = |path: PathBuf| {
-        let stamp = stamp(&path);
+        let stamp = known.products.stamp(&path);
         let known = cache.general.get(&path).filter(|f| f.stamp == stamp);
         let names = known.and_then(|f| f.names.clone());
         (known.is_some(), path, GeneralFile { stamp, names })
@@ -784,7 +787,14 @@ fn register_known(
     plugins.install();
     cache.general = general.into_iter().map(|(_, path, f)| (path, f)).cold_map();
     for (path, in_ae) in unread {
-        match says_itself(&path, in_ae, &mut cache, &describe, again) {
+        match says_itself(
+            &path,
+            in_ae,
+            &mut cache,
+            &describe,
+            again,
+            known.products.stamp(&path),
+        ) {
             Ok(effects) => found.extend(effects),
             Err((why, new)) => {
                 done.problems.push(why.clone());
@@ -811,16 +821,16 @@ fn register_known(
     let mut files: Vec<_> = files.into_iter().collect();
     // (Those that failed last time come last, and after them those that did not answer.)
     let unread = |(path, effects): &(PathBuf, Vec<Installed>)| match cache.files.get(path) {
-        Some(file) if file.stamp != stamp(path) => 1,
+        Some(file) if file.stamp != known.products.stamp(path) => 1,
         Some(file) if !file.stands(effects, again) => 2,
         Some(_) => 0,
-        None if !again && cache.silent.get(path) == Some(&stamp(path)) => 3,
+        None if !again && cache.silent.get(path) == Some(&known.products.stamp(path)) => 3,
         None => 1,
     };
     files.sort_by_cached_key(unread);
     // (One that is not tried again, since it did not start, is none.)
     let fails = |path: &PathBuf, effects: &[Installed], effect: &Installed| {
-        let stamp = stamp(path);
+        let stamp = known.products.stamp(path);
         let crashes = cache.crashes.get(path);
         let gave_up = crashes.is_some_and(|c| {
             (c.stamp, c.runner) == (stamp, cache.runner) && c.times >= CRASHES_BEFORE_GIVING_UP
@@ -935,8 +945,8 @@ fn says_itself(
     cache: &mut Cache,
     describe: &Describe,
     again: bool,
+    stamp: (u64, u64),
 ) -> Result<Vec<Installed>, (String, bool)> {
-    let stamp = stamp(path);
     let known = cache.files.get(path).filter(|f| f.stamp == stamp);
     // (Of several one that fails takes none of the others with it.)
     let failed = |effects: &[Result<EffectInfo, String>]| {
@@ -1016,7 +1026,7 @@ struct Scan {
 impl Scan {
     /// Registers `effects`, which the file at `path` has; whether they are all there then.
     fn register_file(&self, path: PathBuf, effects: Vec<Installed>, wanted: bool) -> bool {
-        let stamp = stamp(&path);
+        let stamp = self.known.products.stamp(&path);
         let blocked = blocked_quarantine(&path);
         let mut cache = self.cache.lock();
         // Crashes of this file as it is, by this runner.
@@ -1168,7 +1178,7 @@ impl Scan {
             ) {
                 Ok(true) => {
                     tracing::debug!("AE plug-in effect {name} registered");
-                    let source = Known::source(&installed);
+                    let source = self.known.source(&installed);
                     self.known.effects.lock().insert(name.to_owned(), source);
                     let mut done = self.done.lock();
                     done.effects += 1;
