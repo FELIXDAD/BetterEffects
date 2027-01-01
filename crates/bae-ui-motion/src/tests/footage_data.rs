@@ -138,3 +138,34 @@ fn drag_into_project_and_comp_survives_uninstall_and_undo() {
         assert_eq!(count(&h), expected);
     }
 }
+
+#[test]
+fn exercise_cannot_depend_on_a_file_outside_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let media = dir.path().join("grid.png");
+    let mut png = png::Encoder::new(fs::File::create(&media).unwrap(), 1, 1);
+    png.set_color(png::ColorType::Rgb);
+    png.write_header()
+        .unwrap()
+        .write_image_data(&[127; 3])
+        .unwrap();
+    let mut h = Harness::new();
+    h.run("item.import", json!({"files":[{"path":media}]}));
+    let mut project = bae_model::Project::from_stage(h.stage);
+    let loose = dir.path().join("linked.baez");
+    project.save_as(&loose).unwrap();
+    assert!(check("tutorial", &loose, &fs::read(&loose).unwrap()).is_err());
+    let exercise = dir.path().join("embedded.baez");
+    assert!(
+        bae_package::embed::save_as(&mut project, &exercise)
+            .unwrap()
+            .is_empty()
+    );
+    fs::remove_file(media).unwrap();
+    check("tutorial", &exercise, &fs::read(&exercise).unwrap()).unwrap();
+    let staged = bae_package::footage::keep(&exercise, &dir.path().join("data")).unwrap();
+    fs::remove_file(exercise).unwrap();
+    let reopened = bae_package::open_project(staged).unwrap();
+    assert!(reopened.missing().is_empty());
+    assert_eq!(reopened.assets.package().unwrap().entries().len(), 1);
+}

@@ -293,3 +293,40 @@ fn market_footage_failed_copy_keeps_all_links() {
     assert_eq!(fs::read(&occupied).unwrap(), [3; 300]);
     assert_eq!(fs::read(&file).unwrap(), [9; 300]);
 }
+
+/// Only the normal model update travels over the collaboration log. Both
+/// clients can resolve the immutable sibling immediately, before the next save.
+#[test]
+fn market_footage_live_peer_needs_no_extension_or_resave() {
+    let desk = Desk::new();
+    let share = desk.root.join("shared");
+    fs::create_dir(&share).unwrap();
+    let film = share.join("Cut.bae");
+    let mut local = Project::new();
+    embed::save_as(&mut local, &film).unwrap();
+    let mut peer = open_project(&film).unwrap();
+    let root = local.stage.edit_target().clone();
+    let since = peer.project.stage.sublayer(&root).unwrap().version();
+    let source = desk.file("extension/drop.wav", 73);
+    let managed = bae_package::footage::keep(&source, &share).unwrap();
+    desk.import(&mut local, "/click", &managed);
+    fs::remove_file(source).unwrap();
+    let delta = local
+        .stage
+        .sublayer(&root)
+        .unwrap()
+        .export_updates(&since)
+        .unwrap();
+    keep_in(&desk.root.join("guest/places"));
+    peer.project.stage.import_updates(&root, &delta).unwrap();
+    assert!(
+        known(&peer.project, "/click")
+            .original
+            .starts_with("local:")
+    );
+    let item = PrimPath::new("/click").unwrap();
+    assert!(!Project::open(&film).unwrap().stage.has_prim(&item));
+    let found = peer.locate(&item);
+    assert_eq!(found.path(), Some(managed.as_path()));
+    assert_eq!(fs::read(found.path().unwrap()).unwrap(), [73; 300]);
+}
