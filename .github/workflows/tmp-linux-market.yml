@@ -1,0 +1,63 @@
+name: Linux real desktop with public extension samples
+on:
+  push:
+    branches: [tmp/linux-018-market]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  desktop:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          mkdir -p results
+          git rev-parse HEAD^1 | tee results/source.txt
+          test "$(cat results/source.txt)" = "10e92330e6c6365972e9906b158fe8d5909d07f4"
+          df -h .
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 dbus-x11 imagemagick xdotool xvfb xauth > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          cache-on-failure: true
+      - name: Debug application for window testing only
+        run: |
+          set -o pipefail
+          cargo build --locked -p bae --bin bae 2>&1 | tee results/build.log
+          readelf -d target/debug/bae | grep NEEDED | tee results/elf.log
+          if grep -Ei 'libgtk|webkit|javascriptcore' results/elf.log; then exit 1; fi
+      - name: Generate the sample folders and exercise a real desktop
+        run: |
+          set -euo pipefail
+          export BAE_HOME="$RUNNER_TEMP/BAE" VK_LOADER_DRIVERS_SELECT='*lvp*' BAE_LANG=en
+          export HOME="$RUNNER_TEMP/window-home" LANG=C.UTF-8
+          mkdir -p "$HOME" "$BAE_HOME"
+          unset WAYLAND_DISPLAY
+          target/debug/bae --version
+          python3 plugins/examples/data/make.py "$RUNNER_TEMP/examples" 2>&1 | tee results/generate-data.log
+          python3 plugins/examples/footage/make.py "$RUNNER_TEMP/examples" "$PWD/target/debug/bae" 2>&1 | tee results/generate-footage.log
+          find "$RUNNER_TEMP/examples" -name bae-plugin.toml | sort | tee results/packages.log
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1680x1050x24' timeout 600 python3 -u -B tools/linux/real_window.py 2>&1 | tee results/desktop.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-desktop-examples
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
