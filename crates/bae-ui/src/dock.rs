@@ -4558,6 +4558,78 @@ mod tests {
     }
 
     #[test]
+    fn first_stack_resize_keeps_scroll_caret_and_uncommitted_text() {
+        #[derive(Default)]
+        struct Editor {
+            id: Option<Id>,
+            offset: f32,
+            draft: String,
+        }
+
+        impl PanelHost for Editor {
+            fn tab(&mut self, panel: &PanelId) -> TabInfo {
+                TabInfo::new(panel.as_str())
+            }
+
+            fn ui(&mut self, ui: &mut Ui, _: &PanelId) {
+                let mut list = egui::ScrollArea::vertical().max_height(64.0);
+                if self.id.is_none() {
+                    list = list.vertical_scroll_offset(96.0);
+                }
+                let list = list.show(ui, |ui| ui.allocate_space(vec2(80.0, 256.0)));
+                self.offset = list.state.offset.y;
+                let key = ui.make_persistent_id("draft");
+                let mut draft = ui
+                    .data(|d| d.get_temp::<String>(key))
+                    .unwrap_or_else(|| "ab".to_owned());
+                let response = ui.text_edit_singleline(&mut draft);
+                if let Some(id) = self.id {
+                    assert_eq!(response.id, id);
+                } else {
+                    self.id = Some(response.id);
+                    response.request_focus();
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), response.id).unwrap();
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(
+                            egui::text::CCursor::new(1),
+                        )));
+                    state.store(ui.ctx(), response.id);
+                }
+                self.draft.clone_from(&draft);
+                ui.data_mut(|d| d.insert_temp(key, draft));
+            }
+        }
+
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut dock = Dock::new(Node::frame(Frame::new(&["editor"]).stacked(Some(180.0))));
+        let mut editor = Editor::default();
+        let mut pass = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| dock.show(ui, &mut editor));
+            out.textures_delta.clear();
+            assert_eq!(editor.offset, 96.0);
+            editor.draft.clone()
+        };
+        pass(Vec::new());
+        assert_eq!(pass(vec![Event::Text("Q".into())]), "aQb");
+        let before = panel_areas(&ctx)[0].rect;
+        let from = before.center_bottom();
+        let to = from + vec2(0.0, -40.0);
+        pass(vec![Event::PointerMoved(from)]);
+        pass(vec![press(from, true)]);
+        pass(vec![Event::PointerMoved(to)]);
+        pass(vec![press(to, false)]);
+        assert_eq!(pass(Vec::new()), "aQb");
+        assert_eq!(panel_areas(&ctx)[0].rect.height(), before.height() - 40.0);
+        assert_eq!(pass(vec![Event::Text("Z".into())]), "aQZb");
+    }
+
+    #[test]
     fn dragging_a_splitter_resizes() {
         let ctx = crate::testing::ctx_with_fonts();
         let mut dock = Dock::new(ae_default());
