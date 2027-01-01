@@ -115,6 +115,30 @@ class Follow(unittest.TestCase):
             there, _, state = self.results(good, other)
             self.assertEqual((len(there["versions"]), state["failed"]), (1, 1))
 
+    def test_followed_skins_wait_for_the_review_job_without_copying_author_images(self):
+        plugin = "com.a.glow"
+        url = "https://github.com/someone/glow/releases/download/v1.1.0/skin.baeplugin"
+        current = version("1.1.0", package={"url": url, "sha256": "a" * 64})
+        previous = version("1.0.0", package={"url": "old.baeplugin", "sha256": "b" * 64})
+        old = entry(plugin, previous, kind="skin", author={"name": "Example"},
+                    repository="https://github.com/someone/glow", cover={"url": "pictures/old.jpg"})
+        for folder in (self.options.market, self.options.served):
+            follow.write_json(folder / "entries" / f"{plugin}.json", old)
+        candidate = dict(old, versions=[current, *old["versions"]], cover={"url": "pictures/author.jpg"})
+        one = dict(id=plugin, version="1.1.0", url=url)
+        self.options.bae = "bae"
+        self.options.out = self.root / "followed"
+        with mock.patch.object(checks, "fetch"), mock.patch.object(checks, "package") as install, \
+                mock.patch.object(checks, "run", return_value=(0, {"entry": candidate})):
+            follow.check_one(self.options, one)
+        install.assert_not_called()
+        report = follow.read(self.options.out / f"{plugin}.json", {})
+        self.assertFalse(report["wrong"])
+        self.assertNotIn("pictures", report)
+        there, waiting, state = self.results(report, report)
+        self.assertEqual((there, waiting, state["failed"]), (old, {plugin: current}, 0))
+        self.assertNotIn("review", waiting[plugin])
+
     def test_what_carries_code_or_is_called_otherwise_waits_for_a_person(self):
         for more in ({"code": True}, {"changed": ["license"]}):
             new = {"wrong": [], "entry": entry("com.a.glow", version("1.1.0")), "pictures": {}, **more}
