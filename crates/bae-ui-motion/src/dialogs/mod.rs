@@ -855,6 +855,28 @@ impl bae_ui::DialogHost for MotionDialogs {
     }
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
+        if let Some(notices) = bae_aex::windows::notices() {
+            let session = crate::common::session(cx.resources);
+            let mut s = session.lock();
+            if let Some(color) = notices.sample {
+                s.info.color = Some(color);
+            }
+            if notices.lines.is_some() || !notices.suffix.is_empty() {
+                let mut text = match notices.lines {
+                    Some(lines) => lines.join("\n"),
+                    None => s
+                        .info
+                        .note
+                        .take()
+                        .filter(|(layers, _)| layers == &s.selected_layers)
+                        .map(|(_, text)| text)
+                        .unwrap_or_default(),
+                };
+                text.push_str(&notices.suffix);
+                s.info.note = Some((s.selected_layers.clone(), text));
+            }
+            ctx.request_repaint();
+        }
         if ae_import::poll(ctx, cx) || crate::import::locate::poll(ctx, cx) {
             return;
         }
