@@ -26,6 +26,50 @@ fn blur_and_glow_cross_the_seam_without_leaking_to_the_other_eye() {
     }
 }
 
+#[test]
+fn vr_blur_keeps_odd_eyes_separate_at_poles_and_partial_views() {
+    let Some(gpu) = context() else { return };
+    for (layout, w, h, horizontal, vertical) in [
+        (2, 99, 103, 360., 180.),
+        (3, 199, 51, 360., 180.),
+        (3, 199, 51, 170., 95.),
+    ] {
+        let rect = IRect::from_size(w, h);
+        let right = |x: i32, y: i32| match layout {
+            2 => y >= h as i32 / 2,
+            _ => x >= w as i32 / 2,
+        };
+        let input = Pixels::new(rect, |x, y| {
+            let a = ((x * 17 + y * 23) % 31) as f32 / 30.;
+            let mut c = [0., 0., a * ((x + y) % 5) as f32, a];
+            c[usize::from(right(x, y))] = a;
+            c
+        });
+        let result = run(
+            &gpu,
+            F32,
+            builtin("Mettle SkyBox Blur"),
+            vec![
+                (2, Value::Float(16.)),
+                (3, Value::Int(layout)),
+                (5, Value::Float(horizontal)),
+                (6, Value::Float(vertical)),
+            ],
+            &input,
+            rect,
+            1.,
+        );
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let c = result.get(x, y);
+                assert_eq!(c[usize::from(!right(x, y))], 0.);
+                assert_eq!(c[usize::from(right(x, y))], c[3]);
+                assert!(c[3] > 0.);
+            }
+        }
+    }
+}
+
 /// #619: a small highlight under a wide radius spreads into a smooth falloff,
 /// not a scatter of copies at the taps (sparse wide taps used to miss it).
 #[test]
