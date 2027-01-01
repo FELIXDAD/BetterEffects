@@ -1,0 +1,46 @@
++++ b/apps/bae/src/shell/mod.rs
+@@ -3929,0 +3930,8 @@ impl Shell {
++++ b/crates/bae-aex-host/src/ui.rs
+@@ -49,0 +50,6 @@ pub struct Interface {
+@@ -73,0 +80,2 @@ impl Interface {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -239,0 +240,2 @@ pub enum Panel {
+@@ -254,0 +257,2 @@ pub struct Notices {
+@@ -269,0 +274 @@ impl Notices {
+@@ -320,0 +326,11 @@ pub fn notices() -> Option<Notices> {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -112 +112 @@ event out_flags	PF_EO_HANDLED_EVENT	part	按键看；点画面里的手柄不看
+@@ -119 +119 @@ PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面
+@@ -152,2 +152,2 @@ field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -519,2 +519,2 @@ fn viewed(view: ae::AEGP_ItemViewP) -> Option<u32> {
+@@ -533,3 +533,3 @@ unsafe extern "C" fn playback_time(
+@@ -543,4 +543,5 @@ unsafe extern "C" fn playback_time(
+@@ -548,0 +550,13 @@ unsafe extern "C" fn playback_time(
+@@ -693,0 +708,31 @@ mod tests {
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -816,0 +817,12 @@ pub fn wants_panels_again() -> bool {
+@@ -6246 +6258 @@ impl Module {
+@@ -6256,2 +6268,6 @@ impl Module {
+@@ -8408,0 +8425,22 @@ pub(crate) mod tests {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -399,0 +400,3 @@ impl Module {
+@@ -410,0 +414,2 @@ impl Module {
+@@ -412 +417,11 @@ impl Module {
+@@ -528,0 +544,6 @@ impl Module {
+@@ -1124,0 +1146,51 @@ pub(super) mod tests {
++++ b/crates/bae-ui-motion/src/dialogs/mod.rs
+@@ -885,0 +886,3 @@ impl bae_ui::DialogHost for MotionDialogs {
++++ b/crates/bae-ui-motion/src/effects/controls.rs
+@@ -544 +544 @@ fn recursive_click(ui: &Ui) -> bool {
++++ b/crates/bae-ui-motion/src/effects/plugin_ui.rs
+@@ -253,0 +254,2 @@ pub(crate) fn interface(tool: crate::tools::Tool) -> Interface {
+@@ -341 +343,11 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
+@@ -541 +553 @@ impl Own {
+@@ -542,0 +555,5 @@ impl Own {
+@@ -551 +568,2 @@ impl Own {
+@@ -555 +573 @@ impl Own {
+@@ -650,0 +669,4 @@ impl Own {
++++ b/crates/bae-ui-motion/src/session.rs
+@@ -1707,0 +1708,17 @@ impl Session {
+@@ -3108,0 +3126,18 @@ mod tests {

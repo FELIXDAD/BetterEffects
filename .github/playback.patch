@@ -1,0 +1,97 @@
+diff --git a/crates/bae-aex-runner/src/aegp/pictures.rs b/crates/bae-aex-runner/src/aegp/pictures.rs
+index bb1da39127c..211c8f95f4a 100644
+--- a/crates/bae-aex-runner/src/aegp/pictures.rs
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -516,8 +516,8 @@ fn viewed(view: ae::AEGP_ItemViewP) -> Option<u32> {
+     Some(**known)
+ }
+ 
+-/// AEGP_GetItemViewPlaybackTime: where the item is. BAE asks no plug-in anything while it
+-/// plays, so it never does.
++/// AEGP_GetItemViewPlaybackTime. The session can answer from a running preview.
++/// Keep the script executable for hosts that only report the current time.
+ unsafe extern "C" fn playback_time(
+     view: ae::AEGP_ItemViewP,
+     plays: *mut ae::A_Boolean,
+@@ -530,9 +530,9 @@ unsafe extern "C" fn playback_time(
+     let Some(id) = viewed(view) else {
+         return bad();
+     };
+-    if let Some(plays) = plays {
+-        *plays = 0;
+-    }
++    let mut fallback = 0;
++    let plays = plays.unwrap_or(&mut fallback);
++    *plays = 0;
+     // SAFETY: called while the plug-in runs a command or an idle hook.
+     let frame = unsafe { crate::host::running() }.and_then(|c| c.frame.as_ref());
+     let frame = frame.filter(|f| f.comp_info.as_ref().is_some_and(|c| c.id == id));
+@@ -540,12 +540,26 @@ unsafe extern "C" fn playback_time(
+         *out = frame.when.time(frame.when.comp_seconds());
+         return ok();
+     }
+-    let time = idle::run(&format!("String({}.time || 0)", idle::comp_expr(id)));
+-    let seconds = match time.map(|t| t.trim().parse::<f64>()) {
+-        Ok(Ok(seconds)) => seconds,
+-        Ok(Err(_)) => 0.0,
++    let time = match idle::run(&format!(
++        "/*item-view:{id}*/String({}.time || 0)",
++        idle::comp_expr(id)
++    )) {
++        Ok(time) => time,
+         Err(e) => return e,
+     };
++    let time = time.trim();
++    let seconds = if let Some(preview) = time.strip_prefix("playing ") {
++        *plays = 1;
++        preview
++    } else {
++        time
++    };
++    let Ok(seconds) = seconds.parse::<f64>() else {
++        return bad();
++    };
++    if !seconds.is_finite() {
++        return bad();
++    }
+     let scale = idle::comp(id).map_or(600, |c| c.frame_rate[0]).max(1);
+     *out = ae::A_Time {
+         value: (seconds * f64::from(scale)).round() as ae::A_long,
+@@ -691,6 +705,37 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[test]
++    fn playback_reports_the_preview_frame_only_for_the_view_that_plays() {
++        let _one = crate::host::ONE_CALL
++            .lock()
++            .unwrap_or_else(|e| e.into_inner());
++        let mut service = |source: &str| {
++            Ok(if source.starts_with("/*BAE*//*item-view:214*/") {
++                "playing 1.25"
++            } else if source.contains("item-view:") {
++                "0.5"
++            } else {
++                ""
++            }
++            .to_owned())
++        };
++        script::with_idle(None, 91310, &mut service, || {
++            for (id, running, seconds) in [(214, 1, 1.25), (215, 0, 0.5)] {
++                let mut handle = std::ptr::null_mut();
++                let mut plays = 9;
++                let mut at = ae::A_Time { value: 0, scale: 0 };
++                // SAFETY: both items belong to this runner and the outputs stay live.
++                unsafe {
++                    assert_eq!(view(script::item_handle(id), &mut handle), ok());
++                    assert_eq!(playback_time(handle, &mut plays, &mut at), ok());
++                    assert_eq!(plays, running);
++                    assert_eq!(f64::from(at.value) / f64::from(at.scale), seconds);
++                    assert_eq!(playback_time(handle, std::ptr::null_mut(), &mut at), ok());
++                }
++            }
++        });
++    }
+ 
+     #[test]
+     fn requested_fields_keep_their_phase_when_the_region_moves() {
