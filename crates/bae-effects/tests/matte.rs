@@ -648,6 +648,15 @@ fn roto_views_show_the_whole_layer_with_the_boundary_or_an_overlay() {
         (1..8).contains(&edge),
         "a thin magenta outline: {edge} texels"
     );
+    assert!(
+        boundary
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| (10..245).contains(&p[1])),
+        "the boundary has subpixel coverage"
+    );
+    assert_eq!(pixels(&mut renderer, |_| scene(0), 0.), matte);
     let overlay = pixels(&mut renderer, |_| scene(bae_vision::VIEW_OVERLAY), 0.);
     assert_eq!(at(&overlay, 4), [255; 4]);
     let tinted = at(&overlay, 46);
@@ -802,6 +811,361 @@ fn roto_connects_a_multicolour_subject_without_selecting_the_backdrop() {
     bae_vision::append_stroke(&mut dab, bae_model::Time::ZERO, 4., &[[80., 90.]]);
     let (hit, total) = select(dab, 2.);
     assert!(hit[0] < total[0] / 50 && hit[3] * 4 > total[3], "{hit:?}");
+}
+
+/// Corner, size and colour.
+type Block = ([u32; 2], [u32; 2], [f32; 3]);
+
+/// Coloured rectangles, the first on top, with the strokes of an Object Matte on them and the
+/// mode of each.
+fn blocks_with_strokes(
+    size: [u32; 2],
+    blocks: &[Block],
+    [strokes, modes]: [Vec<f64>; 2],
+    t: Time,
+) -> RenderComp {
+    let mut sub = RenderComp::new(path("/comps/sub"), size[0], size[1]);
+    for (i, (corner, [width, height], [r, g, b])) in blocks.iter().enumerate() {
+        let mut layer = bae_render::RenderLayer::new(
+            path(&format!("/comps/sub/layers/block{i}")),
+            bae_render::LayerContent::Solid {
+                color: [*r, *g, *b, 1.],
+                width: *width,
+                height: *height,
+            },
+        );
+        let [x, y] = corner.map(f64::from);
+        layer.transform = glam::DAffine2::from_translation(glam::DVec2::new(x, y));
+        sub.layers.push(layer);
+    }
+    let mut layer =
+        bae_render::RenderLayer::new(path(CLIP), bae_render::LayerContent::Comp(sub.into()));
+    layer.time = t;
+    layer.effects.push(effect(
+        "roto-blocks",
+        bae_vision::ROTO,
+        vec![
+            (bae_vision::STROKES, Value::FloatList(strokes)),
+            (bae_vision::STROKE_MODES, Value::FloatList(modes)),
+        ],
+    ));
+    let mut comp = RenderComp::new(path("/comps/main"), size[0], size[1]);
+    comp.time = t;
+    comp.frame_rate = bae_model::FrameRate::FPS_30;
+    comp.layers.push(layer);
+    comp
+}
+
+/// Dark hair before a dark wall, dark trousers, and a stroke on every part of them: the wall
+/// is of the same colour and begins right at the hair, but it goes on far from every stroke.
+/// What is far off and wanted, a stick held out, a stroke of its own selects. Strokes from
+/// before that counted take the wall as they did, until one is added.
+#[test]
+fn many_roto_strokes_do_not_take_what_is_far_from_them() {
+    const SIZE: [u32; 2] = [320, 180];
+    let (dark, stick) = ([0.1, 0.1, 0.12], ([185, 86], [100, 7], [0.85, 0.8, 0.55]));
+    let person = [
+        ([147, 28], [26, 18], [0.75, 0.55, 0.45]),
+        ([135, 46], [50, 50], [0.7, 0.2, 0.2]),
+        ([139, 96], [16, 60], dark),
+        ([165, 96], [16, 60], dark),
+    ];
+    // (Left and right of the hair.)
+    let wall = [
+        ([50, 0], [85, 30], dark),
+        ([135, 0], [50, 28], dark),
+        ([185, 0], [85, 30], dark),
+    ];
+    let behind = ([0, 0], SIZE, [0.55, 0.6, 0.5]);
+    let blocks: Vec<Block> = (person.iter().chain([&stick]))
+        .chain(&wall)
+        .chain([&behind])
+        .copied()
+        .collect();
+    let mut lines = vec![
+        [[160., 20.], [160., 42.]],
+        [[141., 50.], [141., 92.]],
+        [[160., 50.], [160., 92.]],
+        [[179., 50.], [179., 92.]],
+        [[147., 100.], [147., 152.]],
+        [[173., 100.], [173., 152.]],
+    ];
+    for (old, held) in [(true, false), (false, false), (false, true)] {
+        let Some(mut renderer) = renderer() else {
+            return;
+        };
+        if held {
+            lines.push([[192., 89.5], [280., 89.5]]);
+        }
+        let [mut strokes, mut modes] = [Vec::new(), Vec::new()];
+        for (i, line) in lines.iter().enumerate() {
+            bae_vision::append_stroke(&mut strokes, Time::ZERO, 3., line);
+            // (All but the last are old ones, too, where they do not select as before.)
+            let last = i + 1 == lines.len();
+            let mode = if last && !old {
+                bae_vision::KEEPS_NEAR
+            } else {
+                0.
+            };
+            modes.extend([mode; 2]);
+        }
+        let scene = |t| blocks_with_strokes(SIZE, &blocks, [strokes.clone(), modes.clone()], t);
+        let image = pixels(&mut renderer, scene, 0.);
+        let part = |(corner, size, _): &Block| {
+            let cells = (corner[1]..corner[1] + size[1])
+                .flat_map(|y| (corner[0]..corner[0] + size[0]).map(move |x| y * SIZE[0] + x));
+            let on = cells.filter(|i| image[4 * *i as usize + 3] > 127).count();
+            on as f64 / f64::from(size[0] * size[1])
+        };
+        for (what, block) in ["face", "shirt", "left leg", "right leg"]
+            .iter()
+            .zip(&person)
+        {
+            assert!(part(block) > 0.95, "{what}: {}", part(block));
+        }
+        for (what, block) in ["left", "right"].iter().zip([&wall[0], &wall[2]]) {
+            let part = part(block);
+            assert!(
+                part < 0.05 || old && part > 0.95,
+                "wall {what}: {part}, old {old}"
+            );
+            assert_eq!(part > 0.5, old, "wall {what}: {part}");
+        }
+        assert!((part(&stick) > 0.9) == held, "stick: {}", part(&stick));
+    }
+}
+
+#[test]
+fn roto_fills_small_holes_but_preserves_a_gap_and_a_dab_on_an_island() {
+    use bae_vision::{KEEPS_NEAR, STROKE_MODES, STROKES, append_stroke};
+    use common::{F16, Pixels};
+    let Some(gpu) = common::context() else { return };
+    let rect = bae_render::IRect::new(0, 0, 960, 180);
+    let pixels = Pixels::new(rect, |x, y| {
+        let part = |a, b, w, h| (a..a + w).contains(&x) && (b..b + h).contains(&y);
+        let body = part(250, 20, 200, 130)
+            && !part(353, 60, 3, 2)
+            && !part(390, 80, 2, 2)
+            && !part(360, 20, 3, 38);
+        let on = body || part(62, 75, 4, 3) || part(101, 90, 3, 3) || (x, y) == (150, 83);
+        let v = if on { 198. / 255. } else { 20. / 255. };
+        [v, v, v, 1.]
+    });
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, Time::ZERO, 5., &[[326., 24.], [326., 146.]]);
+    append_stroke(&mut strokes, Time::ZERO, 1.5, &[[102.5, 91.5]]);
+    append_stroke(&mut strokes, Time::ZERO, 0.5, &[[150., 83.]]);
+    append_stroke(&mut strokes, Time::ZERO, -1.5, &[[391., 81.]]);
+    let params = vec![
+        (STROKES, Value::FloatList(strokes)),
+        (STROKE_MODES, Value::FloatList(vec![KEEPS_NEAR; 5])),
+    ];
+    let mask = common::run(
+        &gpu,
+        F16,
+        common::builtin(bae_vision::ROTO),
+        params,
+        &pixels,
+        rect,
+        1.,
+    );
+    let on = |x, y| mask.get(x, y)[3] > 0.5;
+    assert!(on(290, 30) && on(354, 61), "fill an enclosed speck");
+    assert!(
+        !on(391, 81) && !on(361, 54),
+        "keep the cut and the open gap"
+    );
+    assert!(!on(63, 76) && on(102, 91), "keep only the marked island");
+    assert!(on(150, 83), "a one-pixel dab on a grid corner");
+}
+
+/// A hand slides one pixel per frame away from the base in both directions.
+/// The rod is just two grey levels lighter than the background. A second
+/// correction fills part of a cut in the palm, then the rod is occluded.
+#[test]
+fn roto_carries_ordinary_corrections_along_both_arrows_until_replaced_or_hidden() {
+    use bae_vision::{KEEPS_NEAR, SEGMENT_LEN, append_stroke};
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    const SIZE: [u32; 2] = [192, 112];
+    let step = bae_model::FrameRate::FPS_30.frame_duration().0;
+    let at = |i: i64| Time((31 + i) * step);
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, at(0), 4., &[[42., 33.], [60., 84.]]);
+    for sign in [-1, 1] {
+        append_stroke(&mut strokes, at(sign), 2., &[[101., 46.], [101., 86.]]);
+        append_stroke(&mut strokes, at(sign), -2., &[[64., 45.], [64., 74.]]);
+        append_stroke(&mut strokes, at(sign), 2., &[[131., 52.]]);
+        append_stroke(&mut strokes, at(sign * 12), 2., &[[75., 53.], [75., 64.]]);
+    }
+    let modes = vec![KEEPS_NEAR; strokes.len() / SEGMENT_LEN];
+    let scene = |t: Time| {
+        let dx = (t.0 / step).abs_diff(31) as u32;
+        let block = |x, y, w, h, grey: f32| ([x + dx, y], [w, h], [grey / 255.; 3]);
+        let mut blocks = Vec::new();
+        if dx >= 23 {
+            blocks.push(block(97, 38, 10, 54, 240.));
+        }
+        blocks.extend([
+            block(46, 30, 5, 54, 150.),
+            block(32, 25, 46, 69, 144.),
+            block(98, 40, 5, 52, 107.),
+            block(78, 45, 17, 6, 140.),
+            block(78, 57, 19, 6, 140.),
+            block(78, 69, 21, 6, 140.),
+            block(78, 81, 21, 5, 140.),
+            block(128, 50, 5, 5, 142.),
+            block(19, 70, 2, 2, 144.),
+            ([0, 0], SIZE, [105. / 255.; 3]),
+        ]);
+        let mut comp = blocks_with_strokes(SIZE, &blocks, [strokes.clone(), modes.clone()], t);
+        comp.layers[0].effects[0].path = path(&format!("{CLIP}/effects/roto-hand"));
+        comp
+    };
+    for sign in [-1, 1] {
+        for n in [2, 11, 12, 13, 22, 23, 31] {
+            let frame = pixels(&mut renderer, scene, at(sign * n).as_seconds());
+            let on = |x: usize, y: usize| frame[4 * (y * 192 + x + n as usize) + 3] > 127;
+            assert!(on(40, 60) && on(130, 52), "palm and dab at {sign} × {n}");
+            assert_eq!(on(63, 58), n >= 12, "second correction at {sign} × {n}");
+            assert!(
+                (46..51).filter(|&y| on(63, y)).count() < 4,
+                "untouched part of the cut at {sign} × {n}"
+            );
+            assert_eq!(on(100, 66), n < 23, "rod at {sign} × {n}");
+        }
+    }
+}
+
+/// The two outer columns land exactly on the eraser. Keep both of them
+/// as the cut travels with the subject, and leave the neighbouring ink.
+#[test]
+fn roto_manual_cut_keeps_both_half_pixel_edges_on_an_ordinary_selection() {
+    use bae_vision::{KEEPS_NEAR, SELECTION_BRUSH, append_stroke, stroke_radius};
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    const SIZE: [u32; 2] = [192, 112];
+    let step = bae_model::FrameRate::FPS_30.frame_duration().0;
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, Time::ZERO, 9., &[[56., 32.], [56., 82.]]);
+    let eraser = stroke_radius(SELECTION_BRUSH, -6.5);
+    append_stroke(&mut strokes, Time(step), eraser, &[[57., 34.], [57., 79.]]);
+    let scene = |t: Time| {
+        let dx = (t.0 / step) as u32;
+        let block = |x, y, w, h, v: f32| ([x + dx, y], [w, h], [v / 255.; 3]);
+        let blocks = [
+            block(48, 43, 14, 4, 159.),
+            block(48, 70, 14, 3, 163.),
+            block(66, 23, 7, 68, 165.),
+            block(24, 15, 86, 82, 150.),
+            ([0, 0], SIZE, [65. / 255.; 3]),
+        ];
+        let modes = vec![KEEPS_NEAR, KEEPS_NEAR, SELECTION_BRUSH, SELECTION_BRUSH];
+        blocks_with_strokes(SIZE, &blocks, [strokes.clone(), modes], t)
+    };
+    for f in [0, 1, 2, 4] {
+        let frame = pixels(&mut renderer, scene, Time(step * f).as_seconds());
+        let on = |x: usize, y: usize| frame[4 * (192 * y + x + f as usize) + 3] > 127;
+        let kept = |x| (38..76).filter(|&y| on(x, y)).count();
+        assert!(kept(46) > 34 && kept(65) > 34, "outside the cut at {f}");
+        for x in [49, 56, 62] {
+            let n = kept(x);
+            assert!(if f == 0 { n > 34 } else { n < 6 }, "x={x}, f={f}, n={n}");
+        }
+    }
+}
+
+/// Slanted fingers run across 2 x 2 cells. Count hits on the original
+/// image before feathering and reject spill into the gaps between them.
+#[test]
+fn roto_uses_the_source_colour_between_cells_on_thin_edges() {
+    use bae_vision::{BAKE, KEEPS_NEAR, STROKE_MODES, STROKES, append_stroke};
+    use common::{F16, Pixels};
+    let Some(gpu) = common::context() else { return };
+    let rect = bae_render::IRect::new(0, 0, 1920, 180);
+    let top = |x: i32, n: i32| 26 + 16 * n + (x - 1024) / 7;
+    let pixels = Pixels::new(rect, |x, y| {
+        let palm = (820..1024).contains(&x) && (18..161).contains(&y);
+        let finger =
+            (1024..1109).contains(&x) && (0..8).any(|n| (0..=n).contains(&(y - top(x, n))));
+        let v = if palm || finger {
+            212. / 255.
+        } else {
+            25. / 255.
+        };
+        [v, v, v, 1.]
+    });
+    let mut strokes = Vec::new();
+    append_stroke(&mut strokes, Time::ZERO, 6., &[[939., 26.], [939., 152.]]);
+    append_stroke(&mut strokes, Time::ZERO, 6., &[[1014., 45.], [1014., 148.]]);
+    let mask = common::run(
+        &gpu,
+        F16,
+        common::builtin(bae_vision::ROTO),
+        vec![
+            (STROKES, Value::FloatList(strokes)),
+            (STROKE_MODES, Value::FloatList(vec![KEEPS_NEAR; 4])),
+            (BAKE, Value::Bool(true)),
+        ],
+        &pixels,
+        rect,
+        1.,
+    );
+    let on = |x, y| mask.get(x, y)[0] > 0.5;
+    let mut hits = 0;
+    for x in 1024..1109 {
+        let y = top(x, 1);
+        hits += i32::from(on(x, y)) + i32::from(on(x, y + 1));
+        assert!(!on(x, y + 7), "gap at {x}");
+    }
+    // At the last subpixel transition software Vulkan rounds one more
+    // texel below the threshold. The previous kernel scored 162 here.
+    let allowed_misses = 5 + i32::from(common::software(&gpu));
+    assert!(170 - hits <= allowed_misses, "two-pixel finger: {hits}/170");
+}
+
+/// The base covers a light bar. Erase down its centre, and add a darker
+/// bar outside it. Both textured patches travel one pixel per frame.
+#[test]
+fn roto_quick_and_exact_corrections_travel_with_their_patches() {
+    use bae_vision::{QUICK_SELECTION, SELECTION_BRUSH, append_stroke, stroke_radius};
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    const SIZE: [u32; 2] = [192, 112];
+    let step = bae_model::FrameRate::FPS_30.frame_duration().0;
+    let at = |i: i64| Time(i * step);
+    for mode in [QUICK_SELECTION, SELECTION_BRUSH] {
+        let mut strokes = Vec::new();
+        let radius = |r| stroke_radius(mode, r);
+        append_stroke(&mut strokes, at(0), radius(16.), &[[51., 35.], [51., 74.]]);
+        append_stroke(&mut strokes, at(1), radius(-4.), &[[52., 40.], [52., 72.]]);
+        append_stroke(&mut strokes, at(1), radius(4.), &[[111., 40.], [111., 72.]]);
+        let scene = |t: Time| {
+            let dx = (t.0 / step) as u32;
+            let block = |x, y, w, h, grey: f32| ([x + dx, y], [w, h], [grey / 255.; 3]);
+            let blocks = [
+                block(48, 51, 6, 8, 207.),
+                block(107, 51, 6, 8, 127.),
+                block(49, 22, 4, 69, 180.),
+                block(28, 19, 49, 74, 155.),
+                block(107, 30, 7, 48, 92.),
+                ([0, 0], SIZE, [76. / 255.; 3]),
+            ];
+            blocks_with_strokes(SIZE, &blocks, [strokes.clone(), vec![mode; 6]], t)
+        };
+        for f in [0, 1, 2, 16, 31] {
+            let frame = pixels(&mut renderer, scene, at(f).as_seconds());
+            let on = |x: usize| frame[4 * (55 * 192 + x + f as usize) + 3] > 127;
+            assert_eq!(
+                [on(41), on(51), on(110)],
+                [true, f == 0, f != 0],
+                "mode {mode}, frame {f}"
+            );
+        }
+    }
 }
 
 /// Someone in striped clothes before a rough place, no plain colour anywhere:

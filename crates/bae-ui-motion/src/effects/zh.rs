@@ -131,6 +131,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "原因见“首选项 > 插件和脚本文件夹”",
     ),
     ("BAE does not support {name}", "BAE 不支持 {name}"),
+    ("Legacy selection on the base frame", "基准帧沿用旧版选区"),
+    (
+        "Add a foreground stroke on the base frame to use the new selection method. It gives less weight to colors far from your strokes.",
+        "在基准帧上用对象遮罩补一笔前景，就会按新方法选取，减少误选远处的相似颜色。",
+    ),
     ("BAE built-in effect", "BAE 内置效果"),
     ("Not available in BAE yet", "BAE 暂不支持"),
     // AE 26 zh_CN ($$$/AE/EGG/LStr/1926).
