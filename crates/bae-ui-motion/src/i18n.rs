@@ -9,6 +9,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "先打开一个合成，再粘贴复制的图形。",
     ),
     (crate::artwork::NOTHING, "剪贴板里没有能粘贴到这里的内容。"),
+    ("Pasted Image", "粘贴的图片"),
     ("Rename Layer", "重命名图层"),
     ("Text Styles", "文字样式"),
     ("Easing Presets", "缓动预设"),

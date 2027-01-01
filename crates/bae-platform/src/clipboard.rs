@@ -1,5 +1,5 @@
 //! Vector artwork on the system clipboard: the PDF that Illustrator and other vector
-//! programs copy. Text and pictures are read through `arboard` where they are pasted.
+//! programs copy. On Windows, bitmap formats are read on explicit paste only.
 
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
@@ -31,6 +31,30 @@ pub fn alone() -> Alone {
 /// See [`alone`]; ends when dropped.
 #[must_use]
 pub struct Alone(#[expect(dead_code, reason = "held")] MutexGuard<'static, ()>);
+
+/// Windows clipboard representations, in order of fidelity.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Picture {
+    /// Registered PNG stream.
+    Png,
+    /// MIME PNG stream.
+    MimePng,
+    /// Device independent bitmap with color masks.
+    V5,
+    /// Device independent bitmap.
+    Dib,
+    /// Explorer's DROPFILES.
+    Files,
+    /// CF_HTML fragment.
+    Html,
+    /// MIME HTML fragment.
+    MimeHtml,
+    /// A copied file path.
+    Path,
+}
+
+#[cfg(windows)]
+pub use imp::{has_picture, picture};
 
 /// A number that changes whenever any program copies something. `None`: the system has none.
 pub fn sequence() -> Option<u64> {
@@ -668,6 +692,57 @@ mod imp {
         unsafe { IsClipboardFormatAvailable(*FORMAT) != 0 }
     }
 
+    use super::Picture;
+    use Picture::*;
+
+    static PICTURES: std::sync::LazyLock<[(Picture, u32); 8]> = std::sync::LazyLock::new(|| {
+        let register = |name: &str| {
+            let name: Vec<_> = name.encode_utf16().chain([0]).collect();
+            // SAFETY: name is NUL terminated and valid for this call.
+            unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+        };
+        [
+            (Png, register("PNG")),
+            (MimePng, register("image/png")),
+            (V5, 17),
+            (Dib, 8),
+            (Files, 15),
+            (Html, register("HTML Format")),
+            (MimeHtml, register("text/html")),
+            (Path, 13),
+        ]
+    });
+
+    /// Test formats without opening the clipboard or triggering delayed rendering.
+    pub fn has_picture() -> bool {
+        PICTURES.iter().any(|&(kind, id)| {
+            // SAFETY: this only queries a format number.
+            kind != Path && id != 0 && unsafe { IsClipboardFormatAvailable(id) != 0 }
+        })
+    }
+
+    /// Take one bounded snapshot. Never mix two different copies.
+    pub fn picture(kind: Picture, number: u64) -> Option<Vec<u8>> {
+        let _alone = super::alone();
+        let id = PICTURES.iter().find(|&&(k, _)| k == kind)?.1;
+        // SAFETY: this only queries a format number.
+        if id == 0 || unsafe { IsClipboardFormatAvailable(id) == 0 } {
+            return None;
+        }
+        let open = Open::new(10)?;
+        if sequence()? != number {
+            return None;
+        }
+        open.read_limited(
+            id,
+            match kind {
+                Files | Path => 65536,
+                Dib | V5 => 256_001_024,
+                _ => 40_001_024,
+            },
+        )
+    }
+
     /// The registered kinds on the open clipboard, with their names.
     fn kinds() -> impl Iterator<Item = (u32, String)> {
         // SAFETY: the caller has the clipboard open; 0 after the last.
@@ -729,11 +804,15 @@ mod imp {
         }
 
         fn read(&self, format: u32) -> Option<Vec<u8>> {
+            self.read_limited(format, usize::MAX)
+        }
+
+        fn read_limited(&self, format: u32, limit: usize) -> Option<Vec<u8>> {
             // SAFETY: the clipboard is open; its data belongs to it and stays valid while it is
             // locked and the clipboard open. `GlobalSize` bytes are readable from the lock.
             unsafe {
                 let data = GetClipboardData(format);
-                if data.is_null() {
+                if data.is_null() || GlobalSize(data) > limit {
                     return None;
                 }
                 let bytes = GlobalLock(data).cast::<u8>();
