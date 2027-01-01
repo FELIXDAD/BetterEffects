@@ -47,6 +47,35 @@ fn query(id: &str, extra: Option<(&NSString, &NSObject)>) -> Retained<Query> {
     }
 }
 
+// Time only a live Security read. DNS, TLS and pending jobs must not
+// cause a Keychain prompt. Never hold the lock over a blocking OS call.
+#[derive(Default)]
+struct Reads(std::sync::Mutex<Vec<std::time::Instant>>);
+
+static READS: Reads = Reads(std::sync::Mutex::new(Vec::new()));
+
+impl Reads {
+    fn during(&self, start: std::time::Instant, read: impl FnOnce() -> i32) -> i32 {
+        self.0.lock().unwrap().push(start);
+        let status = read();
+        let mut active = self.0.lock().unwrap();
+        if let Some(i) = active.iter().position(|t| *t == start) {
+            active.swap_remove(i);
+        }
+        status
+    }
+
+    fn waiting(&self, now: std::time::Instant) -> bool {
+        self.0.lock().unwrap().iter().any(|start| {
+            now.saturating_duration_since(*start) > std::time::Duration::from_millis(500)
+        })
+    }
+}
+
+pub fn keychain_waiting() -> bool {
+    READS.waiting(std::time::Instant::now())
+}
+
 impl Keys for SystemKeys {
     fn insert(&self, id: &str, secret: &[u8]) -> Result<(), Error> {
         let data = NSData::with_bytes(secret);
@@ -68,7 +97,10 @@ impl Keys for SystemKeys {
         // limit defaults to one. The copied CFData is owned on success.
         unsafe {
             let q = query(id, Some((&*kSecReturnData, &*kCFBooleanTrue)));
-            match SecItemCopyMatching(Retained::as_ptr(&q).cast(), &mut data) {
+            let status = READS.during(std::time::Instant::now(), || {
+                SecItemCopyMatching(Retained::as_ptr(&q).cast(), &mut data)
+            });
+            match status {
                 0 => {}
                 -25300 => return Err(Error::Missing),
                 _ => return Err(Error::Keychain),
@@ -85,5 +117,31 @@ impl Keys for SystemKeys {
             0 | -25300 => Ok(()), // errSecItemNotFound is already gone.
             _ => Err(Error::Keychain),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn only_a_slow_pending_keychain_read_changes_the_connection_label() {
+        let reads = Reads::default();
+        let start = Instant::now();
+        let later = start + Duration::from_millis(501);
+        assert!(!reads.waiting(later));
+        let result = reads.during(start, || {
+            assert!(!reads.waiting(start + Duration::from_millis(500)));
+            assert!(reads.waiting(later));
+            reads.during(later, || {
+                assert!(reads.waiting(later));
+                0
+            });
+            assert!(reads.waiting(later));
+            -1
+        });
+        assert_eq!(result, -1);
+        assert!(!reads.waiting(later));
     }
 }

@@ -508,10 +508,6 @@ impl Form {
         let shown = dialog::window(ctx, id, title, |ui| {
             ui.set_width(484.);
             ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-            #[cfg(target_os = "macos")]
-            if self.confirmed.is_some() || self.issue.is_some() {
-                teams::keychain_note(ui);
-            }
             if let (Some(list), Some(team)) = (&mut self.members, &self.issue) {
                 ui.strong(&team.project);
                 ui.separator();
@@ -674,7 +670,10 @@ impl Form {
                 }
             }
             if busy {
-                ui.label(tr("Connecting…"));
+                let label = tr("Connecting…");
+                #[cfg(target_os = "macos")]
+                let label = teams::keychain_status(ctx).unwrap_or(label);
+                ui.label(label);
             }
             if let Some(error) = self.error {
                 ui.colored_label(ui.visuals().warn_fg_color, tr(error));
