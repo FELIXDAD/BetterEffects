@@ -147,7 +147,7 @@ pub(super) unsafe fn event(
         }
         let window = (**ctx).w_type;
         let which = format!("window={window}");
-        if ty == ae::PF_Event_CLOSE_CONTEXT as _ {
+        if ty == ae::PF_Event_CLOSE_CONTEXT as i32 {
             return enabled(&which, ty, ctx);
         }
         if [
@@ -167,7 +167,7 @@ pub(super) unsafe fn event(
             );
         }
         if ty == ae::PF_Event_DRAW as i32
-            && window == ae::PF_Window_EFFECT as _
+            && window == ae::PF_Window_EFFECT as i32
             && n == "BAE Preview"
         {
             let draw = DRAWS.fetch_add(1, Ordering::Relaxed) + 1;
@@ -175,24 +175,24 @@ pub(super) unsafe fn event(
                 return pictures::draw(input, p, item, value, draw);
             }
         }
-        if ty == ae::PF_Event_DO_CLICK as _ || ty == ae::PF_Event_DRAG as _ {
-            if n == "BAE Click" {
-                if value == 1 {
-                    (*p).evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags
-                }
-                if value == 2 && ty == ae::PF_Event_DO_CLICK as _ {
-                    (*p).u.do_click.send_drag = 1
-                }
-                record(
-                    "click",
-                    0,
-                    &format!(
-                        "{which} event={ty} value={value} out={} drag={}",
-                        (*p).evt_out_flags,
-                        (*p).u.do_click.send_drag
-                    ),
-                );
+        if (ty == ae::PF_Event_DO_CLICK as i32 || ty == ae::PF_Event_DRAG as i32)
+            && n == "BAE Click"
+        {
+            if value == 1 {
+                (*p).evt_out_flags |= ae::PF_EO_HANDLED_EVENT as ae::PF_EventOutFlags
             }
+            if value == 2 && ty == ae::PF_Event_DO_CLICK as i32 {
+                (*p).u.do_click.send_drag = 1
+            }
+            record(
+                "click",
+                0,
+                &format!(
+                    "{which} event={ty} value={value} out={} drag={}",
+                    (*p).evt_out_flags,
+                    (*p).u.do_click.send_drag
+                ),
+            );
         }
         Some(())
     }
@@ -240,7 +240,7 @@ pub(super) unsafe fn answer(i: &ae::PF_InData) -> Option<()> {
         let e = i.inter.checkout_param?(i.effect_ref, 1, now, step, scale, &mut param);
         let mut slider = None;
         if e == 0 {
-            if param.param_type == ae::PF_Param_SLIDER as _ {
+            if param.param_type == ae::PF_Param_SLIDER as i32 {
                 slider = Some(param.u.sd.value)
             }
             i.inter.checkin_param?(i.effect_ref, &mut param);
