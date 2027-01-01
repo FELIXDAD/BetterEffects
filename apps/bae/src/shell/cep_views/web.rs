@@ -531,16 +531,14 @@ impl super::super::Shell {
                     (visual && result.is_ok()) || revision != self.document.stage().revision();
                 respond(answer, result);
             }
-            if drawn {
-                if let Some(window) = &self.view {
-                    redraw |= p.pictures.update(
-                        &p.page,
-                        self.app.resources(),
-                        self.document.stage(),
-                        &window.egui_ctx,
-                        visible,
-                    );
-                }
+            if drawn && let Some(window) = &self.view {
+                redraw |= p.pictures.update(
+                    &p.page,
+                    self.app.resources(),
+                    self.document.stage(),
+                    &window.egui_ctx,
+                    visible,
+                );
             }
             if drawn || p.events.initial_pending() && visible {
                 p.events
