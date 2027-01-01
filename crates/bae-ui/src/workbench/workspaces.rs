@@ -17,6 +17,7 @@ use crate::workspace::WorkspacePreset;
 
 /// Prefix of user-created workspace ids.
 const CUSTOM_PREFIX: &str = "user:";
+pub(super) const STARTER: &str = "user:bae-slate";
 
 impl WorkspacePreset {
     /// Saved and imported names belong to the user, including names like "Text".
@@ -112,6 +113,138 @@ impl Workbench {
         self.workspaces = list;
     }
 
+    pub(super) fn persistent_layout(&self) -> &Layout {
+        self.before_skin.as_ref().unwrap_or(&self.dock.layout)
+    }
+
+    /// Apply a recommendation only after explicit consent. Missing modules
+    /// cannot produce empty frames, and the previous dock stays available
+    /// both for serialization and for switching back.
+    pub fn apply_skin_layout(&mut self, suggestion: &crate::skin::Layout) {
+        self.end_skin_layout();
+        let group = |names: &[String]| {
+            let ids: Vec<_> = names
+                .iter()
+                .filter(|s| self.kinds.get(s).is_some())
+                .map(String::as_str)
+                .collect();
+            (!ids.is_empty()).then(|| Node::tabs(&ids))
+        };
+        let mut temporary = None;
+        if let Some(center) = group(&suggestion.center) {
+            let left = group(&suggestion.left);
+            // The starter keeps both Properties and Effects visible, even
+            // before a user discovers how to switch tabs.
+            let right = match suggestion.right.as_slice() {
+                [top, bottom, ..] if top == "properties" && bottom == "effects" => {
+                    match (group(&suggestion.right[..1]), group(&suggestion.right[1..])) {
+                        (Some(a), Some(b)) => Some(Node::column(vec![(58., a), (42., b)])),
+                        (a, b) => a.or(b),
+                    }
+                }
+                names => group(names),
+            };
+            let a = if left.is_some() {
+                f32::from(suggestion.left_pct)
+            } else {
+                0.
+            };
+            let b = if right.is_some() {
+                f32::from(suggestion.right_pct)
+            } else {
+                0.
+            };
+            let mut row = Vec::new();
+            if let Some(left) = left {
+                row.push((a, left));
+            }
+            row.push((100. - a - b, center));
+            if let Some(right) = right {
+                row.push((b, right));
+            }
+            let top = if row.len() == 1 {
+                row.remove(0).1
+            } else {
+                Node::row(row)
+            };
+            let root = match group(&suggestion.bottom) {
+                Some(bottom) => {
+                    let h = f32::from(suggestion.bottom_pct);
+                    Node::column(vec![(100. - h, top), (h, bottom)])
+                }
+                None => top,
+            };
+            temporary = Some(Layout {
+                root,
+                floating: Vec::new(),
+                closed: Vec::new(),
+            });
+        }
+        if temporary.is_none() && suggestion.toolbar.is_empty() {
+            return;
+        }
+        self.before_skin = Some(self.dock.layout.clone());
+        if let Some(layout) = temporary {
+            self.set_layout(layout);
+        }
+        if let Some(bar) = self.toolbars.get(&self.keymap_id()) {
+            bar.skin_order(&suggestion.toolbar);
+        }
+    }
+
+    pub fn end_skin_layout(&mut self) -> bool {
+        let Some(previous) = self.before_skin.take() else {
+            return false;
+        };
+        if let Some(bar) = self.toolbars.get(&self.keymap_id()) {
+            bar.skin_order(&[]);
+        }
+        self.set_layout(previous);
+        self.restore_starting_toolbar();
+        true
+    }
+
+    /// Promote only a confirmed first-launch preview. Keep the factory
+    /// workspace intact and let the normal workspace store own future edits.
+    pub fn keep_starting_layout(&mut self) {
+        if self.before_skin.is_none() {
+            return;
+        }
+        let layout = self.dock.layout.clone();
+        self.end_skin_layout();
+        if !self.state.custom.contains_key(STARTER) {
+            self.insert_workspace(STARTER, "BAE", self.keymap_id(), layout);
+            self.state.order.insert(0, STARTER.into());
+            self.rebuild_workspaces();
+        }
+        self.switch_workspace(STARTER);
+        self.save_soon();
+    }
+
+    pub fn restore_classic_layout(&mut self) {
+        if self.active == STARTER
+            && let Some((id, _)) = self
+                .workspaces
+                .iter()
+                .filter(|(id, _)| !id.starts_with(CUSTOM_PREFIX))
+                .min_by_key(|(_, preset)| preset.order)
+        {
+            let id = id.clone();
+            self.switch_workspace(&id);
+            self.save_soon();
+        }
+    }
+
+    pub(super) fn restore_starting_toolbar(&self) {
+        if self.active == STARTER
+            && let Some(bar) = self.toolbars.get(&self.keymap_id())
+            && let Some(skin) = crate::skin::preset("bae-slate")
+            && let Some(extra) = &skin.extension
+        {
+            bar.skin_order(&extra.layout.toolbar);
+        }
+    }
+
     /// "Save as New Workspace": the current layout under a new name; switches to it.
     /// Returns the new workspace id.
     pub fn save_as_new_workspace(&mut self, title: &str) -> Option<String> {
@@ -119,7 +252,7 @@ impl Workbench {
         if title.is_empty() {
             return None;
         }
-        let id = self.add_workspace(title, self.keymap_id(), self.dock.layout.clone());
+        let id = self.add_workspace(title, self.keymap_id(), self.persistent_layout().clone());
         self.switch_workspace(&id);
         Some(id)
     }
@@ -134,8 +267,13 @@ impl Workbench {
             }
             n += 1;
         };
+        self.insert_workspace(&id, title, keymap, layout);
+        id
+    }
+
+    fn insert_workspace(&mut self, id: &str, title: &str, keymap: String, layout: Layout) {
         self.state.custom.insert(
-            id.clone(),
+            id.to_owned(),
             CustomWorkspace {
                 title: title.to_owned(),
                 keymap,
@@ -143,8 +281,7 @@ impl Workbench {
             },
         );
         self.rebuild_workspaces();
-        self.register_workspace_menu(&id, title);
-        id
+        self.register_workspace_menu(id, title);
     }
 
     /// Whether the user has moved, opened or closed panels in the workspace `id` of the
@@ -154,7 +291,7 @@ impl Workbench {
             return false;
         };
         let now = match id == self.active {
-            true => Some(&self.dock.layout),
+            true => Some(self.persistent_layout()),
             false => self.state.current.get(id),
         };
         // (As the dock takes it.)

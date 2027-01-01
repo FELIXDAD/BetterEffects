@@ -11,6 +11,15 @@ use bae_gpu::{ADAPTER_ENV, AdapterSelection, GpuContextDescriptor};
 use bae_platform::AppDirs;
 use bae_prefs::{PrefsStore, keys};
 
+/// The low tier uses opaque panels, including when a machine is forced to
+/// a higher tier than the one the GPU would normally select.
+pub(crate) fn sync_skin_level() {
+    use bae_gpu::level::{self, Level};
+    bae_ui::theme::set_skin_low_end(
+        level::automatic() == Level::Low || level::level() == Level::Low,
+    );
+}
+
 /// The card being tried is in it, while it is.
 static TRYING: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// The one BAE did not start with, until the user is told.
