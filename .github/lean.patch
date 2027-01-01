@@ -1,0 +1,42 @@
+diff --git a/crates/bae-aex-runner/src/host/beside.rs b/crates/bae-aex-runner/src/host/beside.rs
+index 67220009254..560e59ad88d 100644
+--- a/crates/bae-aex-runner/src/host/beside.rs
++++ b/crates/bae-aex-runner/src/host/beside.rs
+@@ -97,8 +97,7 @@ pub(crate) unsafe fn from_idle(
+     time: Option<ae::A_Time>,
+     extra: *mut std::ffi::c_void,
+ ) -> ae::A_Err {
+-    let layers = scene.layers.clone();
+-    let mut frame = FrameCall::of_scene(scene);
++    let (mut frame, layers) = FrameCall::with_layers(scene);
+     frame.layers = layers.as_slice();
+     frame.other_stacks = Some(stacks.into_boxed_slice());
+     let mut caller = Call {
+diff --git a/crates/bae-aex-runner/src/host/scene.rs b/crates/bae-aex-runner/src/host/scene.rs
+index 7d87021028f..7414b15ea88 100644
+--- a/crates/bae-aex-runner/src/host/scene.rs
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -90,7 +90,13 @@ impl FrameCall {
+     }
+ 
+     /// The comp `scene` says.
+-    pub(crate) fn of_scene(mut scene: Scene) -> FrameCall {
++    pub(crate) fn of_scene(scene: Scene) -> FrameCall {
++        Self::with_layers(scene).0
++    }
++
++    /// Keep the input list for a resident effect call without recursively
++    /// cloning every nested layer and property.
++    pub(super) fn with_layers(mut scene: Scene) -> (FrameCall, Vec<CompLayer>) {
+         tree::learn(&mut scene.layers);
+         let info = &scene.comp;
+         let [scale, step] = info.frame_rate.map(|n| n.max(1));
+@@ -133,7 +139,7 @@ impl FrameCall {
+             places: ids.zip(0..).collect(),
+         });
+         frame.comp_info = Some(scene.comp);
+-        frame
++        (frame, scene.layers)
+     }
+ 
+     /// The comp's item, when nothing of it is drawn.

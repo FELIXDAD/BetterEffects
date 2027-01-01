@@ -1,0 +1,47 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1141,0 +1142,3 @@ pub struct LayerFacts {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -56 +56 @@ PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁
++++ b/crates/bae-aex-runner/src/aegp/idle.rs
+@@ -262 +262,2 @@ const FACTS: &str = "function (l) { if (!l) return ''; var c = l.containingComp;
+@@ -385,0 +387 @@ fn read(f: &[Json]) -> Option<IdleLayer> {
++++ b/crates/bae-aex-runner/src/aegp/layers.rs
+@@ -109,0 +110,4 @@ pub(super) fn flags_of(f: &LayerFacts, when: &When) -> ae::AEGP_LayerFlags {
+@@ -354,0 +359,4 @@ fn set_flag(flag: ae::AEGP_LayerFlags, on: bool) -> Option<String> {
+@@ -400 +408 @@ unsafe extern "C" fn set_layer_flag(
+@@ -1478,0 +1487,23 @@ pub(super) mod tests {
++++ b/crates/bae-aex/src/effect.rs
+@@ -4525,0 +4526 @@ fn layer_facts(
++++ b/crates/bae-interop-ae/src/aep.rs
+@@ -4169,2 +4169,2 @@ impl Effects<'_> {
+@@ -4178,0 +4179 @@ impl Effects<'_> {
+@@ -4207 +4208,2 @@ impl Effects<'_> {
+@@ -4209 +4211 @@ impl Effects<'_> {
+@@ -4211,0 +4214 @@ impl Effects<'_> {
++++ b/crates/bae-interop-ae/src/aep/write/effects.rs
+@@ -1042 +1042 @@ impl Chunks {
+@@ -1044,5 +1044,5 @@ impl Chunks {
+@@ -1051,2 +1051,5 @@ impl Chunks {
++++ b/crates/bae-interop-ae/src/export.rs
+@@ -1276 +1276,8 @@ impl Exporter {
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -9226,0 +9227,40 @@ fn third_party_tracker_bytes_round_trip_without_the_plugin_installed() {
++++ b/crates/bae-motion/src/layer.rs
+@@ -1809,0 +1810 @@ pub const LAYER_SWITCH_ATTRS: &[&str] = &[
+@@ -1836 +1837 @@ pub struct SetLayerAttrParams {
+@@ -1877,0 +1879,8 @@ impl Command for SetLayerAttr {
+@@ -1950,0 +1960,31 @@ impl Command for SetLayerAttr {
++++ b/crates/bae-render/src/effect.rs
+@@ -218,0 +219,2 @@ pub struct LayerFacts {
+@@ -264,0 +267,3 @@ impl LayerFacts {
++++ b/crates/bae-render/src/eval.rs
+@@ -1270,0 +1271 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
++++ b/crates/bae-script/src/prelude.js
+@@ -3181,0 +3182,3 @@
++++ b/crates/bae-script/tests/scripts.rs
+@@ -6273,0 +6274,16 @@ fn effect_mask_references_append_replace_and_close_gaps() {
++++ b/crates/bae-aex-runner/src/host/beside.rs
+@@ -97,8 +97,7 @@ pub(crate) unsafe fn from_idle(
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -90,7 +90,13 @@ impl FrameCall {
+@@ -133,7 +139,7 @@ impl FrameCall {

@@ -1,0 +1,273 @@
+diff --git a/crates/bae-aex-host/src/ipc.rs b/crates/bae-aex-host/src/ipc.rs
+index c864b27117c..cb63d79b058 100644
+--- a/crates/bae-aex-host/src/ipc.rs
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1139,6 +1139,9 @@ pub struct LayerFacts {
+     pub time_remap: bool,
+     /// A null object.
+     pub null: bool,
++    /// Per-character 3D on a text layer.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub per_char_3d: bool,
+     /// `off`, `frame_mix`, `pixel_motion`.
+     pub frame_blending: String,
+     /// `off`, `along_path`, `towards_point_of_interest`.
+diff --git a/crates/bae-aex-runner/gen/answers.tsv b/crates/bae-aex-runner/gen/answers.tsv
+index 513ae5432a5..ff1056f1d43 100644
+--- a/crates/bae-aex-runner/gen/answers.tsv
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -53,7 +53,7 @@ PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
+ PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
+ PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
+ PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
+-AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
++AEGP Layer Suite	AEGP_SetLayerFlag	part	可改空对象和文字逐字三维。原生空对象去掉标志后按纯色源处理，非素材层边界待实测
+ PF Color Settings Suite	AEGP_GetNewWorkingSpaceColorProfile	part	OCIO 的工程一律答 Rec. 709（AE 也这样）
+ command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	unused	Premiere 源设置效果与导入器之间的命令，AE 效果宿主不发
+ command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、释放、复制、展平、还原、插值、比较和关键帧文本转换已调用，剪贴板格式待 AE 核对
+diff --git a/crates/bae-aex-runner/src/aegp/idle.rs b/crates/bae-aex-runner/src/aegp/idle.rs
+index 75288225c2e..051dbac3cf9 100644
+--- a/crates/bae-aex-runner/src/aegp/idle.rs
++++ b/crates/bae-aex-runner/src/aegp/idle.rs
+@@ -259,7 +259,8 @@ const FACTS: &str = "function (l) { if (!l) return ''; var c = l.containingComp;
+     return j([l.id, c.id, l.index, l.startTime, l.inPoint, l.outPoint, \
+     l.stretch, !!l.adjustmentLayer, !!l.threeDLayer, l.width || 0, l.height || 0, kind, \
+     c.time, c.frameRate, c.bgColor, l.enabled, l.solo, l.shy, l.locked, !!l.motionBlur, \
+-    l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : []]); }";
++    l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : [], \
++    !!(l instanceof TextLayer && l.threeDPerChar)]); }";
+ 
+ /// A handle to the layer the ExtendScript expression `layer` gives (`c`
+ /// is comp `comp` in it, `None` for none); null if it gives no layer. One of the frame that is
+@@ -383,6 +384,7 @@ fn read(f: &[Json]) -> Option<IdleLayer> {
+         locked: on(18),
+         motion_blur: on(19),
+         null: on(20),
++        per_char_3d: on(24),
+         // AutoOrientType.ALONG_PATH, CAMERA_OR_POINT_OF_INTEREST.
+         auto_orient: match num(21).map(|v| v as i64) {
+             Some(4213) => "along_path",
+diff --git a/crates/bae-aex-runner/src/aegp/layers.rs b/crates/bae-aex-runner/src/aegp/layers.rs
+index 46d09cb6ca4..224ebaa0134 100644
+--- a/crates/bae-aex-runner/src/aegp/layers.rs
++++ b/crates/bae-aex-runner/src/aegp/layers.rs
+@@ -107,6 +107,10 @@ pub(super) fn flags_of(f: &LayerFacts, when: &When) -> ae::AEGP_LayerFlags {
+         (f.solo, ae::AEGP_LayerFlag_SOLO),
+         (f.markers_locked, ae::AEGP_LayerFlag_MARKERS_LOCKED),
+         (f.null, ae::AEGP_LayerFlag_NULL_LAYER),
++        (
++            f.per_char_3d,
++            ae::AEGP_LayerFlag_SUBLAYERS_RENDER_SEPARATELY,
++        ),
+         (f.hide_locked_masks, ae::AEGP_LayerFlag_HIDE_LOCKED_MASKS),
+         (f.guide, ae::AEGP_LayerFlag_GUIDE_LAYER),
+         (f.environment, ae::AEGP_LayerFlag_ENVIRONMENT_LAYER),
+@@ -352,6 +356,10 @@ fn set_flag(flag: ae::AEGP_LayerFlags, on: bool) -> Option<String> {
+     };
+     match () {
+         () if is(ae::AEGP_LayerFlag_VIDEO_ACTIVE as u32) => property("enabled"),
++        () if is(ae::AEGP_LayerFlag_NULL_LAYER as u32) => switch("null_layer"),
++        () if is(ae::AEGP_LayerFlag_SUBLAYERS_RENDER_SEPARATELY as u32) => Some(format!(
++            "if (l instanceof TextLayer) l.threeDPerChar = {on};"
++        )),
+         () if is(ae::AEGP_LayerFlag_SOLO as u32) => property("solo"),
+         () if is(ae::AEGP_LayerFlag_SHY as u32) => property("shy"),
+         () if is(ae::AEGP_LayerFlag_LOCKED as u32) => property("locked"),
+@@ -397,7 +405,7 @@ unsafe extern "C" fn set_layer_flag(
+         Some(set) => change(layer, &set),
+         None if draws() => locked(),
+         None => {
+-            crate::gaps::not_yet("a layer made a null, or its layers drawn apart");
++            crate::gaps::not_yet("unrecognized layer switch");
+             ok()
+         }
+     }
+@@ -1476,6 +1484,29 @@ pub(super) mod tests {
+     use crate::host::{Call, World};
+     use bae_aex_host::ipc::{CompLayer, Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
+ 
++    #[test]
++    fn null_and_per_character_switches_reach_the_layer_and_return_in_its_flags() {
++        let mut when = crate::host::tests::still_frame();
++        when.layer.kind = LayerKind::Text;
++        when.layer.three_d = true;
++        let per = ae::AEGP_LayerFlag_SUBLAYERS_RENDER_SEPARATELY as ae::AEGP_LayerFlags;
++        let null = ae::AEGP_LayerFlag_NULL_LAYER as ae::AEGP_LayerFlags;
++        let facts = LayerFacts {
++            per_char_3d: true,
++            ..Default::default()
++        };
++        assert_eq!(flags_of(&facts, &when) & (null | per), per);
++        assert!(
++            set_flag(per, true)
++                .unwrap()
++                .contains("l.threeDPerChar = true")
++        );
++        assert_eq!(
++            set_flag(null, false).as_deref(),
++            Some("l.__switch('null_layer', false);")
++        );
++    }
++
+     /// The effect's layer 1 (Screen, preserving transparency, luma-matted
+     /// by layer 2, parented to it, a still footage source) above layer 2
+     /// (its eye off).
+diff --git a/crates/bae-aex/src/effect.rs b/crates/bae-aex/src/effect.rs
+index 77807eefdb7..67bce33a402 100644
+--- a/crates/bae-aex/src/effect.rs
++++ b/crates/bae-aex/src/effect.rs
+@@ -4523,6 +4523,7 @@ fn layer_facts(
+         hide_locked_masks: f.hide_locked_masks,
+         time_remap: f.time_remap,
+         null: f.null,
++        per_char_3d: f.per_char_3d,
+         frame_blending: f.frame_blending.clone(),
+         auto_orient: f.auto_orient.clone(),
+         quality: f.quality.clone(),
+diff --git a/crates/bae-motion/src/layer.rs b/crates/bae-motion/src/layer.rs
+index 68cd039f42f..ce1b935af6d 100644
+--- a/crates/bae-motion/src/layer.rs
++++ b/crates/bae-motion/src/layer.rs
+@@ -1807,6 +1807,7 @@ pub(crate) fn delete_prims(
+ /// Attributes [`SetLayerAttr`] writes: the layer switches, quality,
+ /// sampling, label and blending mode.
+ pub const LAYER_SWITCH_ATTRS: &[&str] = &[
++    "null_layer",
+     "shy",
+     "locked",
+     "enabled",
+@@ -1833,7 +1834,7 @@ pub struct SetLayerAttr;
+ pub struct SetLayerAttrParams {
+     /// Layers (or project items, for `label`).
+     pub layers: Vec<PrimPath>,
+-    /// One of the layer switches (`shy`, `locked`, `enabled` = Video,
++    /// One of the layer switches (`null_layer`, `shy`, `locked`, `enabled` = Video,
+     /// `effects_enabled` = Effect (fx), `audio_enabled`, `solo`, `collapse_transformation`, `motion_blur`,
+     /// `adjustment_layer`, `three_d`, `preserve_transparency`, `guide`,
+     /// `environment_layer`), `frame_blending` (`off` / `frame_mix` /
+@@ -1875,6 +1876,14 @@ impl Command for SetLayerAttr {
+         for l in &layers {
+             tx.stage().require_prim(l)?;
+         }
++        if p.attr == "null_layer" {
++            let on = on.ok_or_else(|| fail("null_layer requires a boolean"))?;
++            ensure_unlocked(tx.stage(), &layers)?;
++            for layer in &layers {
++                set_null(tx, layer, on)?;
++            }
++            return Ok(());
++        }
+         if p.attr == "solo" && on == Some(true) {
+             layers.retain(|l| query::is_on(tx.stage(), l));
+             if layers.is_empty() {
+@@ -1948,6 +1957,37 @@ impl Command for SetLayerAttr {
+     }
+ }
+ 
++/// Preserve the source and all authored properties while an AV layer is a
++/// null. A newly created null is itself backed by a solid.
++fn set_null(tx: &mut Transaction<'_>, layer: &PrimPath, on: bool) -> Result<(), CommandError> {
++    const ORIGINAL: &str = "null:previous_kind";
++    if !query::is_layer(tx.stage(), layer) {
++        return Err(fail("null_layer requires a layer"));
++    }
++    let kind = query::layer_kind(tx.stage(), layer).ok_or_else(|| fail("missing layer kind"))?;
++    if (kind == "null") == on {
++        return Ok(());
++    }
++    let next = if on {
++        if matches!(kind.as_str(), "light" | "camera") {
++            return Err(fail("a light or camera cannot become a null object"));
++        }
++        set(tx, layer, ORIGINAL, Value::String(kind))?;
++        "null".to_owned()
++    } else {
++        let saved = tx
++            .stage()
++            .prim(layer)
++            .and_then(|v| v.value(ORIGINAL))
++            .and_then(Value::as_str)
++            .unwrap_or("solid")
++            .to_owned();
++        tx.clear_attr(layer, ORIGINAL)?;
++        saved
++    };
++    set(tx, layer, "kind", Value::Enum(next))
++}
++
+ /// Whether the switch `attr` of `layer` is on.
+ fn has_on(stage: &Stage, layer: &PrimPath, attr: &str) -> bool {
+     let view = stage.prim(layer);
+diff --git a/crates/bae-render/src/effect.rs b/crates/bae-render/src/effect.rs
+index 23e60181e85..1ef85d2702d 100644
+--- a/crates/bae-render/src/effect.rs
++++ b/crates/bae-render/src/effect.rs
+@@ -216,6 +216,8 @@ pub struct LayerFacts {
+     pub time_remap: bool,
+     /// A null object.
+     pub null: bool,
++    /// Per-character 3D on a text layer.
++    pub per_char_3d: bool,
+     /// `off`, `frame_mix`, `pixel_motion`.
+     pub frame_blending: String,
+     /// `off`, `along_path`, `towards_point_of_interest`.
+@@ -262,6 +264,9 @@ impl LayerFacts {
+             &self.light,
+         )
+             .hash(h);
++        if self.per_char_3d {
++            "text:per_char_3d".hash(h);
++        }
+         if let Some(s) = &self.source {
+             (&s.path, s.ae_id, s.kind, &s.name, s.size, s.duration).hash(h);
+             (
+diff --git a/crates/bae-render/src/eval.rs b/crates/bae-render/src/eval.rs
+index adcd67e4c35..addfb5ba352 100644
+--- a/crates/bae-render/src/eval.rs
++++ b/crates/bae-render/src/eval.rs
+@@ -1268,6 +1268,7 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
+         hide_locked_masks: on("hide_locked_masks", false),
+         time_remap: on("time_remap_enabled", false),
+         null: kind == "null",
++        per_char_3d: kind == "text" && on("three_d", false) && on("text:per_char_3d", false),
+         frame_blending: token("frame_blending", "off"),
+         auto_orient: bae_model::schema::auto_orient(|a| view.value(a)?.as_str()).to_owned(),
+         quality: token("quality", "best"),
+diff --git a/crates/bae-script/src/prelude.js b/crates/bae-script/src/prelude.js
+index 9297f16db96..f9cf281f8bd 100644
+--- a/crates/bae-script/src/prelude.js
++++ b/crates/bae-script/src/prelude.js
+@@ -3179,6 +3179,9 @@
+     });
+   } });
+   Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
++    if (attr === "null_layer") return H("invoke", { id: "layer.set_attr", params: {
++      layers: [this._p], attr: attr, value: { type: "bool", value: !!value }
++    } });
+     H("set", { path: this._p, attr: attr, value: value });
+   } });
+   refuseLocked(Layer.prototype, "name comment startTime inPoint outPoint stretch parent",
+diff --git a/crates/bae-script/tests/scripts.rs b/crates/bae-script/tests/scripts.rs
+index a5885992f9f..51cd07bce94 100644
+--- a/crates/bae-script/tests/scripts.rs
++++ b/crates/bae-script/tests/scripts.rs
+@@ -6271,3 +6271,19 @@ fn effect_mask_references_append_replace_and_close_gaps() {
+     "#);
+     assert_eq!(out, norm(json!([[3, 1], 2, [2, 1], [2, 1], [1], 1, []])));
+ }
++
++#[test]
++fn an_av_layer_can_be_a_null_and_recover_its_source() {
++    let mut fx = Fx::new();
++    let out = fx.ok(r#"
++        var c=app.project.items.addComp("Layer",64,64,1,1,24);
++        var l=c.layers.addSolid([1,0,0],"A",64,64,1);
++        var id=l.source.id;
++        l.opacity.setValue(67);
++        l.__switch("null_layer",true);
++        var out=[l.nullLayer];
++        l.__switch("null_layer",false);
++        out.push(l.nullLayer,l.source.id===id,l.opacity.value); out
++    "#);
++    assert_eq!(out, norm(json!([true, false, true, 67])));
++}

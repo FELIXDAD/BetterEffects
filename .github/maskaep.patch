@@ -1,0 +1,140 @@
+diff --git a/crates/bae-interop-ae/src/aep.rs b/crates/bae-interop-ae/src/aep.rs
+index 0107da40375..3bba5bd9cef 100644
+--- a/crates/bae-interop-ae/src/aep.rs
++++ b/crates/bae-interop-ae/src/aep.rs
+@@ -4166,8 +4166,8 @@ impl Effects<'_> {
+ 
+     /// Compositing Options > Masks (`ADBE Effect Mask Parade`): each
+     /// `ADBE Effect Mask` refers to a mask of the layer by its id (`tdli`
+-    /// of `ADBE Effect Path Stream Ref`, 0: none). The first is kept; AE
+-    /// combines more, which BAE does not draw yet.
++    /// of `ADBE Effect Path Stream Ref`, 0: none). Keep the order of the
++    /// references, which may differ from that of the layer masks.
+     fn effect_masks(
+         &self,
+         parade: &Chunk<'_>,
+@@ -4176,6 +4176,7 @@ impl Effects<'_> {
+         report: &mut Vec<ReportItem>,
+     ) {
+         let mut current: Option<String> = None;
++        let mut slot = 0;
+         for c in &parade.children {
+             if c.is(b"tdmn") {
+                 let mn = Fields(c.data).cstr(0, c.data.len());
+@@ -4204,11 +4205,13 @@ impl Effects<'_> {
+                     bae_model::PrimPath::new(&format!("{}/masks/{m}", self.layer_path)).ok()
+                 });
+             match mask {
+-                Some(mask) if !spec.attrs.contains_key(bae_model::effect::MASK_ATTR) => {
++                Some(mask) => {
++                    let key = bae_model::effect::mask_attr(slot);
+                     spec.attrs.insert(
+-                        bae_model::effect::MASK_ATTR.to_owned().into(),
++                        key.into_owned().into(),
+                         AttrSpec::with_value(Value::PrimRef(mask)),
+                     );
++                    slot += 1;
+                 }
+                 _ => unsupported(report, path, Some("ADBE Effect Mask"), NOT_READ_YET),
+             }
+diff --git a/crates/bae-interop-ae/src/aep/write/effects.rs b/crates/bae-interop-ae/src/aep/write/effects.rs
+index 72d069fd595..598f1b73d60 100644
+--- a/crates/bae-interop-ae/src/aep/write/effects.rs
++++ b/crates/bae-interop-ae/src/aep/write/effects.rs
+@@ -1039,17 +1039,20 @@ impl Chunks {
+         end[15] = NO_DATA;
+         table.leaf(b"pard", &end);
+         // Compositing Options: Effect Opacity, the GPU switch;
+-        // before them the mask the effect keeps to.
++        // before them the ordered mask references.
+         let mut compositing = Self::group("Compositing Options");
+-        let limit = match value(effect, bae_model::effect::MASK_ATTR) {
+-            Some(Value::PrimRef(mask)) => mask_id(t, mask.as_str()),
+-            _ => None,
+-        };
+-        if let Some(id) = limit {
++        let limits = (0..)
++            .map_while(|slot| value(effect, &bae_model::effect::mask_attr(slot)))
++            .filter_map(|v| mask_id(t, v.as_prim_ref()?.as_str()));
++        let mut parade = None;
++        for id in limits {
+             let mut mask = Self::group("-_0_/-");
+             mask.reference("ADBE Effect Path Stream Ref", timing, b"tdli", id);
+-            let mut parade = Self::group("-_0_/-");
+-            parade.subgroup("ADBE Effect Mask", mask);
++            parade
++                .get_or_insert_with(|| Self::group("-_0_/-"))
++                .subgroup("ADBE Effect Mask", mask);
++        }
++        if let Some(parade) = parade {
+             compositing.subgroup("ADBE Effect Mask Parade", parade);
+         }
+         compositing.attributes(effect, timing, &[builtin])?;
+diff --git a/crates/bae-interop-ae/src/export.rs b/crates/bae-interop-ae/src/export.rs
+index b31aeda1ce2..26593584d70 100644
+--- a/crates/bae-interop-ae/src/export.rs
++++ b/crates/bae-interop-ae/src/export.rs
+@@ -1273,7 +1273,14 @@ impl Exporter {
+             }
+         }
+         // The mask an effect keeps to (its Compositing Options).
+-        if prim_type == "Effect" && name == bae_model::effect::MASK_ATTR {
++        if prim_type == "Effect"
++            && (name == bae_model::effect::MASK_ATTR
++                || name
++                    .strip_prefix(bae_model::effect::MASK_ATTR)
++                    .and_then(|s| s.strip_prefix(':'))
++                    .and_then(|slot| slot.parse::<usize>().ok())
++                    .is_some_and(|slot| slot >= 2))
++        {
+             return Some((name.to_owned(), self.property(spec, Conv::Same, ctx)));
+         }
+         // A pseudo effect's definition: written as its parameters' `pard`. What
+diff --git a/crates/bae-interop-ae/tests/import.rs b/crates/bae-interop-ae/tests/import.rs
+index 2bbbd866c3b..d985940c5c4 100644
+--- a/crates/bae-interop-ae/tests/import.rs
++++ b/crates/bae-interop-ae/tests/import.rs
+@@ -9224,3 +9224,43 @@ fn third_party_tracker_bytes_round_trip_without_the_plugin_installed() {
+         back.value(saved[4].as_str(), "channel")
+     );
+ }
++
++#[test]
++fn effect_mask_parade_keeps_reference_order_across_aep_save() {
++    fn targets(run: &Run, report: &ImportReport) -> (PrimPath, Vec<PrimPath>) {
++        let c = report
++            .comps
++            .iter()
++            .find(|c| run.value(c.as_str(), "name") == Some(Value::String("Limited".into())))
++            .unwrap();
++        let layers = run.stage.children(&c.child("layers").unwrap());
++        let masks = run.stage.children(&layers[0].child("masks").unwrap());
++        let effects = run.stage.children(&layers[0].child("effects").unwrap());
++        (effects[0].clone(), masks)
++    }
++    let mut r = Run::new();
++    let report = import_aep(&mut r, "t30");
++    let (effect, masks) = targets(&r, &report);
++    for (i, mask) in [masks[1].clone(), masks[0].clone()].into_iter().enumerate() {
++        r.reg.execute(&mut r.stage, &r.author,"attr.set",serde_json::json!({
++            "path":effect,"attr":bae_model::effect::mask_attr(i),"value":Value::PrimRef(mask)
++        })).unwrap();
++    }
++    let doc = bae_interop_ae::export::export(&r.stage, &Default::default());
++    let dir = tempfile::tempdir().unwrap();
++    let file = dir.path().join("masks.aep");
++    std::fs::write(
++        &file,
++        encode_as_saved(&doc, &ae_defs(&fixture_bytes("t30"))),
++    )
++    .unwrap();
++    let mut back = Run::new();
++    let again = back.import(&file);
++    let (effect, masks) = targets(&back, &again);
++    for (i, mask) in [masks[1].clone(), masks[0].clone()].into_iter().enumerate() {
++        assert_eq!(
++            back.value(effect.as_str(), &bae_model::effect::mask_attr(i)),
++            Some(Value::PrimRef(mask))
++        );
++    }
++}
