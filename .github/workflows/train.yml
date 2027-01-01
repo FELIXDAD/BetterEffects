@@ -1,0 +1,52 @@
+name: Windows production bytes and folded patch timing
+'on':
+  push:
+    branches: [tmp/train-019-fx-cost]
+permissions: {contents: read}
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: 0
+      BAE_GPU_VALIDATION: '0'
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_ADAPTER: software
+      BAE_GPU_BACKEND: dx12
+      CARGO_TERM_COLOR: never
+    defaults:
+      run: {shell: bash}
+    steps:
+    - uses: actions/checkout@v4
+      with: {fetch-depth: 3, persist-credentials: false}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - name: Measure both production profiles and compile the same probe
+      run: |
+        set -euo pipefail
+        cp tools/ci/bounds-cost.rs "$RUNNER_TEMP/"
+        cp tools/ci/bounds-cost.py "$RUNNER_TEMP/"
+        mkdir results
+        rustc -vV > results/compiler.txt
+        grep 'rustc 1.100.1 ' results/compiler.txt
+        for revision in 3e2d49919041114882eaba0387fc4fd903ac6121 91b9d25d7e74e00ca565abef4c65fc12700c4cb7; do
+          git switch --detach "$revision"
+          export BAE_BUILD_SHA=$(git rev-parse HEAD)
+          test "$BAE_BUILD_SHA" = "$revision"
+          test -z "${RUSTFLAGS:-}"
+          git diff --exit-code HEAD
+          rc=0
+          cargo xtask size --no-breakdown --json size.json || rc=$?
+          python "$RUNNER_TEMP/bounds-cost.py" size "$rc"
+          cat "$RUNNER_TEMP/bounds-cost.rs" >> crates/bae-effects/tests/whole_layers.rs
+          cargo test --release --locked -p bae-effects --test whole_layers --no-run --message-format json-render-diagnostics > target/probes.json
+          python "$RUNNER_TEMP/bounds-cost.py" probe
+          git restore --source=HEAD -- crates/bae-effects/tests/whole_layers.rs
+        done
+        python "$RUNNER_TEMP/bounds-cost.py" pairs
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: cost
+        path: results/
+        retention-days: 7
