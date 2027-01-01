@@ -756,9 +756,39 @@ pub(crate) struct Placement<'a> {
 }
 
 pub(crate) fn static_pointers(ui: &Ui, session: &SharedSession) -> bool {
-    !bae_ui::motion::enabled(ui.ctx())
-        || session.lock().is_playing()
-        || bae_gpu::level::level() == bae_gpu::level::Level::Low
+    // Background quality and the control animation policy also consider the
+    // performance level. A pointer only draws an arrow and an optional quad.
+    pointers_still(
+        ui.style().animation_time <= 0.,
+        session.lock().is_playing(),
+        bae_gpu::level::machine(),
+    ) || (!cfg!(test) && bae_platform::system::reduced_motion())
+}
+
+fn pointers_still(disabled: bool, playing: bool, machine: Option<bae_gpu::level::Machine>) -> bool {
+    disabled || playing || machine.is_some_and(|m| m.kind == bae_gpu::level::Kind::Software)
+}
+
+#[test]
+fn pointer_policy_only_stops_for_playback_disabled_motion_or_software() {
+    use bae_gpu::level::{Kind, Level, Machine};
+    let small = Machine {
+        kind: Kind::Unified,
+        ram: 7 << 30,
+    };
+    assert_eq!(Level::of(small), Level::Low);
+    assert!(!pointers_still(false, false, Some(small)));
+    assert!(!pointers_still(false, false, None));
+    assert!(pointers_still(true, false, Some(small)));
+    assert!(pointers_still(false, true, Some(small)));
+    assert!(pointers_still(
+        false,
+        false,
+        Some(Machine {
+            kind: Kind::Software,
+            ..small
+        })
+    ));
 }
 
 /// After a panel drew its rows ([`property_row`]): this user's pointer over
