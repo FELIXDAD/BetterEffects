@@ -128,7 +128,9 @@ fn key_halves_follow_the_bar_without_moving_the_hit_target() {
             };
             let faces: Vec<_> = mesh
                 .vertices
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|q| q[0].color == egui::Color32::WHITE)
                 .map(|q| Rect::from_min_max(q[0].pos, q[3].pos))
                 .collect();

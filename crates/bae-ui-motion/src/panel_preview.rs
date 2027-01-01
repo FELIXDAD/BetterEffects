@@ -431,8 +431,7 @@ fn pixels(image: bae_gpu::transfer::ImageData, transparent: bool) -> Result<Vec<
     let mut bytes = Vec::with_capacity(8 + image.data.len());
     bytes.extend(image.width.to_le_bytes());
     bytes.extend(image.height.to_le_bytes());
-    for rgba in image.data.chunks_exact(4) {
-        let [r, g, b, a] = [rgba[0], rgba[1], rgba[2], rgba[3]];
+    for &[r, g, b, a] in image.data.as_chunks::<4>().0 {
         if transparent {
             let straight = |c: u8| {
                 ((c as u32 * 255 + a as u32 / 2)
