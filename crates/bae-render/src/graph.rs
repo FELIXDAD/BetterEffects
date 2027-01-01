@@ -1359,6 +1359,11 @@ pub trait CompFrames {
         0
     }
 
+    /// Resolve a project item only after a frame asked for it.
+    fn item_audio(&self, _id: u32) -> crate::effect::ItemAudio {
+        crate::effect::ItemAudio::Missing
+    }
+
     /// What AE's comp queries say of `comp`, for effects that look at the
     /// comp ([`Effect::uses_comp_layers`]).
     fn comp_facts(&self, _comp: &PrimPath) -> Option<crate::effect::CompFacts> {
@@ -4704,7 +4709,7 @@ impl Builder<'_, '_> {
                 .uses_comp_layers()
                 .then(|| self.scene_for(comp, effect.as_ref()));
             let (keys, document) = self.effect_keys(&**effect, instance);
-            let facts = self.comp_facts(&**effect, &comp.path);
+            let facts = self.comp_facts(&**effect, &comp.path, &instance.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
                 comp_table: table.as_ref(),
@@ -4893,7 +4898,7 @@ impl Builder<'_, '_> {
                 .uses_comp_layers()
                 .then(|| self.scene_for(comp, effect.as_ref()));
             let (keys, document) = self.effect_keys(&**effect, instance);
-            let facts = self.comp_facts(&**effect, &comp.path);
+            let facts = self.comp_facts(&**effect, &comp.path, &instance.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
                 comp_table: table.as_ref(),
@@ -6062,7 +6067,7 @@ impl Builder<'_, '_> {
                 .uses_comp_layers()
                 .then(|| self.scene_for(comp, effect.as_ref()));
             let (keys, document) = self.effect_keys(&**effect, instance);
-            let facts = self.comp_facts(&**effect, &comp.path);
+            let facts = self.comp_facts(&**effect, &comp.path, &instance.path);
             let params = EffectParams {
                 comp_layers: table.as_deref().unwrap_or(&[]),
                 comp_table: table.as_ref(),
@@ -6704,7 +6709,7 @@ impl Builder<'_, '_> {
         if let Some(table) = &comp_layers {
             self.table_hash(table).hash(&mut h);
         }
-        let comp_facts = self.comp_facts(&*effect, &comp.path);
+        let comp_facts = self.comp_facts(&*effect, &comp.path, &instance.path);
         if let Some(facts) = &comp_facts {
             facts.hash_into(&mut h);
         }
@@ -7595,7 +7600,7 @@ impl Builder<'_, '_> {
                     .uses_comp_layers()
                     .then(|| self.scene_for(comp, effect.as_ref()));
                 let (keys, document) = self.effect_keys(&*effect, &instance);
-                let facts = self.comp_facts(&*effect, &comp.path);
+                let facts = self.comp_facts(&*effect, &comp.path, &instance.path);
                 let params = EffectParams {
                     comp_layers: table.as_deref().unwrap_or(&[]),
                     comp_table: table.as_ref(),
@@ -8024,6 +8029,7 @@ impl Builder<'_, '_> {
         &mut self,
         effect: &dyn Effect,
         comp: &PrimPath,
+        instance: &PrimPath,
     ) -> Option<Arc<crate::effect::CompFacts>> {
         if !effect.uses_comp_layers() {
             return None;
@@ -8034,8 +8040,23 @@ impl Builder<'_, '_> {
             .entry(comp.clone())
             .or_insert_with(|| frames.comp_facts(comp).map(Arc::new));
         let facts = facts.as_mut()?;
-        if effect.listens_to_mix() && facts.mix.is_none() {
-            Arc::make_mut(facts).mix = comp_sound(frames, comp);
+        if effect.listens_to_mix() {
+            use crate::effect::ItemAudio;
+            for id in effect.audio_items(instance) {
+                if facts
+                    .mix
+                    .as_ref()
+                    .is_some_and(|known| known.contains_key(&id))
+                {
+                    continue;
+                }
+                let sound = match id {
+                    None => comp_sound(frames, comp).map_or(ItemAudio::Missing, ItemAudio::Comp),
+                    Some(id) => frames.item_audio(id),
+                };
+                let sounds = Arc::make_mut(facts).mix.get_or_insert_with(Arc::default);
+                Arc::make_mut(sounds).insert(id, sound);
+            }
         }
         Some(facts.clone())
     }
