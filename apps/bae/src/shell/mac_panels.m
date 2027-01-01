@@ -1,5 +1,6 @@
 // AppKit runs these modal interactions on the shell's main thread.
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 
 @interface BAEImportOptions : NSObject <NSOpenSavePanelDelegate>
@@ -103,6 +104,53 @@ NSArray<NSURL *> *bae_import_panel(NSView *owner, bool multiple, NSArray<NSStrin
     *createComp = create.state == NSControlStateValueOn;
     *importKind = kind.indexOfSelectedItem;
     return panel.URLs;
+}
+
+@interface BAEOutputOptions : NSObject
+@property(strong) NSTextField *name;
+@end
+
+@implementation BAEOutputOptions
+- (void)updateName:(NSButton *)toggle {
+    self.name.enabled = toggle.state == NSControlStateValueOn;
+}
+@end
+
+NSArray<NSString *> *bae_output_panel(NSView *owner, NSArray<NSString *> *fields, bool checked) NS_RETURNS_RETAINED;
+NSArray<NSString *> *bae_output_panel(NSView *owner, NSArray<NSString *> *fields, bool checked) {
+    NSSavePanel *panel = NSSavePanel.savePanel;
+    panel.title = fields[0];
+    panel.canCreateDirectories = YES;
+    if (fields[3].length) panel.directoryURL = [NSURL fileURLWithPath:fields[3] isDirectory:YES];
+    panel.nameFieldStringValue = fields[4];
+    if (@available(macOS 11.0, *)) {
+        UTType *type = [UTType typeWithFilenameExtension:fields[5]];
+        if (type) panel.allowedContentTypes = @[type];
+    }
+
+    __attribute__((objc_precise_lifetime)) BAEOutputOptions *choice = [BAEOutputOptions new];
+    NSButton *toggle = [NSButton checkboxWithTitle:fields[1] target:choice action:@selector(updateName:)];
+    toggle.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+    NSTextField *name = [NSTextField textFieldWithString:fields[2]];
+    name.accessibilityLabel = fields[1];
+    [name.widthAnchor constraintEqualToConstant:240].active = YES;
+    choice.name = name;
+    [choice updateName:toggle];
+    [toggle sizeToFit];
+    CGFloat inset = NSMinX([toggle.cell titleRectForBounds:toggle.bounds]);
+    NSStackView *row = [NSStackView stackViewWithViews:@[name]];
+    row.edgeInsets = NSEdgeInsetsMake(0, inset, 0, 0);
+    NSStackView *options = [NSStackView stackViewWithViews:@[toggle, row]];
+    options.orientation = NSUserInterfaceLayoutOrientationVertical;
+    options.alignment = NSLayoutAttributeLeading;
+    options.edgeInsets = NSEdgeInsetsMake(6, 12, 6, 12);
+    panel.accessoryView = options;
+    if (owner.window) {
+        [panel beginSheetModalForWindow:owner.window completionHandler:^(NSModalResponse result) { (void)result; }];
+    }
+    NSModalResponse result = [panel runModal];
+    if (result != NSModalResponseOK || !panel.URL.path) return nil;
+    return toggle.state == NSControlStateValueOn ? @[panel.URL.path, name.stringValue] : @[panel.URL.path];
 }
 
 void bae_dock_progress(int percent) {

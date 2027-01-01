@@ -25,12 +25,13 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE, FDEOR_ACCEPT, FDEOR_DEFAULT,
-    FDESVR_DEFAULT, FOS_FORCEFILESYSTEM, FOS_NOTESTFILECREATE, FileSaveDialog, IFileDialog,
-    IFileDialogEvents, IFileDialogEvents_Impl, IFileSaveDialog, IShellItem,
+    CDCS_ENABLEDVISIBLE, CDCS_VISIBLE, FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE,
+    FDEOR_ACCEPT, FDEOR_DEFAULT, FDESVR_DEFAULT, FOS_FORCEFILESYSTEM, FOS_NOTESTFILECREATE,
+    FileSaveDialog, IFileDialog, IFileDialogControlEvents, IFileDialogControlEvents_Impl,
+    IFileDialogCustomize, IFileDialogEvents, IFileDialogEvents_Impl, IFileSaveDialog, IShellItem,
     SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
-use windows::core::{HRESULT, HSTRING, PCWSTR, PWSTR, Ref, implement};
+use windows::core::{BOOL, HRESULT, HSTRING, Interface, PCWSTR, PWSTR, Ref, implement};
 
 use super::save_guard::{SaveGuard, typed_path};
 
@@ -59,9 +60,10 @@ pub fn pick(request: &SaveRequest<'_>) -> Option<(PathBuf, u32)> {
 }
 
 /// The dialog's events, sharing one [`SaveGuard`] with [`show`].
-#[implement(IFileDialogEvents)]
+#[implement(IFileDialogEvents, IFileDialogControlEvents)]
 struct Events {
-    guard: Rc<RefCell<SaveGuard>>,
+    // Only Save As treats project directories as files.
+    guard: Option<Rc<RefCell<SaveGuard>>>,
     /// File types' extensions, by the dialog's 1-based type index.
     extensions: Vec<String>,
 }
@@ -73,7 +75,7 @@ fn show(request: &SaveRequest<'_>) -> windows::core::Result<Option<(PathBuf, u32
         unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
     let guard = Rc::new(RefCell::new(SaveGuard::default()));
     let events: IFileDialogEvents = Events {
-        guard: guard.clone(),
+        guard: Some(guard.clone()),
         extensions: request.types.iter().map(|(_, e)| (*e).to_owned()).collect(),
     }
     .into();
@@ -146,7 +148,7 @@ fn configure(dialog: &IFileSaveDialog, request: &SaveRequest<'_>) -> windows::co
 
 impl IFileDialogEvents_Impl for Events_Impl {
     fn OnFileOk(&self, pfd: Ref<'_, IFileDialog>) -> windows::core::Result<()> {
-        let Some(dialog) = pfd.as_ref() else {
+        let (Some(guard), Some(dialog)) = (&self.guard, pfd.as_ref()) else {
             return Ok(());
         };
         let mut candidates = Vec::new();
@@ -169,7 +171,7 @@ impl IFileDialogEvents_Impl for Events_Impl {
                 candidates.push(path);
             }
         }
-        self.guard.borrow_mut().file_ok(&candidates);
+        guard.borrow_mut().file_ok(&candidates);
         Ok(())
     }
 
@@ -178,16 +180,18 @@ impl IFileDialogEvents_Impl for Events_Impl {
         pfd: Ref<'_, IFileDialog>,
         psifolder: Ref<'_, IShellItem>,
     ) -> windows::core::Result<()> {
-        let (Some(dialog), Some(target)) = (pfd.as_ref(), psifolder.as_ref().and_then(item_path))
-        else {
+        let (Some(guard), Some(dialog), Some(target)) = (
+            &self.guard,
+            pfd.as_ref(),
+            psifolder.as_ref().and_then(item_path),
+        ) else {
             return Ok(());
         };
         // SAFETY: `dialog` is the live dialog calling back.
         let current = unsafe { dialog.GetFolder() }
             .ok()
             .and_then(|i| item_path(&i));
-        let chosen = self
-            .guard
+        let chosen = guard
             .borrow_mut()
             .folder_changing(&target, current.as_deref());
         if !chosen {
@@ -229,11 +233,151 @@ impl IFileDialogEvents_Impl for Events_Impl {
         _pfd: Ref<'_, IFileDialog>,
         psi: Ref<'_, IShellItem>,
     ) -> windows::core::Result<FDE_OVERWRITE_RESPONSE> {
+        let Some(guard) = &self.guard else {
+            return Ok(FDEOR_DEFAULT);
+        };
         let ours = psi
             .as_ref()
             .and_then(item_path)
-            .is_some_and(|p| self.guard.borrow().overwrite_is_ours(&p));
+            .is_some_and(|p| guard.borrow().overwrite_is_ours(&p));
         Ok(if ours { FDEOR_ACCEPT } else { FDEOR_DEFAULT })
+    }
+}
+
+const FOLDER: u32 = 1;
+const NAME: u32 = 2;
+
+fn enable_name(custom: &IFileDialogCustomize, checked: bool) -> windows::core::Result<()> {
+    // SAFETY: NAME belongs to this dialog.
+    unsafe {
+        custom.SetControlState(
+            NAME,
+            if checked {
+                CDCS_ENABLEDVISIBLE
+            } else {
+                CDCS_VISIBLE
+            },
+        )
+    }
+}
+
+fn subfolder_controls(
+    dialog: &IFileSaveDialog,
+    folder: &str,
+    checked: bool,
+) -> windows::core::Result<IFileDialogCustomize> {
+    let custom: IFileDialogCustomize = dialog.cast()?;
+    // SAFETY: The dialog copies the labels. A group stacks its controls vertically.
+    unsafe {
+        custom.StartVisualGroup(3, &HSTRING::from(""))?;
+        custom.AddCheckButton(
+            FOLDER,
+            &HSTRING::from(crate::i18n::tr("Save in subfolder")),
+            checked,
+        )?;
+        custom.AddEditBox(NAME, &HSTRING::from(folder))?;
+        custom.EndVisualGroup()?;
+    }
+    enable_name(&custom, checked)?;
+    Ok(custom)
+}
+
+fn subfolder(custom: &IFileDialogCustomize) -> windows::core::Result<Option<String>> {
+    // SAFETY: The controls remain available after Show. GetEditBoxText
+    // transfers the allocated string to the caller, freed by take_string.
+    unsafe {
+        if !custom.GetCheckButtonState(FOLDER)?.as_bool() {
+            return Ok(None);
+        }
+        let name = take_string(PWSTR(custom.GetEditBoxText(NAME)?)).unwrap_or_default();
+        Ok(Some(name.to_string_lossy().into_owned()))
+    }
+}
+
+pub(super) fn output(
+    parent: Option<HWND>,
+    request: &bae_ui::files::SaveRequest,
+    folder: &str,
+    checked: bool,
+) -> windows::core::Result<Option<(PathBuf, Option<String>)>> {
+    let _com = Com::init();
+    let types: Vec<_> = request
+        .filters
+        .iter()
+        .flat_map(|(label, extensions)| {
+            extensions
+                .iter()
+                .map(move |ext| (label.as_str(), ext.as_str()))
+        })
+        .collect();
+    // SAFETY: COM is initialized on the calling thread.
+    let dialog: IFileSaveDialog =
+        unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
+    configure(
+        &dialog,
+        &SaveRequest {
+            title: &request.title,
+            name: &request.file_name,
+            dir: request.directory.as_deref(),
+            types: &types,
+            parent,
+        },
+    )?;
+    let custom = subfolder_controls(&dialog, folder, checked)?;
+    let events: IFileDialogEvents = Events {
+        guard: None,
+        extensions: Vec::new(),
+    }
+    .into();
+    // SAFETY: Synchronous on this thread. Release the event subscription even on cancel.
+    unsafe {
+        let cookie = dialog.Advise(&events)?;
+        let result = dialog.Show(parent);
+        let _ = dialog.Unadvise(cookie);
+        if result.is_err() {
+            return Ok(None);
+        }
+        let folder = subfolder(&custom)?;
+        Ok(item_path(&dialog.GetResult()?).map(|path| (path, folder)))
+    }
+}
+
+impl IFileDialogControlEvents_Impl for Events_Impl {
+    fn OnCheckButtonToggled(
+        &self,
+        custom: Ref<'_, IFileDialogCustomize>,
+        id: u32,
+        checked: BOOL,
+    ) -> windows::core::Result<()> {
+        if id == FOLDER
+            && let Some(custom) = custom.as_ref()
+        {
+            enable_name(custom, checked.as_bool())?;
+        }
+        Ok(())
+    }
+
+    fn OnItemSelected(
+        &self,
+        _: Ref<'_, IFileDialogCustomize>,
+        _: u32,
+        _: u32,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnButtonClicked(
+        &self,
+        _: Ref<'_, IFileDialogCustomize>,
+        _: u32,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn OnControlActivating(
+        &self,
+        _: Ref<'_, IFileDialogCustomize>,
+        _: u32,
+    ) -> windows::core::Result<()> {
+        Ok(())
     }
 }
 
@@ -373,7 +517,7 @@ mod tests {
             unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER) }.unwrap();
         let guard = Rc::new(RefCell::new(SaveGuard::default()));
         let events: IFileDialogEvents = Events {
-            guard: guard.clone(),
+            guard: Some(guard.clone()),
             extensions: vec!["bae".into(), "baez".into()],
         }
         .into();
@@ -414,6 +558,26 @@ mod tests {
         }
         let picked = guard.borrow_mut().picked(None).unwrap();
         assert!(crate::document::same_path(&picked, &proj), "{picked:?}");
+    }
+
+    #[test]
+    fn output_folder_field_follows_the_checkbox_and_keeps_its_text() {
+        let (_com, dialog, events, _) = setup();
+        let custom = subfolder_controls(&dialog, "Main", false).unwrap();
+        let control: IFileDialogControlEvents = events.cast().unwrap();
+        assert_eq!(subfolder(&custom).unwrap(), None);
+        // SAFETY: The dialog and its controls live on this COM thread.
+        unsafe {
+            assert_eq!(custom.GetControlState(NAME).unwrap(), CDCS_VISIBLE);
+            custom.SetCheckButtonState(FOLDER, true).unwrap();
+            control.OnCheckButtonToggled(&custom, FOLDER, true).unwrap();
+            assert_eq!(custom.GetControlState(NAME).unwrap(), CDCS_ENABLEDVISIBLE);
+            assert_eq!(subfolder(&custom).unwrap().as_deref(), Some("Main"));
+            custom
+                .SetEditBoxText(NAME, &HSTRING::from("Version 2"))
+                .unwrap();
+            assert_eq!(subfolder(&custom).unwrap().as_deref(), Some("Version 2"));
+        }
     }
 
     #[test]
