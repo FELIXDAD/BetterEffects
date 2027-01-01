@@ -82,7 +82,7 @@ pub(crate) use win_save::preset_shortcut;
 mod win_stuck;
 mod window_state;
 
-#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) use dialogs::in_a_window;
 #[cfg(not(any(target_os = "macos", windows)))]
 use plain_menu as muda;

@@ -80,6 +80,8 @@ rfd.workspace = true
 wry.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The same _exit fallback as macOS when shutdown stalls.
+libc.workspace = true
 # The same character map reader used by the UI glyph tests.
 skrifa.workspace = true
 winit = { workspace = true, features = ["x11", "wayland", "wayland-dlopen"] }
