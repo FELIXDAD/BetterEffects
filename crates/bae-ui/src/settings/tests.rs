@@ -589,15 +589,23 @@ fn preference_columns_align_across_groups_and_languages() {
                         assert_eq!(numbers.len(), 2);
                         aligned(numbers[0], numbers[1]);
                     }
-                    let mut labels = Vec::new();
-                    schema::visit_here(page.items, &mut |p| {
-                        if !p.quiet && !p.label.is_empty() {
-                            labels.push(tr(p.label));
-                        }
-                    });
+                    // An empty editor can repeat the label as a placeholder.
+                    // Check each actual field label at its own position.
+                    let labels: Vec<_> = h
+                        .root()
+                        .children_recursive()
+                        .filter(|n| n.accesskit_node().role() == Role::Label)
+                        .filter_map(|n| {
+                            let node = n.accesskit_node();
+                            Some((node.value().or_else(|| node.label())?.to_owned(), n.rect()))
+                        })
+                        .collect();
                     for shape in &h.output().shapes {
                         if let egui::Shape::Text(t) = &shape.shape
-                            && labels.contains(&t.galley.text())
+                            && labels.iter().any(|(label, rect)| {
+                                t.galley.text() == label.as_str()
+                                    && rect.expand(1.0).contains(t.pos)
+                            })
                         {
                             assert!(!t.galley.elided, "{}: {}", page.id, t.galley.text());
                         }

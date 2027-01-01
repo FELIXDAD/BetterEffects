@@ -1652,7 +1652,13 @@ impl SettingsDialog {
                     // ("Solids" → "纯色"), as BAE names the folder (#206).
                     s = tr(d).to_owned();
                 }
-                let r = ui.add(dialog::text_edit(&mut s, 144.0).hint_text(a11y_name(p)));
+                // The hint repeats the label in an empty field. Keep it legible
+                // without resizing the editor when the user types.
+                let width = self
+                    .column
+                    .max(144.0)
+                    .min((ui.available_width() - 16.0).max(0.0));
+                let r = ui.add(dialog::text_edit(&mut s, width).hint_text(a11y_name(p)));
                 if r.changed() {
                     self.set(p.key, s);
                 }
