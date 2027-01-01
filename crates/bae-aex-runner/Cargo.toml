@@ -183,5 +183,9 @@ crate-type = ["cdylib"]
 name = "queue_state"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "arbitrary_answers"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
