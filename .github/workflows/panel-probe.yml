@@ -1,0 +1,26 @@
+name: Panel review
+on: { push: { branches: ['tmp/feedback018-prefs-left-check-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - name: Linux packages
+        if: always() && !cancelled()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core fonts-noto-cjk
+      - name: Verify preference columns without matching repeated field hints
+        if: always() && !cancelled()
+        run: |
+          ret=0
+          cargo fmt -p bae-ui --check || ret=$?
+          cargo test --locked -p bae-ui --lib preference_columns_align_across_groups_and_languages -- --nocapture || ret=$?
+          cargo clippy --locked -p bae-ui --all-targets -- -D warnings || ret=$?
+          exit $ret
