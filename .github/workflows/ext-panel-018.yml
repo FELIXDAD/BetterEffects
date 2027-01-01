@@ -1,0 +1,60 @@
+name: Panel API 1.2 focused checks
+on:
+  push:
+    branches: [tmp/ext-panel-018-api2]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 16
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ext-panel-018
+          cache-on-failure: true
+      - name: System libraries
+        run: |
+          mkdir -p reports
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core libasound2-dev libudev-dev pkg-config
+      - name: Manifest baseline then targeted tests
+        run: |
+          function panel_cargo() {
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' "$@"
+          }
+          manifest=crates/bae-plugin-manifest/src/manifest.rs
+          git restore --source=8c4ce0615e4 "$manifest"
+          if panel_cargo test --locked -p bae-plugin-manifest --test api_1_2 2>&1 | tee reports/before.log; then exit 1; fi
+          git restore --source=HEAD "$manifest"
+          grep -F 'private_data_and_shader_grants_require_api_1_2_and_a_capable_host ... FAILED' reports/before.log
+          status=0
+          panel_cargo test --locked -p bae-plugin-manifest --test api_1_2 2>&1 | tee reports/manifest.log || status=1
+          panel_cargo test --locked -p bae-motion --test extension_data 2>&1 | tee reports/store.log || status=1
+          panel_cargo test --locked -p bae-script --lib panel::tests -- --nocapture 2>&1 | tee reports/panel.log || status=1
+          panel_cargo test --locked -p bae-plugin --test project_effects 2>&1 | tee reports/effects.log || status=1
+          panel_cargo test --locked -p bae-plugin --test manifest panel_api_examples 2>&1 | tee reports/samples.log || status=1
+          panel_cargo test --locked -p bae-ui-motion --lib panel_preview 2>&1 | tee reports/preview.log || status=1
+          panel_cargo test --locked -p bae-shell --lib -- document::panels cep::tests::panel_preview 2>&1 | tee reports/shell.log || status=1
+          panel_cargo clippy --locked -p bae-script -p bae-motion -p bae-plugin-manifest -p bae-plugin -p bae-shell -p bae-ui-motion --lib -- -D warnings 2>&1 | tee reports/clippy.log || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-ubuntu
+          path: reports
+          retention-days: 2
