@@ -737,6 +737,9 @@ fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
 
 #[test]
 fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
+    let mut builder = bae_app::AppBuilder::new();
+    builder.add_module(bae_effects::EffectsModule);
+    let _app = builder.build();
     let mut h = H::new();
     let solid = h.solid([200., 200.], [320., 180.]);
     h.select(&[&solid]);
@@ -798,7 +801,12 @@ fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
     let expanded = edit(&mut h, "param:0004", Value::Float(18.));
     assert!(left(&expanded) < left(&original));
     assert!(edit(&mut h, "param:0005", Value::Float(6.)).len() < original.len());
-    let legacy = edit(&mut h, "param:0001", Value::Int(1));
+    h.run(
+        "attr.set",
+        json!({"path":effect,"attr":"param:0001","value":Value::Int(1)}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    let legacy = edges(&h);
     let more = edit(&mut h, "param:0008", Value::Float(300.));
     assert!(more.len() > legacy.len());
     h.tools().lock().options.puppet_show_mesh = false;
