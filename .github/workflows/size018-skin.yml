@@ -1,0 +1,65 @@
+name: Measure approved skin symbols and the isolated stroke change
+on:
+  push:
+    branches: [tmp/size-018-skin-symbols]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+defaults:
+  run:
+    shell: bash
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: [windows-latest, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 285
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 46
+      - run: |
+          kit="$RUNNER_TEMP/kit"
+          mkdir -p "$kit"
+          cp tools/ci/skin018* "$kit/"
+          rustup show
+          rustc --edition=2021 "$kit/skin018_map.rs" -o "$kit/map.exe"
+          git cat-file -e dd08d4f30dd9107a19979772707c2ea0714648c1^{commit}
+          git cat-file -e ddb41aa5c63fb27274900f215d94f821eb348d2d^{commit}
+          if [[ "$RUNNER_OS" = Windows ]]; then echo "PY=python"; else echo "PY=python3"; fi >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: runner.os == 'Windows'
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Reference executable
+        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" base dd08d4f30dd9107a19979772707c2ea0714648c1"
+      - name: Approved skin head
+        if: ${{ !cancelled() }}
+        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" skin 7cc65e5f1e88fa7c8c4f8becf8e3928a4c25b9a6"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skin-symbols-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Stroke reference
+        if: ${{ !cancelled() }}
+        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" stroke-base ddb41aa5c63fb27274900f215d94f821eb348d2d"
+      - name: Crossed brush appends
+        if: ${{ !cancelled() }}
+        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" stroke 93aa5b25c171ab5b8c43a5c9425a2ba30e48dd17"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stroke-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/stroke*/
+          retention-days: 7
+          if-no-files-found: error
