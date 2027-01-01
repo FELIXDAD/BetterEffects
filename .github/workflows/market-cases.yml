@@ -1,0 +1,35 @@
+name: Market checks combined5
+on:
+  push:
+    branches: [tmp/market018-combined5]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check combined5
+        if: always()
+        run: |
+          git checkout -q e67757004cd5d4794c3482497505f9acc12e47f7
+          failed=0
+          cargo clippy --locked --keep-going -p bae-shell -p bae -p bae-aex --all-targets --no-deps --message-format short -- -D warnings || failed=1
+          exit $failed
