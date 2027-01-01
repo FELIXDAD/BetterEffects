@@ -21,7 +21,7 @@ pub fn register(pairs: &[(&'static str, &'static str)]) {
 
 /// [`bae_i18n::tr`].
 pub fn tr(en: &str) -> &str {
-    if lang() == Lang::En {
+    if bae_i18n::is_english() {
         return en;
     }
     with_shell_strings();

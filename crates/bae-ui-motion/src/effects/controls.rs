@@ -1684,6 +1684,31 @@ fn param_row(
             }
             return;
         }
+        if def.match_name == "ADBE Apply Color LUT2" && param.id == 1 {
+            let entries = bae_ui::data::installed();
+            if entries.iter().any(|d| d.kind == "lut") {
+                let current = common::current_value(eval.get(cx.stage), stage, effect, &attr, now);
+                let label = match &current {
+                    Some(Value::Bytes(b)) => bae_color::lutfile::embedded_name(b),
+                    _ => None,
+                }
+                .unwrap_or_else(|| tr("Apply Color LUT"));
+                ui.add_enabled_ui(!disabled,|ui|{
+                    ui.menu_button(label,|ui|{
+                        for d in entries.iter().filter(|d|d.kind=="lut"){
+                            if ui.button(&d.name).clicked(){
+                                match bae_color::lutfile::embed(&d.path){
+                                    Ok(bytes)=>cx.invoke_with("attr.set",json!({"path":effect,"attr":attr,"value":Value::Bytes(bytes.into())})),
+                                    Err(e)=>crate::dialogs::alert(cx,"Apply Color LUT",e.to_string()),
+                                }
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                return;
+            }
+        }
         if def.match_name.starts_with("ADBE OCIO ") {
             if param.id == 1 && matches!(param.kind, ParamKind::Button) {
                 let is_cdl = def.match_name == "ADBE OCIO CDL Transform";

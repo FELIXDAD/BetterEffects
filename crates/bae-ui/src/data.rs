@@ -122,3 +122,51 @@ pub fn install(entries: Arc<[Entry]>, spaces: &Registry<WorkspacePreset>, maps: 
         });
     }
 }
+
+pub fn has_entries() -> bool {
+    INSTALLED
+        .get()
+        .is_some_and(|s| !s.read().unwrap().is_empty())
+}
+
+type Language = std::collections::HashMap<String, String>;
+pub fn language(bytes: &[u8]) -> Result<Payload, String> {
+    fn slots(s: &str) -> Vec<&str> {
+        let mut found: Vec<_> = s
+            .split('{')
+            .skip(1)
+            .filter_map(|s| s.split_once('}').map(|(key, _)| key))
+            .collect();
+        found.sort_unstable();
+        found
+    }
+    let words: Language = json(bytes)?;
+    if words.is_empty() || words.len() > 20000 {
+        return Err("invalid language pack size".into());
+    }
+    for (en, value) in &words {
+        if en.trim().is_empty() || value.trim().is_empty() || value.chars().any(|c|matches!(c,'\u{0590}'..='\u{08ff}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{fb1d}'..='\u{fdff}'|'\u{fe70}'..='\u{fefc}')) {
+            return Err("expected non-empty left-to-right text".into());
+        }
+        if slots(en) != slots(value)
+            || en.matches('{').count() != value.matches('{').count()
+            || en.matches('}').count() != value.matches('}').count()
+        {
+            return Err(format!("translation placeholders differ for {en}"));
+        }
+    }
+    Ok(Arc::new(words))
+}
+
+pub fn set_language(value: &str) {
+    if value.starts_with(PREFIX)
+        && let Some(e) = installed()
+            .iter()
+            .find(|e| e.id == value && e.kind == "language")
+        && let Some(words) = e.payload.downcast_ref::<Language>()
+        && bae_i18n::use_pack(&e.category, words)
+    {
+        return;
+    }
+    bae_i18n::set_lang(bae_i18n::lang_for_setting(value));
+}
