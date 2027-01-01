@@ -192,11 +192,24 @@ impl LivePreview {
 
     /// Starts the thread; `false` if it cannot run.
     fn start(&mut self) -> bool {
+        self.start_with(None, true)
+    }
+
+    pub(crate) fn panel(
+        gpu: Arc<GpuContext>,
+        port: Option<Arc<dyn bae_render::Effect>>,
+        pixels: bool,
+    ) -> Option<Self> {
+        let mut live = Self::new(gpu);
+        live.start_with(port, !pixels).then_some(live)
+    }
+
+    fn start_with(&mut self, port: Option<Arc<dyn bae_render::Effect>>, extended: bool) -> bool {
         if !self.running {
             let (gpu, shared) = (self.gpu.clone(), self.shared.clone());
             let spawned = std::thread::Builder::new()
                 .name("bae-live-preview".into())
-                .spawn(move || worker(gpu, shared));
+                .spawn(move || worker(gpu, shared, port, extended));
             self.running = spawned.is_ok();
         }
         self.running
@@ -263,10 +276,15 @@ impl Drop for LivePreview {
     }
 }
 
-fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
+fn worker(
+    gpu: Arc<GpuContext>,
+    shared: Arc<Shared>,
+    port: Option<Arc<dyn bae_render::Effect>>,
+    extended: bool,
+) {
     let mut engine = RenderEngine::new(gpu, 0);
     // Its frames are the viewer's while a value is dragged.
-    engine.extended = true;
+    engine.extended = extended;
     // A worker: its frames never hold the UI's frames back on the GPU.
     engine.renderer.yield_to_ui(true);
     let mut scene: Option<(Arc<LiveScene>, Arc<Stage>)> = None;
@@ -303,6 +321,9 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
         let took = std::time::Instant::now();
         if !prepare(&mut engine, &mut scene, &job.scene, &shared) {
             continue;
+        }
+        if let Some(port) = &port {
+            engine.renderer.effects_mut().register(port.clone());
         }
         let prepared = took.elapsed();
         let stage = scene.as_ref().unwrap().1.clone();

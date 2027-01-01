@@ -16,6 +16,76 @@ pub const MAX_SCOPE: usize = 256 * 1024;
 /// Maximum total UTF-8 bytes in the values of one extension.
 pub const MAX_PROJECT: usize = 1024 * 1024;
 
+/// Store one checked definition. Instances already use attributes keyed by
+/// numeric id. Leave retired attributes on them, including all keyframes and
+/// expressions. The registry exposes only parameters in the current table.
+pub fn define_effect(
+    tx: &mut Transaction<'_>,
+    before: Option<&bae_model::EffectDef>,
+    def: &bae_model::EffectDef,
+    encoded: String,
+) -> Result<(), CommandError> {
+    use crate::{effect, query};
+    use bae_model::effect::param_attr;
+    let path = PrimPath::new(PROJECT).expect("project path");
+    if !tx.stage().has_prim(&path) {
+        create(tx, &path, PrimType::PROJECT, None)?;
+    }
+    SetAttr.run(
+        tx,
+        SetAttrParams {
+            path,
+            attr: format!("extension:effect:{}", def.match_name),
+            value: Value::String(encoded),
+        },
+    )?;
+    let Some(old) = before else { return Ok(()) };
+    let added: Vec<_> = def
+        .params
+        .iter()
+        .filter(|p| old.param(p.id).is_none())
+        .collect();
+    if added.is_empty() {
+        return Ok(());
+    }
+    for comp in query::comps(tx.stage()) {
+        for layer in query::comp_layers(tx.stage(), &comp) {
+            for path in effect::effects_of(tx.stage(), &layer) {
+                if tx
+                    .stage()
+                    .prim(&path)
+                    .and_then(|v| v.value("match_name"))
+                    .and_then(Value::as_str)
+                    != Some(def.match_name.as_str())
+                {
+                    continue;
+                }
+                for param in &added {
+                    let attr = param_attr(param.id);
+                    if tx
+                        .stage()
+                        .prim(&path)
+                        .is_some_and(|v| v.attr(&attr).is_some())
+                    {
+                        continue;
+                    }
+                    if let Some(value) = effect::instance_default(tx.stage(), &layer, param) {
+                        SetAttr.run(
+                            tx,
+                            SetAttrParams {
+                                path: path.clone(),
+                                attr,
+                                value,
+                            },
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Also used for the host's local, non-project settings.
 pub fn valid_key(key: &str) -> bool {
     (1..=64).contains(&key.len())

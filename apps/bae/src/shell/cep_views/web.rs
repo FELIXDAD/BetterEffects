@@ -11,12 +11,18 @@ use std::sync::mpsc::{self, Receiver, TrySendError};
 use wry::http::{Request, Response};
 use wry::{RequestAsyncResponder, WebView};
 
-type Call = (Vec<u8>, RequestAsyncResponder);
+mod events;
+mod preview;
+mod storage;
+
+type Call = (bool, Vec<u8>, RequestAsyncResponder);
 pub(super) struct Bridge {
     pub(super) page: Arc<WebPage>,
     calls: Receiver<Call>,
     text: Arc<AtomicBool>,
-    revision: Option<u64>,
+    id: u64,
+    events: events::Events,
+    pictures: preview::Pictures,
     #[cfg(windows)]
     keys: Receiver<&'static str>,
 }
@@ -151,7 +157,8 @@ pub(super) fn create(
     cache: &Path,
 ) -> wry::Result<(WebView, Bridge)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let host = format!("p{}.localhost", NEXT.fetch_add(1, Ordering::Relaxed));
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let host = format!("p{id}.localhost");
     let entry = format!("{host}/{}", cep::encoded(&page.entry));
     let prefix = if cfg!(windows) {
         "http://bae-panel."
@@ -181,16 +188,19 @@ pub(super) fn create(
             {
                 return responder.respond(reply(200, mime, bytes, &csp));
             }
-            if request.method() == "POST" && request.body().len() <= 1 << 20 {
+            let save = path == "/__save";
+            let max = if save { storage::FILE + 259 } else { 1 << 20 };
+            if request.method() == "POST" && request.body().len() <= max {
                 if path == "/__focus" {
                     focus.store(request.body() == b"true", Ordering::Release);
                     return responder.respond(reply(200, "text/plain", Vec::new(), &csp));
                 }
-                if path == "/__bae" {
-                    return match tx.try_send((request.into_body(), responder)) {
+                if path == "/__bae" || save {
+                    return match tx.try_send((save, request.into_body(), responder)) {
                         Ok(()) => wake(),
                         Err(
-                            TrySendError::Full((_, reply)) | TrySendError::Disconnected((_, reply)),
+                            TrySendError::Full((_, _, reply))
+                            | TrySendError::Disconnected((_, _, reply)),
                         ) => reply.respond(super::response(None)),
                     };
                 }
@@ -246,11 +256,133 @@ pub(super) fn create(
             page,
             calls,
             text,
-            revision: None,
+            id,
+            events: events::Events::default(),
+            pictures: preview::Pictures::default(),
             #[cfg(windows)]
             keys,
         },
     ))
+}
+
+fn respond(answer: RequestAsyncResponder, result: Result<Value, String>) {
+    let reply = match result {
+        Ok(value) => json!({"result":value}),
+        Err(error) => {
+            let code = if error.contains("permission") || error.contains("read-only") {
+                "permission"
+            } else if error.contains("limit") {
+                "limit"
+            } else if matches!(error.as_str(), "busy" | "cancelled") {
+                &error
+            } else if error.contains("unavailable") {
+                "unavailable"
+            } else {
+                "invalid"
+            };
+            json!({"error":error,"code":code})
+        }
+    };
+    answer.respond(super::response(Some((
+        reply.to_string().into_bytes(),
+        "application/json",
+    ))));
+}
+
+fn transport(
+    app: &bae_app::App,
+    stage: &bae_model::Stage,
+    request: &Value,
+) -> Result<Value, String> {
+    let mut session = app
+        .resource::<bae_ui_motion::SharedSession>()
+        .ok_or("session unavailable")?
+        .lock();
+    let info = session
+        .active_comp
+        .as_ref()
+        .and_then(|path| bae_motion::query::comp_info(stage, path))
+        .ok_or("composition unavailable")?;
+    match request["op"].as_str() {
+        Some("play") => {
+            if !session.is_playing() {
+                session.play(&info)
+            }
+        }
+        Some("pause") => {
+            if session.is_playing() {
+                session.stop()
+            }
+        }
+        Some("seek") => {
+            let t = request["time"]
+                .as_i64()
+                .filter(|v| v.unsigned_abs() < (1 << 53))
+                .ok_or("expected integer flicks")?;
+            session.set_time(&info, bae_model::Time(t));
+        }
+        _ => return Err("invalid transport command".into()),
+    }
+    Ok(Value::Null)
+}
+
+impl Bridge {
+    fn dispatch(
+        &mut self,
+        doc: &mut crate::document::Document,
+        app: &bae_app::App,
+        drag: &mut Option<crate::document::panels::Drag>,
+        user_dragging: bool,
+        mut request: Value,
+    ) -> Result<Value, String> {
+        let page = &self.page;
+        let access = page.permissions.project.unwrap_or(ProjectAccess::Read);
+        match request["op"].as_str() {
+            Some("listen") => self.events.listen(access, &request),
+            Some("appearance") => Ok(events::appearance()),
+            Some("store") => storage::store(page, doc, app, &request),
+            _ if access == ProjectAccess::None => Err("project read permission required".into()),
+            Some("play" | "pause" | "seek") => transport(app, doc.stage(), &request),
+            Some("drag") => {
+                if access != ProjectAccess::Write {
+                    return Err("project write permission required".into());
+                }
+                if request["phase"] == "begin" && user_dragging {
+                    return Err("busy".into());
+                }
+                let batch = request
+                    .get_mut("steps")
+                    .map(|steps| bae_script::panel::drag_batch(doc, access, steps.take()))
+                    .transpose()?;
+                doc.panel_drag(
+                    drag,
+                    self.id,
+                    &page.title,
+                    request["phase"].as_str().unwrap_or(""),
+                    batch,
+                )
+            }
+            _ => {
+                let selection = if request["name"] == "selection.get" {
+                    let s = app
+                        .resource::<bae_ui_motion::SharedSession>()
+                        .map(|s| crate::shell::agent_selection(&s.lock()))
+                        .unwrap_or_default();
+                    events::selection(doc.stage(), &s)
+                } else {
+                    Value::Null
+                };
+                bae_script::panel::dispatch(
+                    doc,
+                    access,
+                    page.permissions.render,
+                    &page.title,
+                    request,
+                    || selection,
+                )
+            }
+        }
+    }
 }
 
 impl super::super::Shell {
@@ -260,75 +392,151 @@ impl super::super::Shell {
         event_loop: &winit::event_loop::ActiveEventLoop,
         drawn: bool,
     ) {
+        if self.cep.panel_drag.as_ref().is_some_and(|drag| {
+            !drag.current(&self.document)
+                || self
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.egui_ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+                || !self.cep.views.values().any(|v| {
+                    v.drawn
+                        && matches!(&v.loaded, Page::Panel(p) if p.id == drag.owner && !p.revoked())
+                })
+        }) {
+            self.document.cancel_panel_drag(&mut self.cep.panel_drag);
+            self.request_redraw();
+        }
         if self.cep.views.is_empty() {
             return;
         }
         #[cfg(windows)]
         let mut keys = Vec::new();
-        let stage = self.document.stage().revision();
+        let mut redraw = false;
         for (panel, view) in &mut self.cep.views {
             let Page::Panel(p) = &mut view.loaded else {
                 continue;
             };
             if p.revoked() {
+                p.pictures = preview::Pictures::default();
+                *p.page.surface.lock().unwrap() = None;
                 continue;
             }
             if p.text.load(Ordering::Acquire) {
-                self.cep.text_focus.insert(panel.clone());
+                if !self.cep.text_focus.contains(panel) {
+                    self.cep.text_focus.insert(panel.clone());
+                }
             } else {
                 self.cep.text_focus.remove(panel);
             }
             #[cfg(windows)]
             keys.extend(p.keys.try_iter());
-            let access = p.page.permissions.project.unwrap_or(ProjectAccess::Read);
-            if drawn && view.drawn && access != ProjectAccess::None {
-                let current = self.document.stage();
-                let previous = p.revision.replace(current.revision());
-                if previous != Some(current.revision()) {
-                    let full = current
-                        .changes_since(previous.unwrap_or(current.revision()))
-                        .is_none();
-                    if previous.is_some() {
-                        let _ = view.webview.evaluate_script(&format!("dispatchEvent(new CustomEvent('projectChanged',{{detail:{{full:{full}}}}}))"));
-                    }
-                }
-            }
-            for (bytes, answer) in p.calls.try_iter().take(32) {
+            let visible = view.drawn
+                && (p.pictures.showing() || view.shown.as_ref().is_some_and(|s| s.visible));
+            for _ in 0..32 {
+                let Ok((save, bytes, answer)) = p.calls.try_recv() else {
+                    break;
+                };
                 if p.revoked() {
                     answer.respond(super::response(None));
                     continue;
                 }
-                let request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-                let selection =
-                    if access != ProjectAccess::None && request["name"] == "selection.get" {
-                        let s = self
-                            .app
-                            .resource::<bae_ui_motion::SharedSession>()
-                            .map(|s| super::super::agent_selection(&s.lock()))
-                            .unwrap_or_default();
-                        bae_agent::selection_json(self.document.stage(), &s)
+                redraw = true;
+                if save {
+                    let result = if visible {
+                        storage::save(&self.app, &p.page, &bytes)
                     } else {
-                        Value::Null
+                        Err("cancelled".into())
                     };
-                let result = match bae_script::panel::dispatch(
-                    &mut self.document,
-                    access,
-                    p.page.permissions.render,
-                    &p.page.title,
-                    request,
-                    || selection,
+                    respond(answer, result);
+                    continue;
+                }
+                let mut request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                if matches!(
+                    request["op"].as_str(),
+                    Some("preview" | "geometry" | "frame")
                 ) {
-                    Ok(value) => json!({"result":value}),
-                    Err(error) => json!({"error":error}),
-                };
-                answer.respond(super::response(Some((
-                    result.to_string().into_bytes(),
-                    "application/json",
-                ))));
+                    if visible {
+                        p.pictures.request(&p.page, &mut request, answer);
+                    } else {
+                        respond(answer, Err("cancelled".into()));
+                    }
+                    continue;
+                }
+                if request["op"] == "defineEffect" {
+                    if !p.page.permissions.effects
+                        || p.page.permissions.project != Some(ProjectAccess::Write)
+                    {
+                        respond(
+                            answer,
+                            Err("effects and project write permission required".into()),
+                        );
+                    } else {
+                        match self.document.panel_effect(
+                            &p.page.title,
+                            &p.page.plugin,
+                            request["spec"].take(),
+                        ) {
+                            Ok(name) => respond(answer, Ok(name)),
+                            Err(d) if d.line.is_some() || d.message.contains("shader") => {
+                                let out = json!({"code":"shader","error":d.message,"line":d.line,"column":d.column});
+                                answer.respond(super::response(Some((
+                                    out.to_string().into_bytes(),
+                                    "application/json",
+                                ))));
+                            }
+                            Err(d) => respond(answer, Err(d.message)),
+                        }
+                    }
+                    continue;
+                }
+                if request["op"] == "open" {
+                    if !visible {
+                        respond(answer, Err("cancelled".into()));
+                    } else {
+                        match storage::open(&self.app, &p.page) {
+                            Ok(data) => answer
+                                .respond(super::response(Some((data, "application/octet-stream")))),
+                            Err(error) => respond(answer, Err(error)),
+                        }
+                    }
+                    continue;
+                }
+                if !visible && request["op"] == "drag" && request["phase"] != "cancel" {
+                    respond(answer, Err("cancelled".into()));
+                    continue;
+                }
+                let user_dragging = request["op"] == "drag"
+                    && self
+                        .view
+                        .as_ref()
+                        .is_some_and(|v| v.egui_ctx.dragged_id().is_some());
+                respond(
+                    answer,
+                    p.dispatch(
+                        &mut self.document,
+                        &self.app,
+                        &mut self.cep.panel_drag,
+                        user_dragging,
+                        request,
+                    ),
+                );
+            }
+            if drawn {
+                if let Some(window) = &self.view {
+                    redraw |= p.pictures.update(
+                        &p.page,
+                        self.app.resources(),
+                        self.document.stage(),
+                        &window.egui_ctx,
+                        visible,
+                    );
+                }
+                p.events
+                    .observe(&view.webview, self.document.stage(), &self.app, visible);
             }
         }
-        if self.document.stage().revision() != stage {
-            self.request_redraw();
+        if redraw {
+            self.request_redraw()
         }
         #[cfg(windows)]
         for id in keys {

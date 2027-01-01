@@ -214,3 +214,147 @@ fn a_batch_is_one_named_undo_and_nothing_on_failure() {
     doc.stage.undo(&author).unwrap();
     assert!(bae_motion::query::comps(&doc.stage).is_empty());
 }
+
+#[test]
+fn panel_nested_values_are_checked_at_every_depth() {
+    let bad = json!({"path":"/a","attr":"param:0001","value":{"type":"string","value":"lut.cube"}});
+    rejected(
+        "key.edit",
+        json!({"edits":[{"key":bad,"value":bad["value"]}]}),
+    );
+    rejected("content.duplicate", json!({"edits":[bad]}));
+    rejected("key.reverse", json!({"keys":[["/a","file:original",0]]}));
+    rejected(
+        "attr.clear",
+        json!({"path":"/project","attr":"extension:data:a.b:c"}),
+    );
+    rejected(
+        "key.paste_many",
+        json!({"items":[{"keys":[],"expression":{"source":"1"}}]}),
+    );
+    rejected(
+        "key.paste",
+        json!({"attr":"param:0001","keys":[{"keyframe":bad}]}),
+    );
+    rejected("layer.styles", json!({"operation":"paste","attrs":{}}));
+    rejected("layer.slip", json!({"keys":[{"attr":"proxy"}]}));
+    rejected("key.edit", json!({"edits":[["/a",0,bad]]}));
+    let mut doc = Document::new();
+    let prim = doc
+        .call(
+            Read,
+            json!({"op":"query","name":"prim.get","params":{
+                "attributes":{"extension:data:a.b:key":"secret","extension:effect:x":"secret"}
+            }}),
+        )
+        .unwrap();
+    assert_eq!(prim["attributes"], json!({}));
+    assert!(drag_batch(&doc, Read, json!([{"id":"layer.create","params":{}}])).is_err());
+}
+
+#[test]
+fn panel_property_camera_and_comp_queries_use_comp_flicks() {
+    let mut doc = Document::new();
+    let comp = doc
+        .call(
+            Write,
+            json!({"op":"run","steps":[{"id":"comp.create","params":{"width":320,"height":240}}]}),
+        )
+        .unwrap()[0]["path"]
+        .clone();
+    let layer = doc.call(Write, json!({"op":"run","steps":[{"id":"layer.create","params":{"comp":comp,"kind":"null"}}]})).unwrap()[0]["path"].clone();
+    let key = json!({"path":layer,"attr":"transform:opacity","time":0,
+        "keyframe":{"value":{"type":"float","value":35.0},"ease_in":[{"speed":1.0,"influence":50.0}]}});
+    doc.call(
+        Write,
+        json!({"op":"run","steps":[{"id":"key.set","params":key}]}),
+    )
+    .unwrap();
+    let mut query = |name: &str, params: Json| {
+        doc.call(Read, json!({"op":"query","name":name,"params":params}))
+    };
+    let c = query("comp.get", json!({"comp":comp})).unwrap();
+    assert_eq!(c["work_area"]["end"], c["duration"]);
+    assert_eq!(c["width"], 320);
+    let cam = query("camera.get", json!({"comp":comp,"time":0})).unwrap();
+    assert_eq!(cam["view"][12], -160.0);
+    assert_eq!(cam["projection"][7], 120.0);
+    assert_eq!(cam["position"][0], 160.0);
+    let prop = query("property.get", key).unwrap();
+    assert_eq!(prop["value"]["value"], 35.0);
+    assert_eq!(prop["raw"]["keyframes"]["0"]["ease_in"][0]["speed"], 1.0);
+    for attr in ["extension:data:other:key", "extension:effect:foo"] {
+        assert!(query("property.get", json!({"path":layer,"attr":attr,"time":0})).is_err());
+    }
+    assert!(query("camera.get", json!({"comp":comp,"time":0.5})).is_err());
+}
+
+#[test]
+fn panel_thousand_layer_query() {
+    let mut doc = Document::new();
+    let comp = doc
+        .call(
+            Write,
+            json!({"op":"run","steps":[{"id":"comp.create","params":{}}]}),
+        )
+        .unwrap()[0]["path"]
+        .clone();
+    let layers: Vec<_> = (0..1000)
+        .map(|i| json!({"comp":comp,"kind":"null","name":format!("L{i}")}))
+        .collect();
+    doc.call(
+        Write,
+        json!({"op":"run","steps":[{"id":"layer.create_many","params":{"layers":layers}}]}),
+    )
+    .unwrap();
+    let request = json!({"op":"query","name":"comp.layers","params":{"comp":comp}});
+    let now = std::time::Instant::now();
+    let result = doc.call(Read, request).unwrap();
+    let bytes = serde_json::to_vec(&result).unwrap();
+    let elapsed = now.elapsed();
+    assert_eq!(result.as_array().unwrap().len(), 1000);
+    eprintln!(
+        "panel comp.layers (1000 paths, {} bytes) {elapsed:?}",
+        bytes.len()
+    );
+    if !cfg!(debug_assertions) {
+        assert!(elapsed <= std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn panel_expression_and_font_permissions() {
+    let doc = Document::new();
+    for (id, params) in [
+        (
+            "attr.set_expression",
+            json!({"attr":"transform:rotation","source":"time * 90"}),
+        ),
+        (
+            "text.create",
+            json!({"font":"Noto Sans CJK SC","text":"字"}),
+        ),
+        ("text.set_style", json!({"style":{"font":"Example-Bold"}})),
+    ] {
+        check(id, &*doc.command(id).unwrap(), &params).unwrap();
+    }
+    rejected(
+        "attr.set_expressions",
+        json!({"items":[["/a","extension:data:a.b:c","1"]]}),
+    );
+    rejected(
+        "attr.bake_expression",
+        json!({"items":[{"attr":"param:1","keys":[{"value":{"type":"string","value":"a.cube"}}]}]}),
+    );
+    for font in [
+        json!("a.woff2"),
+        json!("file:foo"),
+        json!("../foo"),
+        json!([1, 2]),
+    ] {
+        rejected("text.create", json!({"style":{"font":font}}));
+        rejected("text.set_style", json!({"style":{"font":font}}));
+    }
+    rejected("text.create", json!({"font_data":[1,2,3]}));
+    rejected("text.set_style", json!({"style":["a.ttf"]}));
+}

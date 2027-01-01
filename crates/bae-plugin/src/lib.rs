@@ -46,6 +46,7 @@ mod loops;
 pub mod module;
 pub mod native;
 pub mod package;
+pub mod project_effects;
 pub mod scripts;
 pub mod settings;
 pub mod skins;

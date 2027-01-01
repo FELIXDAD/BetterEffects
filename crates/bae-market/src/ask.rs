@@ -186,7 +186,7 @@ fn grants(p: &bae_plugin::manifest::Permissions, made_for_ae: [bool; 3]) -> Vec<
         ProjectAccess::Read => Grant::new("project:read", "Read the open project"),
         ProjectAccess::Write => Grant::new(
             "project:write",
-            "Read and change the open project (Undo takes it back)",
+            "Edit the project, including writing expressions",
         ),
     });
     for ((key, text), required) in AE_GRANTS.into_iter().zip(made_for_ae) {

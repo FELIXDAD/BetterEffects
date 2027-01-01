@@ -29,6 +29,92 @@ const CLOSE: &str = "</bae:paths>";
 /// prim, or one renamed in AE since.)
 type Named = (String, String, String);
 
+// An '@' address in the BAE XMP list is a private string attribute at a
+// restored prim path, never a path replacement or an arbitrary model edit.
+fn extension(path: &str, name: &str) -> bool {
+    name.starts_with("extension:data:")
+        || (path == "/project" && name.starts_with("extension:effect:"))
+}
+
+/// Keep extension data alongside the existing path names, independently of
+/// whether the writer reused a body or encoded it from scratch.
+pub fn with_extensions(doc: &Interchange, file: Vec<u8>) -> Result<Vec<u8>, crate::Error> {
+    fn collect(tree: &PrimTree, path: &mut String, list: &mut Vec<Named>) {
+        let at = path.len();
+        path.push('/');
+        path.push_str(&tree.name);
+        for (attr, spec) in &tree.spec.attrs {
+            if extension(path, attr)
+                && let Some(Value::String(data)) = &spec.value
+                && !data.is_empty()
+            {
+                list.push((format!("@{path}"), attr.to_string(), data.clone()));
+            }
+        }
+        for child in &tree.children {
+            collect(child, path, list)
+        }
+        path.truncate(at);
+    }
+    let mut list = listed(&file).unwrap_or_default();
+    let before = list.len();
+    list.retain(|(key, _, _)| !key.starts_with("@/"));
+    let old = list.len() != before;
+    let kept = list.len();
+    let mut path = String::new();
+    for tree in &doc.prims {
+        collect(tree, &mut path, &mut list)
+    }
+    if !old && kept == list.len() {
+        return Ok(file);
+    }
+    let definitions = list[kept..]
+        .iter()
+        .filter(|(_, key, _)| key.starts_with("extension:effect:"));
+    let mut size = 0;
+    for (index, (_, _, data)) in definitions.enumerate() {
+        size += data.len();
+        if index >= 64 || size > 1 << 20 || data.len() > 256 << 10 {
+            return Err(super::format_error("project effect limit exceeded"));
+        }
+    }
+    let bare = without(file);
+    if list.is_empty() {
+        return Ok(bare);
+    }
+    let bytes = put(bare, &serde_json::to_string(&list).expect("strings"));
+    if listed(&bytes).is_none() {
+        return Err(super::format_error("could not keep extension data in XMP"));
+    }
+    Ok(bytes)
+}
+
+fn restore_extensions(doc: &mut Interchange, data: Vec<Named>) {
+    for (key, attr, text) in data {
+        let Some(path) = key.strip_prefix('@') else {
+            continue;
+        };
+        if !extension(path, &attr) || attr.len() > 256 || text.len() > 256 << 10 {
+            continue;
+        }
+        let mut trees = doc.prims.as_mut_slice();
+        let mut parts = path.split('/').skip(1).peekable();
+        while let Some(name) = parts.next() {
+            let Some(tree) = trees.iter_mut().find(|t| t.name == name) else {
+                break;
+            };
+            if tree.spec.prim_type.as_ref().is_some_and(|ty| {
+                ty == &PrimType::PROJECT || ty == &PrimType::LAYER || ty == &PrimType::EFFECT
+            }) && parts.peek().is_none()
+            {
+                super::set(&mut tree.spec, &attr, Value::String(text));
+                break;
+            }
+            trees = tree.children.as_mut_slice();
+        }
+    }
+}
+
 /// `file`, an `.aep` of `doc` ([`super::with_ids`]) that `back` was read from, with
 /// the names of the paths of `doc` it would be opened without.
 pub(super) fn keep(doc: &Interchange, back: &Interchange, file: Vec<u8>) -> Vec<u8> {
@@ -145,6 +231,9 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     let Some(list) = listed(file) else {
         return;
     };
+    let (data, list): (Vec<_>, Vec<_>) = list
+        .into_iter()
+        .partition(|(key, _, _)| key.starts_with("@/"));
     let names = list.into_iter();
     let names = names.filter(|(_, _, path)| bae_model::validate_name(path).is_ok());
     let mut names = Names {
@@ -180,6 +269,7 @@ pub(super) fn restore(doc: &mut Interchange, file: &[u8]) {
     if let Some(comps) = doc.prims.iter_mut().find(|t| t.name == "comps") {
         names.give(&mut comps.children, "/comps", "/comps", &Of::Ids("c"));
     }
+    restore_extensions(doc, data);
     let moved = names.moved;
     if moved.is_empty() {
         return;
