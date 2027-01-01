@@ -1,0 +1,65 @@
+name: Language preview through menu refresh, cancel, save and reload
+on:
+  push:
+    branches: [tmp/market-data-lang019]
+permissions: {contents: read}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 > /dev/null
+          mkdir -p "$RUNNER_TEMP/empty"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: {shared-key: market-chk-tests, save-if: false}
+      - name: Show the previous saved-language overwrite
+        shell: bash
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD~2 -- apps/bae/src/startup.rs apps/bae/src/shell/mod.rs crates/bae-ui-motion/src/data.rs crates/bae-i18n/src/lib.rs crates/bae-ui/src/i18n.rs
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path('apps/bae/src/acceptance/settings.rs')
+          src = file.read_text()
+          a = src.index('fn language_pack_survives_menu_refresh_and_restart')
+          b = src.index('fn transparency_settings_change', a)
+          before = src[a:b].replace('i18n::language_key()', 'i18n::lang()')
+          for store in ('prefs','reopened'):
+              before = before.replace(f'&maps, &{store})', f'&maps, {store}.current().str(keys::LANGUAGE))')
+          file.write_text(src[:a]+before+src[b:])
+          PY
+          if dbus-run-session -- xvfb-run -a cargo test --locked -p bae-shell --lib acceptance::settings::language_pack_survives_menu_refresh_and_restart -- --exact --nocapture 2>&1 | tee before.log; then exit 1; fi
+          grep -F 'menu refresh discarded the preview' before.log
+      - name: Verify the corrected preview and persisted preference
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git restore -- apps/bae/src/acceptance/settings.rs apps/bae/src/startup.rs apps/bae/src/shell/mod.rs crates/bae-ui-motion/src/data.rs crates/bae-i18n/src/lib.rs crates/bae-ui/src/i18n.rs
+          dbus-run-session -- xvfb-run -a cargo test --locked -p bae-shell --lib acceptance::settings::language_pack_survives_menu_refresh_and_restart -- --exact --nocapture 2>&1 | tee after.log
+          grep -F '1 passed' after.log
+      - name: Check changed crates
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-i18n -p bae-ui -p bae-ui-motion -p bae-shell --all-targets -- -D warnings 2>&1 | tee clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: language-check
+          path: '*.log'
+          retention-days: 5
