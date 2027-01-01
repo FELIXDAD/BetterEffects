@@ -896,7 +896,10 @@ impl State {
                 let Some(session) = &mut self.artisan else {
                     return Reply::Failed("no renderer loaded".into());
                 };
-                match session.transform(*query) {
+                let Some(query) = bae_aex_host::canvas::Transform::unpack(query) else {
+                    return Reply::Failed("invalid renderer query".into());
+                };
+                match session.transform(query) {
                     Ok(matrix) => Reply::ArtisanTransform(Box::new(matrix)),
                     Err(code) => Reply::Failed(format!("renderer transform failed ({code})")),
                 }
@@ -911,7 +914,10 @@ impl State {
                 let (Some(session), Some(map)) = (&mut self.artisan, &mut self.shm) else {
                     return Reply::Failed("no renderer or frame memory".into());
                 };
-                match session.draw(*draw, map) {
+                let Some(draw) = bae_aex_host::canvas::Draw::unpack(draw) else {
+                    return Reply::Failed("invalid renderer scene".into());
+                };
+                match session.draw(draw, map) {
                     Ok(()) => Reply::Rendered,
                     Err(code) if code == after_effects_sys::PF_Interrupt_CANCEL as i32 => {
                         Reply::Cancelled

@@ -1,10 +1,12 @@
 //! Frame data sent only to a selected external renderer.
 //! No application or plug-in addresses cross this boundary.
 
+mod packet;
+pub use packet::Packet;
 use serde::{Deserialize, Serialize};
 
 /// One drawing operation, with its initial bin chosen by the compositor.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default)]
 pub struct Scene {
     /// The compositor's groups, in the order supplied by the caller.
     pub bins: Vec<Bin>,
@@ -29,7 +31,7 @@ pub struct Scene {
 }
 
 /// A progressive frame or one field of an interlaced output.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default)]
 pub enum Field {
     /// Both sets of rows.
     #[default]
@@ -41,7 +43,7 @@ pub enum Field {
 }
 
 /// A 3D group or an independently composited layer.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Bin {
     /// Grouping is independent of the number of layers in the bin.
     pub three_d: bool,
@@ -59,7 +61,7 @@ pub struct Progress {
 }
 
 /// Data for a single render layer, evaluated at the frame's composition time.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Layer {
     /// Shared with the Layer suite, including its world transform.
     pub info: crate::ipc::LayerInfo,
@@ -84,7 +86,7 @@ pub struct Layer {
 }
 
 /// A picture in the common aligned frame mapping.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug)]
 pub struct Picture {
     /// Index into Scene.layers. Ignored for the output.
     pub index: usize,
@@ -97,7 +99,7 @@ pub struct Picture {
 }
 
 /// One explicit draw request, with no inline image bytes.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug)]
 pub struct Draw {
     /// Properties and groups for this operation.
     pub scene: Scene,
@@ -132,9 +134,10 @@ impl Draw {
 }
 
 /// Coordinate systems understood by an Artisan transform query.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default)]
 pub enum Space {
     /// Local layer pixels.
+    #[default]
     Layer,
     /// Composition world.
     World,
@@ -146,7 +149,7 @@ pub enum Space {
 
 /// A renderer can replace the application's initial transform. The layer
 /// sample and the view need not have been evaluated at the same time.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Transform {
     /// Layer and camera data at this sample.
     pub scene: Scene,

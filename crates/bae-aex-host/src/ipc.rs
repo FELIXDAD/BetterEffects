@@ -1822,11 +1822,11 @@ pub enum Request {
     /// Show About (true) or Options (false) for the loaded renderer.
     ArtisanDialog(bool),
     /// A coordinate conversion for the active composition.
-    ArtisanTransform(Box<crate::canvas::Transform>),
+    ArtisanTransform(crate::canvas::Packet),
     /// Render into the same shared mapping used for effect checkouts.
     DrawArtisan {
         /// Scene and pixel locations for this operation.
-        draw: Box<crate::canvas::Draw>,
+        draw: crate::canvas::Packet,
         /// Supplied only when the mapping changes.
         shm: Option<ShmSpec>,
     },
@@ -3352,7 +3352,7 @@ impl Runner {
         &mut self,
         query: crate::canvas::Transform,
     ) -> Result<[[f64; 4]; 4], RunnerError> {
-        match self.exchange_frame(&Request::ArtisanTransform(Box::new(query)))? {
+        match self.exchange_frame(&Request::ArtisanTransform(query.pack()))? {
             Reply::ArtisanTransform(matrix) => Ok(*matrix),
             other => Err(RunnerError::Failed(format!(
                 "unexpected renderer reply {other:?}"
@@ -3376,7 +3376,7 @@ impl Runner {
             .ok_or_else(|| RunnerError::Failed("stale renderer mapping".into()))?;
         shm.map[layout.output].fill(0);
         let ask = Request::DrawArtisan {
-            draw: Box::new(draw),
+            draw: draw.pack(),
             shm: (!self.mapped).then(|| shm.spec()),
         };
         self.told_where = true;
