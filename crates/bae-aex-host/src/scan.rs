@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::binary::{made_by_adobe, read_plugin, registers_itself};
+use crate::binary::{Probe, made_by_adobe, read_probed, registers_itself};
 use crate::pipl::{CodeArch, PluginDescriptor, PluginKind};
 use bae_model::ColdSort;
 
@@ -891,6 +891,15 @@ pub fn scan_indexed(
     mut enabled: impl FnMut(&Path) -> bool,
     directories: &mut Vec<PathBuf>,
 ) -> Found {
+    scan_probed(folders, |probe| enabled(probe.path()), directories)
+}
+
+/// Let the update watcher reuse the resource listing from the PiPL reader.
+pub fn scan_probed(
+    folders: &[PathBuf],
+    mut enabled: impl FnMut(&Probe<'_>) -> bool,
+    directories: &mut Vec<PathBuf>,
+) -> Found {
     let installed = installed_ae();
     let Walked {
         files,
@@ -915,12 +924,16 @@ pub fn scan_indexed(
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
     let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
-    for path in files.into_iter().filter(|path| enabled(path)) {
+    for path in files {
+        let probe = Probe::new(&path);
+        if !enabled(&probe) {
+            continue;
+        }
         if is_cineware(&path) {
             tracing::debug!("{}: BAE does not support Cineware", path.display());
             continue;
         }
-        let file = match read_plugin(&path) {
+        let file = match read_probed(&probe) {
             // (Two hundred of Adobe's have no PiPL: they need not be asked.)
             Ok(f) if f.effects.is_empty() && !(f.by_adobe && with_adobes_own(&path)) => {
                 match registers_itself(&path) {

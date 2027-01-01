@@ -1,0 +1,48 @@
+name: Check old bundle reader before sharing resource discovery
+on:
+  push:
+    branches: [tmp/native-catalog-018-old]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: The old reader lists resources after the snapshot again
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD^ -- crates/bae-aex-host/src/scan.rs crates/bae-aex/src/catalog/products.rs crates/bae-aex/src/catalog/products/watch.rs
+          file=crates/bae-aex-host/src/binary.rs
+          git show HEAD^:"$file" > "$RUNNER_TEMP/old.rs"
+          python3 -c 'from pathlib import Path
+          import sys
+          path=Path(sys.argv[1])
+          current=path.read_text()
+          start=current.index("    #[test]\n    fn watcher_and_reader")
+          end=current.index("    #[test]",start+16)
+          test=current[start:end].replace("let probe = Probe::new(&path);", "let listed = std::fs::read_dir(path.join(\"Contents/Resources\")).unwrap().count();").replace("probe.resources().len()", "listed").replace("read_probed(&probe)", "read_plugin(&path)")
+          old=Path(sys.argv[2]).read_text()
+          marker="    #[test]\n    fn one_general_plug_in_with_two_languages_starts_once"
+          assert marker in old
+          path.write_text(old.replace(marker,test+marker))' "$file" "$RUNNER_TEMP/old.rs"
+          cargo test --locked -p bae-aex-host --lib watcher_and_reader_share_one_resource_listing_per_scan 2>&1 | tee "$RUNNER_TEMP/old.log" && exit 1
+          grep -F 'watcher_and_reader_share_one_resource_listing_per_scan ... FAILED' "$RUNNER_TEMP/old.log"
+          grep -F 'left: 2' "$RUNNER_TEMP/old.log"

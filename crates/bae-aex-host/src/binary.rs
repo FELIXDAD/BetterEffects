@@ -501,28 +501,71 @@ fn bundle_executable(plist: &str) -> Option<&str> {
     Some(after[start..start + len].trim())
 }
 
+/// One discovery pass over a single file. Both the change detector and
+/// the PiPL reader see the same resources, in the original directory order.
+pub struct Probe<'a> {
+    path: &'a Path,
+    resources: std::cell::OnceCell<Vec<std::io::Result<PathBuf>>>,
+}
+
+impl<'a> Probe<'a> {
+    /// Begin a fresh scan. No files are opened until the plug-in is selected.
+    pub fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            resources: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Path of the bundle or DLL.
+    pub fn path(&self) -> &'a Path {
+        self.path
+    }
+
+    /// Bundle resources in PiPL order, retaining errors for the descriptor reader.
+    pub fn resources(&self) -> &[std::io::Result<PathBuf>] {
+        self.resources.get_or_init(|| {
+            std::fs::read_dir(self.path.join("Contents/Resources"))
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| match entry {
+                    Ok(e) => {
+                        let path = e.path();
+                        path.extension()
+                            .is_some_and(|e| e == "rsrc")
+                            .then_some(Ok(path))
+                    }
+                    Err(e) => Some(Err(e)),
+                })
+                .collect()
+        })
+    }
+}
+
 /// Reads a `.plugin` / `.bundle` or an `.aex` without running it.
 pub fn read_plugin(path: &Path) -> std::result::Result<PluginFile, String> {
+    read_probed(&Probe::new(path))
+}
+
+pub(crate) fn read_probed(probe: &Probe<'_>) -> std::result::Result<PluginFile, String> {
+    let path = probe.path();
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let mut effects = Vec::new();
-    let library = library(path).ok_or_else(|| fail(&"no bundle name"))?;
-    let by_adobe;
+    let (library, by_adobe);
     if path.is_dir() {
-        by_adobe = made_by_adobe(path);
+        let plist = std::fs::read(path.join("Contents/Info.plist")).unwrap_or_default();
+        library = bundle_library(path, &plist).ok_or_else(|| fail(&"no bundle name"))?;
+        by_adobe = adobe_bundle(&plist);
         // A bundle without resource files has no PiPL.
-        let resources = std::fs::read_dir(path.join("Contents/Resources"))
-            .into_iter()
-            .flatten();
-        for entry in resources {
-            let file = entry.map_err(|e| fail(&e))?.path();
-            if file.extension().is_some_and(|e| e == "rsrc") {
-                let bytes = std::fs::read(&file).map_err(|e| fail(&e))?;
-                for (_, pipl) in mac_resources(&bytes, b"PiPL").map_err(|e| fail(&e))? {
-                    effects.push(read_pipl(pipl, Order::Big).map_err(|e| fail(&e))?);
-                }
+        for entry in probe.resources() {
+            let file = entry.as_ref().map_err(|e| fail(e))?;
+            let bytes = std::fs::read(file).map_err(|e| fail(&e))?;
+            for (_, pipl) in mac_resources(&bytes, b"PiPL").map_err(|e| fail(&e))? {
+                effects.push(read_pipl(pipl, Order::Big).map_err(|e| fail(&e))?);
             }
         }
     } else {
+        library = path.to_owned();
         let bytes = std::fs::read(path).map_err(|e| fail(&e))?;
         let mut general = std::collections::HashSet::new();
         for (id, pipl) in pe_resources(&bytes, "PiPL").map_err(|e| fail(&e))? {
@@ -550,10 +593,14 @@ pub fn made_by_adobe(path: &Path) -> bool {
     match path.is_dir() {
         true => {
             let plist = std::fs::read(path.join("Contents/Info.plist")).unwrap_or_default();
-            plist.windows(10).any(|w| w == b"com.adobe.")
+            adobe_bundle(&plist)
         }
         false => std::fs::read(path).is_ok_and(|dll| dll_by_adobe(&dll)),
     }
+}
+
+fn adobe_bundle(plist: &[u8]) -> bool {
+    plist.windows(10).any(|w| w == b"com.adobe.")
 }
 
 /// Whether the version resource of a Windows DLL names Adobe as the company.
@@ -581,8 +628,12 @@ pub fn library(path: &Path) -> Option<PathBuf> {
     if !path.is_dir() {
         return Some(path.to_owned());
     }
-    let plist = std::fs::read_to_string(path.join("Contents/Info.plist")).unwrap_or_default();
-    let name = match bundle_executable(&plist) {
+    let plist = std::fs::read(path.join("Contents/Info.plist")).unwrap_or_default();
+    bundle_library(path, &plist)
+}
+
+fn bundle_library(path: &Path, plist: &[u8]) -> Option<PathBuf> {
+    let name = match std::str::from_utf8(plist).ok().and_then(bundle_executable) {
         Some(n) => n.into(),
         None => path.file_stem()?.to_owned(),
     };
@@ -840,6 +891,32 @@ pub(crate) mod tests {
                 .is_empty()
         );
         assert!(pe_imports(&bytes[..600]).is_err() && pe_imports(b"MZ").is_err());
+    }
+
+    #[test]
+    fn watcher_and_reader_share_one_resource_listing_per_scan() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("Demo.plugin");
+        crate::testing::effect_bundle(&path, "First", "First", 1);
+        std::fs::write(
+            path.join("Contents/Info.plist"),
+            b"<key>CFBundleExecutable</key><string>Actual</string><string>com.adobe.demo</string>",
+        )
+        .unwrap();
+        let probe = Probe::new(&path);
+        assert_eq!(probe.resources().len(), 1);
+        // The installer adds a file after the watcher took its snapshot.
+        std::fs::write(
+            path.join("Contents/Resources/Later.rsrc"),
+            rsrc(&crate::testing::effect_pipl("Later", "Later", 2)),
+        )
+        .unwrap();
+        let first = read_probed(&probe).unwrap();
+        assert_eq!(first.effects.len(), 1);
+        assert_eq!(first.effects[0].match_name.as_str(), "First");
+        assert_eq!(first.library, path.join("Contents/MacOS/Actual"));
+        assert!(first.by_adobe);
+        assert_eq!(read_plugin(&path).unwrap().effects.len(), 2);
     }
 
     #[test]
