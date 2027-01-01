@@ -140,7 +140,7 @@ pub(super) fn parse(value: Option<Value>) -> Result<Vec<Actor>, String> {
             .unwrap_or([size / 2, size]);
         let flip = s.get("flip", Value::as_bool)?.unwrap_or(false);
         let color = s.get("color", |v| super::color(v.as_str()?))?;
-        let mut portrait = s
+        let portrait = s
             .get("portrait", super::name)?
             .map(|path| {
                 let mut file = super::Table::new();
@@ -159,7 +159,7 @@ pub(super) fn parse(value: Option<Value>) -> Result<Vec<Actor>, String> {
         if !actions.contains_key("idle") {
             return Err(format!("missing {who}.idle"));
         }
-        for clip in actions.values_mut().chain(portrait.iter_mut()) {
+        for clip in actions.values_mut() {
             for name in &clip.frames {
                 let next = slots.len() as u16;
                 clip.slots.push(*slots.entry(name.clone()).or_insert(next));
@@ -181,7 +181,8 @@ pub(super) fn parse(value: Option<Value>) -> Result<Vec<Actor>, String> {
 pub(super) fn paths(actors: &[Actor]) -> impl Iterator<Item = &String> {
     actors
         .iter()
-        .flat_map(|actor| actor.actions.values().chain(actor.portrait.iter()))
+        .flat_map(|actor| actor.actions.values())
+        .chain(actors.iter().filter_map(|a| a.portrait.as_ref()))
         .flat_map(|clip| &clip.frames)
 }
 
@@ -191,6 +192,7 @@ pub struct ActorAtlas {
     pub height: usize,
     pub tile: usize,
     pub rgba: Vec<u8>,
+    pub sizes: Vec<u8>,
 }
 
 /// Read each file once. Decode one frame at a time, keeping only the small
@@ -204,18 +206,31 @@ pub fn decode_actors(
     };
     let mut unique = super::BTreeSet::new();
     let files: Vec<_> = paths(actors).filter(|path| unique.insert(*path)).collect();
-    if files.is_empty() || files.len() > 8 * 11 * 60 {
+    let mut sizes = Vec::new();
+    for actor in actors {
+        for slot in actor
+            .actions
+            .values()
+            .flat_map(|clip| &clip.slots)
+            .copied()
+            .map(usize::from)
+        {
+            if slot >= sizes.len() {
+                sizes.resize(slot + 1, 0u8);
+            }
+            sizes[slot] = sizes[slot].max(2 * actor.size);
+        }
+    }
+    if sizes.is_empty() || files.len() > 8 * (11 * 60 + 1) {
         return Err("invalid actor frame count".into());
     }
-    let columns = (files.len() as f32).sqrt().ceil() as usize;
-    let preferred = if actors.iter().any(|a| a.portrait.is_some()) {
-        256
-    } else {
-        usize::from(max) * 4
-    };
-    let tile = preferred.min(4096 / columns);
+    let columns = (sizes.len() as f32).sqrt().ceil() as usize;
+    let tile = (usize::from(max) * 2).min(4096 / columns);
+    for size in &mut sizes {
+        *size = (*size).min(tile as u8);
+    }
     let width = columns * tile;
-    let height = files.len().div_ceil(columns) * tile;
+    let height = sizes.len().div_ceil(columns) * tile;
     let mut rgba = vec![0; width * height * 4];
     let mut left = ACTOR_BYTES;
     for (index, path) in files.into_iter().enumerate() {
@@ -233,17 +248,20 @@ pub fn decode_actors(
             return Err(format!("{path}: animated PNG"));
         }
         let frame = DynamicImage::from_decoder(png).map_err(error)?.into_rgba8();
+        // Validate portrait PNGs here too. The large texture only exists on hover.
+        let Some(&size) = sizes.get(index) else {
+            continue;
+        };
+        let side = usize::from(size);
         let (w, h) = (frame.width() as usize, frame.height() as usize);
         let largest = w.max(h);
-        let (tw, th) = ((tile * w / largest).max(1), (tile * h / largest).max(1));
+        let (tw, th) = ((side * w / largest).max(1), (side * h / largest).max(1));
         let x0 = index % columns * tile + (tile - tw) / 2;
         let y0 = index / columns * tile + (tile - th) / 2;
-        for y in 0..th {
-            for x in 0..tw {
-                let dst = ((y0 + y) * width + x0 + x) * 4;
-                let src = ((2 * y + 1) * h / (2 * th) * w + (2 * x + 1) * w / (2 * tw)) * 4;
-                rgba[dst..dst + 4].copy_from_slice(&frame.as_raw()[src..src + 4]);
-            }
+        let frame = image::imageops::thumbnail(&frame, tw as u32, th as u32);
+        for (y, row) in frame.as_raw().chunks_exact(tw * 4).enumerate() {
+            let dst = ((y0 + y) * width + x0) * 4;
+            rgba[dst..dst + row.len()].copy_from_slice(row);
         }
     }
     Ok(Some(ActorAtlas {
@@ -251,6 +269,7 @@ pub fn decode_actors(
         height,
         tile,
         rgba,
+        sizes,
     }))
 }
 

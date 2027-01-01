@@ -14,6 +14,13 @@ pub struct Resources {
     pub(crate) atlas: Option<crate::pointers::Atlas>,
 }
 
+impl Resources {
+    /// Actor files have already passed the stricter 1024 px validation.
+    pub(crate) fn portrait(&self, name: &str) -> Option<egui::ColorImage> {
+        decode("background.png", self.files.get(name)?).ok()
+    }
+}
+
 impl PartialEq for Resources {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -91,11 +98,12 @@ impl Skin {
                 Ok(bytes)
             })? {
                 digest.update(&[atlas.tile as u8]);
+                digest.update(&atlas.sizes);
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [atlas.width, atlas.height],
                     &atlas.rgba,
                 );
-                set.atlas = Some(crate::pointers::Atlas::new(image, atlas.tile));
+                set.atlas = Some(crate::pointers::Atlas::new(image, atlas.tile, atlas.sizes));
             }
             for (key, path) in &extra.icons {
                 let bytes = load(path, 32 * 1024)?;
