@@ -1,0 +1,44 @@
+name: Compare accepted size changes on one Windows runner
+on:
+  push:
+    branches: [tmp/size-019-merged-pair]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 235
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: |
+          cp tools/ci/compare019.py "$RUNNER_TEMP/"
+          git switch --detach 9fbbd0672c39907e7e7ded24fa70cd6fb53905b4
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        run: |
+          git switch --detach 9fbbd0672c39907e7e7ded24fa70cd6fb53905b4
+          python -u "$RUNNER_TEMP/compare019.py" base 9fbbd0672c39907e7e7ded24fa70cd6fb53905b4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-base
+          path: ${{ runner.temp }}/sizes/base
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure merged
+        run: |
+          git switch --detach cdd13a9f860c0882a4929cffe6d16c87bf6b852d
+          python -u "$RUNNER_TEMP/compare019.py" merged cdd13a9f860c0882a4929cffe6d16c87bf6b852d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-merged
+          path: ${{ runner.temp }}/sizes/merged
+          retention-days: 3
+          if-no-files-found: error
