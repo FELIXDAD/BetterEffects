@@ -40,9 +40,14 @@ folders=list((Path(os.environ.get('CARGO_HOME', Path.home()/'.cargo'))/'registry
 assert folders
 flags=','.join(f"'--remap-path-prefix={d}='" for d in folders)
 command=['cargo','build','--release','-p','bae','--config',f'target.{target}.rustflags=[{flags}]']
-sp.run(command + ['--locked','--bin','bae'],check=True)
-program=Path('target/release/bae.exe')
+size=report/f'{variant}-xtask.json'
+result=sp.run(['cargo','xtask','size','--no-breakdown','--json',str(size)])
+meta=json.loads(size.read_text())
+assert meta['target']==target and meta['profile']=='release' and meta['version']=='0.2.19'
+assert meta['enforced'] and meta['pass']==meta['within_budget']==(result.returncode==0)
+program=Path(meta['binary'])
 binary=program.read_bytes()
+assert len(binary)==meta['bytes']==meta['built_bytes']
 assert source.encode() in binary
 data=dict(sha=source,bytes=len(binary),hash=hashlib.sha256(binary).hexdigest())
 print(variant,data)
