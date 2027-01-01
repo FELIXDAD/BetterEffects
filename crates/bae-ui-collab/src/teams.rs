@@ -549,6 +549,10 @@ impl List {
                     Outcome::Ok if hosting => {
                         answer = Some(Some((ids::STOP_SHARING, serde_json::Value::Null)));
                     }
+                    Outcome::Ok if cfg!(target_os = "linux") => {
+                        login.queue_dialog(crate::invite::Form::default());
+                        answer = Some(None);
+                    }
                     Outcome::Ok => {
                         let name = cx
                             .resources
