@@ -214,6 +214,6 @@ mod tests {
             incoming(&[PathBuf::from(&good), PathBuf::from("extra.bae")]),
             Some(None)
         ));
-        assert!(matches!(incoming(&[PathBuf::from("ordinary.bae")]), None));
+        assert!(incoming(&[PathBuf::from("ordinary.bae")]).is_none());
     }
 }
