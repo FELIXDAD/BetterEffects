@@ -277,6 +277,9 @@ impl AppModule for MotionUiModule {
         if app.resource::<bae_ui::presence::Collaborators>().is_none() {
             app.insert_resource(bae_ui::presence::Collaborators::default());
         }
+        if app.resource::<bae_ui::presence::LayerTransfers>().is_none() {
+            app.insert_resource(bae_ui::presence::LayerTransfers::default());
+        }
         register_panel(
             app,
             "collaborators",
