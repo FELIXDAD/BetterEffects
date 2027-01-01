@@ -121,7 +121,7 @@ AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询�
 AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
-AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器
 field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧缓存键，旧缓存未保存自报版本时沿用文件版本
@@ -142,3 +142,5 @@ Premiere Memory Manager Suite	AddBlock		AE 也返回未实现，不登记回调�
 Premiere Memory Manager Suite	TouchBlock	none	没有登记的缓存块，返回未实现
 Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回未实现
 Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现
+AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
+AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据

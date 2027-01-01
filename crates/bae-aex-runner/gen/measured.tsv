@@ -183,7 +183,12 @@ suite	AEGP Proj Suite	AEGP_GetProjectName	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectPath	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_ProjectIsDirty	20-aex-compat: where the project is
 suite	AEGP Register Suite	AEGP_RegisterIO	tests/aeio.rs: v6 registration result only, not file dispatch
+suite	AEGP Render Options Suite	AEGP_SetFieldRender	aex-compat 3.16: progressive source
+suite	AEGP Render Suite	AEGP_CancelAsyncRequest	aex-compat 3.16: two outstanding frames
 suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	20-aex-compat: layers rendered for plug-ins
+suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	aex-compat 3.16: two outstanding frames
+suite	AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	aex-compat 3.16: queue registration
+suite	AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	aex-compat 3.16: queue registration
 suite	AEGP Stream Suite	AEGP_CanVaryOverTime	20-aex-compat: which streams a layer has
 suite	AEGP Stream Suite	AEGP_DisposeStream	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Stream Suite	AEGP_DisposeStreamValue	20-aex-compat: what the comp, its layers and saved values answer

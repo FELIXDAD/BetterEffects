@@ -273,6 +273,7 @@ pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
 }
 
 /// Transfer one of our blocks to the host without copying its bytes.
+#[cfg(test)]
 pub(super) fn take_flat(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
     blocks().remove(&(handle as usize))?;
     // SAFETY: removing this live entry gives us exclusive ownership of
@@ -309,10 +310,12 @@ unsafe extern "C" fn new_mem(
 
 /// AEGP_FreeMemHandle.
 unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
-    match take_flat(handle) {
-        Some(_) => ok(),
-        None => bad(),
+    if blocks().remove(&(handle as usize)).is_none() {
+        return bad();
     }
+    // SAFETY: a block `new_block` made, freed once.
+    drop(unsafe { Box::from_raw(handle.cast::<Block>()) });
+    ok()
 }
 
 /// AEGP_LockMemHandle: the block's bytes (they stay put while it is not

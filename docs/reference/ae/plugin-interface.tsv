@@ -474,8 +474,8 @@
 接口函数	AEGP Memory Suite	1	AEGP_UnlockMemHandle	做了		aegp/script.rs:313		
 接口函数	AEGP Memory Suite	1	AEGP_GetMemHandleSize	做了		aegp/script.rs:318		
 接口函数	AEGP Memory Suite	1	AEGP_ResizeMemHandle	做了		aegp/script.rs:333		
-接口函数	AEGP Memory Suite	1	AEGP_SetMemReportingOn	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:349		
-接口函数	AEGP Memory Suite	1	AEGP_GetMemStats	做了	不用做事：不统计，数量答 0；只给调试用	aegp/script.rs:354		
+接口函数	AEGP Memory Suite	1	AEGP_SetMemReportingOn	一半	开关助手进程退出时的泄漏报告，在结束钩子之后才统计。AE 的报错时机待测	aegp/script.rs:374		
+接口函数	AEGP Memory Suite	1	AEGP_GetMemStats	一半	按插件编号统计本套件未归还的句柄数量和总字节数，包含调整后的大小。按公开说明实现，待 AE 对照	aegp/script.rs:399	有	
 接口函数	AEGP Output Module Suite	4	AEGP_GetOutputModuleByIndex	做了		aegp/queue.rs:354	有	
 接口函数	AEGP Output Module Suite	4	AEGP_GetEmbedOptions	做了		aegp/queue.rs		
 接口函数	AEGP Output Module Suite	4	AEGP_SetEmbedOptions	做了		aegp/queue.rs		
@@ -575,8 +575,8 @@
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTime	做了		aegp.rs:2906		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetTimeStep	做了		aegp/item_sound.rs:103		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetTimeStep	做了		aegp/pictures.rs		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetFieldRender	一半	记得住，画的时候不看	aegp/pictures.rs:385		
-接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetFieldRender	一半	记得住，画的时候不看	aegp/pictures.rs:369		
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetFieldRender	一半	保存场选择。逐行素材原尺寸、半尺寸裁切时三种选择都保留每行。隔行素材的采样时刻待测	aegp/pictures.rs:169	有	量过
+接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetFieldRender	一半	读取保存的场选择，逐行素材设置三种场的出图已对照，读回值待测	aegp/pictures.rs:169		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetWorldType	做了		aegp/pictures.rs	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_GetWorldType	做了		aegp/pictures.rs		
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_SetDownsampleFactor	做了		aegp/pictures.rs:148		
@@ -621,10 +621,10 @@
 接口函数	AEGP Render Suite	2 3 5 8	AEGP_CheckinRenderedFrame	做了	不用做事：我们试的那样 AE 也拒绝	aegp/render.rs:903		
 接口函数	AEGP Render Suite	3 5 8	AEGP_GetReceiptGuid	做了				
 接口函数	AEGP Render Suite	5 8	AEGP_RenderAndCheckoutLayerFrame	一半	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接	aegp/render.rs:681	有	量过
-接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	这一条命令完了就画，画好叫它；不是另外同时画	aegp/render.rs:519	有	
-接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/render.rs:583	有	
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Render Suite	8	AEGP_RenderAndCheckoutLayerFrame_Async	一半	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执	aegp/later.rs:48	有	量过
+接口函数	AEGP Render Suite	8	AEGP_CancelAsyncRequest	做了		aegp/later.rs:86	有	量过
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_RegisterListener	一半	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据	aegp/queue.rs:627		量过
+接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_DeregisterListener	一半	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据	aegp/queue.rs:648		量过
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetProjectName	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetAppVersion	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP RenderQueue Monitor Suite	1	AEGP_GetNumJobItems	没做	接口给，调用时返回错误，指针清零，日志写函数名			
@@ -736,7 +736,7 @@
 接口函数	PF AE Adv App Suite	1 2	PF_SaveBackgroundState	一半	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:24	有	
 接口函数	PF AE Adv App Suite	1 2	PF_ForceForeground	一半	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名	aegp/adv_app/focus.rs:62	有	
 接口函数	PF AE Adv App Suite	1 2	PF_RestoreBackgroundState	一半	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动	aegp/adv_app/focus.rs:82	有	
-接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	做了	不用做事：BAE 自己知道工程变没变、窗口要不要重画	aegp/adv_app.rs:40		
+接口函数	PF AE Adv App Suite	1 2	PF_RefreshAllWindows	一半	面板事件返回时合并刷新，绘制控件时不重复请求。其他命令通过渲染窗口通道通知，未连接界面时不刷新	aegp/adv_app.rs:37	有	
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:45	有	
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawColor	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:49	有	
 接口函数	PF AE Adv App Suite	1 2	PF_InfoDrawText3	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:53	有	
