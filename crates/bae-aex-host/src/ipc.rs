@@ -475,6 +475,10 @@ pub struct FrameContext {
     /// ([`LayerDetail::Effects`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beside: Vec<BesideEffect>,
+    /// Requested for calls to other layers. An empty list means no other
+    /// layer in the comp has effects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_stacks: Option<Box<[LayerStack]>>,
     /// OCIO manages the project's colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocio: Option<OcioNames>,
@@ -559,6 +563,15 @@ pub struct OcioNames {
     pub working: String,
 }
 
+/// Effects evaluated on a different layer at the caller's composition time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerStack {
+    /// Stable layer ID in the current composition.
+    pub layer: u32,
+    /// Entries include placeholders for built-ins, preserving indices.
+    pub effects: Vec<BesideEffect>,
+}
+
 /// An effect on the layer of the one that renders, which may call it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BesideEffect {
@@ -591,6 +604,7 @@ impl FrameContext {
             ahead: self.ahead,
             place: self.place,
             beside: self.beside.clone(),
+            other_stacks: self.other_stacks.clone(),
             ocio: self.ocio.clone(),
             masks_move: self.masks_move,
             moments: self.moments.clone(),
@@ -2256,6 +2270,8 @@ pub enum LayerDetail {
     Trees,
     /// All that the effects on its own layer are set to ([`FrameContext::beside`]).
     Effects,
+    /// Settings for an effect on a different layer.
+    OtherEffects,
 }
 
 /// Why a call did not complete.
@@ -2324,6 +2340,12 @@ impl std::fmt::Display for RunnerError {
             }
             RunnerError::NeedsLayers(LayerDetail::Trees) => {
                 write!(f, "the plug-in walks layers' properties BAE did not send")
+            }
+            RunnerError::NeedsLayers(LayerDetail::OtherEffects) => {
+                write!(
+                    f,
+                    "the plug-in calls effects on another layer BAE did not send"
+                )
             }
             RunnerError::NeedsLayers(LayerDetail::Effects) => {
                 write!(

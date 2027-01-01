@@ -2122,9 +2122,9 @@ unsafe extern "C" fn effect_call(
     let frame = caller.frame.as_ref();
     let own = frame.and_then(|f| f.place.map(|place| (f.when.layer.id, place)));
     match (other.or(own), own) {
-        (Some((layer, place)), Some((here, _))) if layer == here => {
+        (Some((layer, place)), Some(_)) => {
             // SAFETY: the running call; `extra` is between the two plug-ins.
-            unsafe { crate::host::beside::call(caller, place, time, cmd, extra) }
+            unsafe { crate::host::beside::call(caller, layer, place, time, cmd, extra) }
         }
         (Some(_), _) => unsupported(caller, "a call of an effect on another layer"),
         _ => bad(),
