@@ -1,0 +1,37 @@
+name: Market checks combinedwin3
+on:
+  push:
+    branches: [tmp/market018-combinedwin3]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-windows
+          save-if: false
+      - name: Check combinedwin3
+        if: always()
+        run: |
+          git checkout -q 1e6cf3c5cb1a200ff06dbf964bbf0119b22c3e2e
+          failed=0
+          cargo clippy --locked --keep-going -p bae -p bae-shell -p bae-platform -p bae-prefs -p bae-plugin-manifest -p bae-plugin -p bae-ui -p bae-market -p bae-ui-market -p bae-aex -p bae-aex-host -p bae-update -p bae-ui-motion -p bae-cep -p bae-script --all-targets --no-deps --message-format short -- -D warnings || failed=1
+          exit $failed
