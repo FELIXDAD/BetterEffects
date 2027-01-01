@@ -1707,6 +1707,23 @@ impl Session {
         playing.then(|| self.time(comp))
     }
 
+    /// Handle a plug-in's playback query without evaluating a script or moving
+    /// the indicator. Other items fall through to the normal item time query.
+    pub fn plugin_preview(
+        &self,
+        source: &str,
+        id: impl FnOnce(&PrimPath) -> i64,
+    ) -> Option<String> {
+        let (requested, _) = source
+            .strip_prefix("/*BAE*//*item-view:")?
+            .split_once("*/")?;
+        let comp = &self.playback.as_ref()?.comp;
+        if requested.parse::<i64>().ok()? != id(comp) {
+            return None;
+        }
+        Some(format!("playing {}", self.time(comp).as_seconds()))
+    }
+
     /// The layer opened in the Layer panel (from the Timeline), if any.
     pub fn opened_layer(&self) -> Option<&PrimPath> {
         self.layer_panel.as_ref()
@@ -3106,6 +3123,24 @@ mod tests {
         numpad.remove("fullscreen").unwrap();
         let read: PreviewProfiles = serde_json::from_value(state).unwrap();
         assert_eq!(read.profiles, saved.profiles);
+    }
+
+    #[test]
+    fn plugin_playback_reads_the_picture_not_the_indicator() {
+        let mut s = Session::default();
+        let info = info();
+        let query = "/*BAE*//*item-view:22*/String(0)";
+        assert!(s.plugin_preview(query, |_| 22).is_none());
+        s.play(&info);
+        s.put_time(&info.path, Time::from_seconds(1.25));
+        assert_eq!(
+            s.plugin_preview(query, |_| 22).as_deref(),
+            Some("playing 1.25")
+        );
+        assert!(s.plugin_preview(query, |_| 10).is_none());
+        assert!(s.plugin_preview("String(0)", |_| 22).is_none());
+        s.stop_preview(&info);
+        assert!(s.plugin_preview(query, |_| 22).is_none());
     }
 
     #[test]

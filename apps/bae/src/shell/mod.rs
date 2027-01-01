@@ -3997,6 +3997,14 @@ impl Shell {
                 }
                 return (result, self.document.stage().revision());
             }
+            if plays
+                && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
+                && let Some(time) = session
+                    .lock()
+                    .plugin_preview(&asked.source, |p| self.document.stage().persistent_id(p))
+            {
+                return (Ok(time), self.document.stage().revision());
+            }
             let mut source = asked.source.clone();
             if let Some(step) = asked.step.as_ref().filter(|step| !step.name.is_empty()) {
                 // (It names the step the user undoes.)
