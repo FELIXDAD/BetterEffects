@@ -1,7 +1,39 @@
 // AppKit runs these modal interactions on the shell's main thread.
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <ColorSync/ColorSync.h>
 #import <UserNotifications/UserNotifications.h>
+
+// The saving key follows the display across sleep and connector changes.
+void *bae_video_display_id(uint32_t display) {
+    CFUUIDRef id = CGDisplayCreateUUIDFromDisplayID(display);
+    if (!id) return NULL;
+    CFStringRef text = CFUUIDCreateString(NULL, id);
+    CFRelease(id);
+    return (void *)text;
+}
+
+uint32_t bae_video_rate(NSScreen *screen) {
+    if (@available(macOS 12.0, *)) return (uint32_t)screen.maximumFramesPerSecond * 1000;
+    return 60000;
+}
+
+void bae_video_window(NSView *view, NSScreen *screen, bool half) {
+    NSWindow *window = view.window;
+    NSRect rect = screen.frame;
+    if (half) {
+        rect.size.width /= 2;
+        rect.origin.x += rect.size.width;
+    }
+    window.ignoresMouseEvents = YES;
+    window.hasShadow = NO;
+    window.level = NSMainMenuWindowLevel + 1;
+    window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                NSWindowCollectionBehaviorFullScreenAuxiliary |
+                                NSWindowCollectionBehaviorIgnoresCycle;
+    [window setFrame:rect display:NO];
+    [window orderFront:nil];
+}
 
 @interface BAEImportOptions : NSObject <NSOpenSavePanelDelegate>
 @property(strong) NSButton *sequence;

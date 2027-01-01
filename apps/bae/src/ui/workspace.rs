@@ -731,8 +731,7 @@ impl Workspace {
         self.settings.draft()
     }
 
-    /// The Preferences window for application acceptance tests.
-    #[cfg(test)]
+    /// Live hardware in the Preferences window.
     pub fn settings_dialog(&mut self) -> &mut bae_ui::settings::SettingsDialog {
         &mut self.settings
     }

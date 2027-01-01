@@ -327,3 +327,46 @@ fn live_update_crops_a_new_mask_while_the_pointer_is_still_down() {
         assert!(h.children(&folder).is_empty());
     }
 }
+
+#[test]
+fn transmit_takes_the_same_quarter_resolution_texture_and_holds_drafts() {
+    use crate::transmit::{Feed, Frame};
+    use crate::viewer::display::FAST_PREVIEWS;
+    let Some(gpu) = shared_context() else { return };
+    let mut h = H::new();
+    let registry = Arc::new(ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    h.resources
+        .insert(Arc::new(bae_prefs::PrefsStore::default()));
+    h.resources.insert(Feed::default());
+    h.viewer = CompositionViewer::new(None);
+    h.layer("solid");
+    h.run(
+        "comp.set_settings",
+        json!({"comp": h.comp, "resolution": [4, 4]}),
+    );
+    h.session().lock().fixed_resolution = true;
+    let take = |h: &mut H| {
+        register(&registry);
+        h.frame(Vec::new(), Modifiers::NONE);
+        h.resources.get::<Feed>().unwrap().take()
+    };
+    let deadline = crate::tests::hang_deadline();
+    loop {
+        if let Frame::Picture { image, aspect, .. } = take(&mut h) {
+            assert_eq!(
+                image.view.texture(),
+                &h.viewer.shown_for_test(&registry).unwrap()
+            );
+            assert_eq!(image.size, [160, 90]);
+            assert!((aspect - 16.0 / 9.0).abs() < 0.001);
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let r = h.action_with(FAST_PREVIEWS, json!({"mode": "draft_3d"}));
+    h.apply(&r);
+    assert!(matches!(take(&mut h), Frame::Hold));
+}

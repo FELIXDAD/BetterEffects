@@ -18,6 +18,22 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const ID: usize = 3;
 
+/// winit's Windows size() and name() unwrap GetMonitorInfoW. A display can
+/// disappear between enumeration and this call, including during a dock drag.
+pub(super) fn monitor_info(
+    monitor: &winit::monitor::MonitorHandle,
+) -> Option<windows::Win32::Graphics::Gdi::MONITORINFOEXW> {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFOEXW};
+    use winit::platform::windows::MonitorHandleExtWindows as _;
+
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // SAFETY: the OS validates the handle and writes the sized structure on success.
+    unsafe { GetMonitorInfoW(HMONITOR(monitor.hmonitor() as _), &mut info.monitorInfo) }
+        .as_bool()
+        .then_some(info)
+}
+
 pub(super) fn watch(hwnd: HWND) {
     // SAFETY: installed on the owning thread of the live main window.
     if !unsafe { SetWindowSubclass(hwnd, Some(window_proc), ID, 0) }.as_bool() {

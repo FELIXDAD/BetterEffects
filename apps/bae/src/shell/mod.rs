@@ -63,6 +63,7 @@ mod script_bindings;
 mod seen;
 pub(crate) mod system_color;
 mod template;
+mod transmit;
 mod upkeep;
 #[cfg(windows)]
 mod win_close;
@@ -154,7 +155,8 @@ const SHOW_SAVE_AFTER: Duration = Duration::from_millis(300);
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
-/// system; while `gone` is in it no other is found. For `tools/windows/card_gone.py`.
+/// system; while `gone` is in it no other is found. A .simulate marker instead
+/// exercises recoverable device loss without removing the Windows adapter.
 const DEBUG_LOSE_CARD: &str = "BAE_DEBUG_LOSE_CARD";
 /// BAE ends: the card was lost and cannot be had again. What became of the open project,
 /// or that there was none.
@@ -1324,6 +1326,7 @@ struct Shell {
 
 /// Everything tied to the window and the current GPU device.
 struct WindowView {
+    video: transmit::Video,
     window: Arc<Window>,
     #[cfg(target_os = "macos")]
     control_click: bool,
@@ -1626,6 +1629,7 @@ impl Shell {
             ..StatusInfo::default()
         };
         Ok(WindowView {
+            video: transmit::Video::new(&self.prefs.current()),
             #[cfg(target_os = "macos")]
             control_click: false,
             window,
@@ -1730,6 +1734,7 @@ impl Shell {
                     self.pending.extend(crate::recent::open_most_recent(dirs));
                 }
             }
+            bae_ui::settings::TRANSMIT_ACTION => self.toggle_video(),
             bae_ui::settings::ACTION => self
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
@@ -2931,6 +2936,7 @@ impl Shell {
             mac_panels::system_shortcuts(standard);
         }
         if let Some(view) = &mut self.view {
+            view.video.enabled = prefs.bool(bae_prefs::keys::TRANSMIT);
             view.surface.set_color(surface_color(&prefs));
             self.floats.borrow_mut().set_color(surface_color(&prefs));
             follow_displays(view, &self.floats.borrow());
@@ -3789,6 +3795,13 @@ impl Shell {
         self.redraws.asked(std::panic::Location::caller());
         if let Some(view) = &self.view {
             view.window.request_redraw();
+            if view.video.running()
+                && (self.hidden.is_some_and(|(_, h)| h)
+                    || view.hidden
+                    || view.window.is_minimized() == Some(true))
+            {
+                view.video.request_redraw();
+            }
             // Floating windows on: a covered or minimized window may not be
             // asked to draw, a floating panel window asks for the frame.
             if view.native
@@ -4807,6 +4820,17 @@ impl Shell {
             self.view = Some(view);
             end_as_it_is(&reason);
         }
+        self.app.remove_resource::<bae_ui_motion::transmit::Feed>();
+        // sync_viewports runs before panels can notice the replacement device.
+        // Old views (including inactive tabs) cannot be bound on the new GPU.
+        if self
+            .app
+            .resource::<Arc<ViewportTextureRegistry>>()
+            .is_some()
+        {
+            self.app
+                .insert_resource(Arc::new(ViewportTextureRegistry::new()));
+        }
         self.recoveries += 1;
         let info = view.gpu.lost_info();
         tracing::warn!(
@@ -4835,6 +4859,12 @@ impl Shell {
         let mut view = view;
         let accesskit = view.egui_state.accesskit.take();
         drop(view); // Release every resource of the dead device first.
+        // DXGI allows just one flip chain per HWND. Retire completed submissions
+        // that still hold its back buffers, without waiting for any presenter.
+        #[cfg(windows)]
+        if let Some(old) = self.app.resource::<Arc<GpuContext>>() {
+            old.poll();
+        }
         let gone = self.debug_lose_card.as_ref().is_some_and(|file| {
             std::fs::read_to_string(file).is_ok_and(|text| text.contains("gone"))
         });
@@ -4940,7 +4970,7 @@ impl Shell {
         false
     }
 
-    /// Whether nobody sees any of BAE's windows ([`seen`]): then they are not drawn.
+    /// Whether nobody sees the editor or its floating panels ([`seen`]).
     fn is_hidden(&mut self, now: Instant) -> bool {
         // (Those count the pictures that come to the screen.)
         let Some(view) = &self.view else {
@@ -4948,7 +4978,7 @@ impl Shell {
         };
         // (Windows shows a window empty that has not been drawn yet.)
         let empty = cfg!(windows) && self.last_present.is_none();
-        if self.smoke.is_some() || self.play_report.is_some() || empty {
+        if self.smoke.is_some() || (self.play_report.is_some() && !view.video.running()) || empty {
             return false;
         }
         let fresh = |at: Instant| now.saturating_duration_since(at) < seen::LOOK;
@@ -4964,13 +4994,19 @@ impl Shell {
     /// Where nobody sees the windows: the interface has no other pass before this.
     fn next_hidden_pass(&self) -> Option<Instant> {
         self.hidden.filter(|(_, hidden)| *hidden)?;
+        if self.view.as_ref().is_some_and(|v| v.video.running()) {
+            return None;
+        }
         Some(self.passed? + seen::PACE)
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
-        if self.view.as_ref().is_some_and(|v| v.native)
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.native || v.video.running())
             && std::mem::replace(&mut self.redrawn, true)
         {
             return;
@@ -4978,7 +5014,10 @@ impl Shell {
         // Nobody sees it: what goes on in the interface goes on, a few times a second and
         // without a picture. (A command may wait for the pass, `CommitGate`.)
         let now = Instant::now();
-        let hidden = self.is_hidden(now);
+        let editor_hidden = self.is_hidden(now);
+        // Keep painting the viewer when the only visible window is video.
+        // With no editor surface to present, the preview follows its timer.
+        let hidden = editor_hidden && !self.view.as_ref().is_some_and(|v| v.video.running());
         if hidden
             && !self.gate.is_waiting()
             && let Some(at) = self.next_hidden_pass().filter(|at| now < *at)
@@ -4992,7 +5031,7 @@ impl Shell {
         }
         (self.passed, self.owed) = (Some(now), hidden);
         if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
-            session.lock().set_window_seen(!hidden);
+            session.lock().set_window_seen(!editor_hidden);
         }
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
@@ -5083,7 +5122,11 @@ impl Shell {
             let refresh = if ordered {
                 view.surface
                     .set_present_mode(PresentModePreference::Ordered);
-                view.refresh_rate()
+                if editor_hidden {
+                    None
+                } else {
+                    view.refresh_rate()
+                }
             } else {
                 view.surface
                     .set_present_mode(PresentModePreference::LowLatency);
@@ -5396,7 +5439,7 @@ impl Shell {
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
         let before = Instant::now();
-        let frame = if hidden {
+        let frame = if editor_hidden {
             Ok(None)
         } else {
             view.surface.acquire()
@@ -5484,6 +5527,12 @@ impl Shell {
                         .apply_textures(&view.gpu, ui_output.textures_delta);
                 }
             }
+        }
+        if !device_lost
+            && view.video.running()
+            && let Some(feed) = self.app.resource::<bae_ui_motion::transmit::Feed>()
+        {
+            view.video.submit(feed);
         }
         // (No frame of the main window's: covered, or behind.)
         #[cfg(any(target_os = "macos", windows))]
@@ -5615,7 +5664,11 @@ impl Shell {
             && let Some(file) = &self.debug_lose_card
             && file.exists()
         {
-            view.gpu.remove_device();
+            if file.extension().is_some_and(|ext| ext == "simulate") {
+                view.gpu.simulate_device_loss();
+            } else {
+                view.gpu.remove_device();
+            }
         }
         if presented && let Some(smoke) = &mut self.smoke {
             smoke.rendered += 1;
@@ -6047,11 +6100,26 @@ fn feed_event(
 /// (`bae_ui::dock::set_screens`); on Windows in those of the main window, whose
 /// scale is `main` (`floating::desktop_unit`).
 fn screens(event_loop: &ActiveEventLoop, main: f64, zoom: f32) -> Vec<egui::Rect> {
-    let scale = |own| if cfg!(windows) { main } else { own };
-    event_loop
-        .available_monitors()
-        .map(|m| screen_rect(m.position(), m.size(), scale(m.scale_factor()), zoom))
-        .collect()
+    let monitors = event_loop.available_monitors();
+    #[cfg(windows)]
+    return monitors
+        .filter_map(|m| {
+            let r = win_dpi::monitor_info(&m)?.monitorInfo.rcMonitor;
+            Some(screen_rect(
+                winit::dpi::PhysicalPosition::new(r.left, r.top),
+                winit::dpi::PhysicalSize::new((r.right - r.left) as u32, (r.bottom - r.top) as u32),
+                main,
+                zoom,
+            ))
+        })
+        .collect();
+    #[cfg(not(windows))]
+    {
+        let _ = main;
+        monitors
+            .map(|m| screen_rect(m.position(), m.size(), m.scale_factor(), zoom))
+            .collect()
+    }
 }
 
 /// A monitor's area in egui points: its pixels at its own scale, as winit
@@ -6287,7 +6355,8 @@ fn with_exe_icon(attributes: winit::window::WindowAttributes) -> winit::window::
 
 impl ApplicationHandler<UserEvent> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.view.is_some() {
+        if let Some(view) = &mut self.view {
+            view.video.resumed();
             return;
         }
         let window = match self.create_window(event_loop) {
@@ -6358,6 +6427,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.video_event(event_loop, id, &event) {
+            return;
+        }
         if matches!(event, WindowEvent::Focused(true)) {
             pointer_size::read();
         }
@@ -6502,7 +6574,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.surface.resize(size.width, size.height);
                 view.window.request_redraw();
             }
-            WindowEvent::Occluded(covered) if view.native => {
+            WindowEvent::Occluded(covered) if view.native || view.video.running() => {
                 view.hidden = covered;
                 view.window.request_redraw();
             }
@@ -6862,7 +6934,8 @@ impl ApplicationHandler<UserEvent> for Shell {
         // Sleep until the earliest pending deadline (egui repaint, end of live
         // resize); with none pending, sleep until the next event.
         let now = Instant::now();
-        let mut deadline: Option<Instant> = self.look_at_displays(now);
+        let video = self.sync_video(event_loop, now);
+        let mut deadline = self.look_at_displays(now).into_iter().chain(video).min();
         if let Some(at) = self
             .template
             .as_ref()
@@ -7042,7 +7115,13 @@ fn follow_displays(view: &mut WindowView, floats: &floating::Floats) {
         .filter(|(_, space)| extended_display(*space).is_some());
     let first = extended.next();
     let windows = usize::from(first.is_some()) + extended.count();
-    let (format, space) = first.unwrap_or(main);
+    let (format, space) = first
+        .or_else(|| {
+            view.video
+                .formats()
+                .find(|(_, space)| extended_display(*space).is_some())
+        })
+        .unwrap_or(main);
     view.renderer.set_output(&view.gpu, format, space);
     view.renderer.set_windows(windows);
     if bae_ui_motion::set_extended_display(extended_display(space)) {

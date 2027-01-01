@@ -352,10 +352,8 @@ def opts(options):
 DEFAULTS = {"composition.use_system_shortcut_keys": True}
 # Settings BAE shows but does not do yet: the dialog draws them greyed.
 UNSUPPORTED = {"project.dynamic_link_highest_number"}
-UNSUPPORTED_GROUPS = {"Mercury Transmit"}
 # Labels naming AE's apps, in BAE's words (with their Chinese).
 LABELS = {"RAM Available for [AE/Pr/AME/Au]:": ("RAM Available for BAE:", "BAE 可用的 RAM:")}
-GROUP = None
 
 
 def pref(page, c):
@@ -418,7 +416,7 @@ def pref(page, c):
         e += ".indent()"
     if c.get("inlineWith") or t == "radio_group":
         e += ".quiet()"
-    if key in UNSUPPORTED or GROUP in UNSUPPORTED_GROUPS:
+    if key in UNSUPPORTED:
         e += ".unsupported()"
     return e + ae(c.get("preferencesKey"))
 
@@ -488,8 +486,6 @@ def item(page, c):
 
 
 def group_items(page, g):
-    global GROUP
-    GROUP = g["titleEn"]
     controls = g["controls"]
     rendered = {c["id"]: item(page, c) for c in controls}
     # Inline controls go on the line of the control they follow.
