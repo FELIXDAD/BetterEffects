@@ -1,5 +1,5 @@
 //! AE Vegas: dashes on a mask or on traced isocontours of a selected channel.
-use std::sync::Arc;
+use std::{hash::BuildHasher, sync::Arc};
 
 use bae_gpu::wgpu;
 use bae_render::{GpuImage, IRect, RenderError};
@@ -175,7 +175,9 @@ pub(super) fn render_contours(
     if w < 2 || h < 2 || v.f(24) <= 0. {
         return Paint::new(style(v), 3, 1.).render(target, v.p, input, roi);
     }
-    source = common::blurred(target, &source, v.f(14).clamp(0., 50.) * 0.8)?;
+    let content = source.content_key().filter(|_| !target.late());
+    let blur = v.f(14).clamp(0., 50.) * 0.8;
+    source = common::blurred(target, &source, blur)?;
     let rt = gpu::runtime(target.gpu());
     let pipe = contour_kernel(&rt)?;
     let texture = rt.device.create_texture(&wgpu::TextureDescriptor {
@@ -221,5 +223,15 @@ pub(super) fn render_contours(
             });
         gpu::dispatch(&mut pass, &pipe, &group, &[offset], [w, h]);
     }
-    super::contour::render(target, v, input, roi, rect, &texture)
+    // Only the scalar field and simplification tolerance determine the path.
+    // Key the original input, as the pre-blur allocates a temporary texture.
+    let key = content.map(|id| {
+        rustc_hash::FxBuildHasher.hash_one((
+            id,
+            blur.to_bits(),
+            source.texture.format(),
+            &uniforms.bytes,
+        ))
+    });
+    super::contour::render(target, v, input, roi, rect, &texture, key)
 }

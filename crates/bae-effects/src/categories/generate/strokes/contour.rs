@@ -8,10 +8,10 @@ use crate::{
 };
 use bae_gpu::wgpu;
 use bae_render::{GpuImage, IRect, RenderError};
-use std::sync::Arc;
+use std::{hash::BuildHasher, sync::Arc};
 
 const LABEL: &str = "bae.effects.vegas.trace";
-const UNIFORM: u32 = 160;
+const UNIFORM: u32 = 176;
 const STAGES: [&str; 7] = [
     "initialize",
     "connect",
@@ -44,13 +44,13 @@ fn kernel(
             let mut bindings = vec![(0, Binding::Uniform(UNIFORM))];
             if composite {
                 bindings.extend([
-                    (7, Binding::ReadWriteBuffer),
-                    (8, Binding::Texture),
-                    (9, Binding::Storage(format)),
+                    (8, Binding::ReadWriteBuffer),
+                    (9, Binding::Texture),
+                    (10, Binding::Storage(format)),
                 ]);
             } else {
                 bindings.push((1, Binding::Texture));
-                let last = if stage == "raster" { 7 } else { 6 };
+                let last = if stage == "raster" { 8 } else { 7 };
                 bindings.extend((2..=last).map(|slot| (slot, Binding::ReadWriteBuffer)));
             }
             let workgroup = if matches!(stage, "count_blocks" | "rank_blocks") {
@@ -101,22 +101,22 @@ pub(super) fn render(
     roi: IRect,
     rect: IRect,
     field: &wgpu::Texture,
+    field_key: Option<u64>,
 ) -> Result<GpuImage, RenderError> {
     let rt = gpu::runtime(target.gpu());
     let grid = image_grid::grid_scale(v.p, input);
     let size = [field.width(), field.height()];
     let words = 2 * u64::from(size[0]) * u64::from(size[1]);
     let blocks = words.div_ceil(256) as u32;
-    // Reused across frames: `initialize` rewrites parents, links and arcs, and
-    // lengths are read only for the roots `trace` writes. Counts and coverage
-    // accumulate, so they are cleared.
+    // Compare the key on the GPU, in submission order. A CPU hit at encoding
+    // time could see another encoder's path by the time raster runs.
+    let previous = rt.scratch("Vegas last trace", 8);
     let parent = rt.scratch("Vegas component roots", 4 * words);
     let links = rt.scratch("Vegas path links", 4 * words);
     let arcs = rt.scratch("Vegas arc lengths", 4 * words);
     let lengths = rt.scratch("Vegas contour lengths", 4 * words);
     let rank_bytes = 4 * (1 + u64::from(blocks + blocks.div_ceil(256)));
     let ranks = rt.scratch("Vegas contour counts", rank_bytes);
-    target.encoder().clear_buffer(&ranks, 0, Some(rank_bytes));
     let output = target.allocate(image_grid::pixel_rect(roi, grid), grid)?;
     let field_view = field.create_view(&Default::default());
     let format = target.format();
@@ -154,6 +154,13 @@ pub(super) fn render(
         .u32(144, blocks)
         .u32(148, v.p.store() as u32)
         .i32s(152, &[roi.x0, roi.y0]);
+    // The buffers grow independently. Replacing even one invalidates the
+    // trace. The shared key stays in the same fixed-size buffer throughout.
+    let sizes = [&parent, &links, &arcs, &lengths, &ranks].map(|b| b.size());
+    let key = field_key.map_or(0, |id| {
+        rustc_hash::FxBuildHasher.hash_one((id, &u.bytes[48..72], &u.bytes[120..124], sizes))
+    });
+    u.u32(160, key as u32).u32(164, (key >> 32) as u32);
     let field_resources = [
         Resource::Uniform,
         Resource::View(&field_view),
@@ -162,38 +169,37 @@ pub(super) fn render(
         Resource::Buffer(&arcs),
         Resource::Buffer(&lengths),
         Resource::Buffer(&ranks),
+        Resource::Buffer(&previous),
     ];
+    // Resolve every pipeline before touching a cached path. Interactive
+    // renders can return early while a kernel compiles in the background.
+    let stages = STAGES
+        .into_iter()
+        .map(|name| kernel(&rt, name, format).map(|pipeline| (name, pipeline)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (trace, [raster, composite]) = stages.split_last_chunk::<2>().unwrap();
     let record = |target: &mut dyn EffectTarget,
-                  name,
+                  (name, pipeline): &(&str, Arc<Kernel>),
                   resources: &[Resource<'_>],
                   offset,
-                  size|
-     -> Result<(), RenderError> {
-        let pipeline = kernel(&rt, name, format)?;
-        let group = rt.bind_group(&pipeline, resources);
+                  size| {
+        let group = rt.bind_group(pipeline, resources);
         let mut pass = target
             .encoder()
             .begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some(name),
                 timestamp_writes: None,
             });
-        gpu::dispatch(&mut pass, &pipeline, &group, &[offset], size);
-        Ok(())
+        gpu::dispatch(&mut pass, pipeline, &group, &[offset], size);
     };
     let offset = gpu::push_uniform(&rt, &u);
-    for stage in [
-        "initialize",
-        "connect",
-        "trace",
-        "count_blocks",
-        "rank_blocks",
-    ] {
-        let extent = match stage {
+    for stage in trace {
+        let extent = match stage.0 {
             "count_blocks" => [blocks.div_ceil(256), 1],
             "rank_blocks" => [blocks, 1],
             _ => size,
         };
-        record(target, stage, &field_resources, offset, extent)?;
+        record(target, stage, &field_resources, offset, extent);
     }
     let max_rows = (rt.device.limits().max_storage_buffer_binding_size
         / (4 * u64::from(roi.width())))
@@ -212,10 +218,10 @@ pub(super) fn render(
         let offset = gpu::push_uniform(&rt, &u);
         let mut raster_resources = field_resources.to_vec();
         raster_resources.push(Resource::Buffer(&coverage));
-        record(target, "raster", &raster_resources, offset, size)?;
+        record(target, raster, &raster_resources, offset, size);
         record(
             target,
-            "composite",
+            composite,
             &[
                 Resource::Uniform,
                 Resource::Buffer(&coverage),
@@ -224,7 +230,7 @@ pub(super) fn render(
             ],
             offset,
             stripe.size(),
-        )?;
+        );
         y = stripe.y1;
     }
     Ok(output)
