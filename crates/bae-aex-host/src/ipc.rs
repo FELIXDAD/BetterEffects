@@ -2487,6 +2487,7 @@ impl Runner {
             ("BAE_AEX_PROGRESS", "2"),
             ("BAE_AEX_PANELS", "1"),
             ("BAE_AEX_AREAS", "1"),
+            ("BAE_AEX_VIEW", "1"),
         ];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
@@ -3101,6 +3102,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::View(pixels) = question {
+            let reply = crate::windows::view_pixels(pixels);
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         if let Asked::Panel(update) = question {
             crate::windows::post(update);
             self.send(&Request::Answer(Answer::Noted))?;

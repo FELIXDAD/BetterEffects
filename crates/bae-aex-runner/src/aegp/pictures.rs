@@ -577,8 +577,7 @@ pub(super) fn view_suite(version: i32) -> Option<*const std::ffi::c_void> {
     by_name(ae::kAEGPItemViewSuite, version, &given, &VIEW_TABLES)
 }
 
-/// AEGP_XformWorkingToViewColorSpace: the viewer shows what is worked in
-/// ([`view_changes_colors`]), so it is a copy.
+/// AEGP_XformWorkingToViewColorSpace.
 pub(super) unsafe extern "C" fn to_view_colors(
     view: ae::AEGP_ItemViewP,
     from: ae::AEGP_WorldH,
@@ -599,10 +598,51 @@ pub(super) unsafe extern "C" fn to_view_colors(
     {
         return bad();
     }
-    for y in 0..from.height {
-        for x in 0..from.width {
-            // SAFETY: (x, y) is inside both.
-            unsafe { store_pixel(to, x, y, crate::host::load_pixel(from, x, y)) };
+    // SAFETY: two live worlds of equal format and dimensions.
+    unsafe { display_pixels(from, to, crate::general::view) }
+}
+
+/// # Safety
+/// Both worlds have the same valid extent. In-place conversion is allowed.
+unsafe fn display_pixels(
+    from: &ae::PF_EffectWorld,
+    to: &ae::PF_EffectWorld,
+    mut convert: impl FnMut(Vec<[u32; 4]>) -> Option<(u64, Vec<[u32; 4]>)>,
+) -> E {
+    let Some((key, _)) = convert(Vec::new()) else {
+        for y in 0..from.height {
+            for x in 0..from.width {
+                // SAFETY: (x, y) is inside both worlds.
+                unsafe { store_pixel(to, x, y, crate::host::load_pixel(from, x, y)) };
+            }
+        }
+        return ok();
+    };
+    let width = from.width.max(0) as usize;
+    let count = width * from.height.max(0) as usize;
+    let at = |i: usize| ((i % width) as i32, (i / width) as i32);
+    for start in (0..count).step_by(8192) {
+        let end = (start + 8192).min(count);
+        let batch = (start..end)
+            .map(|i| {
+                let (x, y) = at(i);
+                // SAFETY: in bounds, before any write to this batch.
+                let [a, r, g, b] = unsafe { crate::host::load_pixel(from, x, y) };
+                [r, g, b, a].map(f32::to_bits)
+            })
+            .collect();
+        let Some((revision, converted)) = convert(batch) else {
+            return bad();
+        };
+        if revision != key || converted.len() != end - start {
+            // Never report a mix of two different view transforms as a frame.
+            return bad();
+        }
+        for (i, pixel) in (start..end).zip(converted) {
+            let (x, y) = at(i);
+            let [r, g, b, a] = pixel.map(f32::from_bits);
+            // SAFETY: also in bounds in the destination.
+            unsafe { store_pixel(to, x, y, [a, r, g, b]) };
         }
     }
     ok()
@@ -621,7 +661,7 @@ pub(super) unsafe extern "C" fn blending_tables(
     crate::gaps::refused(ae::A_Err_STRUCT as E)
 }
 
-/// AEGP_DoesViewHaveColorSpaceXform: the frame is as BAE's viewer shows it.
+/// AEGP_DoesViewHaveColorSpaceXform.
 pub(super) unsafe extern "C" fn view_changes_colors(
     _: ae::AEGP_ItemViewP,
     out: *mut ae::A_Boolean,
@@ -629,7 +669,7 @@ pub(super) unsafe extern "C" fn view_changes_colors(
     // SAFETY: the plug-in's out value.
     match unsafe { fresh(out) } {
         Some(out) => {
-            *out = 0;
+            *out = u8::from(crate::general::view(Vec::new()).is_some()) as _;
             ok()
         }
         None => bad(),
@@ -705,6 +745,36 @@ pub(super) fn options_suite(version: i32) -> Option<*const std::ffi::c_void> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn view_transform_preserves_alpha_and_rejects_a_profile_change_between_rows() {
+        use crate::host::{ARGB128, free_world, load_pixel};
+        // SAFETY: make_world creates a buffer for the full extent. Each
+        // sampled coordinate is inside it and it is released exactly once.
+        unsafe {
+            let mut w: ae::PF_EffectWorld = std::mem::zeroed();
+            make_world(4097, 2, ARGB128, &mut w);
+            for (x, y) in [(0, 0), (4096, 1)] {
+                store_pixel(&w, x, y, [0.25, 0.125, 0.0625, 0.]);
+            }
+            let change = |mut batch: Vec<[u32; 4]>| {
+                for p in &mut batch {
+                    p.swap(0, 2);
+                }
+                Some((7, batch))
+            };
+            assert_eq!(display_pixels(&w, &w, change), ok());
+            for (x, y) in [(0, 0), (4096, 1)] {
+                assert_eq!(load_pixel(&w, x, y), [0.25, 0., 0.0625, 0.125]);
+            }
+            assert_ne!(
+                display_pixels(&w, &w, |b| Some((u64::from(b.len() == 2), b))),
+                ok()
+            );
+            assert_eq!(display_pixels(&w, &w, |_| None), ok());
+            free_world(&mut w);
+        }
+    }
+
     #[test]
     fn playback_reports_the_preview_frame_only_for_the_view_that_plays() {
         let _one = crate::host::ONE_CALL
