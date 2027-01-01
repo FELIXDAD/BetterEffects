@@ -1,12 +1,11 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
-//! time. Which ones do is known once each was started; what they asked for is kept with the file's
+//! time, or menu updates. Which ones do is known once each was started; what they asked for is kept with the file's
 //! stamp. A new runner probes pre-AEIO cache entries once for formats.
-//! Those with no formats and no idle hook need no further background starts.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
 //! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
 //!
-//! Those that only have commands in the menus are started when the user chooses one: what the
+//! Those that only have static commands in the menus are started when the user chooses one: what the
 //! commands are is known from the first start.
 //!
 //! They start once BAE's window is there, on the thread that read the plug-in folders. One
@@ -78,12 +77,13 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
     };
     let wants = match &known.stays {
         Ok(stays) => {
-            stays.idle
+            stays.resident()
                 || (known.runner != runner
-                    && stays
-                        .formats
-                        .as_ref()
-                        .is_none_or(|formats| !formats.is_empty()))
+                    && ((stays.menu_updates.is_none() && !stays.commands.is_empty())
+                        || stays
+                            .formats
+                            .as_ref()
+                            .is_none_or(|formats| !formats.is_empty())))
         }
         Err(why) => why != ADOBES,
     };
@@ -621,7 +621,7 @@ pub(crate) fn start(
         if !is_started(known, runner) {
             return false;
         }
-        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
+        if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.resident())) {
             probes.push(std::mem::take(path));
             return false;
         }
@@ -717,7 +717,7 @@ impl Starts {
         // What one opens that stays is for the user. (Of those not known yet most do not.)
         let known = command.is_some()
             || (kept.lock().files.get(&path))
-                .is_some_and(|k| k.stays.as_ref().is_ok_and(|s| s.idle));
+                .is_some_and(|k| k.stays.as_ref().is_ok_and(Stays::resident));
         let started = started(&self.runner_exe, &path, effect, owner, known);
         // A shutdown during an entry script is not a plug-in crash.
         if crate::effect::scripts::closing() {
@@ -736,7 +736,7 @@ impl Starts {
             ),
             Err(e) => tracing::warn!("AE plug-in {name} did not start: {e}"),
         }
-        let stays_on = command.is_some() || stays.as_ref().is_ok_and(|s| s.idle);
+        let stays_on = command.is_some() || stays.as_ref().is_ok_and(Stays::resident);
         if let Ok(stays) = &stays {
             show(&path, effect, stays.commands.clone());
             if effect.is_some()
@@ -820,7 +820,7 @@ fn started(
         Ok((stays, runner))
     };
     match start(known) {
-        Ok((stays, runner)) if stays.idle && runner.is_unseen() => {
+        Ok((stays, runner)) if stays.resident() && runner.is_unseen() => {
             drop(runner);
             start(true)
         }
@@ -965,6 +965,28 @@ mod tests {
         MENUS.lock().1.retain(|m| m.plugin != plugin);
     }
 
+    #[test]
+    fn only_a_dynamic_menu_needs_its_owner_before_the_first_command() {
+        let start = |updates, runner| {
+            let item = Known {
+                stamp: (0, 0),
+                runner,
+                crashes: 0,
+                stays: Ok(Stays {
+                    menu_updates: updates,
+                    idle: false,
+                    commands: vec![MenuCommand::default()],
+                    formats: Some(Vec::new()),
+                }),
+            };
+            is_started(Some(&item), (1, 1))
+        };
+        assert!(start(Some(true), (1, 1)));
+        assert!(!start(Some(false), (1, 1)));
+        assert!(start(None, (2, 2)));
+        assert!(!start(Some(false), (2, 2)));
+    }
+
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.
     #[test]
@@ -979,6 +1001,7 @@ mod tests {
         let idle = |idle| {
             Ok(Stays {
                 idle,
+                menu_updates: Some(false),
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
             })

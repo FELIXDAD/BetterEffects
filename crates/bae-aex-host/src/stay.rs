@@ -96,9 +96,19 @@ pub struct Stays {
     pub idle: bool,
     /// Its commands in the menus.
     pub commands: Vec<MenuCommand>,
+    /// A menu update hook needs a live owner before its first command.
+    #[serde(default)]
+    pub menu_updates: Option<bool>,
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+}
+
+impl Stays {
+    /// Retain the process only for callbacks that can run before a command.
+    pub fn resident(&self) -> bool {
+        self.idle || self.menu_updates == Some(true)
+    }
 }
 
 /// What BAE does for one of them, on a thread of its own.
