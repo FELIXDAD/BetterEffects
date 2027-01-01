@@ -2988,6 +2988,7 @@ pub(crate) fn run_worker(
     let mut last_percent = 0;
     let mut completed = 0usize;
     let mut succeeded = true;
+    let mut failed = false;
     let count = queue.lock().batch.len().max(1);
     report(RenderEvent::Progress(0));
     let stage = snapshot.restore();
@@ -3114,6 +3115,7 @@ pub(crate) fn run_worker(
         };
         completed += 1;
         succeeded &= matches!(status, ItemStatus::Done { .. });
+        failed |= matches!(status, ItemStatus::Failed(_));
         if let Some(cause) = &cause {
             tracing::warn!("rendering {} failed: {cause}", job.comp);
         }
@@ -3138,14 +3140,20 @@ pub(crate) fn run_worker(
     report(RenderEvent::Finished {
         succeeded: finished,
     });
-    if finished && q.sound_when_done {
-        bae_platform::alert_sound();
-    }
+    let sound = q.sound_when_done;
     q.running = false;
     q.batch.clear();
     q.preview = None;
     if let Some(ctx) = &q.repaint {
         ctx.request_repaint();
+    }
+    drop(q);
+    if sound {
+        if failed {
+            bae_platform::RenderSound::Error.play();
+        } else if finished {
+            bae_platform::RenderSound::Complete.play();
+        }
     }
 }
 
@@ -7523,29 +7531,54 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
-    /// Export ▸ Play Sound When Render Finishes: the system's alert sound
-    /// once every item of the batch has rendered, none when it is off.
+    /// One system event for the whole render, including a failed item before
+    /// a successful one. Stopping a render and disabling the preference stay silent.
     #[test]
-    fn a_finished_render_plays_the_alert_sound() {
+    fn render_sound_follows_the_batch_outcome() {
         let Some(gpu) = gpu() else {
             return;
         };
+        bae_platform::record_launches();
         let (stage, comp) = project();
         let info = bae_motion::query::comp_info(&stage, &comp).unwrap();
-        for sound in [true, false] {
+        let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
+        for (fail, stop, sound) in [
+            (true, false, true),
+            (false, false, true),
+            (false, true, true),
+            (true, false, false),
+            (false, false, false),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let queue = SharedRenderQueue::default();
-            {
+            let first = {
                 let mut q = queue.lock();
-                let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
-                let item = q.item_mut(id).unwrap();
-                item.outputs[0].output = dir.path().join("f_####.png").to_string_lossy().into();
-                (item.start, item.end) = (0, 1);
+                let mut add = |name: &str| {
+                    let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
+                    let item = q.item_mut(id).unwrap();
+                    item.outputs[0].output = dir.path().join(name).to_string_lossy().into();
+                    (item.start, item.end) = (0, 1);
+                    id
+                };
+                if fail {
+                    std::fs::write(dir.path().join("blocker"), b"x").unwrap();
+                }
+                let id = add(if fail {
+                    "blocker/f_####.png"
+                } else {
+                    "f_####.png"
+                });
+                if !stop {
+                    add("next_####.png");
+                }
                 q.sound_when_done = sound;
                 assert!(q.begin());
-            }
+                if stop {
+                    q.cancel(id);
+                }
+                id
+            };
             bae_platform::take_launches();
-            let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
             run_worker(
                 &queue,
                 &snapshot,
@@ -7555,8 +7588,26 @@ mod tests {
                 AnimEvaluator::new(None),
                 None,
             );
-            let played = bae_platform::take_launches().contains(&bae_platform::Launch::Sound);
-            assert_eq!(played, sound);
+            let mut q = queue.lock();
+            assert_eq!(
+                matches!(q.item_mut(first).unwrap().status, ItemStatus::Failed(_)),
+                fail
+            );
+            let launches = bae_platform::take_launches();
+            assert_eq!(
+                launches.len(),
+                usize::from(sound && !stop),
+                "render sound count, fail={fail} stop={stop} sound={sound}"
+            );
+            if sound && !stop {
+                use bae_platform::{Launch, RenderSound};
+                let expected = if fail {
+                    RenderSound::Error
+                } else {
+                    RenderSound::Complete
+                };
+                assert_eq!(launches, [Launch::Sound(expected)]);
+            }
         }
     }
 
