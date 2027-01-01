@@ -290,9 +290,18 @@ impl TimelinePanel {
         // Where the last one was drawn, not selected and selected.
         let mut drawn = [None; 2];
         let mut shown: Vec<(usize, KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
+        let audio = self
+            .bar_audio
+            .as_ref()
+            .filter(|a| a.layer == *path && attr == common::LEVELS);
+        let placement = match audio {
+            Some(a) if a.slip => [&timing, &a.timing],
+            Some(a) => [&a.timing; 2],
+            None => [&timing; 2],
+        };
         for (index, (t, k)) in spec.keyframes.iter().enumerate() {
             let selected = selected_times.contains(t);
-            let mut ct = timing.comp_time(*t);
+            let mut ct = placement[usize::from(selected)].comp_time(*t);
             if let (Some(plan), Some(moving)) = (&self.key_plan, &moving)
                 && moving.contains(t)
             {
@@ -358,11 +367,7 @@ impl TimelinePanel {
             };
             let resp = ui.interact(hit, id, sense).labeled_toggle(
                 egui::WidgetType::Button,
-                &bae_ui::a11y::context(&[
-                    prop_name,
-                    tr("Keyframe"),
-                    &common::timecode(info, timing.comp_time(t)),
-                ]),
+                &bae_ui::a11y::context(&[prop_name, tr("Keyframe"), &common::timecode(info, ct)]),
                 selected,
             );
             if resp.clicked() {

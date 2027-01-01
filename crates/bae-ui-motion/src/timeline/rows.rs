@@ -782,6 +782,9 @@ impl TimelinePanel {
                     color::TEXT,
                 );
                 // (On the time graph's side: what `ui` paints ends before it.)
+                if self.bar_plan.is_some() {
+                    self.prepare_audio(stage, info, session, layer);
+                }
                 self.waveforms.draw(
                     graph_ui,
                     stage,
@@ -790,6 +793,7 @@ impl TimelinePanel {
                     area,
                     waveform::tint(stage, layer),
                     self.display.rectified,
+                    self.bar_audio.as_ref(),
                 );
             }
             RowKind::Group {
@@ -1263,6 +1267,9 @@ impl TimelinePanel {
                 }
             }
             RowKind::Prop { path, attr, label } => {
+                if self.bar_plan.is_some() && attr == common::LEVELS {
+                    self.prepare_audio(stage, info, session, layer);
+                }
                 self.prop_row(
                     ui, graph_ui, cx, session, info, cols, axis, row, layer, &layer_ctx, rect,
                     path, attr, label, now, key_rects,
@@ -1602,7 +1609,20 @@ impl TimelinePanel {
         }
         // Value.
         let eval = self.eval.get(cx.stage);
-        let value = common::shown_value(eval, stage, session, path, attr, now);
+        let value = self
+            .bar_audio
+            .as_ref()
+            .filter(|a| {
+                a.layer == *path
+                    && attr == common::LEVELS
+                    && spec.expression.as_ref().is_none_or(|e| !e.enabled)
+            })
+            .and_then(|a| {
+                a.levels
+                    .as_ref()
+                    .map(|curve| curve.sample(a.timing.layer_time(now)))
+            })
+            .or_else(|| common::shown_value(eval, stage, session, path, attr, now));
         let of = stage.prim(path).and_then(|v| v.prim_type().cloned());
         let is_mask = attr == "path" && of == Some(bae_model::PrimType::MASK);
         if let Some(media) = &media {
