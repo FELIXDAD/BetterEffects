@@ -1586,6 +1586,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn picture_reports_secondary_clicks_in_order() {
+        let ctx = egui::Context::default();
+        let pos = egui::pos2(20., 20.);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::ALT,
+        };
+        let mut events = Vec::new();
+        for input in [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![button(true)],
+            vec![button(false)],
+        ] {
+            let input = egui::RawInput {
+                events: input,
+                ..Default::default()
+            };
+            let _ = ctx.run_ui(input, |ui| {
+                let rect = egui::Rect::from_center_size(pos, egui::vec2(16., 16.));
+                ui.allocate_rect(rect, egui::Sense::click());
+                follow(ui, rect, (true, false), false, |kind, point| {
+                    if kind != "mouseover" {
+                        events.push((kind.to_owned(), point[2].as_u64()));
+                    }
+                });
+            });
+        }
+        let expected = ["mousedown", "mouseup", "click"].map(|kind| (kind.to_owned(), Some(2)));
+        assert_eq!(events, expected);
+    }
+
     /// A handle dragged out of its control and let go there; one let go while the script was
     /// away; a hand faster than the window.
     #[test]
