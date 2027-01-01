@@ -1100,6 +1100,7 @@ version = "0.2.16"
 dependencies = [
  "anyhow",
  "bae-app",
+ "blake3",
  "clap",
  "directories",
  "libc",
@@ -1113,6 +1114,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 
@@ -1375,11 +1377,13 @@ dependencies = [
  "bae-app",
  "bae-model",
  "bae-motion",
+ "bae-platform",
  "bae-sync",
  "bae-ui",
  "chrono",
  "egui",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
