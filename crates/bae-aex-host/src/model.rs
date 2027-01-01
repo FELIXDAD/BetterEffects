@@ -315,7 +315,6 @@ pub fn param_def(p: &ParamDescriptor) -> ModelParam {
     }
     if ui.no_ecw_ui
         || ui.ecw_separator
-        || ui.radio_button
         || ui.dont_erase_topic
         || ui.dont_erase_control
         || f.skip_reveal_when_unhidden
@@ -437,6 +436,23 @@ mod tests {
     use super::*;
     use crate::geometry::Fixed;
     use crate::params::{ParamFlags, ParamName, ParamUiFlags};
+
+    #[test]
+    fn premiere_ui_hints_do_not_change_ae_parameter_definitions() {
+        for kind in [
+            ParamKind::Popup {
+                choices: crate::params::parse_popup_choices("One|Two"),
+                default: 1,
+            },
+            ParamKind::Layer { default_self: true },
+        ] {
+            let mut parameter = p(1, kind);
+            let before = param_def(&parameter);
+            parameter.ui.radio_button = true;
+            parameter.flags.layer_param_is_trackmatte = true;
+            assert_eq!(param_def(&parameter), before);
+        }
+    }
 
     fn p(index: u32, kind: ParamKind) -> ParamDescriptor {
         ParamDescriptor {

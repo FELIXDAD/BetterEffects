@@ -1110,7 +1110,7 @@
 参数标志	PF_ParamFlag		PF_ParamFlag_SUPERVISE	做了			有	
 参数标志	PF_ParamFlag		PF_ParamFlag_START_COLLAPSED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_USE_VALUE_FOR_OLD_PROJECTS	做了				
-参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	假装成功	读了没用上（Premiere 用）			
+参数标志	PF_ParamFlag		PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	不用	AE 文档 PF_ParamDef 明确忽略此标志，仅 Premiere 处理。保留原始位，按普通图层取样			
 参数标志	PF_ParamFlag		PF_ParamFlag_EXCLUDE_FROM_HAVE_INPUTS_CHANGED	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_SKIP_REVEAL_WHEN_UNHIDDEN	做了				
 参数标志	PF_ParamFlag		PF_ParamFlag_unused1	做了				
@@ -1122,7 +1122,7 @@
 参数界面标志	PF_PUI		PF_PUI_DISABLED	做了				
 参数界面标志	PF_PUI		PF_PUI_DONT_ERASE_TOPIC	做了				
 参数界面标志	PF_PUI		PF_PUI_DONT_ERASE_CONTROL	做了				
-参数界面标志	PF_PUI		PF_PUI_RADIO_BUTTON	一半	认，但画成下拉菜单			
+参数界面标志	PF_PUI		PF_PUI_RADIO_BUTTON	不用	AE 文档 PF_ParamDef 明确不使用此标志，仅 Premiere 处理。保留原始位，照常显示弹出菜单			
 参数界面标志	PF_PUI		PF_PUI_INVISIBLE	做了			有	
 参数显示标志	PF_ValueDisplayFlag		PF_ValueDisplayFlag_PERCENT	做了				
 参数显示标志	PF_ValueDisplayFlag		PF_ValueDisplayFlag_PIXEL	做了				
