@@ -1,0 +1,69 @@
+name: Confirm selected improvements and release bytes
+on: { push: { branches: ['tmp/perf019-desktop-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    timeout-minutes: 310
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 30 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Save identical probes outside the branch before switching revisions
+        run: |
+          set -eu
+          cp -R tools/perf019 "$RUNNER_TEMP/"
+          kit="$RUNNER_TEMP/perf019"
+          sed -i.bak 's/\r$//' "$kit/pair.tsv"
+          rustup show
+          if [[ "$RUNNER_OS" = Windows ]]; then
+            rustc --edition=2021 "$kit/size018_map.rs" -o "$kit/collect_map.exe"
+          else
+            rustc --edition=2021 "$kit/size018_map.rs" -o "$kit/collect_map"
+          fi
+          python -m pip install -q pillow imageio-ffmpeg==0.6.0
+          while read -r name sha; do git cat-file -e "$sha^{commit}"; done < "$kit/pair.tsv"
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: runner.os == 'Windows'
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure both production executables with no harness
+        if: '!cancelled()'
+        run: |
+          git restore -- crates
+          rm -f crates/bae-effects/tests/perf019.rs crates/bae-aex-runner/tests/{slot,stack}_perf.rs crates/bae-ui-motion/src/tests/panel3653.rs
+          git status --short
+          if [[ -d target/release ]]; then cargo clean --release; fi
+          bash "$RUNNER_TEMP/perf019/size018.sh" base after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sizes-${{ runner.os }}
+          path: ${{ runner.temp }}/report/
+          retention-days: 7
+      - name: Compare release applications on 1000 layers, 200 commands and 16 output frames
+        if: '!cancelled()'
+        run: |
+          set -o pipefail
+          python -u "$RUNNER_TEMP/perf019/size_probe_018.py" base after 2>&1 | tee "$RUNNER_TEMP/speed.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: controls-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/speed.log
+            ${{ runner.temp }}/probe/data.json
+            ${{ runner.temp }}/probe/*/bae.txt
+            ${{ runner.temp }}/probe/*/*_play.png
+          retention-days: 7
