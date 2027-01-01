@@ -532,7 +532,8 @@ impl TimelinePanel {
             }
         }
         let graph = Rect::from_min_max(pos2(axis.left, rect.top()), rect.max);
-        let bar = bar_bounds(axis.x(a), axis.x(b), rect.top(), rect.bottom()).intersect(graph);
+        let full = bar_bounds(axis.x(a), axis.x(b), rect.top(), rect.bottom());
+        let bar = full.intersect(graph);
         let locked = query::is_locked(stage, layer);
         // The pale slip-edit bar over the untrimmed source (time-based sources).
         if let Some((s, e)) = source {
@@ -611,13 +612,31 @@ impl TimelinePanel {
                 let (paint, radius) = PAINT.get();
                 paint(&p, bar, c, selected, radius);
             }
+            if bar.width() >= 12. {
+                for (beyond, edge, dx) in [
+                    (full.left() < graph.left(), bar.left(), 1.),
+                    (full.right() > graph.right(), bar.right(), -1.),
+                ] {
+                    if beyond {
+                        let tip = pos2(edge + dx, bar.center().y);
+                        for y in [-3., 3.] {
+                            p.line_segment(
+                                [tip, tip + vec2(4. * dx, y)],
+                                Stroke::new(1.5, color::APP_BG),
+                            );
+                        }
+                    }
+                }
+            }
         }
         // The two five-point handles can overlap. Split them at the middle,
         // keeping the outer margins and the body of wider bars unchanged.
         let trim = |x: f32| {
-            let out = x >= bar.center().x;
-            let edge = if out { bar.right() } else { bar.left() };
-            ((x - edge).abs() <= 5.0).then_some(out)
+            // The viewport clips the painting, never the actual edit points.
+            // A movie longer than the comp can slide from either clipped end.
+            let out = x >= full.center().x;
+            let edge = if out { full.right() } else { full.left() };
+            (graph.x_range().contains(edge) && (x - edge).abs() <= 5.0).then_some(out)
         };
         // An edge is caught from just outside the bar, too.
         let resp = ui
