@@ -1,0 +1,60 @@
+name: Resident memory and first commit on the shared 1331 MiB fixture
+on:
+  push:
+    branches: ['tmp/gaps-018-open-*']
+permissions: { contents: read, actions: read }
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: gaps-open-018
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: remote-seeds
+          path: seeds
+          run-id: 53020164490
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          export SEED="$PWD/seeds/seed-1331.bae"
+          echo "$(jq -r .sha256 "$SEED.json")  $SEED" |sha256sum -c -
+          export NODES=$(jq -r .nodes "$SEED.json")
+          python3 -c 'import zipfile,os; z=zipfile.ZipFile(os.environ["SEED"]); print([(f.filename,f.file_size,f.compress_size) for f in z.infolist() if f.filename.endswith(".loro")])' |tee members.log
+          measure() {
+            python3 tools/collab_long/open_trace.py
+            cargo test --locked --release -p bae-model --test open_profile --no-run > "$1-build.log" 2>&1 || { tail -32 "$1-build.log"; exit 1; }
+            cat "$SEED" >/dev/null
+            cargo test --locked --release -p bae-model --test open_profile -- --ignored --nocapture > "$1.log" 2>&1 || { tail -26 "$1.log"; exit 1; }
+            tail -12 "$1.log"
+          }
+          cargo fmt -p bae-model --check
+          cargo test --locked -p bae-model --test project -- roundtrip cross_project_references_load_on_open a_listed_sublayer_without_its_file_fails_the_open >roundtrip.log 2>&1 || { tail -28 roundtrip.log; exit 1; }
+          cargo test --locked -p bae-model --test single_file -- a_bae_is_one_file a_folder_becomes_one_file an_upgrade_cut_short a_damaged_size >single.log 2>&1 || { tail -28 single.log; exit 1; }
+          cargo test --locked -p bae-model --lib -- owned_snapshot >owned.log 2>&1 || { tail -28 owned.log; exit 1; }
+          cargo clippy --locked -p bae-model --all-targets -- -D warnings >lint.log 2>&1 || { tail -32 lint.log; exit 1; }
+          src=crates/bae-model/src
+          git restore --source ddb41aa5c63 -- "$src/sublayer.rs" "$src/project.rs" "$src/project/container.rs"
+          measure baseline
+          git restore --source HEAD -- "$src/lib.rs" "$src/sublayer.rs" "$src/project.rs" "$src/project/container.rs"
+          measure candidate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: open-profile
+          path: '*.log'
