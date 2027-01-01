@@ -275,3 +275,21 @@ fn market_footage_first_save() {
         assert!(open_project(path).unwrap().missing().is_empty());
     }
 }
+
+#[test]
+fn market_footage_failed_copy_keeps_all_links() {
+    let desk = Desk::new();
+    let mut project = Project::new();
+    let raw = desk.file("extension/tick.wav", 9);
+    let name = format!("{}.wav", bae_model::asset::hash_file(&raw).unwrap());
+    let file = desk.file(&format!("data/BAE Footage/{name}"), 9);
+    let occupied = desk.file(&format!("work/BAE Footage/{name}"), 3);
+    desk.import(&mut project, "/tick", &file);
+    let before = stored(&project, "/tick");
+    let film = desk.root.join("work/Film.bae");
+    assert!(embed::save_as(&mut project, &film).is_err());
+    assert!(!film.exists());
+    assert_eq!(stored(&project, "/tick"), before);
+    assert_eq!(fs::read(&occupied).unwrap(), [3; 300]);
+    assert_eq!(fs::read(&file).unwrap(), [9; 300]);
+}
