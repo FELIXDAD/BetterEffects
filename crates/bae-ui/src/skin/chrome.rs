@@ -11,7 +11,7 @@ pub(crate) fn apply(style: SkinStyle) {
 
     // Dropdown
 
-    crate::widgets::bind_slider(style);
+    // Slider
 
-    // Switch
+    crate::widgets::bind_switch(style);
 }
