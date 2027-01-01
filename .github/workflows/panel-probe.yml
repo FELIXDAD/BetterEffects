@@ -1,0 +1,44 @@
+name: Windows preference and font samples
+on: { push: { branches: ['tmp/feedback018-letters-native-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Set up the fresh Windows desktop
+        if: always() && !cancelled()
+        run: |
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install -q pillow comtypes
+          mkdir -p screenshots
+          python -u tools/windows/letters_fixture.py
+          python -u tools/windows/prefs_fixture.py
+      - name: Build the temporary on-screen samples
+        if: always() && !cancelled()
+        run: |
+          cargo build --locked -p bae
+      - name: Capture all preference pages, scale and long label cases
+        if: always() && !cancelled()
+        run: |
+          python -u tools/windows/prefs_native.py
+      - name: Capture BAE and the original Notepad window at native resolution
+        if: always() && !cancelled()
+        run: |
+          python -u tools/windows/letters_native.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-desktop
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
