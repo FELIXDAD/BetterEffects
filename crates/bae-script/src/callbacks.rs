@@ -788,7 +788,7 @@ fn a_page_can_use_accessors_without_host_privileges() {
     let source = r#"var n = 1, tools = {
         get amount() { return n * 2; }, set amount(v) { n = v; },
         get: 10, set: 20
-    }; tools.amount = 7; [tools.amount, tools.get, tools.set, typeof Map, typeof Object.defineProperty];"#;
+    }; tools.amount = 7; [tools.amount, tools.get, tools.set, typeof Map, typeof Object.defineProperty].join("|");"#;
     let page = |s: &str| json!({"source":s, "session":"main"});
     let file = tempfile::tempdir().unwrap();
     let path = file.path().join("Tools.jsx");
@@ -802,7 +802,7 @@ fn a_page_can_use_accessors_without_host_privileges() {
         let report = desk.run(page(&call));
         eprintln!("page accessors {:?}", start.elapsed());
         assert_eq!(report.error, None);
-        assert_eq!(report.result, json!([14, 10, 20, "undefined", "undefined"]));
+        assert_eq!(report.result, "14|10|20|undefined|undefined");
     }
     let strict = desk.run(json!({"source":source}));
     assert!(strict.error.is_some());

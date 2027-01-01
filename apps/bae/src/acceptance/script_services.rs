@@ -371,28 +371,28 @@ fn a_panel_copies_and_moves_only_selected_keys() {
         p.setValuesAtTimes([0,1,2], [95,60,35]);
         p.setSelectedAtKey(2, true);
         app.executeCommand(19);
-        [c.numLayers, p.numKeys, p.selectedKeys.join()];
+        [c.numLayers, p.numKeys, p.selectedKeys.join()].join("|");
     "#,
     );
-    assert_eq!(copied, json!([1, 3, "2"]));
+    assert_eq!(copied, "1|3|2");
     let pasted = call(
         r#"
         c.time = 3;
         app.executeCommand(20);
-        [c.numLayers, p.numKeys, p.keyTime(4), p.keyValue(4), p.selectedKeys.join()];
+        [c.numLayers, p.numKeys, p.keyTime(4), p.keyValue(4), p.selectedKeys.join()].join("|");
     "#,
     );
-    assert_eq!(pasted, json!([1, 4, 3, 60, "4"]));
+    assert_eq!(pasted, "1|4|3|60|4");
     let moved = call(
         r#"
         app.executeCommand(18);
         if (p.numKeys !== 3) throw Error("Cut");
         c.time = 4;
         app.executeCommand(20);
-        [c.numLayers,p.numKeys,p.keyTime(4),p.keyValue(4),p.keyTime(2),p.keyValue(2)];
+        [c.numLayers,p.numKeys,p.keyTime(4),p.keyValue(4),p.keyTime(2),p.keyValue(2)].join("|");
     "#,
     );
-    assert_eq!(moved, json!([1, 4, 4, 60, 1, 60]));
+    assert_eq!(moved, "1|4|4|60|1|60");
 }
 
 /// The numbers older scripts call menu commands by: the nine layer styles, read right after,
@@ -1894,10 +1894,10 @@ fn a_page_can_ask_for_the_pointer_without_running_a_command() {
         .run_script(
             json!({"session":"main","source":r#"
         var p = ScriptUI.environment.mousePosition;
-        [typeof p[0], typeof p[1], p.x === p[0], p.y === p[1]];"#}),
+        [typeof p[0], typeof p[1], p.x === p[0], p.y === p[1]].join("|");"#}),
             true,
         )
         .1;
     assert!(report["error"].is_null(), "{report}");
-    assert_eq!(report["result"], json!(["number", "number", true, true]));
+    assert_eq!(report["result"], "number|number|true|true");
 }
