@@ -187,5 +187,10 @@ crate-type = ["cdylib"]
 name = "frame_answers"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "session_answers"
+path = "examples/inquiry/entry.rs"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true
