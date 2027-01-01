@@ -1,0 +1,83 @@
+name: Check installed presets and script skills
+on:
+  push:
+    branches: [tmp/ext-data-linux18b]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_TERM_COLOR: never
+  BAE_LANG: en
+  BAE_LEVEL: high
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 135
+          persist-credentials: false
+      - run: |
+          rustup toolchain install || rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+          mkdir -p "$RUNNER_TEMP/proof" "$RUNNER_TEMP/home"
+          echo "BAE_HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "PROOF=$RUNNER_TEMP/proof" >> "$GITHUB_ENV"
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Before API 1.2 and baseline workbench timing
+        run: |
+          set -euo pipefail
+          file=crates/bae-plugin/tests/market_data.rs
+          cp "$file" "$RUNNER_TEMP/old.rs"
+          git restore --source=69c7e01e4d5 -- crates apps Cargo.toml Cargo.lock
+          sed '/^fn skills_clamp/,$d' "$RUNNER_TEMP/old.rs" | sed '${/^#\[test\]/d;}' > "$file"
+          if cargo test --locked -p bae-plugin --test market_data 2>&1 | tee "$PROOF/red.log"; then exit 1; fi
+          grep -F 'a data contribution must be installable' "$PROOF/red.log"
+          grep -F 'read-only skills must load' "$PROOF/red.log"
+          cat tools/ci/data_frame.rs >> crates/bae-ui/src/workbench/shortcuts/tests.rs
+          CASE=before cargo test --locked -p bae-ui --lib ext_data_frame_time -- --nocapture 2>&1 | tee "$PROOF/before.log"
+          test "$(grep -c DATA_FRAME "$PROOF/before.log")" = 6
+      - name: Public API and script permissions
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git restore -- crates apps Cargo.toml Cargo.lock
+          file=crates/bae-plugin/tests/market_data.rs
+          sed -i '/let before = run(&mut stage, "count").unwrap();/r tools/ci/agent_cost.rs' "$file"
+          cargo test --locked -p bae-plugin --test market_data -- --nocapture --test-threads=1 2>&1 | tee "$PROOF/api.log"
+          git restore -- "$file"
+          test "$(grep -c QUERY_GIB "$PROOF/api.log")" = 2
+          cargo test --locked -p bae-agent --lib data_skill_query -- --nocapture 2>&1 | tee "$PROOF/agent.log"
+      - name: Compare unextended idle workbench and Keyboard Shortcuts timing
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          cat tools/ci/data_frame.rs >> crates/bae-ui/src/workbench/shortcuts/tests.rs
+          CASE=after cargo test --locked -p bae-ui --lib -- ext_data_frame_time data_input_rules_for_layout data_json_keeps_field_and_encoding_errors data_menu_searches --nocapture --test-threads=1 2>&1 | tee "$PROOF/after.log"
+          test "$(grep -c DATA_FRAME "$PROOF/after.log")" = 6
+      - name: Validate expanded character and paragraph styles
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          python3 plugins/examples/data/make.py "$RUNNER_TEMP/style"
+          export EXAMPLE_GRAPHICS="$RUNNER_TEMP/style/essential-graphics/studio.mogrt"
+          cat tools/ci/mogrt.rs >> crates/bae-ui-motion/src/tests.rs
+          cargo test --locked -p bae-ui-motion --lib -- data_style_fields data_graphics_joins --nocapture 2>&1 | tee "$PROOF/style.log"
+      - name: Check changed crates
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          git restore -- crates apps Cargo.toml Cargo.lock
+          cargo clippy --locked -p bae-agent -p bae-model -p bae-i18n --all-targets --no-deps -- -D warnings 2>&1 | tee "$PROOF/clippy.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: data-inspection
+          path: ${{ runner.temp }}/proof
