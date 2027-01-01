@@ -684,6 +684,9 @@ pub fn system_ui_fonts() -> &'static [SystemFont] {
     &found_fonts().ui
 }
 
+#[cfg(test)]
+mod ink_cache;
+
 /// The fonts found on this system.
 struct Found {
     /// [`system_ui_fonts`].
