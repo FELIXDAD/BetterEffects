@@ -2214,6 +2214,83 @@ mod tests {
         assert_eq!(*h.state(), 2);
     }
 
+    #[test]
+    fn inline_dropdowns_fit_the_row_keep_the_cursor_and_leave_forms_alone() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut style = crate::skin::SkinStyle::CLASSIC;
+        style.parts.control_height = Some(25.0);
+        style.parts.dropdown = crate::skin::Dropdown::Flat;
+        theme::with_skin_style(style, || {
+            for h in [17.0, 25.0, 32.0] {
+                let slot = Rect::from_min_size(pos2(20.0, 31.0), vec2(80.0, h - 2.0));
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+                    let parent = dropdown(&mut cell, "parent", &mut 0, &["None"], slot.width());
+                    assert_eq!(parent.rect.height(), slot.height().min(25.0));
+                    assert_eq!(parent.rect.center(), slot.center());
+                    assert_eq!(parent.interact_rect, parent.rect);
+                    let row = slot.translate(vec2(0.0, 50.0));
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(row.with_max_x(480.0))
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    );
+                    let gaps = child.spacing().item_spacing.x;
+                    let first =
+                        grouped_dropdown(&mut child, Id::new("group"), &mut 0, &["A"], row.width());
+                    assert_eq!(first.rect, parent.rect.translate(vec2(0.0, 50.0)));
+                    let items = [Some("B")];
+                    let _ = menu_dropdown(
+                        &mut child,
+                        Id::new("menu"),
+                        "B",
+                        &items,
+                        row.width(),
+                        "Entry",
+                    );
+                    let _ = list_dropdown(
+                        &mut child,
+                        Id::new("one"),
+                        "B",
+                        Some(0),
+                        &items,
+                        row.width(),
+                        "First",
+                    );
+                    let _ = list_dropdown(
+                        &mut child,
+                        Id::new("two"),
+                        "B",
+                        Some(0),
+                        &items,
+                        row.width(),
+                        "Second",
+                    );
+                    assert_eq!(
+                        child.cursor().left(),
+                        row.left() + 4.0 * (row.width() + gaps)
+                    );
+                    let ordinary = dropdown(ui, "form", &mut 0, &["A"], 80.0);
+                    assert_eq!(ordinary.rect.height(), 25.0);
+                });
+                out.textures_delta.clear();
+                assert_eq!(out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect.center().y == slot.center().y + 50.0 && r.rect.height() == slot.height().min(25.0)
+                    && r.rect.width() == slot.width())).count(), 4);
+            }
+        });
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let slot = Rect::from_min_size(pos2(20.0, 31.0), vec2(80.0, 15.0));
+            let mut first = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+            let mut second = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+            let old = dropdown(&mut first, "classic", &mut 0, &["A"], slot.width());
+            let row = dropdown(&mut second, "row", &mut 0, &["A"], slot.width());
+            assert_eq!(row.rect, old.rect);
+            assert_eq!(row.interact_rect, old.interact_rect);
+        });
+        out.textures_delta.clear();
+    }
+
     /// Typing and pasting replace an opened value; a paste of something without text (artwork)
     /// leaves it.
     #[test]
