@@ -420,6 +420,27 @@ fn keep_default_camera(
 
 impl Command for SetCompSettings {
     type Params = CompSettingsParams;
+    bae_model::read_command_params!(CompSettingsParams {
+        comp,
+        name = default,
+        width = default,
+        height = default,
+        anchor = default,
+        pixel_aspect = default,
+        fps = default,
+        drop_frame = default,
+        resolution = default,
+        start_timecode = default,
+        duration = default,
+        bg_color = default,
+        shutter_angle = default,
+        shutter_phase = default,
+        samples_per_frame = default,
+        adaptive_sample_limit = default,
+        preserve_frame_rate = default,
+        preserve_resolution = default,
+        renderer = default,
+    });
     type Output = ();
     const ID: &'static str = "comp.set_settings";
     const TITLE: &'static str = "Composition Settings";
@@ -618,6 +639,7 @@ pub struct SetWorkAreaParams {
 
 impl Command for SetWorkArea {
     type Params = SetWorkAreaParams;
+    bae_model::read_command_params!(SetWorkAreaParams { comp, start = default, end = default });
     type Output = ();
     const ID: &'static str = "comp.set_work_area";
     const TITLE: &'static str = "Set Work Area";
@@ -801,6 +823,12 @@ pub struct PathOutput {
 
 impl Command for CreateFolder {
     type Params = CreateFolderParams;
+    bae_model::read_command_params!(CreateFolderParams {
+        items = default,
+        name = default,
+        parent = default,
+        label = default,
+    });
     type Output = PathOutput;
     const ID: &'static str = "folder.create";
     const TITLE: &'static str = "New Folder";
