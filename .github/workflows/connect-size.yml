@@ -1,0 +1,53 @@
+name: Measure embedding bae-hub
+on:
+  push:
+    branches: [tmp/connect-hub-bytes-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+jobs:
+  compare:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Compare release binaries on the same runner
+        run: |
+          git restore --source=HEAD^ --worktree -- crates/bae-shell/Cargo.toml apps/bae/src/main.rs
+          git rev-parse HEAD^
+          cargo xtask size --no-breakdown --json base.json
+          git restore --source=HEAD --worktree -- crates/bae-shell/Cargo.toml apps/bae/src/main.rs
+          cargo xtask size --no-breakdown --json embedded.json || test -s embedded.json
+          base="$(jq -er .bytes base.json)"
+          linked="$(jq -er .bytes embedded.json)"
+          echo "SIZE_RESULT $base $linked $((linked-base))"
+          echo "Base $base, embedded $linked, delta $((linked-base))" >> "$GITHUB_STEP_SUMMARY"
+          jq -e .pass embedded.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bytes-${{ matrix.target }}
+          retention-days: 7
+          path: |
+            base.json
+            embedded.json

@@ -17,6 +17,7 @@ profile-sync = ["bae-sync/test-nas", "bae-ui/profile-panels"]
 path = "../../apps/bae/src/main.rs"
 
 [dependencies]
+bae-hub = { path = "../../services/bae-hub" }
 anyhow.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap.workspace = true
@@ -100,8 +101,6 @@ cc.workspace = true
 [dev-dependencies]
 # Signs test extensions as ZXPSignCmd does (bae-cep's test key).
 bae-cep = { workspace = true, features = ["test-signing"] }
-# Two documents sharing a project through a running hub (document tests).
-bae-hub = { path = "../../services/bae-hub" }
 # Unpacks the .aep test fixtures of bae-interop-ae (already a workspace dependency).
 flate2.workspace = true
 # Glyph coverage test (ui_text.rs) reads font character maps; already linked through

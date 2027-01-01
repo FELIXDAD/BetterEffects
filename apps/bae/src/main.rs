@@ -64,6 +64,13 @@ use bae_app::AppBuilder;
 use bae_host::file_error;
 
 pub fn main() -> ExitCode {
+    // Keep the embedded server and its shutdown path reachable without running them.
+    fn measure(dir: std::path::PathBuf) {
+        if let Ok(hub) = bae_hub::start(bae_hub::HubConfig::new(dir)) {
+            hub.shutdown();
+        }
+    }
+    std::hint::black_box(measure as fn(std::path::PathBuf));
     #[cfg(windows)]
     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--bake-fxc"
