@@ -76,7 +76,6 @@ pub fn advise(package: &Package) -> Vec<Advice> {
         others_effects(package),
     ];
     let of = of.into_iter().chain(files(package));
-    let of = of.chain(skins(package));
     of.into_iter().flatten().collect()
 }
 
@@ -230,7 +229,6 @@ fn names(package: &Package) -> Vec<(&str, String)> {
     names.extend((m.effects.iter()).map(|e| (e.name.as_str(), format!("effect.{}", e.id))));
     names.extend((m.presets.iter()).map(|f| (f.name.as_str(), format!("preset.{}", f.id))));
     names.extend((m.templates.iter()).map(|f| (f.name.as_str(), format!("template.{}", f.id))));
-    names.extend((m.skins.iter()).map(|f| (f.name.as_str(), format!("skin.{}", f.id))));
     names.extend((m.commands.iter()).map(|c| (c.name.as_str(), format!("command.{}", c.id))));
     let automations = m.automations.iter();
     names.extend(automations.map(|a| (a.name.as_str(), format!("automation.{}", a.id))));
@@ -405,16 +403,18 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
         let wrong = all.iter().filter(|(name, size)| wrong(name, *size));
         wrong.map(|(name, _)| name.clone()).collect()
     };
+    let manifest = &package.manifest;
+    let has_a_use = |name: &str| contents::has_a_use(name) || contents::names(manifest, name);
     let say = |names: Vec<String>, text: &'static str| {
         (!names.is_empty()).then(|| said(text, &[("{names}", &listed(&names))], true))?
     };
     let mut advice = vec![
         say(
-            of(&|name, _| !contents::has_a_use(name)),
+            of(&|name, _| !has_a_use(name)),
             "A plug-in may not have files of this kind, and is not packed with them: {names}. Take them out of the folder.",
         ),
         say(
-            of(&|name, _| contents::has_a_use(name) && !contents::is_plain(name)),
+            of(&|name, _| has_a_use(name) && !contents::is_plain(name)),
             "Not every system can have a file of this name: {names}. Name it differently.",
         ),
     ];
@@ -435,28 +435,6 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
         }
     }
     advice
-}
-
-/// Colors of its skins that make text hard to read.
-fn skins(package: &Package) -> Vec<Option<Advice>> {
-    let Some(root) = &package.root else {
-        return Vec::new();
-    };
-    let of = package.manifest.skins.iter().map(|skin| {
-        let text = std::fs::read_to_string(root.join(&skin.file)).ok()?;
-        let hard = crate::skins::hard_to_read(&text);
-        let pairs = (hard.iter())
-            .map(|(text, ground, contrast)| format!("`{text}` / `{ground}` {contrast:.1}"));
-        let pairs = pairs.collect::<Vec<_>>().join(", ");
-        (!hard.is_empty()).then(|| {
-            said(
-                "Text of the skin “{name}” is hard to read. Its contrast must be 4.5 or more: {pairs}. Make one of the two colors lighter or darker.",
-                &[("{name}", &skin.name), ("{pairs}", &pairs)],
-                true,
-            )
-        })?
-    });
-    of.collect()
 }
 
 /// Of a plug-in that says it is for the market.
@@ -593,10 +571,6 @@ const ZH: &[(&str, &str)] = &[
     (
         "The market still needs the text of the licence: put it beside bae-plugin.toml, as a file named LICENSE.",
         "要上架还缺许可证全文：存成文件 LICENSE，和 bae-plugin.toml 放在一起。",
-    ),
-    (
-        "Text of the skin “{name}” is hard to read. Its contrast must be 4.5 or more: {pairs}. Make one of the two colors lighter or darker.",
-        "皮肤“{name}”里有文字看不清，对比度至少要 4.5：{pairs}。把两个颜色里的一个调亮或调暗。",
     ),
     (
         "These presets use an effect of another plug-in ({others}): {names}. Whoever does not have it sees nothing of them. Name it in bae-plugin.toml: below `[dependencies]` the line `\"{first}\" = \"^1.0\"`.",
