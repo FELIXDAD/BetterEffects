@@ -169,8 +169,15 @@ impl Mask {
         Value::FloatList(f)
     }
 
-    /// The cells inside `outline`, of a layer that spans `min .. max`.
-    fn from_outline(outline: &[DVec2], [min, max]: [DVec2; 2]) -> Mask {
+    /// AE stores the outline in layer pixels. Rasterizing against the
+    /// destination layer would clip a pasted shape or change its resolution.
+    fn from_outline(outline: &[DVec2]) -> Mask {
+        let (mut min, mut max) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
+        for &p in outline {
+            min = min.min(p);
+            max = max.max(p);
+        }
+        let (min, max) = (min.floor(), max.ceil());
         let size = (max - min).max(DVec2::ONE);
         let step = (size.max_element() / TRACE_CELLS).max(1.0);
         let (cols, rows) = (
@@ -364,7 +371,8 @@ pub fn mesh_for(
         // From AE, as it keeps them.
         Some(Value::Bytes(b)) => outlines_of_ae(b)
             .iter()
-            .map(|o| Mask::from_outline(o, bounds))
+            .filter(|o| o.len() >= 3 && o.iter().all(|p| p.is_finite()))
+            .map(|o| Mask::from_outline(o))
             .filter(|m| m.area() > 0.0)
             .collect(),
         Some(v) => match Mask::from_value(v) {
@@ -709,7 +717,11 @@ mod tests {
             }
         }
         let bounds = [DVec2::ZERO, DVec2::new(100.0, 60.0)];
-        let mesh = mesh_of(Some(&Value::Bytes(data.into())), bounds, 0.0, 10.0);
+        let outlines = Value::Bytes(data.into());
+        let mesh = mesh_of(Some(&outlines), bounds, 0.0, 10.0);
+        let copied = mesh_of(Some(&outlines), [DVec2::ZERO, DVec2::splat(18.)], 0.0, 10.0);
+        assert_eq!(copied.rest, mesh.rest);
+        assert_eq!(copied.tris, mesh.tris);
         let in_one = |p: &DVec2, left: f64| {
             p.x > left - 2.0 && p.x < left + 32.0 && (p.x - left) / 30.0 + p.y / 60.0 < 1.1
         };
