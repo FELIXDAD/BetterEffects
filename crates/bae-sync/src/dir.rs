@@ -6170,11 +6170,15 @@ mod tests {
         let path = t.log_path(&root());
         let before = fs::read(&path).unwrap();
         assert_eq!(quiet_scans(&mut t, &clock), 1);
-        let updates = tmp.path().join(UPDATES);
-        let offline = tmp.path().join("offline");
-        fs::rename(&updates, &offline).unwrap();
+        // The second verification loses the share after the export.
+        seam::set(|point, _| {
+            if point == seam::Point::FreshWrite {
+                test_fs::FAIL_NEXT_LOG_OPEN.set(true);
+            }
+        });
         assert!(t.send_snapshot_of(&root(), &doc));
-        fs::rename(&offline, &updates).unwrap();
+        seam::clear();
+        assert!(!test_fs::FAIL_NEXT_LOG_OPEN.get());
         assert_eq!(fs::read(&path).unwrap(), before);
         clock.advance(Duration::from_secs(30));
         assert_eq!(quiet_scans(&mut t, &clock), 1);
