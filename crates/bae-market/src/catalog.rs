@@ -96,8 +96,14 @@ impl Kind {
         let main = market.and_then(|market| market.kind.as_deref());
         let main = main.or_else(|| manifest.kinds().first().copied());
         let kind = Self::ALL.into_iter().find(|kind| main == Some(kind.id()));
-        // (A transition.)
-        kind.unwrap_or(Kind::Effect)
+        // The signed format-1 field stays readable by older clients. The
+        // first shelf carries the precise kind, including API 1.2 packages.
+        kind.unwrap_or(match main {
+            Some("panel" | "tool" | "agent-skill") => Self::Script,
+            Some("tutorial") => Self::Template,
+            Some("effect" | "transition") | None => Self::Effect,
+            _ => Self::Preset,
+        })
     }
 
     /// Its id in [`Catalog::groups`].
@@ -295,6 +301,13 @@ pub struct Listing {
 }
 
 impl Listing {
+    /// The principal shelf takes precedence over the original format-1 tag.
+    pub fn primary_kind(&self) -> &str {
+        self.shelves
+            .first()
+            .map_or_else(|| self.kind.id(), Shelf::kind)
+    }
+
     /// A website is the sole destination. It must not be mixed with installable packages.
     pub fn website(&self) -> Option<&str> {
         let url = self.site.as_deref()?;
@@ -578,6 +591,27 @@ pub(crate) mod tests {
             "summary": {"en": "Something for the picture."}, "author": {"name": "BAE"},
             "license": "Apache-2.0", "category": "stylize", "tags": ["print", "印刷"], "versions": versions,
         })
+    }
+
+    #[test]
+    fn principal_shelf_identifies_new_kinds_and_preserves_old_listings() {
+        let mut raw = listing("org.test.first", "First", "第一", &["1.0.0"]);
+        for id in [
+            "panel",
+            "tool",
+            "viewer-guide",
+            "agent-skill",
+            "picture",
+            "lut",
+            "skin",
+        ] {
+            raw["shelves"] = serde_json::json!([format!("{id}/general"), "effect/stylize"]);
+            let item: Listing = serde_json::from_value(raw.clone()).unwrap();
+            assert_eq!(item.primary_kind(), id);
+        }
+        raw["shelves"] = serde_json::json!([]);
+        let item: Listing = serde_json::from_value(raw).unwrap();
+        assert_eq!(item.primary_kind(), "effect");
     }
 
     fn catalog(number: u64) -> String {

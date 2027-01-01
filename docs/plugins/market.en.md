@@ -1,6 +1,6 @@
 # Plug-in market submission guide
 
-Guide version 1.0 · 2026-12-30 · For BAE 0.2.11 and later · [中文](market.md)
+Guide version 1.2 · 2027-01-01 · For BAE 0.2.18 and later · [中文](market.md)
 
 This guide tells you how to submit a plug-in to the plug-in market of BAE. Do the steps in section 3 in sequence. Each step is one action. After it, the guide tells you what you see.
 
@@ -33,22 +33,22 @@ If you do not understand a step, or you do not see what the guide says, tell us 
 | Project template | `[[template]]` | File ▸ New ▸ From Template |
 | Script tool | `[[command]]` | Animation ▸ Script Tools |
 
-0.1.3 You can register these kinds now. People cannot install them yet. We are working on them.
+0.1.3 BAE 0.2.18 adds the following kinds.
 
 | Kind | What it is |
 |---|---|
 | Font | `.ttf` and `.otf` files, for BAE only |
-| Skin | The colors of BAE's interface |
+| Skin | Colors, interface assets and motion |
 | AE plug-in | `.aex` and `.plugin` files |
 | AE script | `.jsx` files, script panels included |
 | AE extension panel | CEP extensions |
 | BAE extension | A new panel, or a replacement for one of BAE's tools. See [section 8](#8-bae-extensions) |
 
-0.1.4 You can also register LUTs, easing curves, workspaces, keyboard shortcuts, footage and more. See the [full table of kinds](market-kinds.md).
+0.1.4 For LUTs, easing curves, workspaces, shortcuts, footage and more, see the [table of kinds](market-kinds.md). Only formats and connections are registration-only.
 
 0.1.5 To register means to complete the form in 3.4. We record the plug-in. When a BAE version can install it, we tell you in the same place.
 
-0.1.6 You must not write a kind into the manifest if you can only register it. BAE 0.2.11 does not know it and refuses the full plug-in.
+0.1.6 Leave registration-only kinds out of the manifest. Website-only listings open the official site.
 
 ### 0.2 Words with a fixed meaning
 
@@ -166,7 +166,7 @@ You can use `after.png` as the cover. Save it as `images/cover.png` and change `
 
 ## 1 What you need
 
-1.1 BAE 0.2.11 or later. [Download it](https://github.com/FELIXDAD/BetterEffects/releases/latest).
+1.1 BAE 0.2.18 or later. [Download it](https://github.com/FELIXDAD/BetterEffects/releases/latest).
 
 1.2 A GitHub account. [Make one, it is free](https://github.com/signup).
 
@@ -190,7 +190,7 @@ The numbers do not change. Check results and reviews refer to them.
 
 2.1.3 The repository must be public. The source files of the plug-in must be in it.
 
-2.1.4 One plug-in can contain more than one kind. The market lists it as one kind only, in this order: script tool, effect, project template, animation preset.
+2.1.4 A package may appear in up to four places. Set the main kind in `[market]`.
 
 2.1.5 The plug-in must work immediately after the installation. It must not ask for a registration, a payment or another download. 2.13.3 is the exception.
 
@@ -203,7 +203,7 @@ The numbers do not change. Check results and reviews refer to them.
 | Top | `schema_version` | Always `1` |
 | `[plugin]` | `id` | The plug-in ID, see 2.3 |
 | `[plugin]` | `version` | The version number, see 2.9 |
-| `[plugin]` | `api` | Always `"1.0"` |
+| `[plugin]` | `api` | `"1.0"` for existing packages, `"1.1"` for file tables, `"1.2"` for extensions and data. For new contributions set `host = ">=0.2.18"`. |
 | `[plugin]` | `name` | The English name, see 2.4 |
 | `[plugin]` | `description` | One English sentence for the list |
 | `[plugin]` | `authors` | The author. The name is public |
@@ -275,7 +275,7 @@ The market shows the text of the manifest in this way:
 
 ### 2.5 Categories
 
-2.5.1 The `category` in `[market]` is the category in the market. It must be one of these words.
+2.5.1 For API 1.0 set `[market]` `category` to one of these words.
 
 | Write | Meaning | Write | Meaning |
 |---|---|---|---|
@@ -286,7 +286,7 @@ The market shows the text of the manifest in this way:
 | `generate` | Generate | `other` | Other |
 | `transition` | Transition | | |
 
-2.5.2 The [full table of kinds](market-kinds.md) has more categories. Write one of them into the form in 3.4. You must not write it into the manifest.
+2.5.2 For API 1.1 and later choose `kind` and `category` IDs from the [table](market-kinds.md). Use the same IDs on the form.
 
 2.5.3 The `category` in `[[effect]]` is the group in the Effect menu. It must be one of these.
 
@@ -411,7 +411,7 @@ The market shows the text of the manifest in this way:
 
 ### 2.13 Plug-ins without visible source code
 
-These rules are for `.aex`, `.plugin`, `.jsxbin` and minified CEP extensions. At this time, you can only register them.
+These rules are for `.aex`, `.plugin`, `.jsxbin` and minified CEP extensions. Only reviewed native plug-ins may be packaged. For closed scripts and minified panels, submit the official website.
 
 2.13.1 The author must register the plug-in, or its license must let other people share it.
 
@@ -508,7 +508,7 @@ soft-tint/
    bae --version
    ```
 
-   → You see `bae 0.2.11` or a higher number.
+   → You see `bae 0.2.18` or a higher number.
 
 4. Check the plug-in folder.
 
@@ -787,7 +787,7 @@ On the left is what BAE or the check says. On the right is the correction. `…`
 | E16 | “The menu given for … does not matter any more” | This is only a reminder. Change `menu` to `"Animation/Script Tools"` (2.12.6). |
 | E17 | “… in it is a kind of file no plug-in may have” | Remove the file from the plug-in folder (2.6.1). |
 | E18 | “not every system can have a file named …” | Change the file name (2.6.3). |
-| E19 | `it is for a newer BAE than …` | Write `"1.0"` for `api` (2.2.1), or update BAE. |
+| E19 | `it is for a newer BAE than …` | Check with a BAE version supporting that API (2.2.1). |
 | E26 | `param "…": default … is outside range […]` | Change `default` or `range`. The default value must be in the range. |
 
 ### 7.2 Install and release
@@ -820,32 +820,69 @@ If you change something in the package, pack it again, use a new version number,
 
 ## 8 BAE extensions
 
-A BAE extension adds a function to BAE itself. There are two kinds:
+One `.baeplugin` can provide panels, replacement tools, viewer guides and Agent skills. Use BAE 0.2.18 to check, pack and try it as described in section 3, then submit it. If you already registered, add the release, check output and test steps to the original issue.
 
-| Kind | What it does | Example |
-|---|---|---|
-| New panel | Adds a panel to Window ▸ Extensions | A node graph editor |
-| Replacement tool | Replaces one of BAE's own tools | A pen that draws B-splines |
+### 8.1 Entry points
 
-8.1 At this time, you can only register BAE extensions. When a BAE version can install them, we list them.
+This example adds a panel and a pen. Remove unused tables and permissions. For submission, complete the author, license and `[market]` fields in 2.2. Both `page` and `entry` are relative to the package root.
 
-8.2 The manifest and the interface are not decided yet. Do not make a package from a guess.
+```toml
+schema_version = 1
 
-8.3 You can register one now. Do 3.4 and select “BAE 扩展：加面板 / BAE extension: new panel” or “BAE 扩展：换工具 / BAE extension: replacement tool”.
+[plugin]
+id = "org.example.graph"
+name = "Graph"
+version = "1.0.0"
+api = "1.2"
+host = ">=0.2.18"
 
-8.4 You must tell us which functions it needs. Select them from this list:
+[permissions]
+project = "write"
+render = true
 
-| Function | Meaning |
+[[panel]]
+id = "graph"
+name = "Graph"
+page = "panel/index.html"
+
+[[tool]]
+id = "bspline"
+name = "B-Spline"
+replaces = "path.pen"
+entry = "tool.js"
+```
+
+### 8.2 Panels
+
+Open a panel from Window ▸ Extensions. Its page runs in the system WebView and calls the asynchronous `bae` interface. Node and Adobe scripting objects are unavailable. Undo belongs to the text field while typing and to BAE elsewhere. Group commands into a single undo step. Preview a drag, commit on release or cancel with Esc. BAE sends selection, time and project changes at most once per frame to visible panels.
+
+### 8.3 Preview and effects
+
+BAE draws a composition, layer, effect input or output, or shader output directly into the preview area. Tell BAE which regions a menu covers. Use `bae.frame` for pixel access, for example in a scope. The main preview has priority. The camera position, view matrix and projection matrix are available.
+
+Supply a parameter table and WGSL shader for a custom effect. Compilation errors include the line, column and reason. Replacing a definition preserves values, keyframes and expressions by parameter ID. Restoring a removed ID restores its data. Limit names to 31 characters and IDs to seven digits. Definitions may use up to 256 KB each and 1 MB total in an `.aep`. Shared definitions are stored once. The shader checks also apply when opening a project.
+
+### 8.4 Permissions
+
+| Operation | Declaration and limits |
 |---|---|
-| Read | The composition, the selected layers and effects, the parameters, the keyframes and the time |
-| Change | Run the commands of BAE. The user can undo each change |
-| See | Get one frame of a layer or an effect |
-| Make an effect | Give BAE a shader and a list of parameters, and get a real effect |
-| Store | Keep the data of the extension in the project |
+| Read compositions, selections, time, keyframes or evaluated values | `project = "read"` is the default |
+| Edit the project | `project = "write"`. BAE checks each command. |
+| Show previews or read pixels | `render = true` |
+| Define or replace effects | `effects = true`. Edits also require project write access. |
+| Store data with a project, layer or effect | `storage = true`, up to 256 KB per location and 1 MB per project |
+| Connect to a site | `network = ["https://example.com"]`. List only required origins. The default is offline. |
+| Open or save a file | `filesystem = ["read:user-picked", "write:user-picked"]`. Request only the direction you use. The system picker returns the name and contents to the page. |
 
-8.5 For a replacement tool, you must tell us which tool it replaces, and as what it stores the result. At this time, only one is open: the pen, for mask paths.
+### 8.5 Tools, guides and skills
 
-8.6 Section 6 also applies to extensions. We do not accept native code.
+Select the pen in the toolbar or Preferences ▸ Preview ▸ Built-in Replacements. Installing a tool leaves the active pen alone. The only supported `replaces` value is `path.pen`. The tool runs on a separate thread. It receives input in composition coordinates and the current path, and returns a regular Bézier path with guide lines and points. One drag makes one undo step. After an error or three consecutive calls over 50 ms, BAE restores its own pen. Editing the path elsewhere invalidates the saved control points.
+
+Use `[[viewer_guide]]` for static guides that appear only in the viewer. See [viewer tools](viewer-tools.en.md). [Agent skills](data.md) declare `agent = "read"` or `agent = "write"` under `[[command]]`. Project permissions still apply.
+
+### 8.6 Submission and updates
+
+List entry points, permissions and verification steps on the form. For tools, name the slot and the result saved. Section 6 also applies. Installation runs no code. Panels previously opened and saved in the workspace return after verification. Code updates require an Update click. Additional permissions require approval. Modified, disabled and withdrawn packages stay closed.
 
 ## Appendix A Checklist
 
@@ -863,7 +900,7 @@ A BAE extension adds a function to BAE itself. There are two kinds:
 
 ## Appendix B Samples
 
-All four samples are in [samples.zip](https://github.com/FELIXDAD/BetterEffects/raw/main/docs/plugins/samples.zip). You can also [see them on GitHub](samples). We checked, packed and installed them with BAE 0.2.11.
+All four samples are in [samples.zip](https://github.com/FELIXDAD/BetterEffects/raw/main/docs/plugins/samples.zip). You can also [see them on GitHub](samples). We checked, packed and installed them with BAE 0.2.18.
 
 Each sample has a `LICENSE`, an `images/cover.jpg` and a `locales/zh-CN.toml`. Below are only the other parts.
 
@@ -1025,3 +1062,4 @@ If the command has no parameters, `schemas/number.json` is:
 | Guide version | Date | What changed |
 |---|---|---|
 | 1.0 | 2026-12-30 | First version. You can submit effects, transitions, animation presets, project templates and script tools. You can register the other kinds. |
+| 1.2 | 2027-01-01 | BAE 0.2.18 extensions, data packages, footage and permissions. |
