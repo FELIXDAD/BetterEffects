@@ -1857,14 +1857,17 @@ impl Panel for CompositionViewer {
         }
         // The overlay and the rendered image must use the same uncommitted
         // values, even if the current time already has a cached frame.
-        let (scrub, editing) = {
+        let (scrub, editing, defer_mask) = {
             let s = session.lock();
             (
                 s.scrub.clone(),
                 s.key_preview.is_some() || s.remote_editing(),
+                s.defer_mask_preview,
             )
         };
+        let drawing_mask = !defer_mask && self.shape.as_ref().is_some_and(|d| d.previews_mask());
         let editing = editing
+            || drawing_mask
             || scrub.is_some()
             || self.nudge.is_some()
             || self.select.drag.is_some()
@@ -2269,6 +2272,13 @@ impl Panel for CompositionViewer {
             ..view
         };
         self.last_view = Some(view);
+        // A mask drag already underway needs no hit testing. Advance it
+        // before rendering so the picture and outline use the same path.
+        // On release keep showing that picture until mask.create runs.
+        let advanced = drawing_mask && ui.input(|i| i.pointer.primary_down());
+        if advanced {
+            shape_tool::follow(&mut self.shape, ui, &resp, cx, &session, &info, &view);
+        }
         // Double-clicking a shape tool button: a layer- or comp-sized shape.
         let tools = crate::tools::shared(cx.resources);
         let fill = tools.lock().fill_request.take();
@@ -2288,7 +2298,12 @@ impl Panel for CompositionViewer {
             // thread has made the next one.
             g.never_waits = true;
             // Edits render on the live thread, never on this one.
-            g.live_edit = editing.then(|| ui.input(|i| !i.raw.events.is_empty()));
+            g.draft_mask = self
+                .shape
+                .as_ref()
+                .filter(|_| drawing_mask)
+                .and_then(|d| d.mask_preview());
+            g.live_edit = editing.then(|| !drawing_mask && ui.input(|i| !i.raw.events.is_empty()));
             g.edit_overrides = if follow { edits } else { Vec::new() };
         }
         // Display colour management for every preview (stills, playback,
@@ -2898,19 +2913,26 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        shape_tool::frame(
-            &mut self.shape,
-            ui,
-            &resp,
-            cx,
-            &session,
-            &info,
-            &comp,
-            &view,
-            effective,
-            self.mask_start_color,
-            None,
-        );
+        if !advanced {
+            shape_tool::frame(
+                &mut self.shape,
+                ui,
+                &resp,
+                cx,
+                &session,
+                &info,
+                &comp,
+                &view,
+                effective,
+                self.mask_start_color,
+                None,
+            );
+            if !defer_mask && self.shape.as_ref().is_some_and(|d| d.previews_mask()) {
+                // A new drag starts after hit testing. Render its first position
+                // even if the pointer stops here.
+                ui.ctx().request_repaint();
+            }
+        }
         if let Some(d) = &self.shape {
             d.paint(&painter, &view);
         }

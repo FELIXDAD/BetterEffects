@@ -27,12 +27,21 @@ pub(crate) struct LiveScene {
     pub effects: Option<PreviewEffects>,
 }
 
+/// Only the new path crosses to the renderer. The shared evaluated comp
+/// stays untouched, even when it contains many layers.
+#[derive(Clone, PartialEq)]
+pub(crate) struct DraftMask {
+    pub layer: PrimPath,
+    pub shape: bae_model::BezierPath,
+}
+
 /// One frame to render: the comp evaluated with the dragged value (this
 /// thread converts it for the renderer, so the UI thread never does).
 pub(crate) struct LiveJob {
     pub scene: Arc<LiveScene>,
     /// Shared with the viewer that evaluated it (no copy per edit).
     pub comp: Arc<bae_anim::EvaluatedComp>,
+    pub draft_mask: Option<DraftMask>,
     /// A 3D view other than Active Camera.
     pub camera: Option<bae_render::Camera>,
     /// The dragged values (effects reading other frames and motion-blur
@@ -310,13 +319,30 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
             .anim
             .set_overrides(std::mem::take(&mut job.overrides));
         bae_render::CompEvaluator::set_image_samples(&mut engine.anim, job.samples.clone());
-        let rc = match engine.anim.convert(&stage, &job.comp, 0) {
+        let mut rc = match engine.anim.convert(&stage, &job.comp, 0) {
             Ok(rc) => with_camera(rc, job.camera),
             Err(e) => {
                 tracing::warn!("live preview: {e}");
                 continue;
             }
         };
+        if let Some(draft) = job.draft_mask.take()
+            && let Some(layer) = rc.layers.iter_mut().find(|l| l.path == draft.layer)
+            && let Ok(path) = draft.layer.child("masks")
+        {
+            // The folder itself cannot be an existing mask's path.
+            layer.masks.push(bae_render::RenderMask {
+                path,
+                shape: draft.shape,
+                mode: bae_render::MaskMode::Add,
+                inverted: false,
+                opacity: 1.0,
+                feather: [0.; 2],
+                expansion: 0.,
+                linear_falloff: false,
+                motion: Vec::new(),
+            });
+        }
         let converted = took.elapsed();
         if let Some(samples) = &job.samples
             && samples.has_requests()
