@@ -2,9 +2,10 @@
 use super::SkinStyle;
 
 pub(crate) fn apply(style: SkinStyle) {
-    crate::titlebar::bind_header(style);
+    let _ = style;
+    // Header
 
-    // Tabs
+    crate::dock::bind_tabs(style);
 
     // Button
 
