@@ -87,6 +87,15 @@ impl Skin {
         &mut self,
         mut load: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
     ) -> Result<(), String> {
+        self.load_resources_with(&mut load)
+    }
+
+    // Share validation, decoding and the content digest across resource sources.
+    #[inline(never)]
+    fn load_resources_with(
+        &mut self,
+        load: &mut dyn FnMut(&str, usize) -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
         let mut set = Resources::default();
         let mut digest = blake3::Hasher::new();
         if let Some(extra) = &self.extension {
@@ -221,6 +230,46 @@ mod tests {
                 .motion_only
         );
         assert_eq!(Skin::from_json(&skin.id, &skin.to_json()).unwrap(), skin);
+    }
+
+    #[test]
+    fn loading_a_skin_preserves_limits_order_and_the_last_complete_set() {
+        let text =
+            "skin_version = 2\n[icons]\nEye='icons/Eye.svg'\n[background]\nfile='background.png'";
+        let mut skin = Skin::from_toml("custom-1", text).unwrap();
+        let icon = b"<svg viewBox='0 0 16 16'><path d='M1 1L4 2L5 9Z'/></svg>";
+        let mut calls = Vec::new();
+        skin.load_resources(|name, max| {
+            calls.push((name.to_owned(), max));
+            Ok(if name == "icons/Eye.svg" {
+                icon.to_vec()
+            } else {
+                png(1)
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            calls,
+            [
+                (String::from("icons/Eye.svg"), 32 * 1024),
+                (String::from("background.png"), 8 * 1024 * 1024),
+            ]
+        );
+        let back = Skin::from_archive(&skin.id, &skin.export_bytes().unwrap()).unwrap();
+        assert!(!skin.resource_id().is_empty());
+        assert_eq!(back.resource_id(), skin.resource_id());
+        assert_eq!(back.resources.files, skin.resources.files);
+        let before = skin.resources.clone();
+        let err = skin
+            .load_resources(|name, _| {
+                if name == "background.png" {
+                    return Err("unavailable background".into());
+                }
+                Ok(icon.to_vec())
+            })
+            .unwrap_err();
+        assert_eq!(err, "unavailable background");
+        assert!(Arc::ptr_eq(&before, &skin.resources));
     }
 
     #[test]
