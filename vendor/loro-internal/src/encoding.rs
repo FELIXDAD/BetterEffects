@@ -617,6 +617,10 @@ pub fn update_of_blocks(update: &[u8], from: usize, to: usize) -> Vec<u8> {
     .expect("copying cannot fail")
 }
 
+/// BAE patch: an import slice includes its header and block lengths.
+/// A single indivisible value may exceed this limit.
+pub const IMPORT_BYTES: usize = 1 << 20;
+
 /// BAE patch: `update` with at most `max_ops` operations in a block. Loro
 /// starts a new one only after about 1400 (whatever the size of their values),
 /// which take milliseconds to import. The changes are the same, those over
@@ -641,15 +645,25 @@ pub fn update_in_small_blocks(update: Vec<u8>, max_ops: usize) -> LoroResult<Vec
     Ok(update_of_blocks(&ans, 0, ans.len()))
 }
 
+/// BAE patch: count encoded state sections from a short snapshot prefix.
+/// This is only a conservative allocation guard, never a validation of data.
+pub fn snapshot_state_size(prefix: &[u8], total: u64) -> Option<u64> {
+    let parsed = parse_header_and_body(prefix, false).ok()?;
+    if parsed.mode != EncodeMode::FastSnapshot {
+        return None;
+    }
+    let history = u32::from_le_bytes(parsed.body.get(..4)?.try_into().ok()?);
+    total.checked_sub((MIN_HEADER_SIZE + 12) as u64 + u64::from(history))
+}
+
 /// BAE patch: all changes of `snapshot` as an update, to import it into a
 /// document that has most of them in several steps: a snapshot is imported at
 /// once. With at most `max_ops` operations in a block, as
-/// [`update_in_small_blocks`]; but those with only what `known` has stay as
-/// they are, for Loro to skip them when the document has the same block.
+/// [`update_in_small_blocks`], including possibly known blocks.
 /// `None`: not a snapshot, or one without its whole history.
 pub fn update_of_snapshot(
     snapshot: &[u8],
-    known: &VersionVector,
+    _known: &VersionVector,
     max_ops: usize,
 ) -> LoroResult<Option<Vec<u8>>> {
     let parsed = parse_header_and_body(snapshot, true)?;
@@ -663,7 +677,6 @@ pub fn update_of_snapshot(
     let mut ans = Vec::with_capacity(snapshot.len());
     crate::oplog::write_blocks_of_snapshot(
         Bytes::copy_from_slice(history),
-        known,
         max_ops.max(1),
         &crate::arena::SharedArena::new(),
         &mut ans,
@@ -673,6 +686,15 @@ pub fn update_of_snapshot(
 
 /// BAE patch: where the blocks of an update start ([`update_of_blocks`]).
 pub const UPDATE_BLOCKS_START: usize = MIN_HEADER_SIZE;
+
+/// Cheap envelope check only. Always validate the snapshot before accepting it.
+pub fn is_shallow_snapshot(bytes: &[u8]) -> bool {
+    parse_header_and_body(bytes, false).is_ok_and(|header| {
+        header.mode == EncodeMode::FastSnapshot
+            && fast_snapshot::_decode_snapshot_meta_partial(header.body)
+                .is_ok_and(|(_, shallow)| shallow)
+    })
+}
 
 pub(crate) fn decode_snapshot(
     doc: &LoroDoc,

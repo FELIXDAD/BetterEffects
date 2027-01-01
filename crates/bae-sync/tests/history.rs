@@ -140,6 +140,57 @@ fn checkpoints_are_listed_renamed_saved_and_deleted() {
 }
 
 #[test]
+fn current_checkpoint_shares_only_the_committed_nodes() {
+    let (mut stage, mut history, alice, _) = two_versions();
+    let root = SublayerId::root();
+    let path = "/comps/main/layers/bg";
+    let meta = |name: &str| Op::SetMeta {
+        key: "marker".into(),
+        value: Some(name.into()),
+    };
+    edit(&mut stage, &alice, &root, meta("before"));
+    let cp = history
+        .create_checkpoint(&Line::Main, &stage, &alice, "same", "")
+        .unwrap();
+    let (size, replay) = bae_sync::history::view_sizes(&stage, Some(&cp.version));
+    assert!(size > 0 && size < bae_sync::history::PREPARE_LIMIT);
+    assert_eq!(replay, 0);
+    let before = stage.sublayer(&root).unwrap().spec(&p(path)).unwrap();
+    let held = history.view(&stage, &cp.id).unwrap();
+    assert!(std::ptr::eq(
+        before,
+        held.stage()
+            .sublayer(&root)
+            .unwrap()
+            .spec(&p(path))
+            .unwrap()
+    ));
+    stage
+        .preview(&alice, &|_| true, |tx| {
+            tx.apply(opacity(path, 1.0))?;
+            tx.apply(meta("preview"))
+        })
+        .unwrap();
+    let preview = history.view(&stage, &cp.id).unwrap();
+    let _ = stage.end_preview();
+    edit(&mut stage, &alice, &root, opacity(path, 5.0));
+    edit(&mut stage, &alice, &root, meta("after"));
+    let (size, replay) = bae_sync::history::view_sizes(&stage, Some(&cp.version));
+    assert!(replay > 0 && replay < size);
+    for view in [held, preview] {
+        assert_eq!(view.version(), &cp.version);
+        assert_eq!(
+            view.stage().sublayer(&root).unwrap().meta("marker"),
+            Some("before")
+        );
+        assert_eq!(
+            view.stage().prim(&p(path)).unwrap().value("opacity"),
+            Some(&Value::Float(80.0))
+        );
+    }
+}
+
+#[test]
 fn a_checkpoint_view_shows_the_project_as_it_was() {
     let (stage, history, ..) = two_versions();
     let v1 = &history.checkpoints(&Line::Main)[0];

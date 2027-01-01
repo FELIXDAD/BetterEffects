@@ -6,7 +6,8 @@
 
 | 群 | 群号 | 扫码加入 |
 | :---: | :---: | :---: |
-| **BAE 交流 1 群**<br><br>[加入](https://qm.qq.com/q/wgpptdayJM) | **1141870662** | <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/qq-group-1.png" alt="BAE 交流 1 群的二维码，群号 1141870662" width="260"></a> |
+| **BAE 交流 2 群**<br><br>[加入](https://qm.qq.com/q/HYsLePH8US) | **619894043** | <a href="https://qm.qq.com/q/HYsLePH8US"><img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/qq-group-2.png" alt="BAE 交流 2 群的二维码，群号 619894043" width="260"></a> |
+| **BAE 交流 1 群**（快满了）<br><br>[加入](https://qm.qq.com/q/wgpptdayJM) | **1141870662** | <a href="https://qm.qq.com/q/wgpptdayJM"><img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/qq-group-1.png" alt="BAE 交流 1 群的二维码，群号 1141870662" width="260"></a> |
 
 ## GitHub
 

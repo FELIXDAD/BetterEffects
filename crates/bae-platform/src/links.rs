@@ -24,11 +24,25 @@ pub const LICENSE: &str = "https://github.com/FELIXDAD/BetterEffects/blob/main/L
 pub const SITE: &str = "https://rimlight.studio/";
 /// What BAE is, shown in a few minutes (Bilibili, in Chinese).
 pub const VIDEO: &str = "https://www.bilibili.com/video/BV1cbSGz1EgS";
-/// The group of users on QQ: its name, its number, and what its picture
-/// (`assets/about/qq-group-1.png`) says to a camera.
-pub const QQ_GROUP_NAME: &str = "BAE 交流 1 群";
-pub const QQ_GROUP: &str = "1141870662";
-pub const JOIN_QQ_GROUP: &str = "https://qm.qq.com/q/wgpptdayJM";
+/// A BAE user group. About lists the groups in this order.
+pub struct QqGroup {
+    pub name: &'static str,
+    pub number: &'static str,
+    pub join: &'static str,
+}
+
+pub const QQ_GROUPS: [QqGroup; 2] = [
+    QqGroup {
+        name: "BAE 交流 2 群",
+        number: "619894043",
+        join: "https://qm.qq.com/q/HYsLePH8US",
+    },
+    QqGroup {
+        name: "BAE 交流 1 群",
+        number: "1141870662",
+        join: "https://qm.qq.com/q/wgpptdayJM",
+    },
+];
 
 /// How a plug-in is handed in to the plug-in market: the guide in the language with this BCP 47
 /// tag, or in English where nobody translated it.
@@ -74,15 +88,15 @@ mod tests {
     #[test]
     fn the_front_page_has_the_same_links() {
         let page = include_str!("../../../README.md");
-        for link in [
-            REPOSITORY,
-            SITE,
-            VIDEO,
-            QQ_GROUP,
-            QQ_GROUP_NAME,
-            JOIN_QQ_GROUP,
-        ] {
+        for link in [REPOSITORY, SITE, VIDEO] {
             assert!(page.contains(link), "README.md has no {link}");
+        }
+        for group in QQ_GROUPS {
+            let badge = page.lines().find(|line| line.contains(group.join)).unwrap();
+            assert!(
+                badge.contains(group.name) && badge.contains(group.number),
+                "{badge}"
+            );
         }
         if let Some(downloads) = DOWNLOADS {
             for readme in [page, include_str!("../../../README.en.md")] {
