@@ -503,6 +503,7 @@ mod nested_times;
 mod no_comp;
 mod numbers;
 mod outline;
+mod peer_progress;
 mod preview;
 mod reveal;
 mod reveal_keys;
