@@ -512,7 +512,7 @@ fn read_memory(h: *const c_void, out: &mut [u8]) -> bool {
     let size = out.len();
     let mut read = 0;
     // SAFETY: the OS checks the source in this process. The destination
-    // holds exactly one pointer, and the byte count is writable.
+    // slice holds exactly size bytes, and the byte count is writable.
     let ok = unsafe {
         ReadProcessMemory(
             GetCurrentProcess(),
