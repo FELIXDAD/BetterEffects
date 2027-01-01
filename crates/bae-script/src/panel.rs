@@ -36,6 +36,7 @@ pub fn classify(id: &str) -> Option<Result<(), &'static str>> {
         | "effect.remove_all"
         | "effect.reorder"
         | "effect.set_enabled"
+        | "effect.set_masks"
         | "folder.create"
         | "item.delete"
         | "item.duplicate"

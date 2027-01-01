@@ -1237,6 +1237,57 @@ impl bae_model::Command for ReorderEffects {
 
 // ---------------------------------------------------------------------------
 
+/// Replace all references in one transaction so deletion never exposes a
+/// partially shifted parade to renderers or to an undo step.
+pub struct SetEffectMasks;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetEffectMasksParams {
+    pub effect: PrimPath,
+    pub masks: Vec<PrimPath>,
+}
+
+impl bae_model::Command for SetEffectMasks {
+    type Params = SetEffectMasksParams;
+    type Output = ();
+    const ID: &'static str = "effect.set_masks";
+    const TITLE: &'static str = "Effect Mask References";
+    const DESCRIPTION: &'static str = "Set the ordered masks of an effect's compositing options.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
+        use bae_model::effect::mask_attr;
+        let layer = require_effect(tx.stage(), &p.effect)?;
+        ensure_unlocked(tx.stage(), [&layer])?;
+        let folder = child(&layer, "masks")?;
+        for mask in &p.masks {
+            if mask.parent().as_ref() != Some(&folder)
+                || !tx
+                    .stage()
+                    .prim(mask)
+                    .is_some_and(|m| m.is_a(&PrimType::MASK))
+            {
+                return Err(fail("an effect mask must belong to its own layer"));
+            }
+        }
+        let count = p.masks.len();
+        for (i, mask) in p.masks.into_iter().enumerate() {
+            set(tx, &p.effect, &mask_attr(i), Value::PrimRef(mask))?;
+        }
+        for i in count.. {
+            let attr = mask_attr(i);
+            if !tx
+                .stage()
+                .prim(&p.effect)
+                .is_some_and(|e| e.value(&attr).is_some())
+            {
+                break;
+            }
+            tx.clear_attr(&p.effect, &attr)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct SetEffectsEnabled;
 
 #[derive(Deserialize, JsonSchema)]
@@ -1648,6 +1699,7 @@ fn register(r: &mut CommandRegistry, defs: Arc<Registry<EffectDef>>) -> bae_inte
         r.register(RemoveAllEffects),
         r.register(ReorderEffects),
         r.register(SetEffectsEnabled),
+        r.register(SetEffectMasks),
         r.register(AudioAmplitude { defs: defs.clone() }),
         r.register(crate::point_nulls::NullControllers { defs: defs.clone() }),
         r.register(ResetEffects::new(defs.clone())),
