@@ -4,6 +4,7 @@ mod actions;
 mod call_system_tests;
 #[cfg(test)]
 mod footage_tests;
+mod frame_jobs;
 mod sockets;
 #[cfg(test)]
 pub(crate) mod test_app;
@@ -249,6 +250,7 @@ struct State {
     gpu_source: Mutex<Option<GpuSource>>,
     /// The renderer scripts draw with.
     sampler: Mutex<Option<Sampler>>,
+    frames: frame_jobs::Jobs,
     /// Layer sources (shape layers …) and effects other modules registered,
     /// as the viewer draws with them.
     sources: Mutex<Option<Arc<bae_app::Registry<dyn bae_render::SourceProvider>>>>,
@@ -348,6 +350,7 @@ impl Desktop {
             gpu: Mutex::default(),
             gpu_source: Mutex::default(),
             sampler: Mutex::default(),
+            frames: Default::default(),
             sources: Mutex::default(),
             effects: Mutex::default(),
             actions: Mutex::default(),
@@ -483,9 +486,9 @@ impl Desktop {
 
     /// A frame for an AE plug-in that asks for one, of a comp, of a piece of footage (`item`),
     /// or of a comp's `layer` in its own space with its masks and its first `effects` effects:
-    /// its working values, straight RGBA with 8 bits a channel or numbers of 32, to a file. How
+    /// its working values, straight RGBA with 8 bits a channel or numbers of 32. How
     /// large it is, and where its upper left corner is.
-    fn frame_pixels(&self, stage: &Stage, args: &Value) -> Result<Value> {
+    fn frame_pixels(&self, stage: &Stage, args: &Value) -> Result<frame_jobs::Picture> {
         bae_text::read_font_names();
         let number = |name: &str| args[name].as_f64().ok_or("expected a number");
         let path_of = |name: &str| {
@@ -516,7 +519,6 @@ impl Desktop {
             anim.convert(stage, &one, 0)
         };
         let resolution = bae_render::Resolution::Custom(number("every")? as u32);
-        let path = self.output(Path::new(args["path"].as_str().ok_or("expected a file")?));
         let eight = crate::project::render_depth(stage) == bae_render::BitDepth::Bpc8;
         let (size, bytes) = if number("bits")? as u32 == 8 {
             let image = self.drawn(stage, look, resolution, |engine, frame| {
@@ -548,9 +550,8 @@ impl Desktop {
                 Ok((frame.image.texel_size(), bytes))
             })?
         };
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         let corner = corner.get();
-        Ok(json!([size[0], size[1], corner.x, corner.y]))
+        Ok((json!([size[0], size[1], corner.x, corner.y]), bytes))
     }
 
     /// What a comp or a piece of footage (`item`) sounds like, for an AE plug-in that asks:
@@ -1247,7 +1248,7 @@ impl bae_script::ScriptApplication for Desktop {
             "projectDirty" => Ok(json!(self.0.project.dirty())),
             "memoryInUse" => Ok(json!(bae_platform::memory::resident_bytes().unwrap_or(0))),
             "saveFrameToPng" => self.save_frame(stage, args),
-            "framePixels" => self.frame_pixels(stage, args),
+            "framePixels" | "beginFrame" | "takeFrame" => self.plugin_frame(stage, op, args),
             "itemSound" => self.item_sound(stage, args),
             "scene" => self.scene(stage, args),
             "quit" => self.post(bae_ui::Invocation::new(bae_ui::action::ids::QUIT)),
