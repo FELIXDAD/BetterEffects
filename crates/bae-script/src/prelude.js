@@ -1280,6 +1280,8 @@
       return best;
     },
     setInterpolationTypeAtKey: function (i, inType, outType) {
+      if (!this.isInterpolationTypeValid(inType) || (outType !== undefined && !this.isInterpolationTypeValid(outType)))
+        throw new RangeError("invalid keyframe interpolation for this property");
       var name = function (t) {
         if (!INTERP[t]) throw new RangeError("invalid keyframe interpolation");
         return INTERP[t];
@@ -1364,9 +1366,10 @@
     return way;
   }
   // A linear segment's speed per ease dimension: one along the path for a place, for a colour one in
-  // steps of 255, for a path 1 whatever the time.
-  function segmentSpeeds(a, b, dims, type) {
-    if (type === "SHAPE") return [1];
+  // steps of 255, for a path or 3D orientation one unit of progress.
+  function segmentSpeeds(a, b, dims, p) {
+    var type = propInfo(p).valueType;
+    if (type === "SHAPE" || p._a === "transform:orientation") return [1];
     var dt = b.time - a.time, va = [].concat(a.value), vb = [].concat(b.value);
     if (type === "COLOR") return [wayBetween(va, [], [], vb) * 255 / dt];
     if (dims === 1 && va.length > 1) return [wayBetween(va, a.spatial_out || [], b.spatial_in || [], vb) / dt];
@@ -1392,13 +1395,18 @@
     // neighbours' slope); without one it reads as the curve uses it, 0 and
     // 33.33%.
     Property.prototype["key" + side + "TemporalEase"] = function (i) {
+      // AE gives these hold-only properties zero influence as well as zero speed.
+      if (this._a === "marker" || this._a === "text:source") {
+        this.keyTime(i);
+        return [readEase(0, 0)];
+      }
       var k = keyData(this, i, "key" + side + "TemporalEase"), e = k["ease_" + field], type = interpolationOf(this, k, field);
       // (An ease from before the side was made linear or hold is none any more.)
       if (e.length && type === "bezier") return e.slice(0, k.dimensions).map(function (v) { return readEase(v.speed, v.influence); });
       var keys = keysOf(this);
       var a = side === "In" ? member(keys, i - 2) : k, b = side === "In" ? k : member(keys, i);
       var speeds = type === "linear" && a && b && a.interp_out !== "hold" && b.interp_in !== "hold"
-        ? segmentSpeeds(a, b, k.dimensions, propInfo(this).valueType) : [];
+        ? segmentSpeeds(a, b, k.dimensions, this) : [];
       var influence = type === "bezier" ? 100 / 3 : 100 / 6;
       return Array.from({length: k.dimensions}, function (_, d) {
         return readEase(speeds[d] || 0, influence);
@@ -1435,7 +1443,7 @@
   // A Dropdown Menu Control's own menu items (`menu_items` on the effect, a
   // JSON list; Effect Controls shows them).
   Property.prototype.setPropertyParameters = function (items) {
-    if (this._a !== "param:0001" || !this._parent || this._parent.matchName !== "ADBE Dropdown Control")
+    if (!this.isDropdownEffect)
       throw new Error("setPropertyParameters only sets a Dropdown Menu Control's menu");
     var list = Array.prototype.map.call(items, String);
     if (!list.length) throw new RangeError("a menu needs at least one item");
@@ -1553,7 +1561,8 @@
     };
     p.setValueAtKey = function (i, v) { p.setValueAtTime(p.keyTime(i), v); };
     p.removeKey = function (i) { H("invoke", {id: "marker.delete", params: {markers: [at(i).path]}}); };
-    // (Which markers a script selects only it knows.)
+    // Composition markers have no layer row. Layer markers share the
+    // timeline's selection across scripts, ScriptUI and CEP sessions.
     function chosen() {
       if (!markersChosen.has(owner._p)) markersChosen.set(owner._p, new Set());
       return markersChosen.get(owner._p);
@@ -1563,10 +1572,15 @@
       if (!(i >= 1 && i <= count)) g.__refuse(name, 1, "Value " + i + " out of range 1 to " + count + ".");
       return at(i).path;
     }
-    p.keySelected = function (i) { return chosen().has(key("keySelected", i)); };
+    p.keySelected = function (i) {
+      var path = key("keySelected", i);
+      return owner instanceof Layer ? H("groupSelected", {path: path}) : chosen().has(path);
+    };
     p.setSelectedAtKey = function (i, on) {
-      if (on) chosen().add(key("setSelectedAtKey", i));
-      else chosen().delete(key("setSelectedAtKey", i));
+      var path = key("setSelectedAtKey", i);
+      if (owner instanceof Layer) H("selectGroup", {path: path, value: !!on});
+      else if (on) chosen().add(path);
+      else chosen().delete(path);
     };
     Object.defineProperty(p, "selectedKeys", { get: function () {
       var out = [];
@@ -2084,6 +2098,15 @@
     });
     hide(eg, "_path", e.path);
     hide(eg, "_also", e.also);
+    // AE exposes a dropdown's instance ID on both the group and its menu.
+    // Keep the registered name for lookup and for isDropdownEffect.
+    if (e.matchName === "ADBE Dropdown Control") {
+      hide(eg, "_alias", [e.matchName.toLowerCase()]);
+      Object.defineProperty(eg, "matchName", {get: function () {
+        var menu = effectInfo(e.path).params[0];
+        return menu && /^Pseudo\/@@.+-0001$/.test(menu.matchName) ? menu.matchName.slice(0, -5) : e.matchName;
+      }});
+    }
     // The mask the effect is limited to (Compositing Options), by its place on the layer, 0
     // for none; with `place` another. AE's plug-ins have words for it, scripts have none.
     hide(eg, "__mask", function (place) {
