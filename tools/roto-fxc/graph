@@ -1,0 +1,1659 @@
+mode fp32
+empty rgb 1048576
+empty info 160
+empty seed 262144
+empty bits 259200
+empty bank 8947712
+empty start 1048576
+empty low 65536
+empty dense 1048576
+data static.patch 589824 data/ready.f16 0 expand
+data image_encoder.trunk.patch_embed.proj.bias 768 data/ready.f16 294912 expand
+data static.pos 786432 data/ready.f16 295296 expand
+data image_encoder.trunk.blocks.0.norm1.weight 768 data/ready.f16 688512 expand
+data image_encoder.trunk.blocks.0.norm1.bias 768 data/ready.f16 688896 expand
+data image_encoder.trunk.blocks.0.attn.qkv.weight 442368 data/ready.f16 689280 expand
+data image_encoder.trunk.blocks.0.attn.qkv.bias 2304 data/ready.f16 910464 expand
+data image_encoder.trunk.blocks.0.attn.proj.weight 147456 data/ready.f16 911616 expand
+data image_encoder.trunk.blocks.0.attn.proj.bias 768 data/ready.f16 985344 expand
+data image_encoder.trunk.blocks.0.norm2.weight 768 data/ready.f16 985728 expand
+data image_encoder.trunk.blocks.0.norm2.bias 768 data/ready.f16 986112 expand
+data image_encoder.trunk.blocks.0.mlp.layers.0.weight 589824 data/ready.f16 986496 expand
+data image_encoder.trunk.blocks.0.mlp.layers.0.bias 3072 data/ready.f16 1281408 expand
+data image_encoder.trunk.blocks.0.mlp.layers.1.weight 589824 data/ready.f16 1282944 expand
+data image_encoder.trunk.blocks.0.mlp.layers.1.bias 768 data/ready.f16 1577856 expand
+data image_encoder.trunk.blocks.1.norm1.weight 768 data/ready.f16 1578240 expand
+data image_encoder.trunk.blocks.1.norm1.bias 768 data/ready.f16 1578624 expand
+data image_encoder.trunk.blocks.1.attn.qkv.weight 442368 data/ready.f16 1579008 expand
+data image_encoder.trunk.blocks.1.attn.qkv.bias 2304 data/ready.f16 1800192 expand
+data image_encoder.trunk.blocks.1.attn.proj.weight 147456 data/ready.f16 1801344 expand
+data image_encoder.trunk.blocks.1.attn.proj.bias 768 data/ready.f16 1875072 expand
+data image_encoder.trunk.blocks.1.norm2.weight 768 data/ready.f16 1875456 expand
+data image_encoder.trunk.blocks.1.norm2.bias 768 data/ready.f16 1875840 expand
+data image_encoder.trunk.blocks.1.mlp.layers.0.weight 589824 data/ready.f16 1876224 expand
+data image_encoder.trunk.blocks.1.mlp.layers.0.bias 3072 data/ready.f16 2171136 expand
+data image_encoder.trunk.blocks.1.mlp.layers.1.weight 589824 data/ready.f16 2172672 expand
+data image_encoder.trunk.blocks.1.mlp.layers.1.bias 768 data/ready.f16 2467584 expand
+data image_encoder.trunk.blocks.2.norm1.weight 768 data/ready.f16 2467968 expand
+data image_encoder.trunk.blocks.2.norm1.bias 768 data/ready.f16 2468352 expand
+data image_encoder.trunk.blocks.2.attn.qkv.weight 442368 data/ready.f16 2468736 expand
+data image_encoder.trunk.blocks.2.attn.qkv.bias 2304 data/ready.f16 2689920 expand
+data image_encoder.trunk.blocks.2.attn.proj.weight 147456 data/ready.f16 2691072 expand
+data image_encoder.trunk.blocks.2.attn.proj.bias 768 data/ready.f16 2764800 expand
+data image_encoder.trunk.blocks.2.norm2.weight 768 data/ready.f16 2765184 expand
+data image_encoder.trunk.blocks.2.norm2.bias 768 data/ready.f16 2765568 expand
+data image_encoder.trunk.blocks.2.mlp.layers.0.weight 589824 data/ready.f16 2765952 expand
+data image_encoder.trunk.blocks.2.mlp.layers.0.bias 3072 data/ready.f16 3060864 expand
+data image_encoder.trunk.blocks.2.mlp.layers.1.weight 589824 data/ready.f16 3062400 expand
+data image_encoder.trunk.blocks.2.mlp.layers.1.bias 768 data/ready.f16 3357312 expand
+data image_encoder.trunk.blocks.3.norm1.weight 768 data/ready.f16 3357696 expand
+data image_encoder.trunk.blocks.3.norm1.bias 768 data/ready.f16 3358080 expand
+data image_encoder.trunk.blocks.3.attn.qkv.weight 442368 data/ready.f16 3358464 expand
+data image_encoder.trunk.blocks.3.attn.qkv.bias 2304 data/ready.f16 3579648 expand
+data image_encoder.trunk.blocks.3.attn.proj.weight 147456 data/ready.f16 3580800 expand
+data image_encoder.trunk.blocks.3.attn.proj.bias 768 data/ready.f16 3654528 expand
+data image_encoder.trunk.blocks.3.norm2.weight 768 data/ready.f16 3654912 expand
+data image_encoder.trunk.blocks.3.norm2.bias 768 data/ready.f16 3655296 expand
+data image_encoder.trunk.blocks.3.mlp.layers.0.weight 589824 data/ready.f16 3655680 expand
+data image_encoder.trunk.blocks.3.mlp.layers.0.bias 3072 data/ready.f16 3950592 expand
+data image_encoder.trunk.blocks.3.mlp.layers.1.weight 589824 data/ready.f16 3952128 expand
+data image_encoder.trunk.blocks.3.mlp.layers.1.bias 768 data/ready.f16 4247040 expand
+data image_encoder.trunk.blocks.4.norm1.weight 768 data/ready.f16 4247424 expand
+data image_encoder.trunk.blocks.4.norm1.bias 768 data/ready.f16 4247808 expand
+data image_encoder.trunk.blocks.4.attn.qkv.weight 442368 data/ready.f16 4248192 expand
+data image_encoder.trunk.blocks.4.attn.qkv.bias 2304 data/ready.f16 4469376 expand
+data image_encoder.trunk.blocks.4.attn.proj.weight 147456 data/ready.f16 4470528 expand
+data image_encoder.trunk.blocks.4.attn.proj.bias 768 data/ready.f16 4544256 expand
+data image_encoder.trunk.blocks.4.norm2.weight 768 data/ready.f16 4544640 expand
+data image_encoder.trunk.blocks.4.norm2.bias 768 data/ready.f16 4545024 expand
+data image_encoder.trunk.blocks.4.mlp.layers.0.weight 589824 data/ready.f16 4545408 expand
+data image_encoder.trunk.blocks.4.mlp.layers.0.bias 3072 data/ready.f16 4840320 expand
+data image_encoder.trunk.blocks.4.mlp.layers.1.weight 589824 data/ready.f16 4841856 expand
+data image_encoder.trunk.blocks.4.mlp.layers.1.bias 768 data/ready.f16 5136768 expand
+data image_encoder.trunk.blocks.5.norm1.weight 768 data/ready.f16 5137152 expand
+data image_encoder.trunk.blocks.5.norm1.bias 768 data/ready.f16 5137536 expand
+data image_encoder.trunk.blocks.5.attn.qkv.weight 442368 data/ready.f16 5137920 expand
+data image_encoder.trunk.blocks.5.attn.qkv.bias 2304 data/ready.f16 5359104 expand
+data image_encoder.trunk.blocks.5.attn.proj.weight 147456 data/ready.f16 5360256 expand
+data image_encoder.trunk.blocks.5.attn.proj.bias 768 data/ready.f16 5433984 expand
+data image_encoder.trunk.blocks.5.norm2.weight 768 data/ready.f16 5434368 expand
+data image_encoder.trunk.blocks.5.norm2.bias 768 data/ready.f16 5434752 expand
+data image_encoder.trunk.blocks.5.mlp.layers.0.weight 589824 data/ready.f16 5435136 expand
+data image_encoder.trunk.blocks.5.mlp.layers.0.bias 3072 data/ready.f16 5730048 expand
+data image_encoder.trunk.blocks.5.mlp.layers.1.weight 589824 data/ready.f16 5731584 expand
+data image_encoder.trunk.blocks.5.mlp.layers.1.bias 768 data/ready.f16 6026496 expand
+data image_encoder.trunk.blocks.6.norm1.weight 768 data/ready.f16 6026880 expand
+data image_encoder.trunk.blocks.6.norm1.bias 768 data/ready.f16 6027264 expand
+data image_encoder.trunk.blocks.6.attn.qkv.weight 442368 data/ready.f16 6027648 expand
+data image_encoder.trunk.blocks.6.attn.qkv.bias 2304 data/ready.f16 6248832 expand
+data image_encoder.trunk.blocks.6.attn.proj.weight 147456 data/ready.f16 6249984 expand
+data image_encoder.trunk.blocks.6.attn.proj.bias 768 data/ready.f16 6323712 expand
+data image_encoder.trunk.blocks.6.norm2.weight 768 data/ready.f16 6324096 expand
+data image_encoder.trunk.blocks.6.norm2.bias 768 data/ready.f16 6324480 expand
+data image_encoder.trunk.blocks.6.mlp.layers.0.weight 589824 data/ready.f16 6324864 expand
+data image_encoder.trunk.blocks.6.mlp.layers.0.bias 3072 data/ready.f16 6619776 expand
+data image_encoder.trunk.blocks.6.mlp.layers.1.weight 589824 data/ready.f16 6621312 expand
+data image_encoder.trunk.blocks.6.mlp.layers.1.bias 768 data/ready.f16 6916224 expand
+data image_encoder.trunk.blocks.7.norm1.weight 768 data/ready.f16 6916608 expand
+data image_encoder.trunk.blocks.7.norm1.bias 768 data/ready.f16 6916992 expand
+data image_encoder.trunk.blocks.7.attn.qkv.weight 442368 data/ready.f16 6917376 expand
+data image_encoder.trunk.blocks.7.attn.qkv.bias 2304 data/ready.f16 7138560 expand
+data image_encoder.trunk.blocks.7.attn.proj.weight 147456 data/ready.f16 7139712 expand
+data image_encoder.trunk.blocks.7.attn.proj.bias 768 data/ready.f16 7213440 expand
+data image_encoder.trunk.blocks.7.norm2.weight 768 data/ready.f16 7213824 expand
+data image_encoder.trunk.blocks.7.norm2.bias 768 data/ready.f16 7214208 expand
+data image_encoder.trunk.blocks.7.mlp.layers.0.weight 589824 data/ready.f16 7214592 expand
+data image_encoder.trunk.blocks.7.mlp.layers.0.bias 3072 data/ready.f16 7509504 expand
+data image_encoder.trunk.blocks.7.mlp.layers.1.weight 589824 data/ready.f16 7511040 expand
+data image_encoder.trunk.blocks.7.mlp.layers.1.bias 768 data/ready.f16 7805952 expand
+data image_encoder.trunk.blocks.8.norm1.weight 768 data/ready.f16 7806336 expand
+data image_encoder.trunk.blocks.8.norm1.bias 768 data/ready.f16 7806720 expand
+data image_encoder.trunk.blocks.8.attn.qkv.weight 442368 data/ready.f16 7807104 expand
+data image_encoder.trunk.blocks.8.attn.qkv.bias 2304 data/ready.f16 8028288 expand
+data image_encoder.trunk.blocks.8.attn.proj.weight 147456 data/ready.f16 8029440 expand
+data image_encoder.trunk.blocks.8.attn.proj.bias 768 data/ready.f16 8103168 expand
+data image_encoder.trunk.blocks.8.norm2.weight 768 data/ready.f16 8103552 expand
+data image_encoder.trunk.blocks.8.norm2.bias 768 data/ready.f16 8103936 expand
+data image_encoder.trunk.blocks.8.mlp.layers.0.weight 589824 data/ready.f16 8104320 expand
+data image_encoder.trunk.blocks.8.mlp.layers.0.bias 3072 data/ready.f16 8399232 expand
+data image_encoder.trunk.blocks.8.mlp.layers.1.weight 589824 data/ready.f16 8400768 expand
+data image_encoder.trunk.blocks.8.mlp.layers.1.bias 768 data/ready.f16 8695680 expand
+data image_encoder.trunk.blocks.9.norm1.weight 768 data/ready.f16 8696064 expand
+data image_encoder.trunk.blocks.9.norm1.bias 768 data/ready.f16 8696448 expand
+data image_encoder.trunk.blocks.9.attn.qkv.weight 442368 data/ready.f16 8696832 expand
+data image_encoder.trunk.blocks.9.attn.qkv.bias 2304 data/ready.f16 8918016 expand
+data image_encoder.trunk.blocks.9.attn.proj.weight 147456 data/ready.f16 8919168 expand
+data image_encoder.trunk.blocks.9.attn.proj.bias 768 data/ready.f16 8992896 expand
+data image_encoder.trunk.blocks.9.norm2.weight 768 data/ready.f16 8993280 expand
+data image_encoder.trunk.blocks.9.norm2.bias 768 data/ready.f16 8993664 expand
+data image_encoder.trunk.blocks.9.mlp.layers.0.weight 589824 data/ready.f16 8994048 expand
+data image_encoder.trunk.blocks.9.mlp.layers.0.bias 3072 data/ready.f16 9288960 expand
+data image_encoder.trunk.blocks.9.mlp.layers.1.weight 589824 data/ready.f16 9290496 expand
+data image_encoder.trunk.blocks.9.mlp.layers.1.bias 768 data/ready.f16 9585408 expand
+data image_encoder.trunk.blocks.10.norm1.weight 768 data/ready.f16 9585792 expand
+data image_encoder.trunk.blocks.10.norm1.bias 768 data/ready.f16 9586176 expand
+data image_encoder.trunk.blocks.10.attn.qkv.weight 442368 data/ready.f16 9586560 expand
+data image_encoder.trunk.blocks.10.attn.qkv.bias 2304 data/ready.f16 9807744 expand
+data image_encoder.trunk.blocks.10.attn.proj.weight 147456 data/ready.f16 9808896 expand
+data image_encoder.trunk.blocks.10.attn.proj.bias 768 data/ready.f16 9882624 expand
+data image_encoder.trunk.blocks.10.norm2.weight 768 data/ready.f16 9883008 expand
+data image_encoder.trunk.blocks.10.norm2.bias 768 data/ready.f16 9883392 expand
+data image_encoder.trunk.blocks.10.mlp.layers.0.weight 589824 data/ready.f16 9883776 expand
+data image_encoder.trunk.blocks.10.mlp.layers.0.bias 3072 data/ready.f16 10178688 expand
+data image_encoder.trunk.blocks.10.mlp.layers.1.weight 589824 data/ready.f16 10180224 expand
+data image_encoder.trunk.blocks.10.mlp.layers.1.bias 768 data/ready.f16 10475136 expand
+data image_encoder.trunk.blocks.11.norm1.weight 768 data/ready.f16 10475520 expand
+data image_encoder.trunk.blocks.11.norm1.bias 768 data/ready.f16 10475904 expand
+data image_encoder.trunk.blocks.11.attn.qkv.weight 442368 data/ready.f16 10476288 expand
+data image_encoder.trunk.blocks.11.attn.qkv.bias 2304 data/ready.f16 10697472 expand
+data image_encoder.trunk.blocks.11.attn.proj.weight 147456 data/ready.f16 10698624 expand
+data image_encoder.trunk.blocks.11.attn.proj.bias 768 data/ready.f16 10772352 expand
+data image_encoder.trunk.blocks.11.norm2.weight 768 data/ready.f16 10772736 expand
+data image_encoder.trunk.blocks.11.norm2.bias 768 data/ready.f16 10773120 expand
+data image_encoder.trunk.blocks.11.mlp.layers.0.weight 589824 data/ready.f16 10773504 expand
+data image_encoder.trunk.blocks.11.mlp.layers.0.bias 3072 data/ready.f16 11068416 expand
+data image_encoder.trunk.blocks.11.mlp.layers.1.weight 589824 data/ready.f16 11069952 expand
+data image_encoder.trunk.blocks.11.mlp.layers.1.bias 768 data/ready.f16 11364864 expand
+data static.image_encoder.neck.convs.0.conv_1x1 196608 data/ready.f16 11365248 expand
+data image_encoder.neck.convs.0.norm_0.weight 1024 data/ready.f16 11463552 expand
+data image_encoder.neck.convs.0.norm_0.bias 1024 data/ready.f16 11464064 expand
+data static.image_encoder.neck.convs.0.conv_3x3 2359296 data/ready.f16 11464576 expand
+empty neck.norm1 1048576
+data image_encoder.neck.convs.0.norm_1.weight 1024 data/ready.f16 12644224 expand
+data image_encoder.neck.convs.0.norm_1.bias 1024 data/ready.f16 12644736 expand
+data mask_downsample.weight 64 data/ready.f16 12645248 expand
+data static.maskbias 16 data/ready.f16 12645280 expand
+data sam_prompt_encoder.mask_downscaling.0.bias 16 data/ready.f16 12645288 expand
+data static.sam_prompt_encoder.mask_downscaling.0 64 data/ready.f16 12645296 expand
+data sam_prompt_encoder.mask_downscaling.1.weight 16 data/ready.f16 12645328 expand
+data sam_prompt_encoder.mask_downscaling.1.bias 16 data/ready.f16 12645336 expand
+data sam_prompt_encoder.mask_downscaling.3.bias 64 data/ready.f16 12645344 expand
+data static.sam_prompt_encoder.mask_downscaling.3 1024 data/ready.f16 12645376 expand
+data sam_prompt_encoder.mask_downscaling.4.weight 64 data/ready.f16 12645888 expand
+data sam_prompt_encoder.mask_downscaling.4.bias 64 data/ready.f16 12645920 expand
+data sam_prompt_encoder.mask_downscaling.6.bias 1024 data/ready.f16 12645952 expand
+data static.sam_prompt_encoder.mask_downscaling.6 16384 data/ready.f16 12646464 expand
+data static.mempe 262144 data/ready.f16 12654656 expand
+data maskmem_tpos_enc 1792 data/ready.f16 12785728 expand
+data static.imgpe 1048576 data/ready.f16 12786624 expand
+data memory_attention.layers.0.norm1.weight 1024 data/ready.f16 13310912 expand
+data memory_attention.layers.0.norm1.bias 1024 data/ready.f16 13311424 expand
+data memory_attention.layers.0.self_attn.q_proj.weight 262144 data/ready.f16 13311936 expand
+data memory_attention.layers.0.self_attn.q_proj.bias 1024 data/ready.f16 13443008 expand
+data memory_attention.layers.0.self_attn.k_proj.weight 262144 data/ready.f16 13443520 expand
+data memory_attention.layers.0.self_attn.k_proj.bias 1024 data/ready.f16 13574592 expand
+data memory_attention.layers.0.self_attn.v_proj.weight 262144 data/ready.f16 13575104 expand
+data memory_attention.layers.0.self_attn.v_proj.bias 1024 data/ready.f16 13706176 expand
+data static.cis 1048576 data/ready.f16 13706688 expand
+data memory_attention.layers.0.self_attn.out_proj.weight 262144 data/ready.f16 14230976 expand
+data memory_attention.layers.0.self_attn.out_proj.bias 1024 data/ready.f16 14362048 expand
+data memory_attention.layers.0.norm2.weight 1024 data/ready.f16 14362560 expand
+data memory_attention.layers.0.norm2.bias 1024 data/ready.f16 14363072 expand
+data memory_attention.layers.0.cross_attn_image.q_proj.weight 262144 data/ready.f16 14363584 expand
+data memory_attention.layers.0.cross_attn_image.q_proj.bias 1024 data/ready.f16 14494656 expand
+data memory_attention.layers.0.cross_attn_image.k_proj.weight 65536 data/ready.f16 14495168 expand
+data memory_attention.layers.0.cross_attn_image.k_proj.bias 1024 data/ready.f16 14527936 expand
+data memory_attention.layers.0.cross_attn_image.v_proj.weight 65536 data/ready.f16 14528448 expand
+data memory_attention.layers.0.cross_attn_image.v_proj.bias 1024 data/ready.f16 14561216 expand
+data memory_attention.layers.0.cross_attn_image.out_proj.weight 262144 data/ready.f16 14561728 expand
+data memory_attention.layers.0.cross_attn_image.out_proj.bias 1024 data/ready.f16 14692800 expand
+data memory_attention.layers.0.norm3.weight 1024 data/ready.f16 14693312 expand
+data memory_attention.layers.0.norm3.bias 1024 data/ready.f16 14693824 expand
+data memory_attention.layers.0.linear1.weight 2097152 data/ready.f16 14694336 expand
+data memory_attention.layers.0.linear1.bias 8192 data/ready.f16 15742912 expand
+data memory_attention.layers.0.linear2.weight 2097152 data/ready.f16 15747008 expand
+data memory_attention.layers.0.linear2.bias 1024 data/ready.f16 16795584 expand
+data memory_attention.layers.1.norm1.weight 1024 data/ready.f16 16796096 expand
+data memory_attention.layers.1.norm1.bias 1024 data/ready.f16 16796608 expand
+data memory_attention.layers.1.self_attn.q_proj.weight 262144 data/ready.f16 16797120 expand
+data memory_attention.layers.1.self_attn.q_proj.bias 1024 data/ready.f16 16928192 expand
+data memory_attention.layers.1.self_attn.k_proj.weight 262144 data/ready.f16 16928704 expand
+data memory_attention.layers.1.self_attn.k_proj.bias 1024 data/ready.f16 17059776 expand
+data memory_attention.layers.1.self_attn.v_proj.weight 262144 data/ready.f16 17060288 expand
+data memory_attention.layers.1.self_attn.v_proj.bias 1024 data/ready.f16 17191360 expand
+data memory_attention.layers.1.self_attn.out_proj.weight 262144 data/ready.f16 17191872 expand
+data memory_attention.layers.1.self_attn.out_proj.bias 1024 data/ready.f16 17322944 expand
+data memory_attention.layers.1.norm2.weight 1024 data/ready.f16 17323456 expand
+data memory_attention.layers.1.norm2.bias 1024 data/ready.f16 17323968 expand
+data memory_attention.layers.1.cross_attn_image.q_proj.weight 262144 data/ready.f16 17324480 expand
+data memory_attention.layers.1.cross_attn_image.q_proj.bias 1024 data/ready.f16 17455552 expand
+data memory_attention.layers.1.cross_attn_image.k_proj.weight 65536 data/ready.f16 17456064 expand
+data memory_attention.layers.1.cross_attn_image.k_proj.bias 1024 data/ready.f16 17488832 expand
+data memory_attention.layers.1.cross_attn_image.v_proj.weight 65536 data/ready.f16 17489344 expand
+data memory_attention.layers.1.cross_attn_image.v_proj.bias 1024 data/ready.f16 17522112 expand
+data memory_attention.layers.1.cross_attn_image.out_proj.weight 262144 data/ready.f16 17522624 expand
+data memory_attention.layers.1.cross_attn_image.out_proj.bias 1024 data/ready.f16 17653696 expand
+data memory_attention.layers.1.norm3.weight 1024 data/ready.f16 17654208 expand
+data memory_attention.layers.1.norm3.bias 1024 data/ready.f16 17654720 expand
+data memory_attention.layers.1.linear1.weight 2097152 data/ready.f16 17655232 expand
+data memory_attention.layers.1.linear1.bias 8192 data/ready.f16 18703808 expand
+data memory_attention.layers.1.linear2.weight 2097152 data/ready.f16 18707904 expand
+data memory_attention.layers.1.linear2.bias 1024 data/ready.f16 19756480 expand
+data memory_attention.layers.2.norm1.weight 1024 data/ready.f16 19756992 expand
+data memory_attention.layers.2.norm1.bias 1024 data/ready.f16 19757504 expand
+data memory_attention.layers.2.self_attn.q_proj.weight 262144 data/ready.f16 19758016 expand
+data memory_attention.layers.2.self_attn.q_proj.bias 1024 data/ready.f16 19889088 expand
+data memory_attention.layers.2.self_attn.k_proj.weight 262144 data/ready.f16 19889600 expand
+data memory_attention.layers.2.self_attn.k_proj.bias 1024 data/ready.f16 20020672 expand
+data memory_attention.layers.2.self_attn.v_proj.weight 262144 data/ready.f16 20021184 expand
+data memory_attention.layers.2.self_attn.v_proj.bias 1024 data/ready.f16 20152256 expand
+data memory_attention.layers.2.self_attn.out_proj.weight 262144 data/ready.f16 20152768 expand
+data memory_attention.layers.2.self_attn.out_proj.bias 1024 data/ready.f16 20283840 expand
+data memory_attention.layers.2.norm2.weight 1024 data/ready.f16 20284352 expand
+data memory_attention.layers.2.norm2.bias 1024 data/ready.f16 20284864 expand
+data memory_attention.layers.2.cross_attn_image.q_proj.weight 262144 data/ready.f16 20285376 expand
+data memory_attention.layers.2.cross_attn_image.q_proj.bias 1024 data/ready.f16 20416448 expand
+data memory_attention.layers.2.cross_attn_image.k_proj.weight 65536 data/ready.f16 20416960 expand
+data memory_attention.layers.2.cross_attn_image.k_proj.bias 1024 data/ready.f16 20449728 expand
+data memory_attention.layers.2.cross_attn_image.v_proj.weight 65536 data/ready.f16 20450240 expand
+data memory_attention.layers.2.cross_attn_image.v_proj.bias 1024 data/ready.f16 20483008 expand
+data memory_attention.layers.2.cross_attn_image.out_proj.weight 262144 data/ready.f16 20483520 expand
+data memory_attention.layers.2.cross_attn_image.out_proj.bias 1024 data/ready.f16 20614592 expand
+data memory_attention.layers.2.norm3.weight 1024 data/ready.f16 20615104 expand
+data memory_attention.layers.2.norm3.bias 1024 data/ready.f16 20615616 expand
+data memory_attention.layers.2.linear1.weight 2097152 data/ready.f16 20616128 expand
+data memory_attention.layers.2.linear1.bias 8192 data/ready.f16 21664704 expand
+data memory_attention.layers.2.linear2.weight 2097152 data/ready.f16 21668800 expand
+data memory_attention.layers.2.linear2.bias 1024 data/ready.f16 22717376 expand
+data memory_attention.layers.3.norm1.weight 1024 data/ready.f16 22717888 expand
+data memory_attention.layers.3.norm1.bias 1024 data/ready.f16 22718400 expand
+data memory_attention.layers.3.self_attn.q_proj.weight 262144 data/ready.f16 22718912 expand
+data memory_attention.layers.3.self_attn.q_proj.bias 1024 data/ready.f16 22849984 expand
+data memory_attention.layers.3.self_attn.k_proj.weight 262144 data/ready.f16 22850496 expand
+data memory_attention.layers.3.self_attn.k_proj.bias 1024 data/ready.f16 22981568 expand
+data memory_attention.layers.3.self_attn.v_proj.weight 262144 data/ready.f16 22982080 expand
+data memory_attention.layers.3.self_attn.v_proj.bias 1024 data/ready.f16 23113152 expand
+data memory_attention.layers.3.self_attn.out_proj.weight 262144 data/ready.f16 23113664 expand
+data memory_attention.layers.3.self_attn.out_proj.bias 1024 data/ready.f16 23244736 expand
+data memory_attention.layers.3.norm2.weight 1024 data/ready.f16 23245248 expand
+data memory_attention.layers.3.norm2.bias 1024 data/ready.f16 23245760 expand
+data memory_attention.layers.3.cross_attn_image.q_proj.weight 262144 data/ready.f16 23246272 expand
+data memory_attention.layers.3.cross_attn_image.q_proj.bias 1024 data/ready.f16 23377344 expand
+data memory_attention.layers.3.cross_attn_image.k_proj.weight 65536 data/ready.f16 23377856 expand
+data memory_attention.layers.3.cross_attn_image.k_proj.bias 1024 data/ready.f16 23410624 expand
+data memory_attention.layers.3.cross_attn_image.v_proj.weight 65536 data/ready.f16 23411136 expand
+data memory_attention.layers.3.cross_attn_image.v_proj.bias 1024 data/ready.f16 23443904 expand
+data memory_attention.layers.3.cross_attn_image.out_proj.weight 262144 data/ready.f16 23444416 expand
+data memory_attention.layers.3.cross_attn_image.out_proj.bias 1024 data/ready.f16 23575488 expand
+data memory_attention.layers.3.norm3.weight 1024 data/ready.f16 23576000 expand
+data memory_attention.layers.3.norm3.bias 1024 data/ready.f16 23576512 expand
+data memory_attention.layers.3.linear1.weight 2097152 data/ready.f16 23577024 expand
+data memory_attention.layers.3.linear1.bias 8192 data/ready.f16 24625600 expand
+data memory_attention.layers.3.linear2.weight 2097152 data/ready.f16 24629696 expand
+data memory_attention.layers.3.linear2.bias 1024 data/ready.f16 25678272 expand
+data memory_attention.norm.weight 1024 data/ready.f16 25678784 expand
+data memory_attention.norm.bias 1024 data/ready.f16 25679296 expand
+data sam_prompt_encoder.no_mask_embed.weight 1024 data/ready.f16 25679808 expand
+data static.tokens 8192 data/ready.f16 25680320 expand
+data static.key_pe 1048576 data/ready.f16 25684416 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.q_proj.weight 262144 data/ready.f16 26208704 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.q_proj.bias 1024 data/ready.f16 26339776 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.k_proj.weight 262144 data/ready.f16 26340288 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.k_proj.bias 1024 data/ready.f16 26471360 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.v_proj.weight 262144 data/ready.f16 26471872 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.v_proj.bias 1024 data/ready.f16 26602944 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.out_proj.weight 262144 data/ready.f16 26603456 expand
+data sam_mask_decoder.transformer.layers.0.self_attn.out_proj.bias 1024 data/ready.f16 26734528 expand
+data sam_mask_decoder.transformer.layers.0.norm1.weight 1024 data/ready.f16 26735040 expand
+data sam_mask_decoder.transformer.layers.0.norm1.bias 1024 data/ready.f16 26735552 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.weight 131072 data/ready.f16 26736064 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.bias 512 data/ready.f16 26801600 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.weight 131072 data/ready.f16 26801856 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.bias 512 data/ready.f16 26867392 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.weight 131072 data/ready.f16 26867648 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.bias 512 data/ready.f16 26933184 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.weight 131072 data/ready.f16 26933440 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.bias 1024 data/ready.f16 26998976 expand
+data sam_mask_decoder.transformer.layers.0.norm2.weight 1024 data/ready.f16 26999488 expand
+data sam_mask_decoder.transformer.layers.0.norm2.bias 1024 data/ready.f16 27000000 expand
+data sam_mask_decoder.transformer.layers.0.mlp.layers.0.weight 2097152 data/ready.f16 27000512 expand
+data sam_mask_decoder.transformer.layers.0.mlp.layers.0.bias 8192 data/ready.f16 28049088 expand
+data sam_mask_decoder.transformer.layers.0.mlp.layers.1.weight 2097152 data/ready.f16 28053184 expand
+data sam_mask_decoder.transformer.layers.0.mlp.layers.1.bias 1024 data/ready.f16 29101760 expand
+data sam_mask_decoder.transformer.layers.0.norm3.weight 1024 data/ready.f16 29102272 expand
+data sam_mask_decoder.transformer.layers.0.norm3.bias 1024 data/ready.f16 29102784 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.weight 131072 data/ready.f16 29103296 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.bias 512 data/ready.f16 29168832 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.weight 131072 data/ready.f16 29169088 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.bias 512 data/ready.f16 29234624 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.weight 131072 data/ready.f16 29234880 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.bias 512 data/ready.f16 29300416 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.weight 131072 data/ready.f16 29300672 expand
+data sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.bias 1024 data/ready.f16 29366208 expand
+data sam_mask_decoder.transformer.layers.0.norm4.weight 1024 data/ready.f16 29366720 expand
+data sam_mask_decoder.transformer.layers.0.norm4.bias 1024 data/ready.f16 29367232 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.q_proj.weight 262144 data/ready.f16 29367744 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.q_proj.bias 1024 data/ready.f16 29498816 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.k_proj.weight 262144 data/ready.f16 29499328 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.k_proj.bias 1024 data/ready.f16 29630400 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.v_proj.weight 262144 data/ready.f16 29630912 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.v_proj.bias 1024 data/ready.f16 29761984 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.out_proj.weight 262144 data/ready.f16 29762496 expand
+data sam_mask_decoder.transformer.layers.1.self_attn.out_proj.bias 1024 data/ready.f16 29893568 expand
+data sam_mask_decoder.transformer.layers.1.norm1.weight 1024 data/ready.f16 29894080 expand
+data sam_mask_decoder.transformer.layers.1.norm1.bias 1024 data/ready.f16 29894592 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.weight 131072 data/ready.f16 29895104 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.bias 512 data/ready.f16 29960640 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.weight 131072 data/ready.f16 29960896 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.bias 512 data/ready.f16 30026432 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.weight 131072 data/ready.f16 30026688 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.bias 512 data/ready.f16 30092224 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.weight 131072 data/ready.f16 30092480 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.bias 1024 data/ready.f16 30158016 expand
+data sam_mask_decoder.transformer.layers.1.norm2.weight 1024 data/ready.f16 30158528 expand
+data sam_mask_decoder.transformer.layers.1.norm2.bias 1024 data/ready.f16 30159040 expand
+data sam_mask_decoder.transformer.layers.1.mlp.layers.0.weight 2097152 data/ready.f16 30159552 expand
+data sam_mask_decoder.transformer.layers.1.mlp.layers.0.bias 8192 data/ready.f16 31208128 expand
+data sam_mask_decoder.transformer.layers.1.mlp.layers.1.weight 2097152 data/ready.f16 31212224 expand
+data sam_mask_decoder.transformer.layers.1.mlp.layers.1.bias 1024 data/ready.f16 32260800 expand
+data sam_mask_decoder.transformer.layers.1.norm3.weight 1024 data/ready.f16 32261312 expand
+data sam_mask_decoder.transformer.layers.1.norm3.bias 1024 data/ready.f16 32261824 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.weight 131072 data/ready.f16 32262336 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.bias 512 data/ready.f16 32327872 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.weight 131072 data/ready.f16 32328128 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.bias 512 data/ready.f16 32393664 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.weight 131072 data/ready.f16 32393920 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.bias 512 data/ready.f16 32459456 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.weight 131072 data/ready.f16 32459712 expand
+data sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.bias 1024 data/ready.f16 32525248 expand
+data sam_mask_decoder.transformer.layers.1.norm4.weight 1024 data/ready.f16 32525760 expand
+data sam_mask_decoder.transformer.layers.1.norm4.bias 1024 data/ready.f16 32526272 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.weight 131072 data/ready.f16 32526784 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.bias 512 data/ready.f16 32592320 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.weight 131072 data/ready.f16 32592576 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.bias 512 data/ready.f16 32658112 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.weight 131072 data/ready.f16 32658368 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.bias 512 data/ready.f16 32723904 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.weight 131072 data/ready.f16 32724160 expand
+data sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.bias 1024 data/ready.f16 32789696 expand
+data sam_mask_decoder.transformer.norm_final_attn.weight 1024 data/ready.f16 32790208 expand
+data sam_mask_decoder.transformer.norm_final_attn.bias 1024 data/ready.f16 32790720 expand
+data sam_mask_decoder.iou_prediction_head.layers.0.weight 262144 data/ready.f16 32791232 expand
+data sam_mask_decoder.iou_prediction_head.layers.0.bias 1024 data/ready.f16 32922304 expand
+data sam_mask_decoder.iou_prediction_head.layers.1.weight 262144 data/ready.f16 32922816 expand
+data sam_mask_decoder.iou_prediction_head.layers.1.bias 1024 data/ready.f16 33053888 expand
+data sam_mask_decoder.iou_prediction_head.layers.2.weight 4096 data/ready.f16 33054400 expand
+data sam_mask_decoder.iou_prediction_head.layers.2.bias 16 data/ready.f16 33056448 expand
+data sam_mask_decoder.pred_obj_score_head.layers.0.weight 262144 data/ready.f16 33056456 expand
+data sam_mask_decoder.pred_obj_score_head.layers.0.bias 1024 data/ready.f16 33187528 expand
+data sam_mask_decoder.pred_obj_score_head.layers.1.weight 262144 data/ready.f16 33188040 expand
+data sam_mask_decoder.pred_obj_score_head.layers.1.bias 1024 data/ready.f16 33319112 expand
+data static.sam_mask_decoder.pred_obj_score_head.layers.2 4096 data/ready.f16 33319624 expand
+data static.sam_mask_decoder.pred_obj_score_head.layers.2b 16 data/ready.f16 33321672 expand
+data obj_ptr_proj.layers.0.weight 262144 data/ready.f16 33321680 expand
+data obj_ptr_proj.layers.0.bias 1024 data/ready.f16 33452752 expand
+data obj_ptr_proj.layers.1.weight 262144 data/ready.f16 33453264 expand
+data obj_ptr_proj.layers.1.bias 1024 data/ready.f16 33584336 expand
+data obj_ptr_proj.layers.2.weight 262144 data/ready.f16 33584848 expand
+data obj_ptr_proj.layers.2.bias 1024 data/ready.f16 33715920 expand
+data no_obj_ptr 1024 data/ready.f16 33716432 expand
+data sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.weight 262144 data/ready.f16 33716944 expand
+data sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.bias 1024 data/ready.f16 33848016 expand
+data sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.weight 262144 data/ready.f16 33848528 expand
+data sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.bias 1024 data/ready.f16 33979600 expand
+data sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.weight 32768 data/ready.f16 33980112 expand
+data sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.bias 128 data/ready.f16 33996496 expand
+data sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.weight 262144 data/ready.f16 33996560 expand
+data sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.bias 1024 data/ready.f16 34127632 expand
+data sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.weight 262144 data/ready.f16 34128144 expand
+data sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.bias 1024 data/ready.f16 34259216 expand
+data sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.weight 32768 data/ready.f16 34259728 expand
+data sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.bias 128 data/ready.f16 34276112 expand
+data sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.weight 262144 data/ready.f16 34276176 expand
+data sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.bias 1024 data/ready.f16 34407248 expand
+data sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.weight 262144 data/ready.f16 34407760 expand
+data sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.bias 1024 data/ready.f16 34538832 expand
+data sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.weight 32768 data/ready.f16 34539344 expand
+data sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.bias 128 data/ready.f16 34555728 expand
+data static.sam_mask_decoder.output_upscaling.0 262144 data/ready.f16 34555792 expand
+data static.sam_mask_decoder.output_upscaling.0bias 1024 data/ready.f16 34686864 expand
+data sam_mask_decoder.output_upscaling.1.weight 256 data/ready.f16 34687376 expand
+data sam_mask_decoder.output_upscaling.1.bias 256 data/ready.f16 34687504 expand
+data static.sam_mask_decoder.output_upscaling.3 32768 data/ready.f16 34687632 expand
+data static.sam_mask_decoder.output_upscaling.3bias 512 data/ready.f16 34704016 expand
+data memory_encoder.mask_downsampler.encoder.0.bias 16 data/ready.f16 34704272 expand
+data static.memory_encoder.mask_downsampler.encoder.0 192 data/ready.f16 34704280 expand
+data memory_encoder.mask_downsampler.encoder.1.weight 16 data/ready.f16 34704376 expand
+data memory_encoder.mask_downsampler.encoder.1.bias 16 data/ready.f16 34704384 expand
+data memory_encoder.mask_downsampler.encoder.3.bias 64 data/ready.f16 34704392 expand
+data static.memory_encoder.mask_downsampler.encoder.3 2304 data/ready.f16 34704424 expand
+data memory_encoder.mask_downsampler.encoder.4.weight 64 data/ready.f16 34705576 expand
+data memory_encoder.mask_downsampler.encoder.4.bias 64 data/ready.f16 34705608 expand
+data memory_encoder.mask_downsampler.encoder.6.bias 256 data/ready.f16 34705640 expand
+data static.memory_encoder.mask_downsampler.encoder.6 36864 data/ready.f16 34705768 expand
+data memory_encoder.mask_downsampler.encoder.7.weight 256 data/ready.f16 34724200 expand
+data memory_encoder.mask_downsampler.encoder.7.bias 256 data/ready.f16 34724328 expand
+data memory_encoder.mask_downsampler.encoder.9.bias 1024 data/ready.f16 34724456 expand
+data static.memory_encoder.mask_downsampler.encoder.9 589824 data/ready.f16 34724968 expand
+data memory_encoder.mask_downsampler.encoder.10.weight 1024 data/ready.f16 35019880 expand
+data memory_encoder.mask_downsampler.encoder.10.bias 1024 data/ready.f16 35020392 expand
+data memory_encoder.mask_downsampler.encoder.12.bias 1024 data/ready.f16 35020904 expand
+data static.memory_encoder.mask_downsampler.encoder.12 262144 data/ready.f16 35021416 expand
+data memory_encoder.pix_feat_proj.bias 1024 data/ready.f16 35152488 expand
+data static.memory_encoder.pix_feat_proj 262144 data/ready.f16 35153000 expand
+data static.memory_encoder.fuser.layers.0.dw 50176 data/ready.f16 35284072 expand
+data memory_encoder.fuser.layers.0.dwconv.bias 1024 data/ready.f16 35309160 expand
+data memory_encoder.fuser.layers.0.norm.weight 1024 data/ready.f16 35309672 expand
+data memory_encoder.fuser.layers.0.norm.bias 1024 data/ready.f16 35310184 expand
+data memory_encoder.fuser.layers.0.pwconv1.weight 1048576 data/ready.f16 35310696 expand
+data memory_encoder.fuser.layers.0.pwconv1.bias 4096 data/ready.f16 35834984 expand
+data memory_encoder.fuser.layers.0.pwconv2.weight 1048576 data/ready.f16 35837032 expand
+data memory_encoder.fuser.layers.0.pwconv2.bias 1024 data/ready.f16 36361320 expand
+data memory_encoder.fuser.layers.0.gamma 1024 data/ready.f16 36361832 expand
+data static.memory_encoder.fuser.layers.1.dw 50176 data/ready.f16 36362344 expand
+data memory_encoder.fuser.layers.1.dwconv.bias 1024 data/ready.f16 36387432 expand
+data memory_encoder.fuser.layers.1.norm.weight 1024 data/ready.f16 36387944 expand
+data memory_encoder.fuser.layers.1.norm.bias 1024 data/ready.f16 36388456 expand
+data memory_encoder.fuser.layers.1.pwconv1.weight 1048576 data/ready.f16 36388968 expand
+data memory_encoder.fuser.layers.1.pwconv1.bias 4096 data/ready.f16 36913256 expand
+data memory_encoder.fuser.layers.1.pwconv2.weight 1048576 data/ready.f16 36915304 expand
+data memory_encoder.fuser.layers.1.pwconv2.bias 1024 data/ready.f16 37439592 expand
+data memory_encoder.fuser.layers.1.gamma 1024 data/ready.f16 37440104 expand
+data memory_encoder.out_proj.bias 256 data/ready.f16 37440616 expand
+data static.memory_encoder.out_proj 65536 data/ready.f16 37440744 expand
+empty tmp0 34078720
+empty tmp1 34078720
+empty tmp2 8519680
+empty tmp3 8519680
+empty tmp4 2129920
+empty tmp5 2129920
+empty tmp6 1048576
+empty tmp7 1048576
+empty tmp8 1048576
+sequence two results
+section trunk
+op k/01d2a09fc8cfc8d4.wgsl 1536 1 1 rgb tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 static.patch image_encoder.trunk.patch_embed.proj.bias static.pos tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.0.norm1.weight image_encoder.trunk.blocks.0.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.0.attn.qkv.weight image_encoder.trunk.blocks.0.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.0.attn.proj.weight image_encoder.trunk.blocks.0.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.0.norm2.weight image_encoder.trunk.blocks.0.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.0.mlp.layers.0.weight image_encoder.trunk.blocks.0.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.0.mlp.layers.1.weight image_encoder.trunk.blocks.0.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.1.norm1.weight image_encoder.trunk.blocks.1.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.1.attn.qkv.weight image_encoder.trunk.blocks.1.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.1.attn.proj.weight image_encoder.trunk.blocks.1.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.1.norm2.weight image_encoder.trunk.blocks.1.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.1.mlp.layers.0.weight image_encoder.trunk.blocks.1.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.1.mlp.layers.1.weight image_encoder.trunk.blocks.1.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.2.norm1.weight image_encoder.trunk.blocks.2.norm1.bias tmp7
+op k/c361201ce2ae0e6c.wgsl 9 32 1 tmp7 image_encoder.trunk.blocks.2.attn.qkv.weight image_encoder.trunk.blocks.2.attn.qkv.bias tmp3
+op k/c09fd5f535db5dc6.wgsl 384 1 1 tmp3 tmp7 tmp6 tmp5
+op k/efab5dba2c5f3e56.wgsl 16 32 3 tmp7 tmp6 tmp1
+op k/c85db741c4088565.wgsl 3072 1 1 tmp1 tmp0
+op k/d055f406799d3d8e.wgsl 1 32 3 tmp0 tmp5 tmp7
+op k/682393d5d89cc3ae.wgsl 384 1 1 tmp7 tmp6
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp6 image_encoder.trunk.blocks.2.attn.proj.weight image_encoder.trunk.blocks.2.attn.proj.bias tmp8 tmp7
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp7 image_encoder.trunk.blocks.2.norm2.weight image_encoder.trunk.blocks.2.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.2.mlp.layers.0.weight image_encoder.trunk.blocks.2.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.2.mlp.layers.1.weight image_encoder.trunk.blocks.2.mlp.layers.1.bias tmp7 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.3.norm1.weight image_encoder.trunk.blocks.3.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.3.attn.qkv.weight image_encoder.trunk.blocks.3.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.3.attn.proj.weight image_encoder.trunk.blocks.3.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.3.norm2.weight image_encoder.trunk.blocks.3.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.3.mlp.layers.0.weight image_encoder.trunk.blocks.3.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.3.mlp.layers.1.weight image_encoder.trunk.blocks.3.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.4.norm1.weight image_encoder.trunk.blocks.4.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.4.attn.qkv.weight image_encoder.trunk.blocks.4.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.4.attn.proj.weight image_encoder.trunk.blocks.4.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.4.norm2.weight image_encoder.trunk.blocks.4.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.4.mlp.layers.0.weight image_encoder.trunk.blocks.4.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.4.mlp.layers.1.weight image_encoder.trunk.blocks.4.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.5.norm1.weight image_encoder.trunk.blocks.5.norm1.bias tmp7
+op k/c361201ce2ae0e6c.wgsl 9 32 1 tmp7 image_encoder.trunk.blocks.5.attn.qkv.weight image_encoder.trunk.blocks.5.attn.qkv.bias tmp3
+op k/c09fd5f535db5dc6.wgsl 384 1 1 tmp3 tmp7 tmp6 tmp5
+op k/efab5dba2c5f3e56.wgsl 16 32 3 tmp7 tmp6 tmp1
+op k/c85db741c4088565.wgsl 3072 1 1 tmp1 tmp0
+op k/d055f406799d3d8e.wgsl 1 32 3 tmp0 tmp5 tmp7
+op k/682393d5d89cc3ae.wgsl 384 1 1 tmp7 tmp6
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp6 image_encoder.trunk.blocks.5.attn.proj.weight image_encoder.trunk.blocks.5.attn.proj.bias tmp8 tmp7
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp7 image_encoder.trunk.blocks.5.norm2.weight image_encoder.trunk.blocks.5.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.5.mlp.layers.0.weight image_encoder.trunk.blocks.5.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.5.mlp.layers.1.weight image_encoder.trunk.blocks.5.mlp.layers.1.bias tmp7 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.6.norm1.weight image_encoder.trunk.blocks.6.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.6.attn.qkv.weight image_encoder.trunk.blocks.6.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.6.attn.proj.weight image_encoder.trunk.blocks.6.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.6.norm2.weight image_encoder.trunk.blocks.6.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.6.mlp.layers.0.weight image_encoder.trunk.blocks.6.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.6.mlp.layers.1.weight image_encoder.trunk.blocks.6.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.7.norm1.weight image_encoder.trunk.blocks.7.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.7.attn.qkv.weight image_encoder.trunk.blocks.7.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.7.attn.proj.weight image_encoder.trunk.blocks.7.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.7.norm2.weight image_encoder.trunk.blocks.7.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.7.mlp.layers.0.weight image_encoder.trunk.blocks.7.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.7.mlp.layers.1.weight image_encoder.trunk.blocks.7.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.8.norm1.weight image_encoder.trunk.blocks.8.norm1.bias tmp7
+op k/c361201ce2ae0e6c.wgsl 9 32 1 tmp7 image_encoder.trunk.blocks.8.attn.qkv.weight image_encoder.trunk.blocks.8.attn.qkv.bias tmp3
+op k/c09fd5f535db5dc6.wgsl 384 1 1 tmp3 tmp7 tmp6 tmp5
+op k/efab5dba2c5f3e56.wgsl 16 32 3 tmp7 tmp6 tmp1
+op k/c85db741c4088565.wgsl 3072 1 1 tmp1 tmp0
+op k/d055f406799d3d8e.wgsl 1 32 3 tmp0 tmp5 tmp7
+op k/682393d5d89cc3ae.wgsl 384 1 1 tmp7 tmp6
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp6 image_encoder.trunk.blocks.8.attn.proj.weight image_encoder.trunk.blocks.8.attn.proj.bias tmp8 tmp7
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp7 image_encoder.trunk.blocks.8.norm2.weight image_encoder.trunk.blocks.8.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.8.mlp.layers.0.weight image_encoder.trunk.blocks.8.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.8.mlp.layers.1.weight image_encoder.trunk.blocks.8.mlp.layers.1.bias tmp7 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.9.norm1.weight image_encoder.trunk.blocks.9.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.9.attn.qkv.weight image_encoder.trunk.blocks.9.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.9.attn.proj.weight image_encoder.trunk.blocks.9.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.9.norm2.weight image_encoder.trunk.blocks.9.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.9.mlp.layers.0.weight image_encoder.trunk.blocks.9.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.9.mlp.layers.1.weight image_encoder.trunk.blocks.9.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.10.norm1.weight image_encoder.trunk.blocks.10.norm1.bias tmp7
+op k/02767c31cae8aff3.wgsl 662 1 1 tmp7 tmp5
+op k/ccbfadab1d7dd25a.wgsl 9 56 1 tmp5 image_encoder.trunk.blocks.10.attn.qkv.weight image_encoder.trunk.blocks.10.attn.qkv.bias tmp3
+op k/cbd1eddd61776cdd.wgsl 662 1 1 tmp3 tmp5 tmp4 tmp1
+op k/979857957a0f675f.wgsl 7 7 27 tmp5 tmp4 tmp3
+op k/bca29711fd6be5a4.wgsl 5292 1 1 tmp3 tmp2
+op k/0b2518956ca77081.wgsl 1 7 27 tmp2 tmp1 tmp5
+op k/e69dc6dc24bd3ca5.wgsl 384 1 1 tmp5 tmp7
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp7 image_encoder.trunk.blocks.10.attn.proj.weight image_encoder.trunk.blocks.10.attn.proj.bias tmp8 tmp6
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp6 image_encoder.trunk.blocks.10.norm2.weight image_encoder.trunk.blocks.10.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.10.mlp.layers.0.weight image_encoder.trunk.blocks.10.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.10.mlp.layers.1.weight image_encoder.trunk.blocks.10.mlp.layers.1.bias tmp6 tmp8
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp8 image_encoder.trunk.blocks.11.norm1.weight image_encoder.trunk.blocks.11.norm1.bias tmp7
+op k/c361201ce2ae0e6c.wgsl 9 32 1 tmp7 image_encoder.trunk.blocks.11.attn.qkv.weight image_encoder.trunk.blocks.11.attn.qkv.bias tmp3
+op k/c09fd5f535db5dc6.wgsl 384 1 1 tmp3 tmp7 tmp6 tmp5
+op k/efab5dba2c5f3e56.wgsl 16 32 3 tmp7 tmp6 tmp1
+op k/c85db741c4088565.wgsl 3072 1 1 tmp1 tmp0
+op k/d055f406799d3d8e.wgsl 1 32 3 tmp0 tmp5 tmp7
+op k/682393d5d89cc3ae.wgsl 384 1 1 tmp7 tmp6
+op k/e507a1e0ea4f678b.wgsl 3 32 1 tmp6 image_encoder.trunk.blocks.11.attn.proj.weight image_encoder.trunk.blocks.11.attn.proj.bias tmp8 tmp7
+op k/7b6924b833ad2adf.wgsl 1024 1 1 tmp7 image_encoder.trunk.blocks.11.norm2.weight image_encoder.trunk.blocks.11.norm2.bias tmp8
+op k/901694766f604f3f.wgsl 12 32 1 tmp8 image_encoder.trunk.blocks.11.mlp.layers.0.weight image_encoder.trunk.blocks.11.mlp.layers.0.bias tmp3
+op k/4df08f562495cb24.wgsl 3 32 1 tmp3 image_encoder.trunk.blocks.11.mlp.layers.1.weight image_encoder.trunk.blocks.11.mlp.layers.1.bias tmp7 tmp8
+op k/ad7c96e85a1f34ad.wgsl 4 32 1 tmp8 static.image_encoder.neck.convs.0.conv_1x1 tmp5
+op k/4ca20f84d70f5865.wgsl 1024 1 1 tmp5 image_encoder.neck.convs.0.norm_0.weight image_encoder.neck.convs.0.norm_0.bias tmp4
+op k/53872a5d3f9285b7.wgsl 4608 1 1 tmp4 tmp1
+op k/c26c8cdd2755b7e2.wgsl 4 32 1 tmp1 static.image_encoder.neck.convs.0.conv_3x3 tmp5
+op k/4ca20f84d70f5865.wgsl 1024 1 1 tmp5 image_encoder.neck.convs.0.norm_1.weight image_encoder.neck.convs.0.norm_1.bias neck.norm1
+section cond
+op k/95d2b8dd74bbd651.wgsl 32 1 1 seed mask_downsample.weight static.maskbias tmp8
+op k/a1aaef3e0cf2671a.wgsl 32 1 1 tmp8 tmp7
+op k/b95fe797f1e21320.wgsl 1 128 1 tmp7 static.sam_prompt_encoder.mask_downscaling.0 sam_prompt_encoder.mask_downscaling.0.bias tmp8
+op k/41663cfd76b34732.wgsl 32 1 1 tmp8 sam_prompt_encoder.mask_downscaling.1.weight sam_prompt_encoder.mask_downscaling.1.bias tmp7
+op k/a85b9224bb8fe8e1.wgsl 32 1 1 tmp7 tmp8
+op k/6b01879fe9daeb72.wgsl 1 32 1 tmp8 static.sam_prompt_encoder.mask_downscaling.3 sam_prompt_encoder.mask_downscaling.3.bias tmp7
+op k/b72a30e0c3f32d02.wgsl 8 1 1 tmp7 sam_prompt_encoder.mask_downscaling.4.weight sam_prompt_encoder.mask_downscaling.4.bias tmp8
+op k/f03a4a1e42562983.wgsl 4 32 1 tmp8 static.sam_prompt_encoder.mask_downscaling.6 sam_prompt_encoder.mask_downscaling.6.bias neck.norm1 tmp5
+op k/4ea54ad331d756b9.wgsl 512 1 1 tmp5 start
+section mem1
+op k/aa204446329d3f9f.wgsl 144 1 1 bank info static.mempe maskmem_tpos_enc tmp8 tmp7
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp2 static.cis tmp3
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp3 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp4 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp4
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp5 tmp1
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp1 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp5
+op k/f5fd5070bc0ed569.wgsl 144 1 1 tmp8 tmp7 tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp3
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp6 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp5
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp8 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp2
+op k/cf0c1e6e6a30c0d7.wgsl 576 1 1 tmp5 static.cis tmp3
+op k/e736d80257046c8b.wgsl 576 1 1 tmp3 tmp5
+op k/78aa642e429882bd.wgsl 18 32 1 tmp2 tmp5 tmp3
+op k/903665c7d2b95b71.wgsl 1024 1 1 tmp3 tmp2 info
+op k/e30b672d1b2a17f3.wgsl 4 32 1 tmp2 tmp4 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp1 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp5
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp5 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp2 static.cis tmp3
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp3 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp4 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp4
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp4 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp5 tmp1
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp1 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp5
+op k/f5fd5070bc0ed569.wgsl 144 1 1 tmp8 tmp7 tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp3
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp6 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp5
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp8 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp2
+op k/cf0c1e6e6a30c0d7.wgsl 576 1 1 tmp5 static.cis tmp3
+op k/e736d80257046c8b.wgsl 576 1 1 tmp3 tmp5
+op k/78aa642e429882bd.wgsl 18 32 1 tmp2 tmp5 tmp3
+op k/903665c7d2b95b71.wgsl 1024 1 1 tmp3 tmp2 info
+op k/e30b672d1b2a17f3.wgsl 4 32 1 tmp2 tmp4 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp1 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp5
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp5 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp2 static.cis tmp3
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp3 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp4 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp4
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp4 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp5 tmp1
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp1 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp5
+op k/f5fd5070bc0ed569.wgsl 144 1 1 tmp8 tmp7 tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp3
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp6 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp5
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp8 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp2
+op k/cf0c1e6e6a30c0d7.wgsl 576 1 1 tmp5 static.cis tmp3
+op k/e736d80257046c8b.wgsl 576 1 1 tmp3 tmp5
+op k/78aa642e429882bd.wgsl 18 32 1 tmp2 tmp5 tmp3
+op k/903665c7d2b95b71.wgsl 1024 1 1 tmp3 tmp2 info
+op k/e30b672d1b2a17f3.wgsl 4 32 1 tmp2 tmp4 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp1 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp5
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp5 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp2 static.cis tmp3
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp3 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp4 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp4
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp4 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp5 tmp1
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp1 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp5
+op k/f5fd5070bc0ed569.wgsl 144 1 1 tmp8 tmp7 tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp3
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp6 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp5
+op k/e45c6cb259d7d3e2.wgsl 4 36 1 tmp8 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp2
+op k/cf0c1e6e6a30c0d7.wgsl 576 1 1 tmp5 static.cis tmp3
+op k/e736d80257046c8b.wgsl 576 1 1 tmp3 tmp5
+op k/78aa642e429882bd.wgsl 18 32 1 tmp2 tmp5 tmp3
+op k/903665c7d2b95b71.wgsl 1024 1 1 tmp3 tmp2 info
+op k/e30b672d1b2a17f3.wgsl 4 32 1 tmp2 tmp4 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp1 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp5
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp5 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.norm.weight memory_attention.norm.bias tmp4
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp4 sam_prompt_encoder.no_mask_embed.weight start
+section mem2
+op k/e58545d83a1453b5.wgsl 272 1 1 bank info static.mempe maskmem_tpos_enc tmp8 tmp7
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/aea5b576900e0005.wgsl 512 1 1 tmp2 static.cis tmp3
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp3 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp4 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp4
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp4 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp5
+op k/82e80baebd4b321b.wgsl 272 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp4
+op k/41adce5206ea3955.wgsl 4 68 1 tmp2 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp3
+op k/41adce5206ea3955.wgsl 4 68 1 tmp8 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/6b6defc8672ee812.wgsl 1088 1 1 tmp3 static.cis tmp1
+op k/c5e1a7627d646960.wgsl 1088 1 1 tmp1 tmp3
+op k/2cbb5f1f54fcd7c1.wgsl 34 32 1 tmp5 tmp3 tmp1
+op k/b409c1daff9a568f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/6714c04b748de7bf.wgsl 4 32 1 tmp0 tmp2 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp4 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp5
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp4 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp5 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp6
+op k/82e80baebd4b321b.wgsl 272 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp6 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp5
+op k/41adce5206ea3955.wgsl 4 68 1 tmp2 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp3
+op k/41adce5206ea3955.wgsl 4 68 1 tmp8 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp5 static.cis tmp6
+op k/6b6defc8672ee812.wgsl 1088 1 1 tmp3 static.cis tmp1
+op k/c5e1a7627d646960.wgsl 1088 1 1 tmp1 tmp3
+op k/2cbb5f1f54fcd7c1.wgsl 34 32 1 tmp6 tmp3 tmp1
+op k/b409c1daff9a568f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/6714c04b748de7bf.wgsl 4 32 1 tmp0 tmp2 tmp6
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp6 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp5
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp4 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp5 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp6
+op k/82e80baebd4b321b.wgsl 272 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp6 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp5
+op k/41adce5206ea3955.wgsl 4 68 1 tmp2 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp3
+op k/41adce5206ea3955.wgsl 4 68 1 tmp8 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp5 static.cis tmp6
+op k/6b6defc8672ee812.wgsl 1088 1 1 tmp3 static.cis tmp1
+op k/c5e1a7627d646960.wgsl 1088 1 1 tmp1 tmp3
+op k/2cbb5f1f54fcd7c1.wgsl 34 32 1 tmp6 tmp3 tmp1
+op k/b409c1daff9a568f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/6714c04b748de7bf.wgsl 4 32 1 tmp0 tmp2 tmp6
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp6 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp5
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp4 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp5 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp6
+op k/82e80baebd4b321b.wgsl 272 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp6 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp5
+op k/41adce5206ea3955.wgsl 4 68 1 tmp2 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp3
+op k/41adce5206ea3955.wgsl 4 68 1 tmp8 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp5 static.cis tmp6
+op k/6b6defc8672ee812.wgsl 1088 1 1 tmp3 static.cis tmp1
+op k/c5e1a7627d646960.wgsl 1088 1 1 tmp1 tmp3
+op k/2cbb5f1f54fcd7c1.wgsl 34 32 1 tmp6 tmp3 tmp1
+op k/b409c1daff9a568f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/6714c04b748de7bf.wgsl 4 32 1 tmp0 tmp2 tmp6
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp6 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.norm.weight memory_attention.norm.bias tmp5
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp5 sam_prompt_encoder.no_mask_embed.weight start
+section mem3
+op k/4c20254405d2771c.wgsl 400 1 1 bank info static.mempe maskmem_tpos_enc tmp8 tmp7
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp5
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp4 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp5 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp6
+op k/cdd0921d8911e7b9.wgsl 400 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp6 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp5
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp2 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp3
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp8 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp5 static.cis tmp6
+op k/7385d80141367da0.wgsl 1600 1 1 tmp3 static.cis tmp1
+op k/69ee25b610666444.wgsl 1600 1 1 tmp1 tmp3
+op k/ab3abb78739003bb.wgsl 50 32 1 tmp6 tmp3 tmp1
+op k/28a92965f95deb03.wgsl 1024 1 1 tmp1 tmp0 info
+op k/7474e43447b2e992.wgsl 4 32 1 tmp0 tmp2 tmp6
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp6 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp5
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp4 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp5 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp6
+op k/cdd0921d8911e7b9.wgsl 400 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp6 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp5
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp2 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp3
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp8 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp5 static.cis tmp6
+op k/7385d80141367da0.wgsl 1600 1 1 tmp3 static.cis tmp1
+op k/69ee25b610666444.wgsl 1600 1 1 tmp1 tmp3
+op k/ab3abb78739003bb.wgsl 50 32 1 tmp6 tmp3 tmp1
+op k/28a92965f95deb03.wgsl 1024 1 1 tmp1 tmp0 info
+op k/7474e43447b2e992.wgsl 4 32 1 tmp0 tmp2 tmp6
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp6 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp5
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp4 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp5 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp6
+op k/cdd0921d8911e7b9.wgsl 400 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp6 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp5
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp2 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp3
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp8 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp5 static.cis tmp6
+op k/7385d80141367da0.wgsl 1600 1 1 tmp3 static.cis tmp1
+op k/69ee25b610666444.wgsl 1600 1 1 tmp1 tmp3
+op k/ab3abb78739003bb.wgsl 50 32 1 tmp6 tmp3 tmp1
+op k/28a92965f95deb03.wgsl 1024 1 1 tmp1 tmp0 info
+op k/7474e43447b2e992.wgsl 4 32 1 tmp0 tmp2 tmp6
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp6 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp5
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp4
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp4 static.cis tmp5
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp4
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp4 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp5 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp5
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp5 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp6 tmp4
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp4 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp6
+op k/cdd0921d8911e7b9.wgsl 400 1 1 tmp8 tmp7 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp6 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp5
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp2 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp3
+op k/83dc15a53bca24b0.wgsl 4 100 1 tmp8 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp5 static.cis tmp6
+op k/7385d80141367da0.wgsl 1600 1 1 tmp3 static.cis tmp1
+op k/69ee25b610666444.wgsl 1600 1 1 tmp1 tmp3
+op k/ab3abb78739003bb.wgsl 50 32 1 tmp6 tmp3 tmp1
+op k/28a92965f95deb03.wgsl 1024 1 1 tmp1 tmp0 info
+op k/7474e43447b2e992.wgsl 4 32 1 tmp0 tmp2 tmp6
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp6 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp4 tmp5
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp5 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp6
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp6 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp5 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.norm.weight memory_attention.norm.bias tmp5
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp5 sam_prompt_encoder.no_mask_embed.weight start
+section mem4
+op k/5608dd479e9cb8bf.wgsl 528 1 1 bank info static.mempe maskmem_tpos_enc tmp5 tmp4
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp3 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp3 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp1
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp3 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp0
+op k/aea5b576900e0005.wgsl 512 1 1 tmp2 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp1 static.cis tmp3
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp3 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp0 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp6 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp7
+op k/c7838d1ed12ab7b4.wgsl 528 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp6
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp2 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp3
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp5 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/750b66ac1d54fd1f.wgsl 2112 1 1 tmp3 static.cis tmp1
+op k/70a00e5bd283c3b5.wgsl 2112 1 1 tmp1 tmp3
+op k/3b3806d3b8fb49de.wgsl 66 32 1 tmp7 tmp3 tmp1
+op k/d4fc52ed9fee6d2f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/69d74070376bd493.wgsl 4 32 1 tmp0 tmp2 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp6 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp8
+op k/c7838d1ed12ab7b4.wgsl 528 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp7
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp2 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp3
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp5 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/750b66ac1d54fd1f.wgsl 2112 1 1 tmp3 static.cis tmp1
+op k/70a00e5bd283c3b5.wgsl 2112 1 1 tmp1 tmp3
+op k/3b3806d3b8fb49de.wgsl 66 32 1 tmp8 tmp3 tmp1
+op k/d4fc52ed9fee6d2f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/69d74070376bd493.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp8
+op k/c7838d1ed12ab7b4.wgsl 528 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp7
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp2 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp3
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp5 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/750b66ac1d54fd1f.wgsl 2112 1 1 tmp3 static.cis tmp1
+op k/70a00e5bd283c3b5.wgsl 2112 1 1 tmp1 tmp3
+op k/3b3806d3b8fb49de.wgsl 66 32 1 tmp8 tmp3 tmp1
+op k/d4fc52ed9fee6d2f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/69d74070376bd493.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp8
+op k/c7838d1ed12ab7b4.wgsl 528 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp7
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp2 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp3
+op k/d99cc30e19b092c7.wgsl 4 132 1 tmp5 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/750b66ac1d54fd1f.wgsl 2112 1 1 tmp3 static.cis tmp1
+op k/70a00e5bd283c3b5.wgsl 2112 1 1 tmp1 tmp3
+op k/3b3806d3b8fb49de.wgsl 66 32 1 tmp8 tmp3 tmp1
+op k/d4fc52ed9fee6d2f.wgsl 1024 1 1 tmp1 tmp0 info
+op k/69d74070376bd493.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.norm.weight memory_attention.norm.bias tmp7
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp7 sam_prompt_encoder.no_mask_embed.weight start
+section mem5
+op k/d55154dc98a6f8ce.wgsl 656 1 1 bank info static.mempe maskmem_tpos_enc tmp5 tmp4
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp8
+op k/ab5edf898026c20f.wgsl 656 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp7
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp2 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp3
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp5 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2f7cfafedc64ab57.wgsl 2624 1 1 tmp3 static.cis tmp1
+op k/36fd484a44c8d092.wgsl 2624 1 1 tmp1 tmp3
+op k/b9b7adbec980ac0c.wgsl 82 32 1 tmp8 tmp3 tmp1
+op k/738414e1056a38ab.wgsl 1024 1 1 tmp1 tmp0 info
+op k/269d5558e4be7253.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp8
+op k/ab5edf898026c20f.wgsl 656 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp7
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp2 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp3
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp5 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2f7cfafedc64ab57.wgsl 2624 1 1 tmp3 static.cis tmp1
+op k/36fd484a44c8d092.wgsl 2624 1 1 tmp1 tmp3
+op k/b9b7adbec980ac0c.wgsl 82 32 1 tmp8 tmp3 tmp1
+op k/738414e1056a38ab.wgsl 1024 1 1 tmp1 tmp0 info
+op k/269d5558e4be7253.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp8
+op k/ab5edf898026c20f.wgsl 656 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp7
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp2 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp3
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp5 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2f7cfafedc64ab57.wgsl 2624 1 1 tmp3 static.cis tmp1
+op k/36fd484a44c8d092.wgsl 2624 1 1 tmp1 tmp3
+op k/b9b7adbec980ac0c.wgsl 82 32 1 tmp8 tmp3 tmp1
+op k/738414e1056a38ab.wgsl 1024 1 1 tmp1 tmp0 info
+op k/269d5558e4be7253.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp8
+op k/ab5edf898026c20f.wgsl 656 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp7
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp2 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp3
+op k/d150ff3f3ce4e2e9.wgsl 4 164 1 tmp5 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2f7cfafedc64ab57.wgsl 2624 1 1 tmp3 static.cis tmp1
+op k/36fd484a44c8d092.wgsl 2624 1 1 tmp1 tmp3
+op k/b9b7adbec980ac0c.wgsl 82 32 1 tmp8 tmp3 tmp1
+op k/738414e1056a38ab.wgsl 1024 1 1 tmp1 tmp0 info
+op k/269d5558e4be7253.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.norm.weight memory_attention.norm.bias tmp7
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp7 sam_prompt_encoder.no_mask_embed.weight start
+section mem6
+op k/f3508c1176df9baf.wgsl 784 1 1 bank info static.mempe maskmem_tpos_enc tmp5 tmp4
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp8
+op k/1b943a72f61f8735.wgsl 784 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp7
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp2 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp3
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp5 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/c8098cb8b07e6481.wgsl 3136 1 1 tmp3 static.cis tmp1
+op k/ef8a7c864d89bfa7.wgsl 3136 1 1 tmp1 tmp3
+op k/e57fd4273bf3cbc3.wgsl 98 32 1 tmp8 tmp3 tmp1
+op k/38e548d12b580c0b.wgsl 1024 1 1 tmp1 tmp0 info
+op k/51c352d655647cc7.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp8
+op k/1b943a72f61f8735.wgsl 784 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp7
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp2 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp3
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp5 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/c8098cb8b07e6481.wgsl 3136 1 1 tmp3 static.cis tmp1
+op k/ef8a7c864d89bfa7.wgsl 3136 1 1 tmp1 tmp3
+op k/e57fd4273bf3cbc3.wgsl 98 32 1 tmp8 tmp3 tmp1
+op k/38e548d12b580c0b.wgsl 1024 1 1 tmp1 tmp0 info
+op k/51c352d655647cc7.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp8
+op k/1b943a72f61f8735.wgsl 784 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp7
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp2 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp3
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp5 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/c8098cb8b07e6481.wgsl 3136 1 1 tmp3 static.cis tmp1
+op k/ef8a7c864d89bfa7.wgsl 3136 1 1 tmp1 tmp3
+op k/e57fd4273bf3cbc3.wgsl 98 32 1 tmp8 tmp3 tmp1
+op k/38e548d12b580c0b.wgsl 1024 1 1 tmp1 tmp0 info
+op k/51c352d655647cc7.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp8
+op k/1b943a72f61f8735.wgsl 784 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp7
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp2 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp3
+op k/391a635d6637c0ad.wgsl 4 196 1 tmp5 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/c8098cb8b07e6481.wgsl 3136 1 1 tmp3 static.cis tmp1
+op k/ef8a7c864d89bfa7.wgsl 3136 1 1 tmp1 tmp3
+op k/e57fd4273bf3cbc3.wgsl 98 32 1 tmp8 tmp3 tmp1
+op k/38e548d12b580c0b.wgsl 1024 1 1 tmp1 tmp0 info
+op k/51c352d655647cc7.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.norm.weight memory_attention.norm.bias tmp7
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp7 sam_prompt_encoder.no_mask_embed.weight start
+section mem7
+op k/f65794059e64d736.wgsl 912 1 1 bank info static.mempe maskmem_tpos_enc tmp5 tmp4
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp8
+op k/8558b74bcb53cc82.wgsl 912 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp7
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp2 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp3
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp5 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/abfa7b92bcad0747.wgsl 3648 1 1 tmp3 static.cis tmp1
+op k/bb0f3a85967ac936.wgsl 3648 1 1 tmp1 tmp3
+op k/01cd8c67452edc4c.wgsl 114 32 1 tmp8 tmp3 tmp1
+op k/04abffc51ad85cad.wgsl 1024 1 1 tmp1 tmp0 info
+op k/e275de0414a80d86.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp8
+op k/8558b74bcb53cc82.wgsl 912 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp7
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp2 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp3
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp5 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/abfa7b92bcad0747.wgsl 3648 1 1 tmp3 static.cis tmp1
+op k/bb0f3a85967ac936.wgsl 3648 1 1 tmp1 tmp3
+op k/01cd8c67452edc4c.wgsl 114 32 1 tmp8 tmp3 tmp1
+op k/04abffc51ad85cad.wgsl 1024 1 1 tmp1 tmp0 info
+op k/e275de0414a80d86.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp8
+op k/8558b74bcb53cc82.wgsl 912 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp7
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp2 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp3
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp5 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/abfa7b92bcad0747.wgsl 3648 1 1 tmp3 static.cis tmp1
+op k/bb0f3a85967ac936.wgsl 3648 1 1 tmp1 tmp3
+op k/01cd8c67452edc4c.wgsl 114 32 1 tmp8 tmp3 tmp1
+op k/04abffc51ad85cad.wgsl 1024 1 1 tmp1 tmp0 info
+op k/e275de0414a80d86.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp8
+op k/8558b74bcb53cc82.wgsl 912 1 1 tmp5 tmp4 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp7
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp2 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp3
+op k/7fa3232199ccb453.wgsl 4 228 1 tmp5 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/abfa7b92bcad0747.wgsl 3648 1 1 tmp3 static.cis tmp1
+op k/bb0f3a85967ac936.wgsl 3648 1 1 tmp1 tmp3
+op k/01cd8c67452edc4c.wgsl 114 32 1 tmp8 tmp3 tmp1
+op k/04abffc51ad85cad.wgsl 1024 1 1 tmp1 tmp0 info
+op k/e275de0414a80d86.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.norm.weight memory_attention.norm.bias tmp7
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp7 sam_prompt_encoder.no_mask_embed.weight start
+section mem8
+op k/66e8b23b5ade728c.wgsl 1040 1 1 bank info static.mempe maskmem_tpos_enc tmp4 tmp5
+op k/3dddf1c52a24a807.wgsl 512 1 1 neck.norm1 static.imgpe tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.0.norm1.weight memory_attention.layers.0.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.q_proj.weight memory_attention.layers.0.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.k_proj.weight memory_attention.layers.0.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.v_proj.weight memory_attention.layers.0.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.0.self_attn.out_proj.weight memory_attention.layers.0.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.0.norm2.weight memory_attention.layers.0.norm2.bias tmp8
+op k/b8dc388ba2d898e7.wgsl 1040 1 1 tmp4 tmp5 tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.q_proj.weight memory_attention.layers.0.cross_attn_image.q_proj.bias tmp7
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp3 memory_attention.layers.0.cross_attn_image.k_proj.weight memory_attention.layers.0.cross_attn_image.k_proj.bias tmp1
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp4 memory_attention.layers.0.cross_attn_image.v_proj.weight memory_attention.layers.0.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2a91526639d3c463.wgsl 4160 1 1 tmp1 static.cis tmp0
+op k/eab237ba04d2dbe1.wgsl 4160 1 1 tmp0 tmp1
+op k/c72c073145743ebd.wgsl 130 32 1 tmp8 tmp1 tmp0
+op k/ce5dc9189b9f413a.wgsl 1024 1 1 tmp0 tmp1 info
+op k/3e623753f4202471.wgsl 4 32 1 tmp1 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.0.cross_attn_image.out_proj.weight memory_attention.layers.0.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.0.norm3.weight memory_attention.layers.0.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.0.linear1.weight memory_attention.layers.0.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.0.linear2.weight memory_attention.layers.0.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.1.norm1.weight memory_attention.layers.1.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.q_proj.weight memory_attention.layers.1.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.k_proj.weight memory_attention.layers.1.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.v_proj.weight memory_attention.layers.1.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.1.self_attn.out_proj.weight memory_attention.layers.1.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.1.norm2.weight memory_attention.layers.1.norm2.bias tmp8
+op k/b8dc388ba2d898e7.wgsl 1040 1 1 tmp4 tmp5 tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.q_proj.weight memory_attention.layers.1.cross_attn_image.q_proj.bias tmp7
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp3 memory_attention.layers.1.cross_attn_image.k_proj.weight memory_attention.layers.1.cross_attn_image.k_proj.bias tmp2
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp4 memory_attention.layers.1.cross_attn_image.v_proj.weight memory_attention.layers.1.cross_attn_image.v_proj.bias tmp3
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2a91526639d3c463.wgsl 4160 1 1 tmp2 static.cis tmp1
+op k/eab237ba04d2dbe1.wgsl 4160 1 1 tmp1 tmp2
+op k/c72c073145743ebd.wgsl 130 32 1 tmp8 tmp2 tmp1
+op k/ce5dc9189b9f413a.wgsl 1024 1 1 tmp1 tmp0 info
+op k/3e623753f4202471.wgsl 4 32 1 tmp0 tmp3 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.1.cross_attn_image.out_proj.weight memory_attention.layers.1.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.1.norm3.weight memory_attention.layers.1.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.1.linear1.weight memory_attention.layers.1.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.1.linear2.weight memory_attention.layers.1.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.2.norm1.weight memory_attention.layers.2.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.q_proj.weight memory_attention.layers.2.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.k_proj.weight memory_attention.layers.2.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.v_proj.weight memory_attention.layers.2.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.2.self_attn.out_proj.weight memory_attention.layers.2.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.2.norm2.weight memory_attention.layers.2.norm2.bias tmp8
+op k/b8dc388ba2d898e7.wgsl 1040 1 1 tmp4 tmp5 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.q_proj.weight memory_attention.layers.2.cross_attn_image.q_proj.bias tmp7
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp2 memory_attention.layers.2.cross_attn_image.k_proj.weight memory_attention.layers.2.cross_attn_image.k_proj.bias tmp3
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp4 memory_attention.layers.2.cross_attn_image.v_proj.weight memory_attention.layers.2.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2a91526639d3c463.wgsl 4160 1 1 tmp3 static.cis tmp1
+op k/eab237ba04d2dbe1.wgsl 4160 1 1 tmp1 tmp3
+op k/c72c073145743ebd.wgsl 130 32 1 tmp8 tmp3 tmp1
+op k/ce5dc9189b9f413a.wgsl 1024 1 1 tmp1 tmp0 info
+op k/3e623753f4202471.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.2.cross_attn_image.out_proj.weight memory_attention.layers.2.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.2.norm3.weight memory_attention.layers.2.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.2.linear1.weight memory_attention.layers.2.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.2.linear2.weight memory_attention.layers.2.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.layers.3.norm1.weight memory_attention.layers.3.norm1.bias tmp7
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.q_proj.weight memory_attention.layers.3.self_attn.q_proj.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.k_proj.weight memory_attention.layers.3.self_attn.k_proj.bias tmp3
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.v_proj.weight memory_attention.layers.3.self_attn.v_proj.bias tmp1
+op k/aea5b576900e0005.wgsl 512 1 1 tmp6 static.cis tmp7
+op k/aea5b576900e0005.wgsl 512 1 1 tmp3 static.cis tmp6
+op k/ae559f970361fd6f.wgsl 512 1 1 tmp6 tmp2
+op k/9331a8a2d2177081.wgsl 16 32 1 tmp7 tmp2 tmp3
+op k/55c4dc8eb4ba9062.wgsl 1024 1 1 tmp3 tmp2
+op k/0a882f86d26c9f23.wgsl 4 32 1 tmp2 tmp1 tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp7 memory_attention.layers.3.self_attn.out_proj.weight memory_attention.layers.3.self_attn.out_proj.bias tmp8 tmp6
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp6 memory_attention.layers.3.norm2.weight memory_attention.layers.3.norm2.bias tmp8
+op k/b8dc388ba2d898e7.wgsl 1040 1 1 tmp4 tmp5 tmp2
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.q_proj.weight memory_attention.layers.3.cross_attn_image.q_proj.bias tmp7
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp2 memory_attention.layers.3.cross_attn_image.k_proj.weight memory_attention.layers.3.cross_attn_image.k_proj.bias tmp3
+op k/d2597d66cacdc2f2.wgsl 4 260 1 tmp4 memory_attention.layers.3.cross_attn_image.v_proj.weight memory_attention.layers.3.cross_attn_image.v_proj.bias tmp2
+op k/aea5b576900e0005.wgsl 512 1 1 tmp7 static.cis tmp8
+op k/2a91526639d3c463.wgsl 4160 1 1 tmp3 static.cis tmp1
+op k/eab237ba04d2dbe1.wgsl 4160 1 1 tmp1 tmp3
+op k/c72c073145743ebd.wgsl 130 32 1 tmp8 tmp3 tmp1
+op k/ce5dc9189b9f413a.wgsl 1024 1 1 tmp1 tmp0 info
+op k/3e623753f4202471.wgsl 4 32 1 tmp0 tmp2 tmp8
+op k/4c84e94fc9832cb4.wgsl 4 32 1 tmp8 memory_attention.layers.3.cross_attn_image.out_proj.weight memory_attention.layers.3.cross_attn_image.out_proj.bias tmp6 tmp7
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp7 memory_attention.layers.3.norm3.weight memory_attention.layers.3.norm3.bias tmp8
+op k/9d78ed4683a54736.wgsl 32 32 1 tmp8 memory_attention.layers.3.linear1.weight memory_attention.layers.3.linear1.bias tmp3
+op k/d9fe428d9c1e1d8f.wgsl 4 32 1 tmp3 memory_attention.layers.3.linear2.weight memory_attention.layers.3.linear2.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 memory_attention.norm.weight memory_attention.norm.bias tmp7
+op k/1b5982d2c186e725.wgsl 512 1 1 tmp7 sam_prompt_encoder.no_mask_embed.weight start
+section decoder
+op k/8f738bd28f982d8a.wgsl 4 1 1 static.tokens sam_mask_decoder.transformer.layers.0.self_attn.q_proj.weight sam_mask_decoder.transformer.layers.0.self_attn.q_proj.bias tmp8
+op k/323ebf10ad5e0d1d.wgsl 4 1 1 tmp8 tmp7
+op k/8f738bd28f982d8a.wgsl 4 1 1 static.tokens sam_mask_decoder.transformer.layers.0.self_attn.k_proj.weight sam_mask_decoder.transformer.layers.0.self_attn.k_proj.bias tmp8
+op k/ac0273522b64461f.wgsl 4 1 1 tmp8 tmp6
+op k/8f738bd28f982d8a.wgsl 4 1 1 static.tokens sam_mask_decoder.transformer.layers.0.self_attn.v_proj.weight sam_mask_decoder.transformer.layers.0.self_attn.v_proj.bias tmp8
+op k/323ebf10ad5e0d1d.wgsl 4 1 1 tmp8 tmp5
+op k/83ced5dd33e32295.wgsl 1 1 8 tmp7 tmp6 tmp8
+op k/1d09d790c369a753.wgsl 64 1 1 tmp8 tmp7
+op k/5751582ed1a6d1b5.wgsl 1 1 8 tmp7 tmp5 tmp8
+op k/3ac35030dace61b8.wgsl 4 1 1 tmp8 tmp7
+op k/8f738bd28f982d8a.wgsl 4 1 1 tmp7 sam_mask_decoder.transformer.layers.0.self_attn.out_proj.weight sam_mask_decoder.transformer.layers.0.self_attn.out_proj.bias tmp8
+op k/f5c05cbe31753fca.wgsl 8 1 1 tmp8 sam_mask_decoder.transformer.layers.0.norm1.weight sam_mask_decoder.transformer.layers.0.norm1.bias tmp4
+op k/929134ff90861e80.wgsl 4 1 1 tmp4 static.tokens tmp7
+op k/95f245daa75ef173.wgsl 512 1 1 start static.key_pe tmp8
+op k/4c046495c6fd4090.wgsl 2 1 1 tmp7 sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.q_proj.bias tmp6
+op k/b9c7f7b977ad335e.wgsl 2 1 1 tmp6 tmp3
+op k/8c1e6912d35dec08.wgsl 2 32 1 tmp8 sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.k_proj.bias tmp7
+op k/9fbbde10d47bd71b.wgsl 256 1 1 tmp7 tmp6
+op k/8c1e6912d35dec08.wgsl 2 32 1 start sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.v_proj.bias tmp7
+op k/3486842af80e1aba.wgsl 256 1 1 tmp7 tmp5
+op k/9f11d80a910a4639.wgsl 16 1 8 tmp3 tmp6 tmp7
+op k/94137b890c1acc5b.wgsl 64 1 1 tmp7 tmp6
+op k/c8210144a3f4cf8a.wgsl 1 1 8 tmp6 tmp5 tmp7
+op k/f6f05ae85907335a.wgsl 2 1 1 tmp7 tmp6
+op k/c2400d17d62fbd36.wgsl 4 1 1 tmp6 sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_token_to_image.out_proj.bias tmp4 tmp7
+op k/f5c05cbe31753fca.wgsl 8 1 1 tmp7 sam_mask_decoder.transformer.layers.0.norm2.weight sam_mask_decoder.transformer.layers.0.norm2.bias tmp6
+op k/b22782559a07277b.wgsl 32 1 1 tmp6 sam_mask_decoder.transformer.layers.0.mlp.layers.0.weight sam_mask_decoder.transformer.layers.0.mlp.layers.0.bias tmp7
+op k/3c55a021bd562d34.wgsl 4 1 1 tmp7 sam_mask_decoder.transformer.layers.0.mlp.layers.1.weight sam_mask_decoder.transformer.layers.0.mlp.layers.1.bias tmp6 tmp5
+op k/f5c05cbe31753fca.wgsl 8 1 1 tmp5 sam_mask_decoder.transformer.layers.0.norm3.weight sam_mask_decoder.transformer.layers.0.norm3.bias tmp4
+op k/929134ff90861e80.wgsl 4 1 1 tmp4 static.tokens tmp6
+op k/8c1e6912d35dec08.wgsl 2 32 1 tmp8 sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.q_proj.bias tmp7
+op k/3486842af80e1aba.wgsl 256 1 1 tmp7 tmp8
+op k/4c046495c6fd4090.wgsl 2 1 1 tmp6 sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.k_proj.bias tmp7
+op k/62374288364a7b4c.wgsl 2 1 1 tmp7 tmp6
+op k/4c046495c6fd4090.wgsl 2 1 1 tmp4 sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.v_proj.bias tmp7
+op k/b9c7f7b977ad335e.wgsl 2 1 1 tmp7 tmp5
+op k/97598afc93547585.wgsl 1 32 8 tmp8 tmp6 tmp7
+op k/159ba9d8f82903db.wgsl 8192 1 1 tmp7 tmp6
+op k/fb6ec5b88a4a4b65.wgsl 1 32 8 tmp6 tmp5 tmp8
+op k/61bc2f20bf9df41a.wgsl 256 1 1 tmp8 tmp7
+op k/624f6a80c514806b.wgsl 4 32 1 tmp7 sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.weight sam_mask_decoder.transformer.layers.0.cross_attn_image_to_token.out_proj.bias start tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 sam_mask_decoder.transformer.layers.0.norm4.weight sam_mask_decoder.transformer.layers.0.norm4.bias tmp7
+op k/929134ff90861e80.wgsl 4 1 1 tmp4 static.tokens tmp8
+op k/8f738bd28f982d8a.wgsl 4 1 1 tmp8 sam_mask_decoder.transformer.layers.1.self_attn.q_proj.weight sam_mask_decoder.transformer.layers.1.self_attn.q_proj.bias tmp6
+op k/323ebf10ad5e0d1d.wgsl 4 1 1 tmp6 tmp5
+op k/8f738bd28f982d8a.wgsl 4 1 1 tmp8 sam_mask_decoder.transformer.layers.1.self_attn.k_proj.weight sam_mask_decoder.transformer.layers.1.self_attn.k_proj.bias tmp6
+op k/ac0273522b64461f.wgsl 4 1 1 tmp6 tmp8
+op k/8f738bd28f982d8a.wgsl 4 1 1 tmp4 sam_mask_decoder.transformer.layers.1.self_attn.v_proj.weight sam_mask_decoder.transformer.layers.1.self_attn.v_proj.bias tmp6
+op k/323ebf10ad5e0d1d.wgsl 4 1 1 tmp6 tmp3
+op k/83ced5dd33e32295.wgsl 1 1 8 tmp5 tmp8 tmp6
+op k/1d09d790c369a753.wgsl 64 1 1 tmp6 tmp5
+op k/5751582ed1a6d1b5.wgsl 1 1 8 tmp5 tmp3 tmp8
+op k/3ac35030dace61b8.wgsl 4 1 1 tmp8 tmp6
+op k/6663fc3c023eef95.wgsl 4 1 1 tmp6 sam_mask_decoder.transformer.layers.1.self_attn.out_proj.weight sam_mask_decoder.transformer.layers.1.self_attn.out_proj.bias tmp4 tmp8
+op k/f5c05cbe31753fca.wgsl 8 1 1 tmp8 sam_mask_decoder.transformer.layers.1.norm1.weight sam_mask_decoder.transformer.layers.1.norm1.bias tmp3
+op k/929134ff90861e80.wgsl 4 1 1 tmp3 static.tokens tmp6
+op k/95f245daa75ef173.wgsl 512 1 1 tmp7 static.key_pe tmp8
+op k/4c046495c6fd4090.wgsl 2 1 1 tmp6 sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.q_proj.bias tmp5
+op k/b9c7f7b977ad335e.wgsl 2 1 1 tmp5 tmp2
+op k/8c1e6912d35dec08.wgsl 2 32 1 tmp8 sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.k_proj.bias tmp6
+op k/9fbbde10d47bd71b.wgsl 256 1 1 tmp6 tmp5
+op k/8c1e6912d35dec08.wgsl 2 32 1 tmp7 sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.v_proj.bias tmp6
+op k/3486842af80e1aba.wgsl 256 1 1 tmp6 tmp4
+op k/9f11d80a910a4639.wgsl 16 1 8 tmp2 tmp5 tmp6
+op k/94137b890c1acc5b.wgsl 64 1 1 tmp6 tmp5
+op k/c8210144a3f4cf8a.wgsl 1 1 8 tmp5 tmp4 tmp6
+op k/f6f05ae85907335a.wgsl 2 1 1 tmp6 tmp5
+op k/c2400d17d62fbd36.wgsl 4 1 1 tmp5 sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_token_to_image.out_proj.bias tmp3 tmp6
+op k/f5c05cbe31753fca.wgsl 8 1 1 tmp6 sam_mask_decoder.transformer.layers.1.norm2.weight sam_mask_decoder.transformer.layers.1.norm2.bias tmp5
+op k/b22782559a07277b.wgsl 32 1 1 tmp5 sam_mask_decoder.transformer.layers.1.mlp.layers.0.weight sam_mask_decoder.transformer.layers.1.mlp.layers.0.bias tmp6
+op k/3c55a021bd562d34.wgsl 4 1 1 tmp6 sam_mask_decoder.transformer.layers.1.mlp.layers.1.weight sam_mask_decoder.transformer.layers.1.mlp.layers.1.bias tmp5 tmp4
+op k/f5c05cbe31753fca.wgsl 8 1 1 tmp4 sam_mask_decoder.transformer.layers.1.norm3.weight sam_mask_decoder.transformer.layers.1.norm3.bias tmp3
+op k/929134ff90861e80.wgsl 4 1 1 tmp3 static.tokens tmp5
+op k/8c1e6912d35dec08.wgsl 2 32 1 tmp8 sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.q_proj.bias tmp6
+op k/3486842af80e1aba.wgsl 256 1 1 tmp6 tmp8
+op k/4c046495c6fd4090.wgsl 2 1 1 tmp5 sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.k_proj.bias tmp6
+op k/62374288364a7b4c.wgsl 2 1 1 tmp6 tmp5
+op k/4c046495c6fd4090.wgsl 2 1 1 tmp3 sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.v_proj.bias tmp6
+op k/b9c7f7b977ad335e.wgsl 2 1 1 tmp6 tmp4
+op k/97598afc93547585.wgsl 1 32 8 tmp8 tmp5 tmp6
+op k/159ba9d8f82903db.wgsl 8192 1 1 tmp6 tmp5
+op k/fb6ec5b88a4a4b65.wgsl 1 32 8 tmp5 tmp4 tmp8
+op k/61bc2f20bf9df41a.wgsl 256 1 1 tmp8 tmp6
+op k/624f6a80c514806b.wgsl 4 32 1 tmp6 sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.weight sam_mask_decoder.transformer.layers.1.cross_attn_image_to_token.out_proj.bias tmp7 tmp8
+op k/c48c052ac373ce9b.wgsl 1024 1 1 tmp8 sam_mask_decoder.transformer.layers.1.norm4.weight sam_mask_decoder.transformer.layers.1.norm4.bias tmp7
+op k/929134ff90861e80.wgsl 4 1 1 tmp3 static.tokens tmp6
+op k/95f245daa75ef173.wgsl 512 1 1 tmp7 static.key_pe tmp8
+op k/4c046495c6fd4090.wgsl 2 1 1 tmp6 sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.weight sam_mask_decoder.transformer.final_attn_token_to_image.q_proj.bias tmp5
+op k/b9c7f7b977ad335e.wgsl 2 1 1 tmp5 tmp4
+op k/8c1e6912d35dec08.wgsl 2 32 1 tmp8 sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.weight sam_mask_decoder.transformer.final_attn_token_to_image.k_proj.bias tmp6
+op k/9fbbde10d47bd71b.wgsl 256 1 1 tmp6 tmp8
+op k/8c1e6912d35dec08.wgsl 2 32 1 tmp7 sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.weight sam_mask_decoder.transformer.final_attn_token_to_image.v_proj.bias tmp6
+op k/3486842af80e1aba.wgsl 256 1 1 tmp6 tmp5
+op k/9f11d80a910a4639.wgsl 16 1 8 tmp4 tmp8 tmp6
+op k/94137b890c1acc5b.wgsl 64 1 1 tmp6 tmp8
+op k/c8210144a3f4cf8a.wgsl 1 1 8 tmp8 tmp5 tmp6
+op k/f6f05ae85907335a.wgsl 2 1 1 tmp6 tmp5
+op k/c2400d17d62fbd36.wgsl 4 1 1 tmp5 sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.weight sam_mask_decoder.transformer.final_attn_token_to_image.out_proj.bias tmp3 tmp8
+op k/f5c05cbe31753fca.wgsl 8 1 1 tmp8 sam_mask_decoder.transformer.norm_final_attn.weight sam_mask_decoder.transformer.norm_final_attn.bias tmp6
+op k/54575bd1923cef98.wgsl 4 1 1 tmp6 sam_mask_decoder.iou_prediction_head.layers.0.weight sam_mask_decoder.iou_prediction_head.layers.0.bias tmp8
+op k/54575bd1923cef98.wgsl 4 1 1 tmp8 sam_mask_decoder.iou_prediction_head.layers.1.weight sam_mask_decoder.iou_prediction_head.layers.1.bias tmp5
+op k/b5f6701c607c328e.wgsl 1 1 1 tmp5 sam_mask_decoder.iou_prediction_head.layers.2.weight sam_mask_decoder.iou_prediction_head.layers.2.bias tmp4
+op k/54575bd1923cef98.wgsl 4 1 1 tmp6 sam_mask_decoder.pred_obj_score_head.layers.0.weight sam_mask_decoder.pred_obj_score_head.layers.0.bias tmp8
+op k/54575bd1923cef98.wgsl 4 1 1 tmp8 sam_mask_decoder.pred_obj_score_head.layers.1.weight sam_mask_decoder.pred_obj_score_head.layers.1.bias tmp5
+op k/b5f6701c607c328e.wgsl 1 1 1 tmp5 static.sam_mask_decoder.pred_obj_score_head.layers.2 static.sam_mask_decoder.pred_obj_score_head.layers.2b tmp8
+op k/d7b40e63605f1e7c.wgsl 1 1 1 tmp4 tmp8 info tmp1
+op k/f534efe2a31f81dc.wgsl 2 1 1 tmp6 tmp1 tmp8
+op k/6859bd350634a75a.wgsl 4 1 1 tmp8 obj_ptr_proj.layers.0.weight obj_ptr_proj.layers.0.bias tmp6
+op k/6859bd350634a75a.wgsl 4 1 1 tmp6 obj_ptr_proj.layers.1.weight obj_ptr_proj.layers.1.bias tmp5
+op k/07566e9fdd82a026.wgsl 4 1 1 tmp5 obj_ptr_proj.layers.2.weight obj_ptr_proj.layers.2.bias tmp6
+op k/7b1a053a16e96262.wgsl 1 1 1 tmp6 tmp1 no_obj_ptr info bank
+section guided
+op k/f4be1a88b74be7d7.wgsl 32 1 1 seed low
+section free
+op k/6859bd350634a75a.wgsl 4 1 1 tmp8 sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.weight sam_mask_decoder.output_hypernetworks_mlps.1.layers.0.bias tmp6
+op k/6859bd350634a75a.wgsl 4 1 1 tmp6 sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.weight sam_mask_decoder.output_hypernetworks_mlps.1.layers.1.bias tmp5
+op k/5435202a10b40e53.wgsl 1 1 1 tmp5 sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.weight sam_mask_decoder.output_hypernetworks_mlps.1.layers.2.bias tmp3
+op k/6859bd350634a75a.wgsl 4 1 1 tmp8 sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.weight sam_mask_decoder.output_hypernetworks_mlps.2.layers.0.bias tmp6
+op k/6859bd350634a75a.wgsl 4 1 1 tmp6 sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.weight sam_mask_decoder.output_hypernetworks_mlps.2.layers.1.bias tmp5
+op k/5435202a10b40e53.wgsl 1 1 1 tmp5 sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.weight sam_mask_decoder.output_hypernetworks_mlps.2.layers.2.bias tmp2
+op k/6859bd350634a75a.wgsl 4 1 1 tmp8 sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.weight sam_mask_decoder.output_hypernetworks_mlps.3.layers.0.bias tmp6
+op k/6859bd350634a75a.wgsl 4 1 1 tmp6 sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.weight sam_mask_decoder.output_hypernetworks_mlps.3.layers.1.bias tmp8
+op k/5435202a10b40e53.wgsl 1 1 1 tmp8 sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.weight sam_mask_decoder.output_hypernetworks_mlps.3.layers.2.bias tmp6
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp7 static.sam_mask_decoder.output_upscaling.0 static.sam_mask_decoder.output_upscaling.0bias tmp8
+op k/df35043f97c713dc.wgsl 512 1 1 tmp8 tmp7
+op k/a9cdf27e4ac75c9e.wgsl 4096 1 1 tmp7 sam_mask_decoder.output_upscaling.1.weight sam_mask_decoder.output_upscaling.1.bias tmp8
+op k/277c0aae9cb44caf.wgsl 512 1 1 tmp8 tmp7
+op k/d1f32aaefe5f2f93.wgsl 2 128 1 tmp7 static.sam_mask_decoder.output_upscaling.3 static.sam_mask_decoder.output_upscaling.3bias tmp5
+op k/87a2fbbfd7df712d.wgsl 1024 1 1 tmp5 tmp4
+op k/1156cc6c6b9e7d56.wgsl 32 1 1 tmp3 tmp2 tmp6 tmp1 tmp4 low
+section encode
+op k/a485490b161d6fa8.wgsl 512 1 1 low info tmp8
+op k/606e63010724083d.wgsl 1536 1 1 tmp8 tmp3
+op k/d9ec43e56a9cebc7.wgsl 1 2048 1 tmp3 static.memory_encoder.mask_downsampler.encoder.0 memory_encoder.mask_downsampler.encoder.0.bias tmp8
+op k/09cd0d5300e8fef4.wgsl 512 1 1 tmp8 memory_encoder.mask_downsampler.encoder.1.weight memory_encoder.mask_downsampler.encoder.1.bias tmp7
+op k/5f843c083db7bd39.wgsl 1152 1 1 tmp7 tmp3
+op k/f1a4675670579d7a.wgsl 1 512 1 tmp3 static.memory_encoder.mask_downsampler.encoder.3 memory_encoder.mask_downsampler.encoder.3.bias tmp8
+op k/3168135b10cfef98.wgsl 128 1 1 tmp8 memory_encoder.mask_downsampler.encoder.4.weight memory_encoder.mask_downsampler.encoder.4.bias tmp7
+op k/2f502feb3b983c46.wgsl 1152 1 1 tmp7 tmp3
+op k/ea6607dc166a7f3a.wgsl 1 128 1 tmp3 static.memory_encoder.mask_downsampler.encoder.6 memory_encoder.mask_downsampler.encoder.6.bias tmp8
+op k/a9cdf27e4ac75c9e.wgsl 4096 1 1 tmp8 memory_encoder.mask_downsampler.encoder.7.weight memory_encoder.mask_downsampler.encoder.7.bias tmp7
+op k/277c0aae9cb44caf.wgsl 512 1 1 tmp7 tmp8
+op k/d873ebb27599841b.wgsl 1152 1 1 tmp8 tmp3
+op k/d2477fd39c9f1c98.wgsl 4 32 1 tmp3 static.memory_encoder.mask_downsampler.encoder.9 memory_encoder.mask_downsampler.encoder.9.bias tmp8
+op k/4ca20f84d70f5865.wgsl 1024 1 1 tmp8 memory_encoder.mask_downsampler.encoder.10.weight memory_encoder.mask_downsampler.encoder.10.bias tmp7
+op k/277c0aae9cb44caf.wgsl 512 1 1 tmp7 tmp8
+op k/2458a1104d2887c1.wgsl 4 32 1 tmp8 static.memory_encoder.mask_downsampler.encoder.12 memory_encoder.mask_downsampler.encoder.12.bias tmp7
+op k/4c84e94fc9832cb4.wgsl 4 32 1 neck.norm1 static.memory_encoder.pix_feat_proj memory_encoder.pix_feat_proj.bias tmp7 tmp8
+op k/88b5d5ca9d5f66c4.wgsl 512 1 1 tmp8 static.memory_encoder.fuser.layers.0.dw memory_encoder.fuser.layers.0.dwconv.bias tmp7
+op k/4ca20f84d70f5865.wgsl 1024 1 1 tmp7 memory_encoder.fuser.layers.0.norm.weight memory_encoder.fuser.layers.0.norm.bias tmp6
+op k/6903dc3666c0af37.wgsl 16 32 1 tmp6 memory_encoder.fuser.layers.0.pwconv1.weight memory_encoder.fuser.layers.0.pwconv1.bias tmp3
+op k/fc6c87cffc6e33c2.wgsl 4 32 1 tmp3 memory_encoder.fuser.layers.0.pwconv2.weight memory_encoder.fuser.layers.0.pwconv2.bias tmp7
+op k/c5dfb2db997ba984.wgsl 512 1 1 tmp8 tmp7 memory_encoder.fuser.layers.0.gamma tmp6
+op k/88b5d5ca9d5f66c4.wgsl 512 1 1 tmp6 static.memory_encoder.fuser.layers.1.dw memory_encoder.fuser.layers.1.dwconv.bias tmp8
+op k/4ca20f84d70f5865.wgsl 1024 1 1 tmp8 memory_encoder.fuser.layers.1.norm.weight memory_encoder.fuser.layers.1.norm.bias tmp7
+op k/6903dc3666c0af37.wgsl 16 32 1 tmp7 memory_encoder.fuser.layers.1.pwconv1.weight memory_encoder.fuser.layers.1.pwconv1.bias tmp3
+op k/fc6c87cffc6e33c2.wgsl 4 32 1 tmp3 memory_encoder.fuser.layers.1.pwconv2.weight memory_encoder.fuser.layers.1.pwconv2.bias tmp8
+op k/c5dfb2db997ba984.wgsl 512 1 1 tmp6 tmp8 memory_encoder.fuser.layers.1.gamma tmp7
+op k/1aa541d30d3daf1e.wgsl 1 32 1 tmp7 static.memory_encoder.out_proj memory_encoder.out_proj.bias tmp8
+op k/5202809aedecb200.wgsl 128 1 1 tmp8 info bank
+section hd
+op k/16d2a7fedfe28abd.wgsl 507 1 1 low bits
+section sd
+op k/61c457190d30ce0d.wgsl 127 1 1 low bits
+check bits bin

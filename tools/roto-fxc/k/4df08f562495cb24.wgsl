@@ -1,0 +1,73 @@
+alias V = vec4<f32>;
+@group(0) @binding(0) var<storage,read> src:array<V,196608>;
+@group(0) @binding(1) var<storage,read> w:array<V,36864>;
+@group(0) @binding(2) var<storage,read> bias:array<V,48>;
+@group(0) @binding(3) var<storage,read> residual:array<V,49152>;
+@group(0) @binding(4) var<storage,read_write> dst:array<V,49152>;
+@compute @workgroup_size(8,8)
+fn main(@builtin(global_invocation_id) id:vec3u){
+let r=id.y*4u;let c=id.x*2u;if r>=1024u || c>=48u{return;}
+let ia=(id.z*1024u+r)*192u;let ib=id.z*36864u+c;let iy=(id.z*1024u+r)*48u+c;
+var s00=vec4f(0.0);
+var s01=vec4f(0.0);
+var s10=vec4f(0.0);
+var s11=vec4f(0.0);
+var s20=vec4f(0.0);
+var s21=vec4f(0.0);
+var s30=vec4f(0.0);
+var s31=vec4f(0.0);
+for(var t=0u;t<192u;t++){
+let a0=vec4f(src[ia+0u+t]);
+let a1=vec4f(src[ia+192u+t]);
+let a2=vec4f(src[ia+384u+t]);
+let a3=vec4f(src[ia+576u+t]);
+let b00=vec4f(w[ib+t*192u+0u]);
+s00=fma(vec4f(a0.x),b00,s00);
+s10=fma(vec4f(a1.x),b00,s10);
+s20=fma(vec4f(a2.x),b00,s20);
+s30=fma(vec4f(a3.x),b00,s30);
+let b01=vec4f(w[ib+t*192u+1u]);
+s01=fma(vec4f(a0.x),b01,s01);
+s11=fma(vec4f(a1.x),b01,s11);
+s21=fma(vec4f(a2.x),b01,s21);
+s31=fma(vec4f(a3.x),b01,s31);
+let b10=vec4f(w[ib+t*192u+48u]);
+s00=fma(vec4f(a0.y),b10,s00);
+s10=fma(vec4f(a1.y),b10,s10);
+s20=fma(vec4f(a2.y),b10,s20);
+s30=fma(vec4f(a3.y),b10,s30);
+let b11=vec4f(w[ib+t*192u+49u]);
+s01=fma(vec4f(a0.y),b11,s01);
+s11=fma(vec4f(a1.y),b11,s11);
+s21=fma(vec4f(a2.y),b11,s21);
+s31=fma(vec4f(a3.y),b11,s31);
+let b20=vec4f(w[ib+t*192u+96u]);
+s00=fma(vec4f(a0.z),b20,s00);
+s10=fma(vec4f(a1.z),b20,s10);
+s20=fma(vec4f(a2.z),b20,s20);
+s30=fma(vec4f(a3.z),b20,s30);
+let b21=vec4f(w[ib+t*192u+97u]);
+s01=fma(vec4f(a0.z),b21,s01);
+s11=fma(vec4f(a1.z),b21,s11);
+s21=fma(vec4f(a2.z),b21,s21);
+s31=fma(vec4f(a3.z),b21,s31);
+let b30=vec4f(w[ib+t*192u+144u]);
+s00=fma(vec4f(a0.w),b30,s00);
+s10=fma(vec4f(a1.w),b30,s10);
+s20=fma(vec4f(a2.w),b30,s20);
+s30=fma(vec4f(a3.w),b30,s30);
+let b31=vec4f(w[ib+t*192u+145u]);
+s01=fma(vec4f(a0.w),b31,s01);
+s11=fma(vec4f(a1.w),b31,s11);
+s21=fma(vec4f(a2.w),b31,s21);
+s31=fma(vec4f(a3.w),b31,s31);
+}
+dst[iy+0u]=V(s00+vec4f(bias[c+0u])+vec4f(residual[iy+0u]));
+dst[iy+1u]=V(s01+vec4f(bias[c+1u])+vec4f(residual[iy+1u]));
+dst[iy+48u]=V(s10+vec4f(bias[c+0u])+vec4f(residual[iy+48u]));
+dst[iy+49u]=V(s11+vec4f(bias[c+1u])+vec4f(residual[iy+49u]));
+dst[iy+96u]=V(s20+vec4f(bias[c+0u])+vec4f(residual[iy+96u]));
+dst[iy+97u]=V(s21+vec4f(bias[c+1u])+vec4f(residual[iy+97u]));
+dst[iy+144u]=V(s30+vec4f(bias[c+0u])+vec4f(residual[iy+144u]));
+dst[iy+145u]=V(s31+vec4f(bias[c+1u])+vec4f(residual[iy+145u]));
+}
