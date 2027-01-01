@@ -1,7 +1,7 @@
 //! Graph Editor: value and speed graphs, key and handle drags, the transform box, snapping, its bottom buttons and frame cost.
 
 use super::*;
-use crate::graph::BOX_MARGIN;
+use crate::graph::BOX_GRIP_HALF;
 
 #[test]
 fn shift_f3_and_the_switch_toggle_the_graph_editor() {
@@ -296,8 +296,8 @@ fn transform_box_scales_times_about_the_opposite_edge() {
         .last
         .selection_box
         .expect("box around 3 keys");
-    // Right edge handle (drawn outside the keys): double the width.
-    let handle = pos2(b.right() + BOX_MARGIN, b.center().y);
+    // Right edge of the grip: double the width.
+    let handle = pos2(b.right() + BOX_GRIP_HALF, b.center().y);
     let r = h.drag(
         &mut tl,
         handle,
@@ -791,7 +791,7 @@ fn transform_box_corner_modifiers_and_anchor() {
     h.session().lock().selected_keys = vec![k1.clone(), k2.clone()];
     let mut tl = h.graph();
     let b = tl.graph_editor().last.selection_box.expect("box");
-    let corner = pos2(b.right() + BOX_MARGIN, b.bottom() + BOX_MARGIN);
+    let corner = pos2(b.right() + BOX_GRIP_HALF, b.bottom() + BOX_GRIP_HALF);
     let val = |h: &H, secs: f64| {
         h.spec(ROT).keyframes[&Time::from_seconds(secs)]
             .value
