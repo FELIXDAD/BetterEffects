@@ -288,7 +288,26 @@ impl Relay {
                         out.sent += o.sent;
                         out.errors
                             .extend(o.errors.into_iter().map(|e| (peer.handle, e)));
-                        presence.extend(o.presence_received.into_iter().map(|m| (peer.handle, m)));
+                        for mut msg in o.presence_received {
+                            // Only the relay sees the editor's Hello. Pass the
+                            // warning along with that editor's own presence.
+                            if peer.session.needs_history_upgrade()
+                                && let Message::Presence {
+                                    client,
+                                    state: Some(bytes),
+                                    ..
+                                } = &mut msg
+                                && Some(&*client) == peer.session.remote_client()
+                                && let Ok(mut state) =
+                                    bae_model::read_json::<crate::PresenceState>(bytes)
+                            {
+                                state.extra.insert("upgradeHistory".into(), true.into());
+                                if let Ok(updated) = serde_json::to_vec(&state) {
+                                    *bytes = updated;
+                                }
+                            }
+                            presence.push((peer.handle, msg));
+                        }
                     }
                     Err(e) => failed.push((peer.handle, e)),
                 }

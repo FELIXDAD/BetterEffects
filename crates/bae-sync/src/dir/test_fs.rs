@@ -149,14 +149,24 @@ impl std::ops::Deref for File {
         &self.inner
     }
 }
+#[cfg(test)]
+thread_local! {
+    pub(super) static READ_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 impl Read for File {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         delay();
-        self.inner.read(buf)
+        let n = self.inner.read(buf)?;
+        #[cfg(test)]
+        READ_BYTES.set(READ_BYTES.get() + n);
+        Ok(n)
     }
     fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
         delay();
-        self.inner.read_to_end(buf)
+        let n = self.inner.read_to_end(buf)?;
+        #[cfg(test)]
+        READ_BYTES.set(READ_BYTES.get() + n);
+        Ok(n)
     }
 }
 impl Write for File {

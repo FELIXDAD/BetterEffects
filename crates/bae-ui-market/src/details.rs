@@ -76,6 +76,9 @@ impl MarketPanel {
                 }
             });
         });
+        if let Some(job) = service.state().jobs.get(&listing.id) {
+            ui.label(job.speed());
+        }
         let failed = service.state().failed.get(&listing.id).cloned();
         if let Some(problem) = failed {
             ui.add_space(6.0);

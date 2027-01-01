@@ -2463,3 +2463,194 @@ fn choose_axis(hover_submenu: bool) {
     h.undo();
     assert!(query::attr_spec(&h.stage, &animator, attr).is_none());
 }
+
+#[test]
+fn reset_position_on_an_animated_layer_writes_only_the_current_key() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let before = Value::Vec3([18., 36., 0.]);
+    h.keys(POS, &[(0., json!(before)), (2., json!(before))]);
+    h.run("layer.shift_time", json!({"layers": [layer], "delta": SEC}));
+    let mut tl = h.bars();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time(2 * SEC));
+    h.painted_text = Some(Vec::new());
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let at = |h: &H, title: &str| {
+        h.painted_text
+            .as_ref()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(t, _)| t == bae_ui::tr(title))
+            .unwrap_or_else(|| panic!("missing {title}"))
+            .1
+            .center()
+    };
+    let p = at(&h, "Position");
+    let right = |pressed| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.frame(
+        &mut tl,
+        vec![Event::PointerMoved(p), right(true)],
+        Modifiers::NONE,
+    );
+    h.frame(&mut tl, vec![right(false)], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let reset = at(&h, "Reset");
+    let r = h.click(&mut tl, reset, Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    let value = |t| query::sample_attr(&h.stage, &layer, POS, Time(t * SEC)).unwrap();
+    assert_eq!(value(1), Value::Vec3([320., 180., 0.]));
+    assert_eq!(value(0), before);
+    assert_eq!(value(2), before);
+    assert_eq!(h.spec(POS).keyframes.len(), 3);
+    h.undo();
+    assert_eq!(h.spec(POS).keyframes.len(), 2);
+}
+
+#[test]
+fn reset_one_transform_property_honors_the_layer_kind_and_separate_axes() {
+    fn reset(h: &mut H, layer: &PrimPath, attr: &str, expected: Value) {
+        let id = PanelId::new("timeline");
+        let mut r = PanelRequests::default();
+        let mut cx = PanelContext::new(&id, "timeline", &h.stage, &h.author, &h.resources, &mut r);
+        crate::timeline::menus::run_property_entry(
+            &mut cx,
+            &h.session(),
+            layer,
+            attr,
+            Time::ZERO,
+            Time::ZERO,
+            "Reset",
+        );
+        assert_eq!(r.invocations.len(), 1);
+        assert_eq!(r.invocations[0].params["attr"], attr);
+        h.apply(&r);
+        assert_eq!(
+            query::sample_attr(&h.stage, layer, attr, Time::ZERO),
+            Some(expected),
+            "{layer} {attr}"
+        );
+    }
+    let mut h = H::new();
+    let solid = path(
+        &h.run(
+            "layer.create",
+            json!({"comp":h.comp,"kind":"solid","size":[180,90]}),
+        )["path"],
+    );
+    let parent = h.layer("null");
+    let set = |h: &mut H, layer: &PrimPath, attr: &str, v: Value| {
+        h.run("attr.set", json!({"path":layer,"attr":attr,"value":v}));
+    };
+    set(&mut h, &parent, POS, Value::Vec3([10., 30., 0.]));
+    h.run(
+        "layer.set_parent",
+        json!({"layers":[solid],"parent":parent}),
+    );
+    set(&mut h, &solid, "three_d", Value::Bool(true));
+    set(&mut h, &solid, POS, Value::Vec3([10., 20., 30.]));
+    reset(&mut h, &solid, POS, Value::Vec3([320., 180., 0.]));
+    set(&mut h, &solid, POS, Value::Vec3([10., 20., 30.]));
+    h.run(
+        "transform.separate_dimensions",
+        json!({"layers":[solid],"separated":true}),
+    );
+    let [x, y, z] = bae_motion::dimensions::COMPONENTS;
+    reset(&mut h, &solid, y, Value::Float(180.));
+    assert_eq!(
+        query::sample_attr(&h.stage, &solid, x, Time::ZERO),
+        Some(Value::Float(10.))
+    );
+    reset(&mut h, &solid, x, Value::Float(320.));
+    reset(&mut h, &solid, z, Value::Float(0.));
+    for (attr, value) in [
+        ("transform:anchor_point", Value::Vec3([90., 45., 0.])),
+        ("transform:scale", Value::Vec3([100.; 3])),
+        ("transform:orientation", Value::Vec3([0.; 3])),
+        (ROT, Value::Float(0.)),
+        ("transform:rotation_x", Value::Float(0.)),
+        ("transform:rotation_y", Value::Float(0.)),
+        ("transform:opacity", Value::Float(100.)),
+    ] {
+        let v = match value {
+            Value::Vec3(_) => Value::Vec3([12.; 3]),
+            _ => Value::Float(12.),
+        };
+        set(&mut h, &solid, attr, v);
+        reset(&mut h, &solid, attr, value);
+    }
+    for kind in ["null", "text", "shape"] {
+        let l = h.layer(kind);
+        set(&mut h, &l, POS, Value::Vec3([12.; 3]));
+        reset(&mut h, &l, POS, Value::Vec3([320., 180., 0.]));
+        if kind == "null" {
+            reset(&mut h, &l, "transform:opacity", Value::Float(0.));
+        }
+        set(&mut h, &l, "transform:anchor_point", Value::Vec3([12.; 3]));
+        reset(&mut h, &l, "transform:anchor_point", Value::Vec3([0.; 3]));
+    }
+}
+
+#[test]
+fn reset_camera_and_spot_position_and_target_independently() {
+    const POI: &str = "transform:point_of_interest";
+    let mut h = H::new();
+    let mut failures = vec![];
+    for (kind, expected) in [
+        ("camera", [320., 180., -1700.]),
+        ("light", [346.666667, 153.333333, -222.222222]),
+    ] {
+        let l = path(
+            &h.run(
+                "layer.create",
+                json!({
+                    "comp":h.comp, "kind":kind,
+                    "position_3d":[93.,84.,-610.], "point_of_interest":[260.,170.,54.]
+                }),
+            )["path"],
+        );
+        if kind == "camera" {
+            h.run(
+                "attr.set_at",
+                json!({"path":l, "attr":"camera:zoom", "time":SEC,
+                "value":Value::Float(1700.),"auto_key":true}),
+            );
+        }
+        for (attr, other, want) in [(POS, POI, expected), (POI, POS, [320., 180., 0.])] {
+            let at = Time(SEC);
+            let get = |h: &H, a: &str| query::sample_attr(&h.stage, &l, a, at).unwrap();
+            let original = get(&h, other);
+            let mut r = PanelRequests::default();
+            let id = PanelId::new("timeline");
+            let mut cx =
+                PanelContext::new(&id, "timeline", &h.stage, &h.author, &h.resources, &mut r);
+            crate::timeline::menus::run_property_entry(
+                &mut cx,
+                &h.session(),
+                &l,
+                attr,
+                at,
+                at,
+                "Reset",
+            );
+            assert_eq!(r.invocations.len(), 1);
+            h.apply(&r);
+            assert_eq!(get(&h, other), original);
+            let Value::Vec3(actual) = get(&h, attr) else {
+                panic!("expected 3D coordinates")
+            };
+            if actual.iter().zip(want).any(|(a, b)| (a - b).abs() > 1e-6) {
+                failures.push((kind, attr, actual, want));
+            }
+            h.undo();
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
