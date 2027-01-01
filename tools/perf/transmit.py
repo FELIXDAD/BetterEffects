@@ -104,7 +104,7 @@ def mac(source, language="JavaScript"):
 
 class Desktop:
     def __init__(self, proc, folder):
-        self.pid, self.folder = proc.pid, folder
+        self.proc, self.pid, self.folder = proc, proc.pid, folder
         if MAC:
             self.app = f'$.NSRunningApplication.runningApplicationWithProcessIdentifier({self.pid})'
             mac(f'ObjC.import("AppKit"); {self.app}.activateWithOptions(2)')
@@ -165,15 +165,37 @@ class Desktop:
                 self.win.U.SetForegroundWindow(self.hwnd)
         time.sleep(1)
 
-    def picture(self, name):
+    def picture(self, name, *, opening=False, previous=None):
         from PIL import Image, ImageGrab
         path = self.folder / (name + ".png")
-        if MAC:
-            subprocess.run(["screencapture", "-x", "-m", str(path)], check=True)
-            image = Image.open(path).convert("RGB")
-        else:
-            image = ImageGrab.grab()
-            image.save(path)
+        # A present has been submitted, but the desktop compositor can still be
+        # showing the editor. WARP may also take over a second per new frame.
+        started = time.monotonic()
+        while True:
+            if MAC:
+                subprocess.run(["screencapture", "-x", "-m", str(path)], check=True)
+                image = Image.open(path).convert("RGB")
+            else:
+                image = ImageGrab.grab(include_layered_windows=True)
+            elapsed = time.monotonic() - started
+            try:
+                center = self.bar_center(image, path)
+            except AssertionError:
+                if not opening or elapsed >= 15 or self.proc.poll() is not None:
+                    image.save(path)
+                    raise
+            else:
+                if previous is None or abs(center - previous) > 10:
+                    image.save(path)
+                    print(f"{name}: red center {center:.1f} after {elapsed:.2f}s", flush=True)
+                    return center
+                if elapsed >= 15 or self.proc.poll() is not None:
+                    image.save(path)
+                    raise AssertionError(f"frozen video during minimize at {center} in {path}")
+            time.sleep(0.20)
+
+    @staticmethod
+    def bar_center(image, path):
         # Compare screen pixels, not the editor's frame counters. Ignore the cursor.
         w, h = image.size
         left = w // 2
@@ -200,11 +222,12 @@ def visual(exe, folder):
         desk.send(True)
         wait(proc, lambda: SENT in log(home), "first shortcut did not select the test half")
         desk.point()
-        desk.picture("01_on")
+        desk.picture("01_on", opening=True)
+        assert desk.focus(), "video window stole focus when it became visible"
         desk.minimize(True)
         positions = []
         for i in range(4):
-            positions.append(desk.picture(f"02_minimized_{i}"))
+            positions.append(desk.picture(f"02_minimized_{i}", previous=positions[-1] if i else None))
             time.sleep(0.23)
         assert max(positions) - min(positions) > 10, f"frozen video during minimize {positions}"
         desk.minimize(False)
@@ -222,8 +245,7 @@ def visual(exe, folder):
         wait(proc, lambda: "simulated device loss" in log(home), "loss marker")
         wait(proc, lambda: log(home).count(ENDED) >= 3, "old presenter did not exit")
         wait(proc, lambda: log(home).count(SENT) >= 4, "new device did not present", 90)
-        time.sleep(1)
-        desk.picture("03_recovered")
+        desk.picture("03_recovered", opening=True)
         print("PASS real half-screen window, focus, Esc, minimized playback and recoverable loss", positions)
     finally:
         if proc.poll() is None:
