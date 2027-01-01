@@ -246,6 +246,41 @@ fn hidden_by(
     }
 }
 
+/// The base selection remains unchanged until a foreground stroke opts in.
+fn legacy_selection(ui: &mut Ui, stage: &bae_model::Stage, effect: &PrimPath) {
+    // Redrawing the live brush should not walk all previously drawn strokes.
+    let id = ui.id().with(("legacy-selection", effect));
+    let revision = stage.revision();
+    let legacy = ui.data_mut(|data| {
+        if let Some((at, legacy)) = data.get_temp::<(u64, bool)>(id)
+            && at == revision
+        {
+            return legacy;
+        }
+        let Some(prim) = stage.prim(effect) else {
+            return false;
+        };
+        let read = |id| prim.value(&param_attr(id));
+        let legacy = bae_vision::selects_as_before(
+            read(bae_vision::SPAN),
+            read(bae_vision::STROKES),
+            read(bae_vision::STROKE_MODES),
+        );
+        data.insert_temp(id, (revision, legacy));
+        legacy
+    });
+    if !legacy {
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(24.0);
+        let text = tr("Legacy selection on the base frame");
+        let text = egui::RichText::new(text).color(color::TEXT_DISABLED);
+        ui.add(egui::Label::new(text).truncate())
+            .on_hover_text(tr("Add a foreground stroke on the base frame to use the new selection method. It gives less weight to colors far from your strokes."));
+    });
+}
+
 /// `id`'s value as Effect Controls shows it: a drag's, the stage's, or the
 /// default.
 fn shown_value(
@@ -1179,6 +1214,9 @@ fn params(
             "attr.set_at",
             json!({"path":effect,"attr":param_attr(9001),"time":local,"value":Value::Time(local)}),
         );
+    }
+    if def.match_name == bae_vision::ROTO {
+        legacy_selection(ui, cx.stage, effect);
     }
     let plugin = dialog::registered(def);
     let revision = cx.stage.revision();
