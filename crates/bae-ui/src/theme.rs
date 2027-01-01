@@ -8,6 +8,8 @@
 //! Color Theme recolor the tessellated frame ([`apply_appearance`]): a skin
 //! ([`crate::skin`]) maps every token to its own color for the same role.
 
+use crate::skin::SkinStyle;
+pub use crate::skin::background::{paint_backdrop, paint_panel};
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Galley, TextStyle};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -75,6 +77,9 @@ pub mod color {
     pub const SWITCH_BG: Color32 = rgb(0x0e, 0x0e, 0x0e);
     /// Underline of the active tab and active tab text.
     pub const TAB_ACTIVE: Color32 = rgb(0xd0, 0xd0, 0xd0);
+    /// Reserved source tokens, painted only when the skin supplies an override.
+    pub const SKIN_HEADER_FILL: Color32 = rgb(0x01, 0x37, 0xfd);
+    pub const SKIN_TAB_INK: Color32 = rgb(0xfd, 0x37, 0x01);
     pub const TAB_INACTIVE: Color32 = rgb(0xb0, 0xb0, 0xb0);
     pub const TAB_CLOSE: Color32 = rgb(0x96, 0x96, 0x96);
     /// Separator before the tab overflow chevron.
@@ -207,8 +212,9 @@ pub fn layer_bar_color(label: usize, selected: bool) -> Color32 {
     }
     // With a skin, mixed into the skin's time graph; a mix that comes out
     // gray is left to the skin's mapping (it would map it again).
+    let mix = skin_style().timeline.bar_mix;
     if let Some(skin) = active_skin() {
-        let mixed = lerp(skin.skin.colors.surface, c, 0.62);
+        let mixed = lerp(skin.skin.colors.surface, c, mix);
         let (max, min) = (
             mixed.r().max(mixed.g()).max(mixed.b()),
             mixed.r().min(mixed.g()).min(mixed.b()),
@@ -217,7 +223,7 @@ pub fn layer_bar_color(label: usize, selected: bool) -> Color32 {
             return mixed;
         }
     }
-    lerp(color::TIMELINE_BG, c, 0.62)
+    lerp(color::TIMELINE_BG, c, mix)
 }
 
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -331,14 +337,72 @@ pub struct ActiveSkin {
 static SKIN: std::sync::RwLock<Option<std::sync::Arc<ActiveSkin>>> = std::sync::RwLock::new(None);
 static SKIN_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+type BindStyle = fn(SkinStyle);
+
+thread_local! {
+    // The workbench and its floating windows draw on the UI thread. A Copy
+    // snapshot lets a widget read one field without locking the palette.
+    static STYLE: std::cell::Cell<SkinStyle> = const { std::cell::Cell::new(SkinStyle::CLASSIC) };
+    static BINDINGS: std::cell::RefCell<Vec<BindStyle>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Resolved drawing values on this UI thread.
+#[inline]
+pub fn skin_style() -> SkinStyle {
+    STYLE.get()
+}
+
+/// Register a workspace's built-in painters. A skin can select a drawing
+/// style but cannot register code.
+pub fn on_skin_style_change(bind: BindStyle) {
+    BINDINGS.with_borrow_mut(|bindings| {
+        if !bindings.iter().any(|b| std::ptr::fn_addr_eq(*b, bind)) {
+            bindings.push(bind);
+        }
+    });
+    bind(skin_style());
+}
+
+fn bind_style(style: SkinStyle) {
+    STYLE.set(style);
+    crate::skin::chrome::apply(style);
+    crate::skin::background::apply(style, None, false);
+    BINDINGS.with_borrow(|bindings| {
+        for bind in bindings {
+            bind(style);
+        }
+    });
+}
+
+/// Temporarily override widget metrics without touching global preferences.
+/// Useful for isolated previews and tests.
+pub fn with_skin_style<T>(style: SkinStyle, draw: impl FnOnce() -> T) -> T {
+    struct Restore(SkinStyle);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            bind_style(self.0);
+        }
+    }
+    let _restore = Restore(skin_style());
+    bind_style(style);
+    draw()
+}
+
 /// Draws the UI in `skin` from the next frame on; `None` (or the Adobe
 /// skin): AE's colors, with Color Theme.
 pub fn set_skin(skin: Option<crate::skin::Skin>) {
     let skin = skin.filter(|s| s.id != crate::skin::ADOBE);
+    let style = skin
+        .as_ref()
+        .map_or(SkinStyle::CLASSIC, crate::skin::Skin::style);
     let mut current = SKIN
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if current.as_ref().map(|a| &a.skin) == skin.as_ref() {
+        drop(current);
+        if skin_style() != style {
+            bind_style(style);
+        }
         return;
     }
     *current = skin.map(|skin| {
@@ -348,6 +412,8 @@ pub fn set_skin(skin: Option<crate::skin::Skin>) {
         })
     });
     SKIN_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    drop(current);
+    bind_style(style);
 }
 
 /// The skin in use; `None`: the Adobe skin.
