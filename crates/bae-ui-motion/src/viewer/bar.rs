@@ -40,7 +40,8 @@ fn field(ui: &mut Ui, text: &str, width: f32) -> egui::Response {
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         let ink = bae_ui::widgets::field_frame(p, rect, resp.hovered(), ui.is_enabled());
-        p.with_clip_rect(rect.shrink2(vec2(2.0, 0.0))).text(
+        theme::strip_text(
+            &p.with_clip_rect(rect.shrink2(vec2(2.0, 0.0))),
             pos2(rect.left() + 7.0, rect.center().y),
             Align2::LEFT_CENTER,
             text,
@@ -172,10 +173,11 @@ pub(crate) fn magnification(
             *edit = Some(number(zoom.unwrap_or(mag)));
             ui.data_mut(|d| d.remove::<bool>(ui.id().with("zoom_edit")));
         }
-        ui.painter().text(
+        theme::strip_text(
+            ui.painter(),
             pos2(zr.left() + 21.0, zr.center().y),
             Align2::LEFT_CENTER,
-            format!("{} %", number(zoom.unwrap_or(mag))),
+            &format!("{} %", number(zoom.unwrap_or(mag))),
             theme::body(),
             color::ACCENT,
         );
@@ -229,7 +231,8 @@ pub(crate) fn preview_time(
     );
     let (rect, resp) = ui.allocate_exact_size(vec2(70.0, 19.0), Sense::click());
     bae_ui::widgets::field_frame(ui.painter(), rect, resp.hovered(), true);
-    ui.painter().text(
+    theme::strip_text(
+        ui.painter(),
         rect.center(),
         Align2::CENTER_CENTER,
         &tc,
@@ -259,10 +262,13 @@ pub(super) fn bottom_bar(
     ui.painter().rect_filled(bar, 0.0, color::PANEL);
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(bar.shrink2(vec2(6.0, 4.0)))
+            // Reserve the whole row before the first widget. Otherwise a taller
+            // icon or skin field expands the cursor below earlier controls.
+            .max_rect(bar.shrink2(vec2(6.0, 0.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     let ui = &mut child;
+    ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.min(bar.height());
     ui.spacing_mut().item_spacing.x = 6.0;
     let alt = ui.input(|i| i.modifiers.alt);
 
@@ -498,6 +504,7 @@ pub(super) fn bottom_bar(
         if ui
             .add(
                 bae_ui::widgets::HotNumber::new(&mut exposure)
+                    .in_strip()
                     .speed(0.05)
                     .range(-40.0..=40.0)
                     .decimals(1)
@@ -637,7 +644,7 @@ pub(crate) fn divider(ui: &mut Ui) {
     let x = ui.cursor().left();
     ui.painter().vline(
         x.round() + 0.5,
-        ui.max_rect().shrink2(vec2(0.0, 2.0)).y_range(),
+        egui::Rangef::point(ui.max_rect().center().y).expand(7.5),
         egui::Stroke::new(1.0, color::FIELD_BORDER),
     );
     ui.add_space(4.0);

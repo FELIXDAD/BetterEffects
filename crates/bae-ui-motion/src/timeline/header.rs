@@ -970,7 +970,7 @@ impl TimelinePanel {
             color::APP_BG,
         );
         // Contents center on the bar (AE: 9.5 pt down).
-        let mid = foot.top() + 9.5;
+        let mid = foot.center().y;
         // AE's pane buttons at the bottom left: show or hide the Layer Switches,
         // Transfer Controls (Modes), In/Out/Duration/Stretch and Render Time
         // columns, highlighted while shown.
@@ -1031,7 +1031,8 @@ impl TimelinePanel {
         let p = ui.painter().with_clip_rect(foot);
         let label_x = foot.left() + 106.0;
         let label = tr("Frame Render Time:");
-        let r = p.text(
+        let r = theme::strip_text(
+            &p,
             pos2(label_x, mid),
             Align2::LEFT_CENTER,
             label,
@@ -1039,10 +1040,11 @@ impl TimelinePanel {
             color::TEXT,
         );
         let ms = render_time.map_or(0, |d| d.as_millis());
-        let r = p.text(
+        let r = theme::strip_text(
+            &p,
             pos2(r.right() + 9.0, mid),
             Align2::LEFT_CENTER,
-            format!("{ms}{}", tr("ms")),
+            &format!("{ms}{}", tr("ms")),
             theme::body(),
             // A light skin needs the dark green as much as the Light theme.
             match comp {
@@ -1065,7 +1067,7 @@ impl TimelinePanel {
             .labeled(egui::WidgetType::Button, text);
         if b.right() < graph_left {
             p.galley_with_override_text_color(
-                pos2(b.left(), mid - galley.size().y / 2.0),
+                pos2(b.left(), theme::strip_top(&galley, mid)),
                 galley,
                 if resp.hovered() {
                     color::TEXT_STRONG
@@ -1129,7 +1131,7 @@ impl TimelinePanel {
         }
         // (From and to: where the ring's middle goes.)
         let (from, to) = (gl + 28.0, gl + 73.0);
-        let track = Rect::from_min_max(pos2(gl + 23.0, mid - 0.5), pos2(gl + 82.5, mid + 1.5));
+        let track = Rect::from_min_max(pos2(gl + 23.0, mid - 1.0), pos2(gl + 82.5, mid + 1.0));
         let zone = track.with_min_x(gl + 22.0).expand2(vec2(0.0, 6.0));
         // It answers the press. (A drag that could still be a click begins some points later:
         // much of so short a track, and it seemed not to be caught.)
