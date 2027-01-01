@@ -2,7 +2,7 @@
 //! of its options (docs/spec/ae AE-PRJ-401/402):
 //!
 //! - **Move all attributes** into the new composition: the selected layers
-//!   move into a new comp of the original comp's size, frame rate and
+//!   move into a new comp of the original comp's size and
 //!   duration (or their time span with `adjust_duration`), and one pre-comp
 //!   layer takes the topmost one's place.
 //! - **Leave all attributes** in the comp (one layer with a source: solid,
@@ -232,7 +232,7 @@ impl Command for ReplaceWithPrecomp {
     }
 }
 
-/// What a pre-comp has of the comp it was made in, besides its frame rate and
+/// What a pre-comp has of the comp it was made in, besides its
 /// pixel aspect ratio (AE 26.2.1; its start timecode is 0). Move All Attributes
 /// keeps the renderer and the default camera, too, and the work area where the
 /// length is the same.
@@ -319,9 +319,26 @@ impl Command for Precompose {
             Some(n) => n.to_owned(),
             None => default_precomp_name(stage, &p.layers),
         };
+        // AE 26.2.1: both modes inherit a single timed source's rate.
+        // Keep its rational value, including rates finer than a millihertz.
+        let rate = if let [(_, layer)] = layers.as_slice()
+            && matches!(
+                query::layer_kind(stage, layer).as_deref(),
+                Some("footage" | "pre_comp")
+            )
+            && let Some(source) = source_of(stage, layer)
+            && let Some(view) = stage.prim(&source)
+            && !bae_model::asset::is_still(&view)
+            && let Some(Value::FrameRate(rate)) = view.value("frame_rate")
+            && crate::comp::FRAME_RATE_RANGE.contains(&rate.as_f64())
+        {
+            *rate
+        } else {
+            info.frame_rate
+        };
         let folder = comp.parent();
         let new_comp = |tx: &mut Transaction<'_>, width, height, duration| {
-            CreateComp.run(
+            let created = CreateComp.run(
                 tx,
                 CreateCompParams {
                     name: Some(name.clone()),
@@ -329,7 +346,7 @@ impl Command for Precompose {
                     folder: None,
                     width,
                     height,
-                    fps: info.frame_rate.as_f64(),
+                    fps: rate.as_f64(),
                     duration: Some(duration),
                     bg_color: None,
                     pixel_aspect: Some(info.pixel_aspect),
@@ -345,7 +362,11 @@ impl Command for Precompose {
                     renderer: None,
                     label: None,
                 },
-            )
+            )?;
+            if bae_model::FrameRate::from_fps(rate.as_f64()) != rate {
+                set(tx, &created.path, "frame_rate", Value::FrameRate(rate))?;
+            }
+            Ok::<_, CommandError>(created)
         };
 
         if p.mode == PrecomposeMode::Leave {
