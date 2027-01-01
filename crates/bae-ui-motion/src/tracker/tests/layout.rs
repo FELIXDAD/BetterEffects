@@ -5,7 +5,33 @@ use bae_ui::{PanelId, PanelRequests};
 use egui::{Pos2, Rect, accesskit::Role, vec2};
 
 #[test]
-fn tracker_buttons_and_choices_fit_at_desktop_scales() {
+fn tracker_shrinks_fields_before_scrolling() {
+    // Translation settings are process-wide. Other panel tests use English.
+    const CHILD: &str = "BAE_TEST_TRACKER_RESIZE";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tracker::layout::tracker_shrinks_fields_before_scrolling",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    bae_ui::i18n::register(crate::ae_shells::ZH);
+    bae_ui::i18n::register(crate::panels::ZH);
+    bae_ui::i18n::register(dialogs::ZH);
+    bae_ui::i18n::register(&[("Method:", "方法:")]);
+    for lang in [bae_ui::Lang::Zh, bae_ui::Lang::En] {
+        bae_ui::i18n::set_lang(lang);
+        check_layout(lang);
+    }
+}
+
+fn check_layout(lang: bae_ui::Lang) {
     let author = AuthorId::new("user:tracker").unwrap();
     let mut scene = bae_render::fixture::SceneBuilder::new();
     let comp = scene
@@ -78,6 +104,13 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                             &mut requests,
                         );
                         panel.ui(ui, &mut cx);
+                        if width == 174.0 {
+                            assert_eq!(
+                                panel.tab(&cx).min_size.x <= width,
+                                lang == bae_ui::Lang::Zh,
+                                "dock minimum at {scale}x in {lang:?}"
+                            );
+                        }
                         assert!(
                             ui.min_rect().width() <= width + 1.0,
                             "{width}pt at {scale}x"
@@ -95,6 +128,16 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                         .map(|(_, n)| n)
                         .unwrap_or_else(|| panic!("missing {name}"))
                 };
+                let scrolling = update
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.role() == Role::ScrollBar);
+                if width == 174.0 {
+                    assert_eq!(scrolling, lang == bae_ui::Lang::En, "{lang:?} at {scale}x");
+                }
+                if width == 245.0 || width == 520.0 {
+                    assert!(!scrolling);
+                }
                 let source = field("Motion Source:", Role::ComboBox).bounds().unwrap();
                 for label in ["Current Track:", "Track Type:"] {
                     let control = field(label, Role::ComboBox);
@@ -113,6 +156,12 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                     let b = field(right, Role::Button).bounds().unwrap();
                     assert!(a.x1 < b.x0 && a.y0 == b.y0 && a.width() == b.width());
                     assert_eq!(b.x1, source.x1);
+                    if !scrolling {
+                        assert!(
+                            a.x0 >= 0. && b.x1 <= f64::from(width),
+                            "{right} at {width}pt, {scale}x: {b:?}"
+                        );
+                    }
                     tops.push(a.y0);
                 }
                 assert_eq!(rows.get_or_insert_with(|| tops.clone()), &tops);
@@ -148,6 +197,21 @@ fn tracker_buttons_and_choices_fit_at_desktop_scales() {
                 }
                 for shape in out.shapes {
                     if let egui::Shape::Text(t) = shape.shape {
+                        if width < 245.0
+                            && [
+                                source,
+                                field("Current Track:", Role::ComboBox).bounds().unwrap(),
+                                field("Track Type:", Role::ComboBox).bounds().unwrap(),
+                            ]
+                            .iter()
+                            .any(|r| {
+                                f64::from(t.pos.x) >= r.x0
+                                    && f64::from(t.pos.y) >= r.y0
+                                    && f64::from(t.pos.y) < r.y1
+                            })
+                        {
+                            continue;
+                        }
                         assert!(
                             !t.galley.elided,
                             "{} at {width}pt, {scale}x",
