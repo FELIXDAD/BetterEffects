@@ -498,11 +498,25 @@ impl About {
             open(group.join);
         }
 
-        let name = painter.layout_no_wrap(
-            tr(GROUPS[index]).to_owned(),
-            bold(ui, 12.5),
-            color::TEXT_STRONG,
-        );
+        let space = 6.0;
+        let heading = |size| {
+            painter.layout_no_wrap(
+                tr(GROUPS[index]).to_owned(),
+                bold(ui, size),
+                color::TEXT_STRONG,
+            )
+        };
+        let name = heading(12.5);
+        // Keep the full group name beside the QR code in wide desktop fonts.
+        #[cfg(target_os = "linux")]
+        let name = {
+            let room = card.right() - code.right() - 2.0 * space;
+            if name.size().x > room {
+                heading((12.5 * (room - 2.0) / name.size().x).max(10.0))
+            } else {
+                name
+            }
+        };
         let number = tr("Group ID: {number}").replace("{number}", group.number);
         let number = painter.layout_no_wrap(number, theme::body(), color::TEXT);
         #[cfg(target_os = "linux")]
@@ -510,7 +524,6 @@ impl About {
             theme::mixed_label(ui.ctx(), name),
             theme::mixed_label(ui.ctx(), number),
         );
-        let space = 6.0;
         let height = name.size().y + number.size().y + 2.0 * space + dialog::CONTROL_H;
         let top = pos2(code.right() + space, center.y - height / 2.0);
         let mut text = ui.new_child(
