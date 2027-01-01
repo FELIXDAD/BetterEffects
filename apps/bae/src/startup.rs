@@ -129,6 +129,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         desktop.use_preferences(&prefs);
     }
     bae_host::prefs::apply(&prefs);
+    if !is_subcommand {
+        crate::i18n::init_for_plugins(prefs.current().str(bae_prefs::keys::LANGUAGE));
+    }
     if global.smoke_test.is_none() {
         crate::graphics_card::choose(&mut app, &dirs, &prefs, !is_subcommand);
     }

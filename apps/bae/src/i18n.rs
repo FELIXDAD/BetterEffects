@@ -1006,6 +1006,12 @@ pub fn init_from_env() {
     set(lang);
 }
 
+/// Plug-ins copy localized titles during discovery, before the first window exists.
+pub(crate) fn init_for_plugins(setting: &str) {
+    init_from_env();
+    apply_setting(setting);
+}
+
 /// Switches to the language Preferences > Appearance > Language picks
 /// (`system`, `zh-CN`, `en`); the UI follows on the next frame.
 pub fn apply_setting(value: &str) {
