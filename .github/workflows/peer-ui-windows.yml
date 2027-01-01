@@ -1,0 +1,53 @@
+name: Hosted BetterEffects window capture
+on:
+  push:
+    branches: [checks/peer-ui-window18]
+permissions:
+  contents: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 130
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      BAE_LANG: zh
+      BAE_LEVEL: high
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - run: python3 tools/ci/capture.py
+      - run: cargo build --locked -p bae --bin bae
+      - name: Record 180 frames after successful native presents
+        timeout-minutes: 10
+        env:
+          BAE_HOME: ${{ runner.temp }}/fixture-home
+          CAPTURE_DIR: ${{ runner.temp }}/frames
+        run: |
+          mkdir -p "$BAE_HOME" "$CAPTURE_DIR"
+          target/debug/bae 2>&1 | tee "$CAPTURE_DIR/capture.log"
+          test "$(ls "$CAPTURE_DIR"/frame-*.png | wc -l)" = 180
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timeline-window-${{ runner.os }}
+          path: ${{ runner.temp }}/frames
+      - name: Check shell including test targets without capture hooks
+        if: runner.os == 'Windows' && always()
+        run: |
+          git restore -- apps/bae/src/document.rs apps/bae/src/shell/mod.rs
+          cargo clippy --locked -p bae-shell --all-targets -- -D warnings
