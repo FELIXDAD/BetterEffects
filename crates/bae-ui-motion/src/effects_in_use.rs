@@ -19,6 +19,8 @@ use bae_render::effect::{FRAME_INTERPOLATOR_ID, registry_id};
 #[derive(Default)]
 pub(crate) struct EffectsInUse {
     seen: Option<Seen>,
+    /// The fonts looked at last, and how often they were others in a project with text.
+    fonts: (u64, u64),
 }
 
 struct Seen {
@@ -78,6 +80,28 @@ impl EffectsInUse {
         // (And one was found to look at other layers.)
         seen.table.generation() + (bae_render::effect::lookers_found() << 40)
     }
+}
+
+impl EffectsInUse {
+    /// The version of the fonts frames of `stage` depend on, `now` being [`bae_text::fonts_version`]:
+    /// one that came changes no picture without text.
+    pub(crate) fn fonts(&mut self, stage: &Stage, now: u64) -> u64 {
+        if self.fonts.0 != now {
+            self.fonts.0 = now;
+            self.fonts.1 += u64::from(has_text(stage));
+        }
+        self.fonts.1
+    }
+}
+
+fn has_text(stage: &Stage) -> bool {
+    let is_text = |layer: &bae_model::Sublayer| {
+        let mut specs = layer.paths().filter_map(|path| layer.spec(path));
+        specs.any(|spec| spec.attrs.contains_key("text:source"))
+    };
+    let mut projects = stage.attached_projects();
+    stage.sublayers().any(is_text)
+        || projects.any(|key| stage.attached_project(key).is_some_and(has_text))
 }
 
 /// The registry ids of every effect in the project and those it links to,

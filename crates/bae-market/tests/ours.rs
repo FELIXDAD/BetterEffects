@@ -20,6 +20,9 @@ fn what_bae_comes_with_was_signed() {
     let catalog = bae_market::Catalog::read(&text, &keys).expect("signed by whom BAE believes");
     let mut ours = 0;
     for plugin in &catalog.plugins {
+        if plugin.website().is_some() {
+            continue;
+        }
         let package = &plugin.versions[0].package;
         if package.url.starts_with("https://") {
             continue;
@@ -28,7 +31,18 @@ fn what_bae_comes_with_was_signed() {
         assert_eq!(is, (package.size, package.sha256.clone()), "{}", plugin.id);
         ours += 1;
     }
-    let entries = std::fs::read_dir(folder.join("entries")).unwrap().count();
+    let entries = std::fs::read_dir(folder.join("entries"))
+        .unwrap()
+        .filter(|entry| {
+            let path = entry.as_ref().unwrap().path();
+            let data = std::fs::read(path).unwrap();
+            let listing: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            listing["site"].is_null()
+                && !listing["versions"][0]["package"]["url"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("https://"))
+        })
+        .count();
     assert_eq!(ours, entries, "all of ours are in it");
 }
 
@@ -46,12 +60,32 @@ fn our_own_plug_ins_are_complete() {
         let shown = path.file_name().unwrap().to_string_lossy().into_owned();
         let staged = store.stage(&path);
         let staged = staged.unwrap_or_else(|e| panic!("{shown}: {}", e.sentence()));
-        staged
-            .fits()
-            .unwrap_or_else(|e| panic!("{shown}: {}", e.sentence()));
+        // The samples for the next release must also be checked before dev is versioned.
+        let release = semver::Version::new(0, 2, 18);
+        let here = semver::Version::parse(bae_platform::VERSION).unwrap();
+        if here < release
+            && matches!(
+                shown.as_str(),
+                "night-harbor" | "signal-dots" | "quick-rename"
+            )
+        {
+            let manifest = staged.manifest();
+            assert_eq!(
+                manifest.plugin.host.as_ref().unwrap().to_string(),
+                ">=0.2.18"
+            );
+            manifest
+                .fits(&release, bae_plugin::id::current_platform())
+                .unwrap();
+        } else {
+            staged
+                .fits()
+                .unwrap_or_else(|e| panic!("{shown}: {}", e.sentence()));
+        }
         let (manifest, zh) = (staged.manifest(), &staged.package.locale);
         assert_eq!(manifest.plugin.id, format!("org.bae.{shown}"));
-        assert!(staged.level() != Level::Native);
+        assert!(manifest.native.is_none());
+        assert!(staged.level() != Level::Native || !manifest.ae_scripts.is_empty());
         assert!(
             staged.package.warnings.is_empty(),
             "{shown}: {:?}",

@@ -187,9 +187,16 @@ impl Market {
     /// The catalog as it was the last time, or as it came with BAE if that is the newer one,
     /// without asking anybody.
     pub fn known(&self) -> Option<Catalog> {
+        self.known_with(Catalog::read)
+    }
+
+    fn known_with(
+        &self,
+        decode: fn(&str, &[[u8; 32]]) -> Result<Catalog, Problem>,
+    ) -> Option<Catalog> {
         let read = |path: &Path| {
             let text = fs::read_to_string(path).ok()?;
-            Catalog::read(&text, &self.source.keys).ok()
+            decode(&text, &self.source.keys).ok()
         };
         let shipped = self.shipped.as_ref();
         let shipped = shipped.and_then(|s| read(&s.folder.join(CATALOG)));
@@ -462,6 +469,69 @@ impl Market {
                 }
             }
         }
+    }
+
+    /// Honor the latest signed withdrawal list before the very first scan, even offline.
+    pub fn before_loading(
+        &self,
+        runtime: &bae_plugin::PluginRuntime,
+    ) -> Vec<(Installed, Withdrawn)> {
+        self.store.prepare_scan(runtime);
+        self.known_with(Catalog::withdrawals)
+            .map(|catalog| self.withdraw_for_session(&catalog, runtime))
+            .unwrap_or_default()
+    }
+
+    /// Block in memory first. A read-only settings file must not lose the rest of the list.
+    pub fn withdraw_for_session(
+        &self,
+        catalog: &Catalog,
+        runtime: &bae_plugin::PluginRuntime,
+    ) -> Vec<(Installed, Withdrawn)> {
+        if catalog.withdrawn.is_empty() {
+            return Vec::new();
+        }
+        let mut stopped = Vec::new();
+        for plugin in self.store.all() {
+            let record = &plugin.record;
+            if let Some(why) =
+                catalog.stopped(plugin.id(), &record.version, record.origin.repository())
+                && runtime.withdraw(plugin.id())
+                && plugin.enabled
+            {
+                if let Err(problem) = self.store.enable(plugin.id(), false) {
+                    tracing::warn!(
+                        "withdrawn {} for this session: {}",
+                        plugin.id(),
+                        problem.sentence()
+                    );
+                }
+                stopped.push((plugin, why.clone()));
+            }
+        }
+        stopped
+    }
+
+    /// Check the version on disk after a replacement, rollback or request to enable.
+    pub fn check_installed(
+        &self,
+        catalog: &Catalog,
+        runtime: &bae_plugin::PluginRuntime,
+        id: &str,
+    ) -> Result<(), Problem> {
+        let plugin = self.store.get(id)?;
+        let record = &plugin.record;
+        if let Some(why) = catalog.stopped(id, &record.version, record.origin.repository()) {
+            runtime.withdraw(id);
+            return Err(Problem::Withdrawn(Box::new(why.why.clone())));
+        }
+        if runtime.is_withdrawn(id) {
+            if plugin.manifest.ae_plugins.is_empty() {
+                self.store.enable(id, true)?;
+            }
+            runtime.clear_withdrawal(id);
+        }
+        Ok(())
     }
 
     /// Stops what the catalog says does harm from being loaded, wherever it came from. Which
