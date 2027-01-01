@@ -221,3 +221,53 @@ fn zero_animation_time_shows_remote_changes_immediately() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(h.painted_fills.iter().any(|(r, _)| *r == tl.last_bars[0].1));
 }
+
+#[test]
+fn numbered_keys_keep_their_own_centers_after_clipping_and_retargeting() {
+    let (mut h, _) = shared();
+    h.keys(ROT, &[(1., float(5.)), (4., float(9.))]);
+    let mut tl = h.bars();
+    tl.display.indices = true;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let at = bar_key(&tl, &h.key(ROT, 4.));
+    let painted = |h: &H| {
+        h.painted_text
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|(s, r)| s == "2" && (r.center().y - at.y).abs() < 1.)
+            .unwrap()
+            .1
+            .center()
+            .x
+    };
+    let layer = h.layer.clone();
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":[layer], "delta":-2*SEC}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert_eq!(tl.last_keys.len(), 1);
+    assert!(
+        (painted(&h) - at.x).abs() < 1.,
+        "a clipped key displaced its neighbor"
+    );
+    h.time += 0.06;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let mid = painted(&h);
+    assert!(mid < at.x && mid > tl.last_keys[0].1.x);
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":[layer], "delta":2*SEC}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!((painted(&h) - mid).abs() < 1.);
+    h.time += 0.20;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!((painted(&h) - at.x).abs() < 1.);
+    h.resources.get::<Collaborators>().unwrap().set(vec![]);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(tl.peer_motion.is_none());
+}

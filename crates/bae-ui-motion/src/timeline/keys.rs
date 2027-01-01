@@ -16,13 +16,16 @@ const SNAP_PX: f32 = 8.0;
 /// Snap indicator.
 pub(super) const SNAP: Color32 = Color32::from_rgb(0xff, 0x8c, 0x00);
 
-/// AE keyframe glyph: each half shows its side's interpolation.
-pub(super) fn paint_key(p: &egui::Painter, c: Pos2, k: &Keyframe, selected: bool) {
-    let fill = if selected {
+fn key_ink(selected: bool) -> Color32 {
+    if selected {
         color::ACCENT
     } else {
         color::KEYFRAME
-    };
+    }
+}
+
+/// AE keyframe glyph: each half shows its side's interpolation.
+fn paint_key(p: &egui::Painter, c: Pos2, k: &Keyframe, fill: Color32) {
     let stroke = Stroke::new(1.0, Color32::from_gray(20));
     // Roving keyframes: a small dot (AE).
     if k.flags.roving {
@@ -318,20 +321,21 @@ impl TimelinePanel {
         for (i, (index, kr, k, ct, c)) in shown.iter().enumerate() {
             let (kr, ct, c, t) = (kr.clone(), *ct, *c, kr.time);
             let selected = selected_times.contains(&t);
+            let mut center = c;
+            let mut ink = key_ink(selected);
+            if let Some(motion) = &mut self.peer_motion {
+                motion.key(&kr, *index, i == 0, &mut center, &mut ink);
+            }
             if self.display.indices {
                 p.text(
-                    c,
+                    center,
                     Align2::CENTER_CENTER,
                     (index + 1).to_string(),
                     theme::small(),
-                    if selected {
-                        color::ACCENT
-                    } else {
-                        color::KEYFRAME
-                    },
+                    ink,
                 );
             } else {
-                paint_key(&p, c, k, selected);
+                paint_key(&p, center, k, ink);
             }
             #[cfg(test)]
             self.last_keys.push((kr.clone(), c));

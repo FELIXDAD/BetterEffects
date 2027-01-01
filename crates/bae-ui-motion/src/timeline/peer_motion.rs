@@ -1,49 +1,68 @@
-//! Presentation only. Work on the already emitted timeline primitives, after
-//! layout and hit testing. Keep just screen coordinates for visible rows.
-//! The unshared timeline never enters this pass.
+//! Remote edits are presentation only. The painters keep the last displayed
+//! rectangle or key centers, while hit targets always use the current model.
 use super::*;
 use bae_model::{Change, EventOrigin};
 use bae_ui::pointers::{PointerAt, Pointers};
 use bae_ui::presence::Collaborator;
-use egui::layers::ShapeIdx;
 
 const SLIDE: f64 = 0.18;
 const END: f64 = 0.30;
 const LIMIT: usize = 200;
 
-// A headless panel test has no desktop user. Its preference comes from
-// the egui style (zero animation time) instead of the host's login session.
-fn reduced_motion() -> bool {
-    !cfg!(test) && bae_platform::system::reduced_motion()
-}
-
 #[derive(Default)]
 pub(super) struct Motion {
     view: Option<(PrimPath, Rect, Time, Time, f32, f32)>,
     revision: u64,
-    bars: HashMap<PrimPath, Rect>,
-    keys: HashMap<(PrimPath, String), Vec<f32>>,
-    active: HashMap<PrimPath, Move>,
+    tracks: Vec<Track>,
+    // Swap a single scratch buffer between tracks, even for a dense waveform.
+    previous_keys: Vec<(usize, Pos2)>,
+    key_track: usize,
+    cursor: usize,
     fade: Option<f64>,
+}
+
+// One entry per visible property or bar. A move has no copy of the points.
+struct Track {
+    path: PrimPath,
+    attr: String,
+    bar: Option<Rect>,
+    keys: Vec<(usize, Pos2)>,
+    seen: bool,
+    edit: Option<Move>,
 }
 
 struct Move {
     start: Option<f64>,
     tint: Color32,
-    from: Option<Rect>,
+    amount: f32,
+    previous: f32,
+    step: f32,
     removed: bool,
-    keys: HashMap<(PrimPath, String), Vec<f32>>,
+    anchor: Option<f32>,
 }
 
 impl Move {
-    fn phase(&self, now: f64) -> (f32, f32) {
-        let Some(start) = self.start else {
-            return (0., 0.);
-        };
-        let age = now - start;
+    // Apply just the fraction of the remaining distance due this frame.
+    // Interruptions can then resume at the actual last displayed position.
+    fn advance(&mut self, now: f64, held: bool) -> bool {
+        if held {
+            self.start = None;
+            self.previous = 0.;
+            self.step = 0.;
+            self.amount = 0.;
+            return true;
+        }
+        let age = now - *self.start.get_or_insert(now);
         let t = (age / SLIDE).clamp(0., 1.) as f32;
-        let tint = ((END - age) / (END - SLIDE)).clamp(0., 1.) as f32;
-        (t * t * (3. - 2. * t), 0.35 * tint)
+        let progress = t * t * (3. - 2. * t);
+        self.step = if progress >= 1. || self.previous >= 1. {
+            1.
+        } else {
+            (progress - self.previous) / (1. - self.previous)
+        };
+        self.previous = progress;
+        self.amount = 0.35 * ((END - age) / (END - SLIDE)).clamp(0., 1.) as f32;
+        age < END
     }
 }
 
@@ -51,137 +70,157 @@ fn folded(rect: Rect, y: f32) -> Rect {
     Rect::from_min_max(pos2(rect.left(), y), pos2(rect.right(), y))
 }
 
-// The prim may be an effect, mask or shape inside the layer. No stage lookup.
-fn layer<'a>(path: &'a PrimPath, prefix: &str) -> Option<&'a str> {
-    let path = path.as_str();
-    let rest = path.strip_prefix(prefix)?;
-    let name = rest.split('/').next()?;
-    (!name.is_empty()).then(|| &path[..prefix.len() + name.len()])
-}
-
 impl Motion {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn paint(
+    fn track(&mut self, path: &PrimPath, attr: &str) -> usize {
+        self.tracks
+            .iter()
+            .position(|t| t.path == *path && t.attr == attr)
+            .unwrap_or_else(|| {
+                self.tracks.push(Track {
+                    path: path.clone(),
+                    attr: attr.to_owned(),
+                    bar: None,
+                    keys: Vec::new(),
+                    seen: false,
+                    edit: None,
+                });
+                self.tracks.len() - 1
+            })
+    }
+
+    pub(super) fn bar(&mut self, path: &PrimPath, target: Rect, ink: &mut Color32) -> Rect {
+        let i = self.track(path, "");
+        let row = &mut self.tracks[i];
+        row.seen = true;
+        let mut shown = target;
+        if let Some(edit) = &row.edit {
+            let from = row
+                .bar
+                .unwrap_or_else(|| folded(target, edit.anchor.unwrap_or(target.center().y)));
+            shown = from.lerp_towards(&target, edit.step);
+            *ink = theme::lerp(*ink, edit.tint, edit.amount);
+        }
+        row.bar = Some(shown);
+        shown
+    }
+
+    // Key indices are local to the property, even if a key leaves the viewport.
+    // Both sequences are in index order, so only one forward pass is needed.
+    pub(super) fn key(
         &mut self,
-        ui: &Ui,
+        key: &KeyRef,
+        index: usize,
+        first: bool,
+        center: &mut Pos2,
+        ink: &mut Color32,
+    ) {
+        if first {
+            self.key_track = self.track(&key.path, &key.attr);
+            let row = &mut self.tracks[self.key_track];
+            row.seen = true;
+            self.previous_keys.clear();
+            std::mem::swap(&mut self.previous_keys, &mut row.keys);
+            self.cursor = 0;
+        }
+        let row = &mut self.tracks[self.key_track];
+        if let Some(edit) = &row.edit {
+            while let Some(&(old_index, old)) = self.previous_keys.get(self.cursor) {
+                if old_index >= index {
+                    if old_index == index {
+                        *center = old.lerp(*center, edit.step);
+                    }
+                    break;
+                }
+                self.cursor += 1;
+            }
+            *ink = theme::lerp(*ink, edit.tint, edit.amount);
+        }
+        row.keys.push((index, *center));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn begin(
+        &mut self,
         cx: &PanelContext<'_>,
         comp: &PrimPath,
         people: &[Collaborator],
         body: Rect,
         axis: &TimeAxis,
         offset: f32,
-        bars: &[(Rect, PrimPath)],
-        props: &[(Rect, PrimPath, String)],
+        now: f64,
         busy: &[PrimPath],
-        skip: bool,
     ) {
         let stage = cx.stage;
         let view = (comp.clone(), body, axis.start, axis.span, axis.left, offset);
-        let now = ui.input(|i| i.time);
-        if skip
-            || ui.style().animation_time <= 0.
-            || bae_gpu::level::level() == bae_gpu::level::Level::Low
-        {
-            *self = Self::default();
-            return;
-        }
-        let reset = self.view.as_ref() != Some(&view);
-        if reset {
-            *self = Self {
-                view: Some(view),
-                revision: stage.revision(),
-                ..Self::default()
-            };
-            let _ = stage.changes_since(self.revision);
+        if self.view.as_ref() != Some(&view) {
+            self.tracks.clear();
+            self.fade = None;
+            self.view = Some(view);
+            let _ = stage.changes_since(stage.revision());
         } else if self.revision != stage.revision() {
-            self.receive(cx, comp, people, bars, props, now, busy);
-            self.revision = stage.revision();
-        } else if self.active.is_empty()
-            && self.fade.is_none()
-            && busy.is_empty()
-            && self.keys.len() == props.len()
-            && props
-                .iter()
-                .all(|(_, p, a)| self.keys.contains_key(&(p.clone(), a.clone())))
-            && self.bars.len() == bars.len()
-            && bars.iter().all(|(r, l)| self.bars.get(l) == Some(r))
-        {
-            return;
+            self.receive(cx, comp, people, now, busy);
         }
+        self.revision = stage.revision();
+        for row in &mut self.tracks {
+            row.seen = false;
+            if let Some(edit) = &mut row.edit {
+                let held = busy
+                    .iter()
+                    .any(|target| target.is_prefix_of(&row.path) || row.path.is_prefix_of(target));
+                if !edit.advance(now, held) {
+                    row.edit = None;
+                }
+            }
+        }
+    }
 
-        let graph = body.with_min_x(axis.left);
-        let painter = ui.painter().with_clip_rect(graph);
-        self.active.retain(|layer, m| {
-            if busy.iter().any(|target| layer.is_prefix_of(target)) {
-                if m.start.take().is_some() {
-                    m.from = self.bars.get(layer).copied();
-                    for (id, xs) in &mut m.keys {
-                        if let Some(current) = self.keys.get(id) {
-                            xs.clone_from(current);
-                        }
-                    }
+    pub(super) fn finish(&mut self, ui: &Ui, body: Rect, now: f64) {
+        let painter = ui.painter().with_clip_rect(body);
+        let mut repaint = false;
+        self.tracks.retain_mut(|row| {
+            if let Some(edit) = &row.edit {
+                if !row.seen
+                    && edit.removed
+                    && let Some(from) = row.bar
+                {
+                    let rect = from.lerp_towards(&folded(from, from.center().y), edit.step);
+                    painter.rect_filled(rect, 0., edit.tint.gamma_multiply(edit.amount * 2.));
+                    row.bar = Some(rect);
+                    row.seen = true;
                 }
-            } else {
-                m.start.get_or_insert(now);
+                repaint |= row.seen && edit.start.is_some();
             }
-            m.start.is_none_or(|t| now - t < END)
+            row.seen
         });
-        let mut edits = Vec::new();
-        self.bars.clear();
-        for (rect, path) in bars {
-            let mut shown = *rect;
-            if let Some(m) = self.active.get(path) {
-                let (t, amount) = m.phase(now);
-                if let Some(from) = m.from {
-                    shown = from.lerp_towards(rect, t);
-                }
-                edits.push((*rect, shown, m.tint, amount));
-            }
-            self.bars.insert(path.clone(), shown);
-        }
-        for m in self.active.values().filter(|m| m.removed) {
-            if let Some(from) = m.from {
-                let (t, amount) = m.phase(now);
-                let rect = from.lerp_towards(&folded(from, from.center().y), t);
-                painter.rect_filled(rect, 0., m.tint.gamma_multiply(amount * 2.));
-            }
-        }
-        self.keys.clear();
-        if !edits.is_empty() || !props.is_empty() {
-            self.reposition(ui, graph, &edits, props, now);
-        }
         if let Some(start) = self.fade {
             let left = 1. - ((now - start) / SLIDE) as f32;
             if left > 0. {
-                ui.painter()
-                    .rect_filled(body, 0., color::PANEL.gamma_multiply(0.5 * left));
+                painter.rect_filled(body, 0., color::PANEL.gamma_multiply(0.5 * left));
+                repaint = true;
             } else {
                 self.fade = None;
             }
         }
-        if self.fade.is_some() || self.active.values().any(|m| m.start.is_some()) {
+        if repaint {
             ui.ctx().request_repaint();
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn receive(
         &mut self,
         cx: &PanelContext<'_>,
         comp: &PrimPath,
         people: &[Collaborator],
-        bars: &[(Rect, PrimPath)],
-        props: &[(Rect, PrimPath, String)],
         now: f64,
         busy: &[PrimPath],
     ) {
         let Some(events) = cx.stage.changes_since(self.revision) else {
-            self.active.clear();
+            self.tracks.clear();
             return;
         };
-        let prefix = format!("{comp}/layers/");
-        let mut touched = HashMap::new();
-        let mut local = HashSet::new();
+        let folder = query::layers_folder(comp);
+        let mut touched = Vec::<(PrimPath, bool, bool, Option<&bae_model::AuthorId>)>::new();
+        let mut local = Vec::new();
         for event in events {
             let remote = event.origin == EventOrigin::Remote
                 && event
@@ -190,217 +229,99 @@ impl Motion {
                     .is_none_or(|id| id.is_user() && id != cx.author)
                 && !event.sublayers.iter().any(|s| s.is_agent_proposal());
             for change in &event.changes {
-                let Some(path) = layer(change.path(), &prefix) else {
+                let Some(path) = change.path().child_of_holding(&folder) else {
                     continue;
                 };
                 if !remote {
-                    local.insert(path);
+                    if self.tracks.iter().any(|r| path.is_prefix_of(&r.path))
+                        && !local.contains(&path)
+                    {
+                        local.push(path);
+                    }
                     continue;
                 }
-                let flags = touched
-                    .entry(path)
-                    .or_insert((false, false, event.author.as_ref()));
-                flags.0 |=
-                    matches!(change, Change::PrimCreated { .. }) && path == change.path().as_str();
-                flags.1 |=
-                    matches!(change, Change::PrimRemoved { .. }) && path == change.path().as_str();
-                if flags.2 != event.author.as_ref() {
-                    flags.2 = None;
-                }
-                if touched.len() > LIMIT {
-                    self.active.clear();
-                    self.fade = (busy.is_empty() && !reduced_motion()).then_some(now);
-                    return;
+                let created =
+                    change.path() == &path && matches!(change, Change::PrimCreated { .. });
+                let removed =
+                    change.path() == &path && matches!(change, Change::PrimRemoved { .. });
+                if let Some((_, add, del, author)) = touched.iter_mut().find(|(p, ..)| *p == path) {
+                    *add |= created;
+                    *del |= removed;
+                    if *author != event.author.as_ref() {
+                        *author = None;
+                    }
+                } else {
+                    touched.push((path, created, removed, event.author.as_ref()));
+                    if touched.len() > LIMIT {
+                        break;
+                    }
                 }
             }
+            if touched.len() > LIMIT {
+                break;
+            }
         }
-        self.active.retain(|path, _| !local.contains(path.as_str()));
+        for row in &mut self.tracks {
+            if local.iter().any(|p| p.is_prefix_of(&row.path)) {
+                row.edit = None;
+            }
+        }
         if touched.is_empty() {
             return;
         }
-        if reduced_motion() {
-            self.active.clear();
-            self.fade = None;
+        // Headless tests get their preference from egui's animation time.
+        let reduced = !cfg!(test) && bae_platform::system::reduced_motion();
+        if reduced || touched.len() > LIMIT {
+            self.tracks.clear();
+            self.fade = (!reduced && busy.is_empty()).then_some(now);
             return;
         }
-        for (name, (created, removed, author)) in touched {
-            if local.contains(name) {
+        for (path, created, removed, author) in touched {
+            if local.contains(&path) {
                 continue;
             }
-            let Ok(path) = PrimPath::new(name) else {
-                continue;
-            };
-            let before = self.bars.get(&path).copied();
-            let after = bars.iter().find(|(_, p)| p == &path).map(|(r, _)| *r);
-            if before.is_none()
-                && after.is_none()
-                && !props.iter().any(|(_, p, _)| path.is_prefix_of(p))
-            {
-                continue;
-            }
-            // Never infer authorship from who happens to be connected. A
-            // mixed or anonymous import gets the neutral accent.
+            // Anonymous and mixed batches cannot be attributed from presence.
             let peer = author.and_then(|id| people.iter().find(|p| p.author.as_ref() == Some(id)));
             let tint = peer.map_or(color::ACCENT, |p| p.color);
-            let from = if created && before.is_none() {
-                let anchor = peer.and_then(|peer| {
-                    let pointers = cx.resources.get::<Pointers>()?;
-                    pointers
-                        .of_source("collaborators")
-                        .into_iter()
-                        .find_map(|p| {
-                            if p.id == peer.id
-                                && let PointerAt::Timeline {
-                                    comp: at,
-                                    layer: Some(l),
-                                    ..
-                                } = p.at
-                                && at == *comp
-                            {
-                                self.bars.get(&l).map(|r| r.center().y)
-                            } else {
-                                None
-                            }
-                        })
-                });
-                after.map(|r| folded(r, anchor.unwrap_or(r.center().y)))
-            } else {
-                before
-            };
-            let keys = self
-                .keys
-                .iter()
-                .filter(|((p, _), _)| path.is_prefix_of(p))
-                .map(|(id, xs)| (id.clone(), xs.clone()))
-                .collect();
-            self.active.insert(
-                path,
-                Move {
-                    start: None,
-                    tint,
-                    from,
-                    removed: removed && after.is_none(),
-                    keys,
-                },
-            );
-        }
-    }
-
-    // Apply the same offset to the fill and both edges of a bar, and to
-    // both halves of a key. Never change the row, key or bar hit rectangles.
-    fn reposition(
-        &mut self,
-        ui: &Ui,
-        graph: Rect,
-        bars: &[(Rect, Rect, Color32, f32)],
-        props: &[(Rect, PrimPath, String)],
-        now: f64,
-    ) {
-        let id = ui.layer_id();
-        let mut tracks = Vec::new();
-        for (rect, path, attr) in props {
-            if attr.is_empty() {
-                continue;
-            }
-            let key = (path.clone(), attr.clone());
-            let movement = self
-                .active
-                .iter()
-                .find(|(p, _)| p.is_prefix_of(path))
-                .and_then(|(_, m)| Some((m.keys.get(&key)?, m.phase(now), m.tint)));
-            tracks.push((rect.center().y, key, movement, Vec::<f32>::new()));
-        }
-        ui.ctx().graphics_mut(|g| {
-            let list = g.entry(id);
-            for i in 0..list.next_idx().0 {
-                list.mutate_shape(ShapeIdx(i), |s| {
-                    if !s.clip_rect.intersects(graph) {
-                        return;
-                    }
-                    match &mut s.shape {
-                        Shape::Rect(r) => {
-                            if let Some((_, to, color, amount)) =
-                                bars.iter().find(|(from, ..)| r.rect == *from)
-                            {
-                                r.rect = *to;
-                                r.fill = theme::lerp(r.fill, *color, *amount);
-                                s.clip_rect = graph;
-                            }
-                            return;
+            let mut anchor = None;
+            if created {
+                self.track(&path, "");
+                if let Some(peer) = peer
+                    && let Some(pointers) = cx.resources.get::<Pointers>()
+                {
+                    for p in pointers.of_source("collaborators") {
+                        if p.id == peer.id
+                            && let PointerAt::Timeline {
+                                comp: at,
+                                layer: Some(l),
+                                ..
+                            } = p.at
+                            && at == *comp
+                        {
+                            anchor = self
+                                .tracks
+                                .iter()
+                                .find(|r| r.path == l && r.bar.is_some())
+                                .and_then(|r| r.bar)
+                                .map(|r| r.center().y);
+                            break;
                         }
-                        Shape::LineSegment { points, .. } => {
-                            if let Some((from, to, ..)) = bars.iter().find(|(from, ..)| {
-                                points[0].x == from.left()
-                                    && points[1].x == from.right()
-                                    && points[0].y == points[1].y
-                                    && from.y_range().contains(points[0].y)
-                            }) {
-                                let y = if points[0].y < from.center().y {
-                                    to.top() + 0.5
-                                } else {
-                                    to.bottom() - 0.5
-                                };
-                                *points = [pos2(to.left(), y), pos2(to.right(), y)];
-                                s.clip_rect = graph.intersect(*to);
-                            }
-                            return;
-                        }
-                        _ => {}
                     }
-                    // See keys::paint_key: two filled/outlined halves, a
-                    // roving dot, or an index. Coalesce halves by center.
-                    let c = match &s.shape {
-                        Shape::Path(p) if p.points.len() >= 3 => p.points[0] + vec2(0., 6.5),
-                        Shape::Circle(c) if c.radius == 2.5 => c.center,
-                        Shape::Text(t) if t.galley.text().parse::<usize>().is_ok() => {
-                            t.pos + t.galley.size() * 0.5
-                        }
-                        _ => return,
-                    };
-                    if c.x < graph.left() - 7. || c.x > graph.right() + 7. {
-                        return;
-                    }
-                    let Some((_, _, movement, xs)) =
-                        tracks.iter_mut().find(|(y, ..)| (*y - c.y).abs() < 0.6)
-                    else {
-                        return;
-                    };
-                    if xs.last().is_none_or(|x| (c.x - *x).abs() > 0.01) {
-                        xs.push(c.x);
-                    }
-                    let Some((old, (t, amount), color)) = movement else {
-                        return;
-                    };
-                    let Some(x) = old.get(xs.len() - 1) else {
-                        return;
-                    };
-                    let dx = (*x - c.x) * (1. - *t);
-                    match &mut s.shape {
-                        Shape::Path(p) => {
-                            for point in &mut p.points {
-                                point.x += dx;
-                            }
-                            if p.fill != Color32::TRANSPARENT {
-                                p.fill = theme::lerp(p.fill, *color, *amount);
-                            }
-                        }
-                        Shape::Circle(dot) => {
-                            dot.center.x += dx;
-                            dot.fill = theme::lerp(dot.fill, *color, *amount);
-                        }
-                        Shape::Text(text) => text.pos.x += dx,
-                        _ => {}
-                    }
-                });
-            }
-        });
-        for (_, key, movement, mut xs) in tracks {
-            if let Some((old, (t, _), _)) = movement {
-                for (x, from) in xs.iter_mut().zip(old) {
-                    *x += (from - *x) * (1. - t);
                 }
             }
-            self.keys.insert(key, xs);
+            for row in &mut self.tracks {
+                if path.is_prefix_of(&row.path) {
+                    row.edit = Some(Move {
+                        start: None,
+                        tint,
+                        amount: 0.,
+                        previous: 0.,
+                        step: 0.,
+                        removed,
+                        anchor,
+                    });
+                }
+            }
         }
     }
 }
