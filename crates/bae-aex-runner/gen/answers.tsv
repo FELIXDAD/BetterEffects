@@ -98,8 +98,8 @@ AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	按合成 ID 打开时间
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
 AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
 AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
-AEGP Render Options Suite	AEGP_SetFieldRender	part	记得住，画的时候不看
-AEGP Render Options Suite	AEGP_GetFieldRender	part	记得住，画的时候不看
+AEGP Render Options Suite	AEGP_SetFieldRender	part	保存场选择。逐行素材原尺寸、半尺寸裁切时三种选择都保留每行。隔行素材的采样时刻待测
+AEGP Render Options Suite	AEGP_GetFieldRender	part	读取保存的场选择，逐行素材设置三种场的出图已对照，读回值待测
 AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_SetRenderQuality	part	记得住，画的时候不看
