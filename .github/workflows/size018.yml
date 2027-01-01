@@ -1,7 +1,7 @@
 name: 0.2.18 sizes 1 - release baseline, SDK, panels, Roto and shared code
 on:
   push:
-    branches: [tmp/size-018-train-1]
+    branches: [tmp/size-018-train-1-test]
 permissions:
   contents: read
 defaults:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
       - run: |
           kit="$RUNNER_TEMP/size018"
           mkdir -p "$kit"
@@ -42,12 +42,6 @@ jobs:
         with:
           name: sdk-${{ runner.os }}
           path: ${{ runner.temp }}/report/
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'macOS'
-        with:
-          name: sdk-mac-pairs
-          path: ${{ runner.temp }}/sdk-pairs/
           retention-days: 7
       - name: Panel batch, incremental cache, standalone alignment and Roto
         if: ${{ !cancelled() }}

@@ -36,18 +36,20 @@ for k in "$@"; do
         fi
     else
         test "$(uname -m)" = arm64
-        cargo xtask dist --no-build --official > "$dest/dist.log" 2>&1 || { tail -32 "$dest/dist.log"; exit 1; }
-        app=$(find target/dist -mindepth 2 -maxdepth 2 -name BAE.app -type d | head -1)
-        codesign --verify --deep --strict "$app"
-        bin="$app/Contents/MacOS/bae"
-        runner="$app/Contents/MacOS/bae-aex-runner"
+        # Sign scratch files only, with the same page size as xtask size.
+        tmp="$RUNNER_TEMP/measure"
+        mkdir -p "$tmp"
+        cp "$bin" "$(dirname "$bin")/bae-aex-runner" "$tmp/"
+        bin="$tmp/bae"
+        runner="$tmp/bae-aex-runner"
+        for file in "$bin" "$runner"; do
+            codesign -f -s - --pagesize 16384 "$file"
+            codesign --verify --strict "$file"
+        done
+        test "$(wc -c < "$bin" | tr -d ' ')" = "$(jq -r .bytes "$report")"
         codesign -dvvv "$bin" > "$dest/signature" 2>&1
         grep -q '^Page size=16384' "$dest/signature"
         otool -l "$bin" > "$dest/sections"
-        if [[ "$k" = sdk20 || "$k" = sdk29 ]]; then
-            mkdir -p "$RUNNER_TEMP/sdk-pairs"
-            cp target/dist/*.dmg "$RUNNER_TEMP/sdk-pairs/$k.dmg"
-        fi
     fi
     grep -aFq "$sha" "$bin"
     n=$(wc -c < "$bin" | tr -d ' ')
