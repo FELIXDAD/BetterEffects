@@ -271,3 +271,89 @@ fn numbered_keys_keep_their_own_centers_after_clipping_and_retargeting() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert!(tl.peer_motion.is_none());
 }
+#[test]
+fn remote_skin_geometry_uses_the_same_centers_as_the_painters() {
+    use bae_ui::{
+        skin::{Bar, Key},
+        theme,
+    };
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    for (glyph, size, bar) in [
+        (Key::Dot, 15., Bar::Outline),
+        (Key::Diamond, 7., Bar::Bevel),
+    ] {
+        let mut style = theme::skin_style();
+        style.timeline.key = glyph;
+        style.timeline.key_size = size;
+        style.timeline.row_height = 25.;
+        style.timeline.bar_radius = 3.;
+        style.timeline.bar = bar;
+        theme::with_skin_style(style, || {
+            let (mut h, _) = shared();
+            h.keys(ROT, &[(2., float(10.)), (4., float(90.))]);
+            let mut tl = h.bars();
+            let start = bar_key(&tl, &h.key(ROT, 2.));
+            let original = tl.last_bars[0].1;
+            let layer = h.layer.clone();
+            remote(
+                &mut h,
+                "layer.shift_time",
+                json!({"layers":[layer], "delta":SEC}),
+            );
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+            let goal = tl.last_keys[0].1;
+            assert!(goal.x > start.x + 10.);
+            for step in 0..3 {
+                let current = h
+                    .painted_shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Circle(c)
+                            if c.radius == size / 2. && (c.center.y - start.y).abs() < 0.1 =>
+                        {
+                            Some(c.center)
+                        }
+                        egui::Shape::Path(p)
+                            if p.closed
+                                && p.points.len() == 4
+                                && (p.points[0].y - start.y + size / 2.).abs() < 0.1 =>
+                        {
+                            Some(p.points[0] + vec2(0., size / 2.))
+                        }
+                        _ => None,
+                    })
+                    .expect("missing custom key");
+                let painted = h
+                    .painted_shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if r.corner_radius.nw == 3
+                                && r.rect.height() == original.height()
+                                && r.rect.width() > 25.
+                                && r.rect.top() == original.top() =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })
+                    .expect("missing custom bar");
+                assert!(
+                    ((current.x - start.x) - (painted.left() - original.left())).abs() < 0.1,
+                    "skin detached the key"
+                );
+                if step == 0 {
+                    assert!((current.x - start.x).abs() < 0.1);
+                }
+                if step == 1 {
+                    assert!(current.x > start.x && current.x < goal.x);
+                }
+                if step == 2 {
+                    assert!((current.x - goal.x).abs() < 0.1);
+                }
+                h.time += 0.08;
+                h.frame(&mut tl, vec![], Modifiers::NONE);
+            }
+        });
+    }
+}
