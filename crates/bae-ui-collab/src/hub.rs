@@ -83,6 +83,40 @@ impl HubLogin {
             .map_err(|_| Error::Settings)
     }
 
+    /// Run from the setup worker. Use the same writer as opening, renaming
+    /// and deleting teams, then release it before looking through media.
+    pub fn setup_team(
+        &self,
+        dirs: AppDirs,
+        place: Place,
+        project: String,
+        root: Option<std::path::PathBuf>,
+    ) -> Option<bae_platform::connections::Team> {
+        let (tx, rx) = mpsc::channel();
+        self.submit(Box::new(move || {
+            let Ok(mut book) = Book::open(&dirs) else {
+                return;
+            };
+            let Some(mut team) = book
+                .entries()
+                .iter()
+                .find(|t| t.project == project && t.place == place)
+                .cloned()
+            else {
+                return;
+            };
+            if let Some(folder) = root {
+                if book.media_root(team.id, folder.clone()).is_err() {
+                    return;
+                }
+                team.media_root = Some(folder);
+            }
+            let _ = tx.send(team);
+        }))
+        .ok()?;
+        rx.recv().ok()
+    }
+
     pub fn remember(
         &self,
         dirs: AppDirs,

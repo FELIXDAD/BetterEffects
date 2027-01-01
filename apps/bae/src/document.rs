@@ -361,6 +361,8 @@ struct Placing {
 pub struct Sharing {
     pub place: SharedPlace,
     pub remember_team: bool,
+    pub team_media: Option<Arc<bae_model::asset::LocalMedia>>,
+    pub setup_pending: bool,
     pub peer: Option<bae_platform::connections::Peer>,
     /// What [`Sharing::place`] is connected through (a hub's token too).
     target: Target,
@@ -432,6 +434,13 @@ pub struct Sharing {
 }
 
 impl Sharing {
+    pub fn ready_for_setup(&self) -> bool {
+        self.setup_pending
+            && self.layout.followed.is_some()
+            && self.behind_since.is_none()
+            && self.online
+    }
+
     /// The link to the folder, unless working offline.
     pub fn connection(&self) -> Option<&Connection> {
         self.connection.as_ref()
@@ -2429,6 +2438,10 @@ impl Document {
         );
         if let Some(sharing) = &mut self.sharing {
             sharing.layout.adopt = join;
+            if join {
+                sharing.team_media = Some(bae_model::asset::LocalMedia::begin());
+                sharing.setup_pending = true;
+            }
         }
     }
 
@@ -2460,6 +2473,8 @@ impl Document {
         self.sharing = Some(Sharing {
             peer,
             remember_team: matches!(place, SharedPlace::Hub { .. }),
+            team_media: None,
+            setup_pending: false,
             place,
             target,
             connection: Some(connection),

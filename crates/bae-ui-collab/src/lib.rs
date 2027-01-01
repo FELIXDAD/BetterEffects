@@ -10,6 +10,7 @@ mod hub;
 mod invite;
 mod merge;
 mod panel;
+pub mod setup;
 mod teams;
 mod versions;
 
@@ -98,6 +99,7 @@ impl AppModule for CollabUiModule {
         bae_ui::i18n::register(hub::ZH);
         bae_ui::i18n::register(teams::ZH);
         bae_ui::i18n::register(invite::ZH);
+        bae_ui::i18n::register(setup::ZH);
         bae_ui::i18n::register(activity::ZH);
         app.insert_resource(Arc::new(Dialogs::default()));
         app.insert_resource(Arc::new(HubLogin::default()));
@@ -178,6 +180,22 @@ pub fn present_invitation(
     if let Some(login) = resources.get::<Arc<HubLogin>>() {
         login.queue_dialog(invite::Form::review(invite));
     }
+}
+
+/// Only mark a join as reviewed when no other modal would be replaced.
+pub fn present_setup(resources: &Resources, setup: setup::Setup) -> bool {
+    let Some(dialogs) = resources.get::<Arc<Dialogs>>() else {
+        return false;
+    };
+    let mut open = dialogs.0.lock().unwrap();
+    if open.is_some() {
+        return false;
+    }
+    *open = Some(panel::OpenDialog::new(
+        panel::Ask::Setup(Box::new(setup::Form::new(setup))),
+        None,
+    ));
+    true
 }
 
 impl Dialogs {

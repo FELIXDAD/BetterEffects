@@ -80,6 +80,7 @@ fn run(work: Work, dirs: &AppDirs) -> Response {
             };
             let request = json!({
                 "op": "invite",
+                "version": bae_platform::VERSION,
                 "access": if write { "write" } else { "read" },
                 "project": team.project,
                 "hours": hours,
@@ -126,7 +127,11 @@ fn run(work: Work, dirs: &AppDirs) -> Response {
                 .as_str()
                 .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
                 .ok_or(INVALID)?;
-            let peer = Peer::new(addresses, fingerprint);
+            let mut peer = Peer::new(addresses, fingerprint);
+            peer.version = response["version"]
+                .as_str()
+                .filter(|s| bae_platform::connections::valid_version(s))
+                .map(str::to_owned);
             // Save now: cancelling a subsequent save prompt cannot lose the
             // sole copy of a redeemed credential.
             book.remember(&project, Place::Secure(peer.clone()), &project, Some(key))

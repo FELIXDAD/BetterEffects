@@ -16,6 +16,10 @@ pub enum Place {
 pub struct Peer {
     pub addresses: Vec<String>,
     pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip)]
+    pub bytes_per_second: Arc<std::sync::atomic::AtomicU64>,
     /// The current connection can change without rewriting credentials.
     #[serde(skip)]
     selected: Arc<std::sync::atomic::AtomicUsize>,
@@ -28,12 +32,22 @@ impl PartialEq for Peer {
 }
 impl Eq for Peer {}
 
+pub fn valid_version(version: &str) -> bool {
+    (1..=48).contains(&version.len())
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'+'))
+}
+
 impl Peer {
     pub fn new(addresses: Vec<String>, fingerprint: String) -> Self {
         Self {
             addresses,
             fingerprint,
             selected: Arc::default(),
+            bytes_per_second: Arc::default(),
+            version: None,
         }
     }
 
@@ -56,6 +70,7 @@ impl Peer {
                 .iter()
                 .all(|a| crate::invitation::authority(a))
             && crate::invitation::hex(&self.fingerprint)
+            && self.version.as_deref().is_none_or(valid_version)
     }
 }
 
@@ -65,6 +80,8 @@ pub struct Team {
     pub name: String,
     pub project: String,
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_root: Option<PathBuf>,
     pub place: Place,
     key: Option<Uuid>,
 }
@@ -184,6 +201,7 @@ impl Book {
                 project: String::new(),
                 key: None,
                 pinned: false,
+                media_root: None,
             }
         };
         let old = team.account();
@@ -242,6 +260,20 @@ impl Book {
             .find(|t| t.id == id)
             .ok_or(Error::Missing)?
             .name = name.trim().to_owned();
+        self.commit(next, None)
+    }
+
+    pub fn media_root(&mut self, id: Uuid, root: PathBuf) -> Result<(), Error> {
+        if !root.is_absolute() {
+            return Err(Error::Invalid);
+        }
+        let mut next = self.list.clone();
+        let team = next
+            .teams
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or(Error::Missing)?;
+        team.media_root = Some(root);
         self.commit(next, None)
     }
 

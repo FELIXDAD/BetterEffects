@@ -17,8 +17,8 @@ use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb4, 0x4b);
-const AMBER: Color32 = Color32::from_rgb(0xe8, 0xa5, 0x2a);
+pub(crate) const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb4, 0x4b);
+pub(crate) const AMBER: Color32 = Color32::from_rgb(0xe8, 0xa5, 0x2a);
 const WIDTH: f32 = 584.;
 
 pub(crate) fn message(e: Error) -> &'static str {

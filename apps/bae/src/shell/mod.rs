@@ -2491,6 +2491,15 @@ impl Shell {
             return;
         };
         self.remember_team();
+        if self.document.sharing().is_some_and(|s| s.ready_for_setup())
+            && let Some(setup) = crate::team_setup::for_join(self.app.resources(), &self.document)
+            && bae_ui_collab::present_setup(self.app.resources(), setup)
+        {
+            if let Some(sharing) = self.document.sharing_mut() {
+                sharing.setup_pending = false;
+            }
+            self.request_redraw();
+        }
         if !pumped.outcome.events.is_empty() {
             self.to_show = Some((Instant::now(), Duration::ZERO));
         }

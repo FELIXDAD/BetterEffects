@@ -51,6 +51,7 @@ mod sharing_safety;
 mod shell;
 mod startup;
 mod team_link;
+mod team_setup;
 mod ui;
 #[cfg(test)]
 mod ui_text;

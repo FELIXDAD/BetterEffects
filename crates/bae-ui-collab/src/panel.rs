@@ -735,6 +735,7 @@ pub(crate) fn change_row(
 pub(crate) enum Ask {
     Teams(Box<crate::teams::List>),
     Invite(Box<crate::invite::Form>),
+    Setup(Box<crate::setup::Form>),
     /// File ▸ Save Version…: a name and a note for the current version.
     Save,
     Rename(Checkpoint),
@@ -811,9 +812,12 @@ impl OpenDialog {
                 )
             }
             Ask::RenameBranch(b) => (b.name.clone(), b.note.clone()),
-            Ask::Invite(_) | Ask::Teams(_) | Ask::DeleteBranch(_) | Ask::Merge(_) | Ask::Hub(_) => {
-                (String::new(), String::new())
-            }
+            Ask::Setup(_)
+            | Ask::Invite(_)
+            | Ask::Teams(_)
+            | Ask::DeleteBranch(_)
+            | Ask::Merge(_)
+            | Ask::Hub(_) => (String::new(), String::new()),
             Ask::Rename(c) if c.is_auto() => (
                 tr("Snapshot {time}").replace("{time}", &local_time(c.created_ms)),
                 c.note.clone(),
@@ -843,6 +847,7 @@ impl OpenDialog {
         match &mut self.what {
             Ask::Merge(form) => form.ui(ctx, id, cx),
             Ask::Teams(list) => list.ui(ctx, id, cx),
+            Ask::Setup(form) => form.ui(ctx, id.with("setup"), cx),
             Ask::Invite(form) => form.ui(ctx, id.with("invite"), cx),
             Ask::Hub(form) => form.ui(ctx, id, cx),
             Ask::DeleteBranch(b) => {
