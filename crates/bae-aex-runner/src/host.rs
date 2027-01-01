@@ -472,34 +472,52 @@ unsafe extern "C" fn host_lock_handle(h: ae::PF_Handle) -> *mut c_void {
     with_handle(h, |b| b.data).unwrap_or_else(|| plugin_pointer(h))
 }
 
-/// Some plug-ins supply their own pointer slot. Ask the OS to copy exactly
-/// one pointer without dereferencing an untrusted address in the runner.
+/// Some plug-ins supply their own pointer slot. Ask the OS to copy
+/// the pointer without dereferencing an untrusted address in the runner.
 /// The plug-in owns the result and may change the slot between calls.
 #[cold]
 fn plugin_pointer(h: ae::PF_Handle) -> *mut c_void {
-    let mut data = std::ptr::null_mut::<c_void>();
-    let readable = read_pointer(h, &mut data);
+    let data = plugin_data(h, read_memory);
     crate::gaps::once(crate::gaps::Key::Handle(h as usize), || {
-        let state = if readable { "readable" } else { "unreadable" };
-        format!("plug-in handle {h:p} is {state}")
+        let state = if data.is_some() {
+            "readable"
+        } else {
+            "unreadable"
+        };
+        format!("plug-in handle {h:p} and its data are {state}")
     });
-    if readable { data } else { std::ptr::null_mut() }
+    data.unwrap_or(std::ptr::null_mut())
+}
+
+fn plugin_data(
+    h: ae::PF_Handle,
+    read: impl Fn(*const c_void, &mut [u8]) -> bool,
+) -> Option<*mut c_void> {
+    let mut bytes = [0; size_of::<usize>()];
+    if !read(h.cast(), &mut bytes) {
+        return None;
+    }
+    let data = std::ptr::with_exposed_provenance_mut::<c_void>(usize::from_ne_bytes(bytes));
+    // A readable slot may contain unrelated bytes. Check just the first byte
+    // of its target: the plug-in can own a buffer smaller than a pointer.
+    // This does not guarantee its lifetime after this callback returns.
+    read(data, &mut [0]).then_some(data)
 }
 
 #[cfg(windows)]
-fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+fn read_memory(h: *const c_void, out: &mut [u8]) -> bool {
     use windows_sys::Win32::System::{
         Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
     };
-    let size = std::mem::size_of_val(out);
+    let size = out.len();
     let mut read = 0;
     // SAFETY: the OS checks the source in this process. The destination
-    // holds exactly one pointer, and the byte count is writable.
+    // slice holds exactly size bytes, and the byte count is writable.
     let ok = unsafe {
         ReadProcessMemory(
             GetCurrentProcess(),
             h.cast(),
-            std::ptr::from_mut(out).cast(),
+            out.as_mut_ptr().cast(),
             size,
             &mut read,
         )
@@ -508,7 +526,7 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+fn read_memory(h: *const c_void, out: &mut [u8]) -> bool {
     unsafe extern "C" {
         static mach_task_self_: u32;
         fn mach_vm_read_overwrite(
@@ -519,16 +537,16 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
             read: *mut u64,
         ) -> i32;
     }
-    let size = std::mem::size_of_val(out) as u64;
+    let size = out.len() as u64;
     let mut read = 0;
     // SAFETY: the kernel checks the source in our own task and copies at
-    // most one pointer into the live output slot.
+    // most the length of the live output slice.
     let status = unsafe {
         mach_vm_read_overwrite(
             mach_task_self_,
             h as u64,
             size,
-            std::ptr::from_mut(out) as u64,
+            out.as_mut_ptr() as u64,
             &mut read,
         )
     };
@@ -536,7 +554,7 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn read_pointer(_: ae::PF_Handle, _: &mut *mut c_void) -> bool {
+fn read_memory(_: *const c_void, _: &mut [u8]) -> bool {
     false
 }
 
@@ -5517,11 +5535,17 @@ fn draft_callbacks() -> &'static crate::padding::Padded<ae::_PF_UtilCallbacks> {
 fn normal_callbacks() -> crate::padding::Padded<ae::_PF_UtilCallbacks> {
     let mut u = util_callbacks();
     if crate::spy::on() {
-        // The last field is a reserved 32-bit value followed by alignment
-        // padding. Never read that pair as a function pointer.
-        const N: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved) / size_of::<usize>();
+        // The ANSI block ends with an unused integer and alignment padding.
+        // Trace just the named prefix, all of which precedes that field.
+        const N: usize = UTILS.len();
+        const {
+            assert!(
+                N * size_of::<usize>()
+                    <= std::mem::offset_of!(ae::_PF_UtilCallbacks, ansi.unused_longA)
+            )
+        };
         let prefix = (&raw mut u).cast::<[usize; N]>();
-        // SAFETY: the prefix before reserved contains only callback slots.
+        // SAFETY: the named prefix contains only callback slots.
         unsafe { *prefix = crate::spy::callbacks("in_data.utils", &*prefix, UTILS) };
     }
     pad!(b"in_data.utils", u)
@@ -5536,6 +5560,12 @@ pub(crate) fn check_direct_callbacks() {
     handed.smart_cb.check_tail();
 }
 
+// The old utility entry has no published prototype anymore. Never infer
+// arguments or write to a guessed output. Modern samplers use the suite.
+extern "C" fn unavailable_batch_callback() -> ae::PF_Err {
+    crate::aegp::missing_called("in_data.utils.get_batch_func_is_deprecated", &[0; 8])
+}
+
 fn util_callbacks() -> ae::_PF_UtilCallbacks {
     // SAFETY: an all-null callback table is a valid value; every slot is
     // filled in below.
@@ -5543,6 +5573,7 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
     u.begin_sampling = Some(crate::sample::bracket);
     u.subpixel_sample = Some(subpixel_sample8);
     u.area_sample = Some(area_sample8);
+    u.get_batch_func_is_deprecated = unavailable_batch_callback as *mut c_void;
     u.end_sampling = Some(crate::sample::bracket);
     u.composite_rect = Some(composite_rect);
     u.blend = Some(blend);
@@ -8649,6 +8680,78 @@ pub(crate) mod tests {
     static PART: std::sync::Mutex<([i32; 4], [i32; 4], [i32; 2])> =
         std::sync::Mutex::new(([0; 4], [0; 4], [0; 2]));
 
+    /// Inspect what a SmartFX plug-in actually receives, without calling a null slot.
+    #[test]
+    fn pre_render_receives_complete_callback_tables() {
+        static SEEN: std::sync::Mutex<Option<Vec<usize>>> = std::sync::Mutex::new(None);
+
+        unsafe extern "C" fn inspect(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            _: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the test host supplies each selector's data. Skip both
+            // reserved integers and any padding before the color callbacks.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+                    (*output).out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                } else if cmd as u32 == ae::PF_Cmd_SMART_PRE_RENDER as u32 {
+                    let input = &*input;
+                    let pre = &*extra.cast::<ae::PF_PreRenderExtra>();
+                    let callbacks = &*pre.cb;
+                    const ANSI_END: usize =
+                        std::mem::offset_of!(ae::_PF_UtilCallbacks, ansi.unused_longA);
+                    const COLORS: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, colorCB);
+                    const END: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved);
+                    let mut absent = Vec::new();
+                    for range in [0..ANSI_END, COLORS..END] {
+                        for i in range.step_by(size_of::<usize>()) {
+                            if input.utils.byte_add(i).cast::<usize>().read_unaligned() == 0 {
+                                absent.push(i / size_of::<usize>());
+                            }
+                        }
+                    }
+                    if callbacks.checkout_layer.is_none() || callbacks.GuidMixInPtr.is_none() {
+                        absent.push(END);
+                    }
+                    *SEEN.lock().unwrap() = Some(absent);
+                    (*pre.output).result_rect = (*pre.input).output_request.rect;
+                    (*pre.output).max_result_rect = (*pre.output).result_rect;
+                }
+            }
+            0
+        }
+
+        let module = super::dialog::tests::set_up("Inspect callbacks", inspect);
+        let mut when = still_frame();
+        let kept = bae_aex_host::ipc::Kept::default();
+        let mut instance = module.instance(1, &when, [4, 2], &kept).unwrap();
+        for draft in [false, true] {
+            when.layer.draft = draft;
+            module
+                .bounds(
+                    &mut instance,
+                    &when,
+                    &[],
+                    Rect::sized(4, 2),
+                    None,
+                    Depth::Eight,
+                    &[],
+                    &FrameContext::default(),
+                )
+                .unwrap();
+            assert_eq!(SEEN.lock().unwrap().take(), Some(Vec::new()));
+        }
+        assert_eq!(
+            unavailable_batch_callback(),
+            ae::PF_Err_INVALID_CALLBACK as ae::PF_Err
+        );
+        module.forget(instance);
+    }
+
     /// A SmartFX effect that asks for more of its input than there is.
     unsafe extern "C" fn takes_a_part(
         cmd: ae::PF_Cmd,
@@ -8944,10 +9047,12 @@ pub(crate) mod tests {
                 .unwrap()
                 .values
         };
+        let _requests = super::dialog::tests::rerender_requests();
         assert!(edit(4.0).is_empty());
         assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
         assert_eq!(edit(6.0), [(1, Value::Bytes(flat(7.0).into()))]);
         assert!(edit(7.0).is_empty());
+        assert!(wants_frames_again());
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
@@ -11814,6 +11919,41 @@ pub(crate) mod tests {
         assert_eq!(chinese_pages()[1], SIMPLIFIED);
         let own = chinese_pages()[0];
         assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
+    }
+
+    #[test]
+    fn foreign_slots_must_not_return_text_or_low_addresses_as_data() {
+        let mut slot = 0usize;
+        let h: ae::PF_Handle = (&raw mut slot).cast();
+        let data = [42u8];
+        let good = data.as_ptr() as usize;
+        let resolve = |word: usize| {
+            plugin_data(h, |addr, out| {
+                if addr == h.cast() {
+                    out.copy_from_slice(&word.to_ne_bytes());
+                    true
+                } else if addr == data.as_ptr().cast() && out.len() == 1 {
+                    out.copy_from_slice(&data);
+                    true
+                } else {
+                    false
+                }
+            })
+        };
+        assert_eq!(resolve(good), Some(data.as_ptr().cast_mut().cast()));
+        for word in [usize::from_le_bytes(*b"AEGP Ite"), 0x2f, usize::MAX] {
+            assert!(resolve(word).is_none());
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn host_rejects_bad_data_in_a_readable_foreign_slot() {
+        for mut word in [usize::from_le_bytes(*b"GIT_CONF"), 0x2f, usize::MAX] {
+            let h: ae::PF_Handle = (&raw mut word).cast();
+            // SAFETY: the live slot contains an invalid address, never dereferenced.
+            assert!(unsafe { host_lock_handle(h) }.is_null());
+        }
     }
 
     #[cfg(any(windows, target_os = "macos"))]
