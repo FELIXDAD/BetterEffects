@@ -4746,6 +4746,119 @@ fn layer_transform_menu_commands() {
     assert_eq!((p.x, p.y), (320.0, 180.0));
 }
 
+#[test]
+fn center_anchor_under_a_rotated_parent_with_split_position() {
+    use bae_anim::glam::{DVec2, DVec3};
+    for (deep, expected) in [
+        (false, [50.519590, 29.109715, 0.0]),
+        (true, [41.110954, 43.005234, -16.985244]),
+    ] {
+        let mut h = Harness::new();
+        let path =
+            |v: serde_json::Value| serde_json::from_value::<PrimPath>(v["path"].clone()).unwrap();
+        let comp = path(h.run("comp.create", json!({"width":320,"height":180})));
+        h.session().lock().open_comp(&comp);
+        let solid = |h: &mut Harness, size: [u32; 2]| {
+            path(h.run(
+                "layer.create",
+                json!({"comp":comp,"kind":"solid","size":size}),
+            ))
+        };
+        let parent = solid(&mut h, [32, 30]);
+        let child = solid(&mut h, [60, 40]);
+        if deep {
+            // A script-created camera looks at the centre from the upper left.
+            let zoom = bae_anim::default_camera_zoom(320, 1.0);
+            h.run("layer.create",json!({"comp":comp,"kind":"camera","position_3d":[0.,0.,-zoom],"point_of_interest":[160.,90.,0.]}));
+            h.run(
+                "layer.set_attr",
+                json!({"layers":[parent,child],"attr":"three_d","value":Value::Bool(true)}),
+            );
+        }
+        h.run(
+            "layer.set_parent",
+            json!({"layers":[child],"parent":parent}),
+        );
+        let mut set = |layer: &PrimPath, attr: &str, value: Value| {
+            h.run(
+                "attr.set",
+                json!({"path":layer,"attr":format!("transform:{attr}"),"value":value}),
+            );
+        };
+        set(&parent, "scale", Value::Vec3([152., 73., 125.]));
+        set(&parent, "rotation", Value::Float(28.));
+        if deep {
+            set(&parent, "rotation_y", Value::Float(14.));
+        }
+        set(&child, "scale", Value::Vec3([115., 80., 130.]));
+        set(&child, "rotation", Value::Float(15.));
+        set(
+            &child,
+            "anchor_point",
+            Value::Vec3([11., 22., if deep { 37. } else { 0. }]),
+        );
+        set(
+            &child,
+            "position",
+            Value::Vec3([29., 25., if deep { 48. } else { 0. }]),
+        );
+        h.run(
+            "transform.separate_dimensions",
+            json!({"layers":[child],"separated":true}),
+        );
+        let check_center = |h: &Harness, expected: DVec2| {
+            let scene = bae_anim::Evaluator::new()
+                .evaluate_comp(&h.stage, &comp, Time::ZERO)
+                .unwrap();
+            let layer = scene.layer(&child).unwrap();
+            let world = layer
+                .world_matrix
+                .transform_point3(DVec3::new(30., 20., 0.));
+            let size = DVec2::new(320., 180.);
+            let center = if deep {
+                crate::viewer::view3d::active_camera(&scene, size)
+                    .project(world, size)
+                    .unwrap()
+            } else {
+                world.truncate()
+            };
+            assert!(
+                center.distance(expected) < 1e-4,
+                "deep={deep}: {center:?} vs {expected:?}"
+            );
+            layer.transform
+        };
+        let flat = DVec2::new(201.492463, 123.727509);
+        check_center(
+            &h,
+            if deep {
+                DVec2::new(197.364287, 119.290544)
+            } else {
+                flat
+            },
+        );
+        h.session().lock().selected_layers = vec![child.clone()];
+        let r = h.action(
+            &mut TimelinePanel::default(),
+            Invocation::new(crate::actions::ids::CENTER_ANCHOR),
+        );
+        assert_eq!(r.invocations.len(), 1);
+        h.apply(r);
+        let t = check_center(
+            &h,
+            if deep {
+                DVec2::new(184.744480, 126.779996)
+            } else {
+                flat
+            },
+        );
+        assert_eq!(t.anchor_point.to_array(), [30., 20., 0.]);
+        for (got, want) in t.position.to_array().into_iter().zip(expected) {
+            assert!((got - want).abs() < 1e-5, "deep={deep}: {got} vs {want}");
+        }
+    }
+}
+
 /// Layer ▸ Transform on a 200 × 100 solid of an 800 × 600 comp, by AE 26.2.1's
 /// numbers: Fit takes the turn and the flip away, Reset gives what a new layer
 /// has, Center Anchor Point goes by the masks, Center In View puts a 3D layer
