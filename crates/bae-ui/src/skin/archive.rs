@@ -47,13 +47,21 @@ impl Skin {
 
     /// Drop resources that are no longer in the saved preferences or draft.
     pub fn retain_resources(prefs: &bae_prefs::Preferences) {
+        Self::retain_referenced(&[prefs]);
+    }
+
+    /// During live reload keep the current draft and the saved settings for
+    /// Cancel. Earlier versions of a background can then be released at once.
+    pub fn retain_referenced(snapshots: &[&bae_prefs::Preferences]) {
         let mut loaded = LOADED
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         loaded.retain(|key, _| {
-            prefs
-                .custom_skins()
-                .any(|(_, v)| Self::resource_key(v) == Some(key.as_str()))
+            snapshots.iter().any(|prefs| {
+                prefs
+                    .custom_skins()
+                    .any(|(_, v)| Self::resource_key(v) == Some(key.as_str()))
+            })
         });
     }
 
