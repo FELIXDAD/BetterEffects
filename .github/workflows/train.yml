@@ -1,0 +1,55 @@
+name: BAE mixed text deletions after the cluster fix
+'on':
+  push:
+    branches: [tmp/train-019-delete4026]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  BAE_BUILD_SHA: '7af88c5fdda072088ef9f15c4f5c7477b18e8e5e'
+  CARGO_TERM_COLOR: never
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.platform }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: linux, os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - run: |
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        rustup toolchain install || rustup show
+    - name: Use the same fonts and test profile as the original run
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-liberation fonts-noto-cjk fonts-noto-color-emoji fonts-noto-core mesa-vulkan-drivers libvulkan1
+    - name: Run one minute from the original seed 0x7ae239b5
+      run: |
+        set -euo pipefail
+        export XDG_RUNTIME_DIR="$RUNNER_TEMP" BAE_TEXT_DELETE_STRESS=1
+        cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-ui-motion --lib -- --exact viewer::tests::type_tool::deletion::seeded_mixed_text_deletions_match_fresh_layout_and_history --nocapture --test-threads=1 2>&1 | grep -v '^ICU4X data error:' | tee stress.txt
+        grep -F 'test result: ok. 1 passed; 0 failed' stress.txt
+        python3 - <<'PY'
+        import re
+        from pathlib import Path
+        log = Path('stress.txt').read_text(errors='replace')
+        count, duration = re.search(r'(\d+) mixed text edits with fresh layout: ([\d.]+)s', log).groups()
+        assert int(count) > 67 and 60 <= float(duration)
+        print(count, duration)
+        PY
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: delete-4026
+        path: stress.txt
+        retention-days: 7
