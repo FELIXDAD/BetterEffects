@@ -194,7 +194,7 @@ impl Motion {
         first: bool,
         center: &mut Pos2,
         ink: &mut Color32,
-    ) {
+    ) -> Option<Color32> {
         if first {
             self.key_track = self.track(&key.path, &key.attr);
             let row = &mut self.tracks[self.key_track];
@@ -234,6 +234,10 @@ impl Motion {
             target,
             velocity,
         });
+        row.edit
+            .as_ref()
+            .filter(|edit| edit.amount > 0.)
+            .map(|edit| edit.tint.gamma_multiply(edit.amount))
     }
 
     #[allow(clippy::too_many_arguments)]
