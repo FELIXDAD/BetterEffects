@@ -16,30 +16,43 @@ pub(super) enum Generated {
 }
 
 impl Generated {
+    // Vector stroke content prefixes its descriptor with the fill key.
+    // Prefer a standalone fill when both representations are present.
+    fn solid_data(layer: &LayerRecord) -> Option<&[u8]> {
+        let mut wrapped = None;
+        for block in &layer.blocks {
+            match &block.key {
+                b"SoCo" => return Some(&block.data),
+                b"vscg" if wrapped.is_none() => wrapped = block.data.strip_prefix(b"SoCo"),
+                _ => {}
+            }
+        }
+        wrapped
+    }
+
     // AE-PRJ-343: both layered AEP import modes use the full solid fill,
     // with or without a vector mask. The saved raster can be only a small
     // preview. Fall back to it if the fill descriptor cannot be read.
-    fn solid(layer: &LayerRecord, mask: PixelMask) -> Option<Self> {
-        if mask != PixelMask::AfterEffects {
-            return None;
-        }
-        let block = layer.block(b"SoCo")?;
-        let (fill, _) = VersionedDescriptor::parse_prefix(&block.data).ok()?;
+    fn solid(data: &[u8]) -> Option<Self> {
+        let (fill, _) = VersionedDescriptor::parse_prefix(data).ok()?;
         let color = rgb(obj(fill.descriptor.get("Clr ")?)?)?;
         Some(Self::Flat(color.map(|v| v as f32)))
     }
 
     pub(super) fn covers(layer: &LayerRecord, mask: PixelMask) -> bool {
-        if !layer.rect.is_empty() {
-            return Self::solid(layer, mask).is_some();
-        }
+        mask == PixelMask::AfterEffects
+            && (Self::empty_source(layer)
+                || Self::solid_data(layer).and_then(Self::solid).is_some())
+    }
+
+    fn empty_source(layer: &LayerRecord) -> bool {
         // An ordinary empty layer and a folder have no adjustment coverage.
         const TAGS: &[[u8; 4]] = &[
             *b"curv", *b"hue2", *b"hue ", *b"levl", *b"brit", *b"blnc", *b"expA", *b"phfl",
             *b"mixr", *b"nvrt", *b"post", *b"thrs", *b"grdm", *b"selc", *b"vibA", *b"blwh",
             *b"SoCo", *b"GdFl",
         ];
-        mask == PixelMask::AfterEffects && layer.blocks.iter().any(|b| TAGS.contains(&b.key))
+        layer.rect.is_empty() && layer.blocks.iter().any(|b| TAGS.contains(&b.key))
     }
 
     pub(super) fn read(
@@ -48,10 +61,13 @@ impl Generated {
         width: u32,
         height: u32,
     ) -> Option<Self> {
-        if !layer.rect.is_empty() || layer.block(b"SoCo").is_some() {
-            return Self::solid(layer, mask);
+        if mask != PixelMask::AfterEffects {
+            return None;
         }
-        if !Self::covers(layer, mask) {
+        if let Some(data) = Self::solid_data(layer) {
+            return Self::solid(data);
+        }
+        if !Self::empty_source(layer) {
             return None;
         }
         let Some(block) = layer.block(b"GdFl") else {
