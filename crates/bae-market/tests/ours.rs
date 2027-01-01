@@ -51,7 +51,8 @@ fn our_own_plug_ins_are_complete() {
             .unwrap_or_else(|e| panic!("{shown}: {}", e.sentence()));
         let (manifest, zh) = (staged.manifest(), &staged.package.locale);
         assert_eq!(manifest.plugin.id, format!("org.bae.{shown}"));
-        assert!(staged.level() != Level::Native);
+        assert!(manifest.native.is_none());
+        assert!(staged.level() != Level::Native || !manifest.ae_scripts.is_empty());
         assert!(
             staged.package.warnings.is_empty(),
             "{shown}: {:?}",
