@@ -26,12 +26,12 @@ DEVICES = "video.devices"
 BACKGROUND = "video.disable_video_output_when_in_background"
 
 
-def profile(folder, enabled, devices):
+def profile(folder, enabled, devices, *, background=False):
     config = folder / "config"
     config.mkdir(parents=True)
     (folder / "user" / "Documents").mkdir(parents=True)
     settings = {"startup_repair.enable_home_screen": False, "video.enable_hdr_previews": True,
-                MASTER: enabled, DEVICES: devices, BACKGROUND: False}
+                MASTER: enabled, DEVICES: devices, BACKGROUND: background}
     (config / "preferences.json").write_text(json.dumps({
         "kind": "bae-preferences", "version": 1, "data": settings
     }), encoding="utf-8")
@@ -41,9 +41,15 @@ def profile(folder, enabled, devices):
     return env
 
 
-def make(exe, folder, width, height, fps):
+def make(exe, folder, width, height, fps, *, white=False, run=subprocess.run):
     """The same animated comp for both measurements. Blue field and a moving red bar."""
     project = folder / "preview.bae"
+    patch = ""
+    if white:
+        patch = f"""
+        var white = c.layers.addSolid([1, 1, 1], "white", {width}, {height // 8}, 1);
+        white.position.setValue([{width // 2}, {height // 4}]);
+        """
     script = f"""
     app.newProject();
     var c = app.project.items.addComp("Transmit", {width}, {height}, 1, 30, {fps});
@@ -52,6 +58,7 @@ def make(exe, folder, width, height, fps):
     for (var i = 0; i <= 30; i++) {{
         bar.position.setValueAtTime(i, [{width} * (i % 2 ? 0.85 : 0.15), {height // 2}]);
     }}
+    {patch}
     c.openInViewer();
     app.project.save(new File({json.dumps(project.as_posix())}));
     "saved";
@@ -63,8 +70,8 @@ def make(exe, folder, width, height, fps):
     ]
     messages = "".join(json.dumps(dict(jsonrpc="2.0", id=i, method=method, params=params)) + "\n"
                        for i, (method, params) in enumerate(calls))
-    proc = subprocess.run([exe, "mcp"], env=profile(folder / "maker", False, []), input=messages,
-                          text=True, capture_output=True, timeout=120, check=True)
+    proc = run([exe, "mcp"], env=profile(folder / "maker", False, []), input=messages,
+               text=True, capture_output=True, timeout=120, check=True)
     assert project.is_file(), (proc.stdout[-1000:], proc.stderr[-1000:])
     return project
 
