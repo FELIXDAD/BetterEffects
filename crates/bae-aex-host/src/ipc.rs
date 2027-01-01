@@ -432,6 +432,10 @@ impl OtherFrame {
 pub struct FrameContext {
     /// The parameters over time.
     pub animation: Animation,
+    /// The layer's own properties and its parents are constant. On a solid
+    /// this includes the source colour. Unknown on a stand-alone call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed_layer: bool,
     /// The effect's comp.
     pub comp: Option<CompInfo>,
     /// The masks of the effect's layer, top first.
@@ -578,6 +582,7 @@ impl FrameContext {
     pub fn silent(&self) -> Self {
         FrameContext {
             animation: self.animation.clone(),
+            fixed_layer: self.fixed_layer,
             comp: self.comp.clone(),
             masks: self.masks.clone(),
             same: self.same.clone(),

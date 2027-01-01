@@ -67,6 +67,9 @@ pub struct SceneLayer {
     pub kind: LayerKind,
     /// The unprocessed source is a solid, independent of the masks and effects.
     pub solid_source: bool,
+    /// The layer's own properties and its parent chain are known to be constant.
+    /// For a solid this also covers the source, but never masks or effects.
+    pub fixed_layer: bool,
     /// It is only heard.
     pub sound: bool,
     /// Layer pixels to comp pixels at the frame's time.

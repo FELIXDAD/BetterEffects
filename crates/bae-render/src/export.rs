@@ -3221,6 +3221,10 @@ struct Ahead<'a> {
 }
 
 impl crate::graph::CompFrames for Ahead<'_> {
+    fn fixed_layer(&self, layer: &PrimPath, solid: bool) -> bool {
+        self.inner.fixed_layer(layer, solid)
+    }
+
     fn parameter_keys(&self, effect: &PrimPath, ids: &[u32]) -> Vec<crate::effect::ParameterKeys> {
         self.inner.parameter_keys(effect, ids)
     }

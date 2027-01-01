@@ -24,6 +24,73 @@ fn p(s: &str) -> PrimPath {
     PrimPath::new(s).unwrap()
 }
 
+/// A plug-in can ask about its input before asking for the scene's optional
+/// facts or keyframes. Its own keyed control does not animate the solid.
+#[test]
+fn still_lights_checks_the_layer_through_its_parents() {
+    use bae_render::eval::EvaluatorFrames;
+    use bae_render::fixture::SceneBuilder;
+    use bae_render::{CompEvaluator, MockEvaluator};
+
+    let mut b = SceneBuilder::new();
+    let comp = b
+        .comp(
+            "still",
+            320,
+            180,
+            bae_model::FrameRate::FPS_25,
+            Time::from_seconds(10.0),
+        )
+        .unwrap();
+    let layer = b
+        .solid_layer(
+            &comp,
+            "owner",
+            [0.24, 0.41, 0.66, 1.0],
+            [320, 180],
+            [0.0; 2],
+        )
+        .unwrap();
+    b.prim(&format!("{layer}/effects"), "Folder").unwrap();
+    let fx = b.prim(&format!("{layer}/effects/probe"), "Effect").unwrap();
+    b.set(&fx, "match_name", Value::String("BAE Still Lights".into()))
+        .unwrap();
+    let slider = bae_model::effect::param_attr(2);
+    b.key(&fx, &slider, Time::ZERO, Value::Float(1.0)).unwrap();
+    let fixed = |b: &SceneBuilder| {
+        let mut evaluator = MockEvaluator::new(None);
+        let c = evaluator
+            .evaluate(b.stage(), &comp, Time::from_seconds(8.0))
+            .unwrap();
+        let frames = EvaluatorFrames {
+            stage: b.stage(),
+            evaluator: &mut evaluator,
+        };
+        let layers = bae_render::graph::scene_layers(&c, Some(&frames), LayerDetail::Placement);
+        let owner = layers.iter().find(|l| l.path == layer).unwrap();
+        assert!(owner.solid_source);
+        assert_eq!(frames.parameter_keys(&fx, &[]).len(), 1);
+        owner.fixed_layer
+    };
+    assert!(fixed(&b));
+    let parent = b.layer(&comp, "parent", "null", None).unwrap();
+    let root = b.layer(&comp, "root", "null", None).unwrap();
+    b.set(&layer, "parent", Value::PrimRef(parent.clone()))
+        .unwrap();
+    b.set(&parent, "parent", Value::PrimRef(root.clone()))
+        .unwrap();
+    assert!(fixed(&b));
+    b.key(&root, "transform:rotation", Time::ZERO, Value::Float(0.0))
+        .unwrap();
+    assert!(!fixed(&b));
+    let other = b.layer(&comp, "other", "null", None).unwrap();
+    b.set(&parent, "parent", Value::PrimRef(other.clone()))
+        .unwrap();
+    assert!(fixed(&b));
+    b.expression(&other, "transform:rotation", "time").unwrap();
+    assert!(!fixed(&b));
+}
+
 fn def(match_name: &str) -> EffectDef {
     EffectDef {
         match_name: match_name.into(),
