@@ -1,0 +1,53 @@
+name: Windows effect warm-up and remaining integration tests
+'on':
+  push:
+    branches: [tmp/train-019-fx-time]
+permissions: {contents: read}
+jobs:
+  effects:
+    runs-on: windows-latest
+    name: ${{ matrix.part }}
+    timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [prewarm, integration-a, integration-b]
+    defaults:
+      run: {shell: bash}
+    env:
+      BAE_GPU_VALIDATION: '0'
+      BAE_REQUIRE_GPU: '1'
+      BAE_GPU_ADAPTER: software
+      BAE_GPU_BACKEND: dx12
+      CARGO_TERM_COLOR: never
+      PART: ${{ matrix.part }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - name: Time the unified warm-up or run remaining binaries independently
+      run: |
+        set -euo pipefail
+        if [ "$PART" = prewarm ]; then
+          git apply --unidiff-zero tools/ci/warm-trace.patch
+          cargo test --locked -p bae-effects --lib -- categories::simulation::particles::engine::tests::unified_warmup_prepares_particles_before_the_first_frame --exact --nocapture 2>&1 | tee warm.log
+          grep -F '1 passed; 0 failed; 0 ignored' warm.log
+        else
+          case "$PART" in
+            integration-a) args=(--test adjustment_edges --test blur_sharpen --test cc --test channel --test color --test color_correction --test covered --test distort --test effect_names --test endless_values --test grown_pictures --test immersive --test integer_range --test keying_matte --test liquify --test loops_end --test noise_grain --test old_software_card --test perspective --test puppet --test simulation --test stack --test stylize --test time --test too_large --test unset_points --test whole_layers);;
+            integration-b) args=(--test adjustment_modes --test cartoon --test cc_exact --test channel_3d --test color_3 --test controls_channel --test deep_glow --test edge_texels --test elastic --test frame_parts --test huge_controls --test inner_outer --test kept_pictures --test layer_styles --test long_shadow --test matte --test obsolete --test paint --test pseudo_names --test registries --test spatial --test straight_inputs --test text --test time_reads --test transition --test utility);;
+            *) exit 2;;
+          esac
+          failed=0
+          cargo test --locked -p bae-effects --no-fail-fast "${args[@]}" 2>&1 | tee tests.log || failed=1
+          if [ "$PART" = integration-b ]; then
+            cargo test --locked -p bae-effects --doc 2>&1 | tee doc.log || failed=1
+          fi
+          exit "$failed"
+        fi
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.part }}
+        path: '*.log'
+        retention-days: 7

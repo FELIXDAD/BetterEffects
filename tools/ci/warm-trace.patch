@@ -1,0 +1,20 @@
+diff --git a/crates/bae-effects/src/gpu.rs b/crates/bae-effects/src/gpu.rs
+index 18cb332f7dc..c916fa36db9 100644
+--- a/crates/bae-effects/src/gpu.rs
++++ b/crates/bae-effects/src/gpu.rs
+@@ -320,0 +321,3 @@ impl Runtime {
++        let began = std::time::Instant::now();
++        let worker = std::thread::current().id();
++        eprintln!("compile begin {worker:?} {} {}", src.label, src.entry);
+@@ -352,0 +356 @@ impl Runtime {
++        eprintln!("compile end {worker:?} {} {} {:?}", src.label, src.entry, began.elapsed());
+diff --git a/crates/bae-effects/src/lib.rs b/crates/bae-effects/src/lib.rs
+index b9509f7d733..11a4bb27ca4 100644
+--- a/crates/bae-effects/src/lib.rs
++++ b/crates/bae-effects/src/lib.rs
+@@ -375,0 +376,3 @@ fn compile_all(
++                    let began = std::time::Instant::now();
++                    let worker = std::thread::current().id();
++                    eprintln!("module begin {worker:?} {i}/{total}");
+@@ -379,0 +383 @@ fn compile_all(
++                    eprintln!("module end {worker:?} {i}/{total} {:?}", began.elapsed());
