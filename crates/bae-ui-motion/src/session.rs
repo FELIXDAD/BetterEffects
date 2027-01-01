@@ -663,6 +663,8 @@ pub struct Session {
     pub(crate) loading_lut: Option<crate::effects::lut::Load>,
     /// Automatically key animatable UI value edits.
     pub auto_key: bool,
+    /// The timeline's Live Update switch also governs new masks in the viewer.
+    pub(crate) defer_mask_preview: bool,
     /// A live drag on the time ruler, distinct from a property scrub.
     pub(crate) dragging_time: bool,
     pub(crate) held_viewer_time: Option<(PrimPath, Time)>,
@@ -1038,6 +1040,7 @@ impl Session {
             locating: _,
             loading_lut: _,
             auto_key: _,
+            defer_mask_preview: _,
             dragging_time: _,
             held_viewer_time: _,
             follow_view: _,
