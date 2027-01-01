@@ -11,6 +11,21 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "这些文件没能放回原处，仍在这里：{files}",
     ),
     (
+        "A skin cannot include code or request permissions.",
+        "皮肤不能包含代码或申请权限。",
+    ),
+    ("The skin is hard to read.", "皮肤配色不易辨认。"),
+    (
+        "The skin resource is too large or is not a regular file.",
+        "皮肤资源太大或不是普通文件。",
+    ),
+    ("Invalid skin icon.", "皮肤图标不符合要求。"),
+    (
+        "Use a still PNG or JPEG up to 4096 pixels per side.",
+        "请使用宽高都不超过 4096 像素的 PNG 或 JPEG 静态图。",
+    ),
+    ("A skin resource is missing.", "缺少皮肤资源。"),
+    (
         "This is not a BAE plug-in: there is no bae-plugin.toml in it.",
         "这不是 BAE 插件：里面没有 bae-plugin.toml。",
     ),

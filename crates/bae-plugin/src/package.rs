@@ -161,6 +161,8 @@ pub struct Package {
     pub scripts: Option<crate::scripts::ScriptPackage>,
     /// Its Chinese.
     pub locale: Locale,
+    /// Diagnostics and declared assets of skins in manifest order.
+    pub skin_files: Vec<crate::skins::Checked>,
     /// Warnings (errors make [`Package::load`] fail).
     pub warnings: Vec<Diagnostic>,
     /// Where it was loaded from.
@@ -255,7 +257,7 @@ impl Package {
                 shader_files,
             });
         }
-        diags.extend(crate::skins::check(&manifest, source));
+        let skin_files = crate::skins::check(&manifest, source).map_err(|d| vec![d])?;
         diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
             return Err(diags);
@@ -268,6 +270,7 @@ impl Package {
             effects,
             scripts,
             locale,
+            skin_files,
             warnings: diags,
             location: source.describe(),
             root: source.root().map(Path::to_owned),

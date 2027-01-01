@@ -9,9 +9,7 @@ use bae_ui::skin::{PLUGGED_PREFIX, Skin};
 pub fn from_plug_ins(runtime: &PluginRuntime, prefs: &PrefsStore) {
     let skins = runtime.skins().into_iter().filter_map(|file| {
         let id = format!("{PLUGGED_PREFIX}{}/{}", file.plugin, file.id);
-        let text = std::fs::read_to_string(&file.path).map_err(|e| e.to_string());
-        let skin = text.and_then(|text| Skin::from_toml(&id, &text).map_err(|e| e.to_string()));
-        match skin {
+        match Skin::from_path(&id, &file.path) {
             // (It is called what the plug-in calls it, in the user's language.)
             Ok(skin) => Some(Skin {
                 name: file.name,
