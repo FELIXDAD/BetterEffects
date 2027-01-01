@@ -562,3 +562,79 @@ fn ended(pid: u32, within: Duration) -> bool {
         true
     }
 }
+
+/// Point BAE_RUNNER_IMAGES at the original disk images and the candidate.
+/// Everything installed and exchanged lives in a disposable directory.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires released and candidate macOS disk images"]
+fn plugin_process_survives_bundle_upgrade_and_rollback() {
+    use crate::{Go, stage};
+    let images = PathBuf::from(std::env::var_os("BAE_RUNNER_IMAGES").unwrap());
+    let image = |version: &str| {
+        images.join(format!(
+            "BAE-{version}-{}-macos.dmg",
+            std::env::consts::ARCH
+        ))
+    };
+    let to = std::env::var("BAE_RUNNER_VERSION").unwrap();
+    let version = Version::parse(&to).unwrap();
+    for from in ["0.2.7", "0.2.16", "0.2.17"] {
+        let home = tempfile::tempdir().unwrap();
+        let product = Product::bae(from);
+        assert!(version > product.version);
+        let place = Place {
+            root: home.path().join("BAE.app"),
+            kind: Kind::Bundle,
+            waiting: home.path().join(".BAE-update"),
+        };
+        let go = Go::default();
+        stage::unpack(
+            &product,
+            &place,
+            (&image(from), false),
+            product.version,
+            None,
+            &go,
+        )
+        .unwrap();
+        fs::rename(place.new_root(), &place.root).unwrap();
+        let starts = |new| {
+            let mac = place.root.join("Contents/MacOS");
+            let bare = mac.join("bae-aex-runner");
+            let bundle = mac.join("bae-aex-runner.app");
+            let nested = bundle.join("Contents/MacOS/bae-aex-runner");
+            assert_eq!(bare.exists(), !new);
+            assert_eq!(bundle.exists(), new);
+            assert_eq!(nested.is_file(), new);
+            let exe = if new { &nested } else { &bare };
+            let output = Command::new(exe).stdin(Stdio::null()).output().unwrap();
+            assert!(output.status.success(), "{exe:?}: {output:?}");
+            let expected = if new { version } else { product.version };
+            stage::starts(&place.program(&product), expected).unwrap();
+        };
+        let patch = home.path().join("update.zip");
+        for delta in [false, true] {
+            let full = image(&to);
+            let package = if delta {
+                // The rollback left the complete candidate beside the old version.
+                bae_delta::make((from, &place.root), (&to, &place.new_root()), &patch).unwrap();
+                &patch
+            } else {
+                &full
+            };
+            let time = Instant::now();
+            stage::unpack(&product, &place, (package, delta), version, None, &go).unwrap();
+            let mut state = place.state().unwrap().unwrap();
+            exchange(&product, &place, &mut state).unwrap();
+            starts(true);
+            restore(&product, &place, &state).unwrap();
+            starts(false);
+            eprintln!(
+                "{from} -> {to} -> {from} delta={delta}, {} bytes, {:?}",
+                package.metadata().unwrap().len(),
+                time.elapsed()
+            );
+        }
+    }
+}
