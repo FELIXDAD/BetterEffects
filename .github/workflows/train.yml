@@ -1,0 +1,17 @@
+name: Check 0.2.14 through 0.2.16 projects
+'on':
+  push:
+    branches: [tmp/train-keep014016]
+permissions: {contents: read}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false}
+    - run: rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {save-if: false}
+    - run: cargo test --locked -p bae-model --test every_released_version
+    - run: cargo clippy --locked -p bae-model --all-targets -- -D warnings
