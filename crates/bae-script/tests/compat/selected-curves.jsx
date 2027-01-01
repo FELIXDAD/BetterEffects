@@ -15,7 +15,7 @@
         if (typeof x === "number") return String(Math.round(x * 100) / 100);
         if (x instanceof Shape) return fmt(x.vertices);
         if (x instanceof TextDocument) return x.text;
-        // AE returns a plain object for a marker. Keep its default string representation.
+        if (x instanceof MarkerValue) return x.comment;
         return String(x);
     }
     function attempt(f) { try { return fmt(f()); } catch (e) { return "refused"; } }

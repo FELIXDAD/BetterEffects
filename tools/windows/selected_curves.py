@@ -103,7 +103,13 @@ def check(d, folder):
     """) == "second"
     want = "2 layers 1 / 2"
     selected("keys from two precomps", want)
-    d.menu("Window", "ReadCurves.jsx")
+    # On a 1080p desktop the native Window menu scrolls. Its accessibility
+    # tree also includes items outside the screen, so reveal the last rows.
+    d.hand.click(d.middle("^Window$", (0, 20, 700, 50)))
+    assert until(d.menus, 8, "Window menu")
+    press("End")
+    d.settle()
+    d.hand.click(d.middle(r"^ReadCurves\.jsx$"))
     assert until(lambda: d.rects("^Read curves$"), 30, "ScriptUI button")
     d.hand.click(d.middle("^Read curves$"))
     assert until(lambda: d.rects("^" + want + "$"), 15, "ScriptUI readback")

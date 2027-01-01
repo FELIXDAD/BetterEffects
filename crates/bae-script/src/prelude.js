@@ -1536,6 +1536,11 @@
     var ahead = function (e) { return { speed: info.spatial ? Math.max(0, e.speed) : e.speed, influence: e.influence }; };
     editKey(this, i, { ease_in: Array.prototype.map.call(incoming, ahead), ease_out: Array.prototype.map.call(outgoing, ahead), interp_in: "bezier", interp_out: "bezier" });
   };
+  // In AE 26.2.1 keyValue and valueAtTime return plain marker records.
+  // They still support reading and replacing cue point parameters.
+  var markerRecord = {};
+  hide(markerRecord, "getParameters", MarkerValue.prototype.getParameters);
+  hide(markerRecord, "setParameters", MarkerValue.prototype.setParameters);
   var markersChosen = new Map();
   function markerProperty(owner) {
     var p = Object.create(Property.prototype);
@@ -1550,7 +1555,8 @@
     Object.defineProperty(p, "isModified", {get: function () { return size(rows()) > 0; }});
     p.keyTime = function (i) { return at(i).time; };
     p.keyValue = function (i) {
-      var row = Object.assign({}, at(i).value), v = new MarkerValue();
+      var row = Object.assign({}, at(i).value), v = Object.create(markerRecord);
+      MarkerValue.call(v);
       v.setParameters(row.parameters);
       delete row.parameters;
       return Object.assign(v, row);
