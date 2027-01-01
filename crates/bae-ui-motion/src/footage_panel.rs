@@ -584,6 +584,15 @@ impl Panel for FootagePanel {
             {
                 let [w, h] = f.size.map(|v| v.max(1) as f32);
                 let w = w * self.display.aspect(stage, Some(&f.asset));
+                if let Some(feed) = cx.resources.get::<crate::transmit::Feed>() {
+                    feed.offer(
+                        cx,
+                        self.gpu.as_ref().map(|g| g.id),
+                        w / h,
+                        [0.0, 0.0, 1.0, 1.0],
+                        None,
+                    );
+                }
                 // Fit (AE's default magnification for the Footage panel), never
                 // above 100 %.
                 let scale = ((view.width() - 20.0) / w)

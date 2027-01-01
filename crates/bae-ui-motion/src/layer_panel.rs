@@ -1016,6 +1016,9 @@ impl LayerPanel {
         view: &View,
         panning: bool,
     ) {
+        if let Some(feed) = cx.resources.get::<crate::transmit::Feed>() {
+            feed.preview(cx, image, [one.width, one.height], view.aspect, None);
+        }
         let frame = render::comp_rect(view, one.width, one.height);
         let painter = ui.painter_at(area);
         if self.display.grid {

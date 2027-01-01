@@ -56,6 +56,7 @@ mod script_bindings;
 mod seen;
 pub(crate) mod system_color;
 mod template;
+mod transmit;
 mod upkeep;
 #[cfg(windows)]
 mod win_close;
@@ -1258,6 +1259,7 @@ struct Shell {
 
 /// Everything tied to the window and the current GPU device.
 struct WindowView {
+    video: transmit::Video,
     window: Arc<Window>,
     #[cfg(target_os = "macos")]
     control_click: bool,
@@ -1558,6 +1560,7 @@ impl Shell {
             ..StatusInfo::default()
         };
         Ok(WindowView {
+            video: transmit::Video::new(&self.prefs.current()),
             #[cfg(target_os = "macos")]
             control_click: false,
             window,
@@ -1652,6 +1655,7 @@ impl Shell {
                     self.pending.extend(crate::recent::open_most_recent(dirs));
                 }
             }
+            bae_ui::settings::TRANSMIT_ACTION => self.toggle_video(),
             bae_ui::settings::ACTION => self
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
@@ -2764,6 +2768,7 @@ impl Shell {
             mac_panels::system_shortcuts(standard);
         }
         if let Some(view) = &mut self.view {
+            view.video.enabled = prefs.bool(bae_prefs::keys::TRANSMIT);
             view.surface.set_color(surface_color(&prefs));
             self.floats.borrow_mut().set_color(surface_color(&prefs));
             follow_displays(view, &self.floats.borrow());
@@ -4565,6 +4570,7 @@ impl Shell {
             self.view = Some(view);
             end_as_it_is(&reason);
         }
+        self.app.remove_resource::<bae_ui_motion::transmit::Feed>();
         self.recoveries += 1;
         let info = view.gpu.lost_info();
         tracing::warn!(
@@ -4706,7 +4712,7 @@ impl Shell {
         };
         // (Windows shows a window empty that has not been drawn yet.)
         let empty = cfg!(windows) && self.last_present.is_none();
-        if self.smoke.is_some() || self.play_report.is_some() || empty {
+        if self.smoke.is_some() || self.play_report.is_some() || empty || view.video.running() {
             return false;
         }
         let fresh = |at: Instant| now.saturating_duration_since(at) < seen::LOOK;
@@ -5210,6 +5216,12 @@ impl Shell {
                         .apply_textures(&view.gpu, ui_output.textures_delta);
                 }
             }
+        }
+        if !device_lost
+            && view.video.running()
+            && let Some(feed) = self.app.resource::<bae_ui_motion::transmit::Feed>()
+        {
+            view.video.submit(feed);
         }
         // (No frame of the main window's: covered, or behind.)
         #[cfg(any(target_os = "macos", windows))]
@@ -6012,7 +6024,8 @@ fn with_exe_icon(attributes: winit::window::WindowAttributes) -> winit::window::
 
 impl ApplicationHandler<UserEvent> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.view.is_some() {
+        if let Some(view) = &mut self.view {
+            view.video.resumed();
             return;
         }
         let window = match self.create_window(event_loop) {
@@ -6079,6 +6092,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.video_event(id, &event) {
+            return;
+        }
         if matches!(event, WindowEvent::Focused(true)) {
             pointer_size::read();
         }
@@ -6567,7 +6583,8 @@ impl ApplicationHandler<UserEvent> for Shell {
         // Sleep until the earliest pending deadline (egui repaint, end of live
         // resize); with none pending, sleep until the next event.
         let now = Instant::now();
-        let mut deadline: Option<Instant> = self.look_at_displays(now);
+        let video = self.sync_video(event_loop, now);
+        let mut deadline = self.look_at_displays(now).into_iter().chain(video).min();
         if let Some(at) = self
             .template
             .as_ref()
@@ -6731,7 +6748,13 @@ fn follow_displays(view: &mut WindowView, floats: &floating::Floats) {
         .filter(|(_, space)| extended_display(*space).is_some());
     let first = extended.next();
     let windows = usize::from(first.is_some()) + extended.count();
-    let (format, space) = first.unwrap_or(main);
+    let (format, space) = first
+        .or_else(|| {
+            view.video
+                .formats()
+                .find(|(_, space)| extended_display(*space).is_some())
+        })
+        .unwrap_or(main);
     view.renderer.set_output(&view.gpu, format, space);
     view.renderer.set_windows(windows);
     if bae_ui_motion::set_extended_display(extended_display(space)) {

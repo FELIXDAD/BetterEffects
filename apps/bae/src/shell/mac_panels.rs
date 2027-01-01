@@ -23,6 +23,9 @@ unsafe extern "C" {
         create_comp: &mut bool,
         kind: &mut isize,
     ) -> *mut NSArray<NSURL>;
+    fn bae_video_display_id(display: u32) -> *mut NSString;
+    fn bae_video_rate(screen: *mut AnyObject) -> u32;
+    fn bae_video_window(view: *mut AnyObject, screen: *mut AnyObject, half: bool);
     fn bae_dock_progress(percent: i32);
     fn bae_prepare_notifications();
     fn bae_render_notification(title: &NSString);
@@ -37,6 +40,30 @@ fn view(window: Option<&Window>) -> *mut AnyObject {
         Some(RawWindowHandle::AppKit(h)) => h.ns_view.as_ptr().cast(),
         _ => std::ptr::null_mut(),
     }
+}
+
+pub(super) fn video_display(m: &winit::monitor::MonitorHandle) -> Option<(String, String, u32)> {
+    use winit::platform::macos::MonitorHandleExtMacOS as _;
+    let screen = m.ns_screen()?.cast::<AnyObject>();
+    // SAFETY: the screen is in AppKit's current list. The +1 CFString is toll-free
+    // bridged to NSString and consumed by Retained.
+    unsafe {
+        let id = Retained::from_raw(bae_video_display_id(m.native_id()))?;
+        let name: Retained<NSString> = objc2::msg_send![screen, localizedName];
+        Some((id.to_string(), name.to_string(), bae_video_rate(screen)))
+    }
+}
+
+pub(super) fn video_window(
+    window: &Window,
+    m: &winit::monitor::MonitorHandle,
+    half: bool,
+) -> Option<()> {
+    use winit::platform::macos::MonitorHandleExtMacOS as _;
+    let screen = m.ns_screen()?;
+    // SAFETY: AppKit objects on the main thread. Order front without making key.
+    unsafe { bae_video_window(view(Some(window)), screen.cast(), half) };
+    Some(())
 }
 
 fn labels(text: &[&str]) -> Retained<NSArray<NSString>> {
