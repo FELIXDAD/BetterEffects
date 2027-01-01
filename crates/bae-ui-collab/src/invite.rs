@@ -33,6 +33,7 @@ fn describe(error: bae_platform::invitation::tls::Error) -> &'static str {
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 enum Work {
+    Lookup(Peer, String, String),
     Members(Team, Option<uuid::Uuid>),
     Issue(Team, usize, bool, u16, u16),
     Redeem(Invitation, String),
@@ -42,8 +43,8 @@ enum Work {
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 enum Done {
-    Members(members::List),
-    Removed(uuid::Uuid),
+    Members(Team, members::List),
+    Removed(uuid::Uuid, bool),
     Open(Peer, String, Option<String>, bool),
     Created(String, String),
     Configure,
@@ -122,6 +123,16 @@ fn run(work: Work, dirs: &AppDirs, previous: Option<(Peer, String)>) -> Response
     use bae_platform::connections::Book;
     use bae_platform::invitation::tls::{race, server};
     use serde_json::json;
+    let fetch_members = |team: Team, client: Option<&str>| {
+        let (peer, key) = owner(dirs, &team)?;
+        let response = race(&peer.addresses, &peer.fingerprint)
+            .map_err(describe)?
+            .request(Some(&key), json!({"op":"members","project":team.project}))
+            .map_err(describe)?;
+        members::List::from_response(&response, client)
+            .map(|list| Done::Members(team, list))
+            .ok_or("Could not read the member list. Try again.")
+    };
     match work {
         Work::Publish(name) => {
             let book = Book::open(dirs).map_err(teams::message)?;
@@ -149,26 +160,31 @@ fn run(work: Work, dirs: &AppDirs, previous: Option<(Peer, String)>) -> Response
             }
             Ok(Done::Open(peer, project, token, true))
         }
-        Work::Members(team, remove) => {
+        Work::Lookup(peer, project, client) => {
+            let book = Book::open(dirs).map_err(teams::message)?;
+            let place = Place::Secure(peer);
+            let team = book
+                .entries()
+                .iter()
+                .find(|t| t.project == project && t.place == place)
+                .ok_or("The saved connection is no longer available.")?;
+            fetch_members(team.clone(), Some(&client))
+        }
+        Work::Members(team, None) => fetch_members(team, None),
+        Work::Members(team, Some(id)) => {
             let (peer, key) = owner(dirs, &team)?;
-            let request = match remove {
-                Some(id) => json!({"op":"remove","project":team.project,"id":id}),
-                None => json!({"op":"members","project":team.project}),
-            };
             let response = race(&peer.addresses, &peer.fingerprint)
                 .map_err(describe)?
-                .request(Some(&key), request)
+                .request(
+                    Some(&key),
+                    json!({"op":"remove","project":team.project,"id":id}),
+                )
                 .map_err(describe)?;
-            if let Some(id) = remove {
-                return if response["removed"] == true {
-                    Ok(Done::Removed(id))
-                } else {
-                    Err("Could not remove this device. Refresh the list and try again.")
-                };
+            if response["removed"] == true {
+                Ok(Done::Removed(id, response["invites_revoked"] == true))
+            } else {
+                Err("Could not remove this device. Refresh the list and try again.")
             }
-            members::List::from_response(&response)
-                .map(Done::Members)
-                .ok_or("Could not read the member list. Try again.")
         }
         Work::Issue(team, route, write, hours, uses) => {
             let (peer, key) = owner(dirs, &team)?;
@@ -261,6 +277,7 @@ pub(crate) struct Form {
     confirmed: Option<Invitation>,
     issue: Option<Team>,
     members: Option<members::List>,
+    direct: bool,
     settings: Options,
     switching: bool,
     routes: Vec<(usize, String)>,
@@ -285,6 +302,14 @@ impl Form {
         Self {
             error: invite.is_none().then_some(INVALID),
             confirmed: invite,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn manage(peer: Peer, project: String, client: &str) -> Self {
+        Self {
+            direct: true,
+            pending: Some(Work::Lookup(peer, project, client.to_owned())),
             ..Self::default()
         }
     }
@@ -495,8 +520,13 @@ impl Form {
                 Ok(Done::Configure) => {
                     return Some(Some((ids::SHARE_HUB_DIALOG, true.into())));
                 }
-                Ok(Done::Members(list)) => self.members = Some(list),
-                Ok(Done::Removed(id)) => {
+                Ok(Done::Members(team, list)) => {
+                    self.issue = Some(team);
+                    self.members = Some(list);
+                }
+                Ok(Done::Removed(id, revoked)) => {
+                    self.generated = None;
+                    self.error = (!revoked).then_some(members::OLD_HUB);
                     if let Some(list) = &mut self.members {
                         list.removed(id);
                     }
@@ -512,11 +542,13 @@ impl Form {
                 }
             }
         }
-        self.probe(ctx);
+        if !self.direct {
+            self.probe(ctx);
+        }
         let busy = self.task.is_some();
         let title = if self.switching && busy {
             tr("Switch to Server")
-        } else if self.members.is_some() {
+        } else if self.direct || self.members.is_some() {
             tr("Manage Members")
         } else if self.issue.is_some() {
             tr("Invite a Colleague")
@@ -533,6 +565,7 @@ impl Form {
                 ui.separator();
                 match ui.add_enabled_ui(!busy, |ui| list.ui(ui)).inner {
                     Some(members::Action::Back) => {
+                        close = self.direct;
                         self.members = None;
                         self.error = None;
                     }
@@ -544,6 +577,8 @@ impl Form {
                     }
                     None => {}
                 }
+            } else if self.direct {
+                close = dialog::button(ui, tr("Cancel"), 0.).clicked();
             } else if let Some(team) = &self.issue {
                 if matches!(&team.place, Place::Secure(p) if p.hosted) {
                     ui.horizontal(|ui| {
