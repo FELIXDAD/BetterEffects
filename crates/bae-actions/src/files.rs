@@ -66,6 +66,19 @@ pub trait FilePicker: Send + Sync {
         }
     }
 
+    /// Render Queue > Output To. The path chosen in the save panel and,
+    /// when enabled, the name of a single folder under that path's parent.
+    /// The save panel's overwrite prompt covers only the original path.
+    fn save_output(
+        &self,
+        request: &SaveRequest,
+        folder: &str,
+        checked: bool,
+    ) -> Option<(PathBuf, Option<String>)> {
+        self.save(request)
+            .map(|path| (path, checked.then(|| folder.to_owned())))
+    }
+
     /// A native save panel: the chosen path, `None` when cancelled (or when
     /// the picker has none).
     fn save(&self, _request: &SaveRequest) -> Option<PathBuf> {
