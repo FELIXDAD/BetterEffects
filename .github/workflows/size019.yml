@@ -1,0 +1,67 @@
+name: Interface release size pair
+on:
+  push:
+    branches: [tmp/size-019-ui2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  BASE: 6b18b2f5266ec74e9a463cd36da2216bec6d38d7
+  UI_HEAD: 053d2c41c135653a6da223a2f4ca90573eafebb6
+jobs:
+  pair:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 125
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - run: |
+          cp tools/ci/size019*.py "$RUNNER_TEMP/"
+          git merge-base --is-ancestor "$BASE" "$UI_HEAD"
+          git switch --detach "$BASE"
+          if [[ "$RUNNER_OS" = Windows ]]; then echo "PY=python"; else echo "PY=python3"; fi >> "$GITHUB_ENV"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: runner.os == 'Windows'
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        run: $PY -u "$RUNNER_TEMP/size019.py" base "$BASE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: base-reports-${{ runner.os }}
+          path: ${{ runner.temp }}/reports/base/
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: base-executables-${{ runner.os }}
+          path: ${{ runner.temp }}/executables/base/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure interface
+        run: |
+          git switch --detach "$UI_HEAD"
+          $PY -u "$RUNNER_TEMP/size019.py" interface "$UI_HEAD"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interface-reports-${{ runner.os }}
+          path: ${{ runner.temp }}/reports/interface/
+          retention-days: 3
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interface-executables-${{ runner.os }}
+          path: ${{ runner.temp }}/executables/interface/
+          retention-days: 3
+          if-no-files-found: error
