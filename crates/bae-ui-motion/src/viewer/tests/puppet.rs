@@ -766,6 +766,10 @@ fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
     let original = edges(&h);
     assert!(original.len() > bare + 100, "missing layer-colored mesh");
     let edit = |h: &mut H, attr: &str, value: Value| {
+        // A toolbar drag holds the pointer outside the viewer. Otherwise
+        // the viewer discards an uncommitted preview as a cancelled drag.
+        let toolbar = pos2(-10., -10.);
+        h.pointer_button(toolbar, true, Modifiers::NONE);
         h.session().lock().scrub = Some(crate::session::Scrub {
             auto_key: false,
             path: effect.clone(),
@@ -778,9 +782,10 @@ fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
         h.frame(Vec::new(), Modifiers::NONE);
         let preview = edges(h);
         h.session().lock().scrub = None;
+        h.pointer_button(toolbar, false, Modifiers::NONE);
         h.run("attr.set", json!({"path":effect,"attr":attr,"value":value}));
         h.frame(Vec::new(), Modifiers::NONE);
-        assert_eq!(preview.len(), edges(h).len(), "{attr} during drag");
+        assert_eq!(preview, edges(h), "{attr} during drag");
         edges(h)
     };
     let left = |lines: &[[Pos2; 2]]| {
