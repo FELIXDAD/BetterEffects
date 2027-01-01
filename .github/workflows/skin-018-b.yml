@@ -1,0 +1,52 @@
+name: Skin B / size-rows
+on:
+  push:
+    branches: ['tmp/skin-018-b-size-rows']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  size:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+    timeout-minutes: 160
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Release sizes
+        run: |
+          mkdir -p sizes
+          for ref in parent=06219527dc698b18e0311687fb027c4779f60828 bars=1881b5c164c53aca887f04db65503c32ad84d418 keys=d3d7e495d8df598a57b43965a509f4ddb55735d3; do
+            tag=${ref%=*}
+            revision=${ref#*=}
+            git fetch --depth=1 origin "$revision"
+            git checkout --detach "$revision"
+            test "$(git rev-parse HEAD)" = "$revision"
+            cargo xtask size --json "sizes/$tag.json"
+            bytes=$(jq -er .bytes "sizes/$tag.json")
+            if [[ "$tag" == parent ]]; then base=$bytes; fi
+            echo "BYTES $tag $revision $bytes $((bytes-base))"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sizes-${{ matrix.target }}
+          retention-days: 7
+          path: |
+            sizes/*.json
+            samples/*/*.bmp
+          compression-level: 9
