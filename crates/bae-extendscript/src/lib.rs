@@ -97,7 +97,8 @@ impl Engine {
         let mut script = if jsxbin {
             jsxbin::read(source).map_err(|message| error(message, 0))?
         } else {
-            parse(source).map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?
+            parser::parse_script(source, self.vm.page_accessors)
+                .map_err(|e| error(format!("SyntaxError: {}", e.message), e.line))?
         };
         script.file = Some(file.into());
         let read = began.elapsed();
