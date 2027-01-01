@@ -98,6 +98,23 @@ fn averaged(p:vec2f,color:vec3f,soft:f32)->f32 {
     }
     return sum/max(weight,0.001);
 }
+// Preview only. Fit the half-level contour to the local signed field before
+// thresholding, and convert the offset to pixels using its slope. The small
+// symmetric average suppresses single-texel steps on magnification.
+fn boundary(p:vec2f,centre:f32)->f32 {
+    let dx=vec2f(1.0,0.0);
+    let dy=vec2f(0.0,1.0);
+    let left=matte_at(p-dx).x;
+    let right=matte_at(p+dx).x;
+    let top=matte_at(p-dy).x;
+    let bottom=matte_at(p+dy).x;
+    let lo=min(centre,min(min(left,right),min(top,bottom)));
+    let hi=max(centre,max(max(left,right),max(top,bottom)));
+    let slope=max(length(vec2f(right-left,bottom-top)),hi-lo)*0.5;
+    if slope<1e-6 {return 0.0;}
+    let offset=(4.0*centre+left+right+top+bottom)*0.125+u.tuning.y;
+    return 1.0-smoothstep(0.8,1.8,abs(offset)/slope);
+}
 @compute @workgroup_size(8,8)
 fn resolve(@builtin(global_invocation_id) id:vec3u) {
     let pixel=u.roi.xy+vec2i(id.xy);
@@ -137,15 +154,7 @@ fn resolve(@builtin(global_invocation_id) id:vec3u) {
         var rgb=src.rgb;
         if mode==2u { rgb=mix(rgb,u.view_color.rgb,u.view_color.a*(1.0-a)); }
         if mode==1u {
-            // The outline: neighbours on both sides of the matte's half level.
-            var lo=a; var hi=a;
-            for(var k=0;k<4;k++){
-                let d=select(vec2f(0.0,1.5),vec2f(1.5,0.0),k<2)*select(-1.0,1.0,k%2==0);
-                var v=smoothstep(-u.tuning.x,u.tuning.x,matte_at(p+d).x+u.tuning.y);
-                if u.flags.z!=0u {v=1.0-v;}
-                lo=min(lo,v); hi=max(hi,v);
-            }
-            if lo<0.5 && hi>=0.5 { rgb=mix(rgb,u.view_color.rgb,u.view_color.a); }
+            rgb=mix(rgb,u.view_color.rgb,u.view_color.a*boundary(p,m.x));
         }
         if u.view.y!=0.0 && region>0.0 { rgb=mix(rgb,vec3f(a),region); }
         textureStore(output,id.xy,vec4f(rgb*src.a,src.a));
