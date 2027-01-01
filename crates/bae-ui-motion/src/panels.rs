@@ -246,6 +246,25 @@ fn prop_section_sized(ui: &mut Ui, title: &str, action: Option<&str>, height: f3
     .inner
 }
 
+/// The Properties panel also reveals the rows whose animation it enables.
+fn property_stopwatches<'a>(
+    cx: &mut PanelContext<'_>,
+    props: impl Iterator<Item = (&'a PrimPath, &'a str)> + Clone,
+    on: bool,
+    now: Time,
+) {
+    if on {
+        let session = common::session(cx.resources);
+        let mut s = session.lock();
+        for (path, attr) in props.clone() {
+            if query::locked_layer_of(cx.stage, path).is_none() {
+                crate::reveal::stopwatch(cx.stage, &mut s, path, attr);
+            }
+        }
+    }
+    common::set_stopwatches(cx, props, on, now);
+}
+
 /// One Properties row (AE 26): stopwatch, name, the values in underlined
 /// fields at AE's columns, a choice in a dropdown. `mixed` marks the
 /// components that differ across the selection ("–"); `also` are the same
@@ -286,7 +305,7 @@ fn prop_row(
                 let mut on = spec.is_animated();
                 if widgets::stopwatch_for(ui, &mut on, tr(label)).clicked() {
                     let props = std::iter::once(path).chain(also).map(|p| (p, attr));
-                    common::set_stopwatches(cx, props, !spec.is_animated(), now);
+                    property_stopwatches(cx, props, !spec.is_animated(), now);
                 }
             }
             common::goto(ui, left + PROP_NAME);
