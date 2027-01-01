@@ -1,0 +1,68 @@
+[package]
+name = "probe_flags"
+version = "0.0.0"
+edition = "2024"
+publish = false
+autoexamples = false
+[workspace]
+[dependencies]
+after-effects-sys = "=0.4.0"
+[profile.dev]
+debug = false
+strip = true
+[[example]]
+name = "monitor"
+path = "D/monitor_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "tracker"
+path = "D/tracker_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "arbitrary"
+path = "D/arbitrary_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "port"
+path = "D/port_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "slider"
+path = "D/slider_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "device"
+path = "D/device_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "sampling"
+path = "D/sampling_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "frame"
+path = "D/frame_answers.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "session"
+path = "D/inquiry/entry.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "artisan_a"
+path = "C/artisan_a.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "artisan_b"
+path = "C/artisan_b.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "artisan_c"
+path = "C/artisan_c.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "reader"
+path = "IO/aeio_reader.rs"
+crate-type = ["cdylib"]
+[[example]]
+name = "field_label"
+path = "IO/examiner/lib.rs"
+crate-type = ["cdylib"]

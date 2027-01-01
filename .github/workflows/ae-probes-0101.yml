@@ -1,0 +1,29 @@
+name: Build the AE measurement plug-ins together
+on:
+  push:
+    branches: ['tmp/ae-probes-0101']
+permissions:
+  contents: read
+jobs:
+  probes:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          cp -R ae-probes-0101 "$RUNNER_TEMP/kit"
+          cd "$RUNNER_TEMP/kit"
+          shasum -a 256 -c SHA256SUMS
+          cargo +stable build --bins --examples
+          python3 -B pack.py
+          cp ae-probes.tar.gz "$GITHUB_WORKSPACE/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ae-probes-0101
+          path: ae-probes.tar.gz
+          if-no-files-found: error
+          retention-days: 7
