@@ -1,0 +1,16 @@
+diff --git a/apps/bae/src/document.rs b/apps/bae/src/document.rs
+index e6860ea9ddc..8bfcaf5b476 100644
+--- a/apps/bae/src/document.rs
++++ b/apps/bae/src/document.rs
+@@ -3998 +3998,4 @@ mod tests {
+-        doc.save_on_worker(Arc::new(|| {}));
++        let (wake, written) = std::sync::mpsc::channel();
++        doc.save_on_worker(Arc::new(move || {
++            let _ = wake.send(());
++        }));
+@@ -4000,0 +4004,5 @@ mod tests {
++        // The writer reads live documents. Make the edit after it has written
++        // them, while the original save's reply is still pending in the UI.
++        written
++            .recv_timeout(std::time::Duration::from_secs(20))
++            .unwrap();
