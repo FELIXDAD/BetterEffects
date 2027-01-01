@@ -2519,12 +2519,17 @@ impl TimelinePanel {
                 p.vline(axis.x(*t), cti_body.y_range(), Stroke::new(1.0, c.color));
             }
         }
-        let line = |t, color| {
-            p.vline(axis.x(t), cti_body.y_range(), Stroke::new(1.0, color));
-        };
-        line(indicator, color::PLAYHEAD);
+        p.vline(
+            axis.x(indicator),
+            cti_body.y_range(),
+            header::playhead_line(),
+        );
         if let Some(at) = preview {
-            line(at, PREVIEW_LINE);
+            p.vline(
+                axis.x(at),
+                cti_body.y_range(),
+                Stroke::new(1.0, PREVIEW_LINE),
+            );
         }
 
         let switches_x = self.switches_x(full, cols);
@@ -2745,6 +2750,7 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         })
         .edits_project(),
     );
+    theme::on_skin_style_change(header::bind_playhead);
 }
 
 #[cfg(test)]
