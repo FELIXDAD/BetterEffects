@@ -1134,6 +1134,67 @@ mod tests {
             .collect()
     }
 
+    /// A plug-in may start AppKit as soon as its library is opened, before the
+    /// host gets a chance to set a policy for a dialog. Check both executables
+    /// where they ship, with the exact same first call into AppKit.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_main_app_appears_in_the_dock() {
+        let tmp = scratch_dir("dock");
+        let source = tmp.join("app.m");
+        fs::write(
+            &source,
+            r#"#import <AppKit/AppKit.h>
+int main(void) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        printf("%ld %s\n", (long)app.activationPolicy,
+               NSBundle.mainBundle.bundleIdentifier.UTF8String ?: "(none)");
+    }
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let probe = tmp.join("probe");
+        assert!(
+            Command::new("xcrun")
+                .args(["clang", "-framework", "AppKit", "-o"])
+                .arg(&probe)
+                .arg(&source)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let binaries = Binaries {
+            app: &probe,
+            runner: &probe,
+        };
+        let app =
+            assemble_macos_bundle(&test_workspace(&tmp), binaries, "0.1.0", BUILT, &tmp).unwrap();
+        write_list(&app, false).unwrap();
+        sign_bundle_ad_hoc(&app).unwrap();
+        let observe = |exe: &str| {
+            let out = Command::new(app.join("Contents/MacOS").join(exe))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{exe}: {out:?}");
+            let policy = String::from_utf8(out.stdout).unwrap();
+            println!("{exe}: {policy}");
+            policy.trim().to_owned()
+        };
+        let main = observe("bae");
+        let runner = if app.join("Contents/MacOS/bae-aex-runner").is_file() {
+            observe("bae-aex-runner")
+        } else {
+            observe("bae-aex-runner.app/Contents/MacOS/bae-aex-runner")
+        };
+        assert_eq!(main, format!("0 {BUNDLE_ID}"));
+        assert_eq!(runner, format!("1 {BUNDLE_ID}.aex-runner"));
+        assert_eq!(bae_delta::Packed::read(&app).unwrap().changed(&app), None);
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
     #[test]
     fn macos_bundle_layout() {
         let tmp = scratch_dir("mac");
