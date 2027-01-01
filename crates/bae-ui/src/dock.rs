@@ -2545,6 +2545,19 @@ impl Dock {
                     .and_then(|heights| heights.get(panel).copied())
                     .unwrap_or_else(|| fits[i].map_or(content_h, |h| (h * fit_scale).floor()));
                 let content = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), own_h));
+                // Register the grip behind the content so a click still reaches a
+                // button in the bottom six points. The separator stays draggable.
+                let mut handle = sep_stroke_rect(content.bottom());
+                handle.min.y = content.bottom() - 6.0;
+                let hr = ui
+                    .interact(handle, id.with("stack-resize"), Sense::drag())
+                    .labeled(
+                        egui::WidgetType::ResizeHandle,
+                        &crate::a11y::context(&[tr("Resize Panels"), info.spoken()]),
+                    );
+                if hr.hovered() || hr.dragged() {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+                }
                 if fits[i].is_some() {
                     // Measure the contents with all the room they could get,
                     // then show the part that fits.
@@ -2558,22 +2571,9 @@ impl Dock {
                 } else {
                     panel_contents(ui, content, panel, host);
                 }
-                let content_h = own_h;
-                y += content_h;
-                // Drag the separator or the bottom six points of the content.
-                let mut handle = sep_stroke_rect(y);
-                handle.min.y = y - 6.0;
-                let hr = ui
-                    .interact(handle, id.with("stack-resize"), Sense::drag())
-                    .labeled(
-                        egui::WidgetType::ResizeHandle,
-                        &crate::a11y::context(&[tr("Resize Panels"), info.spoken()]),
-                    );
-                if hr.hovered() || hr.dragged() {
-                    ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
-                }
+                y += own_h;
                 if hr.dragged() {
-                    let h = (content_h + hr.drag_delta().y).max(20.0);
+                    let h = (own_h + hr.drag_delta().y).max(20.0);
                     self.actions
                         .push(Action::StackHeight(frame.id, panel.clone(), h));
                 }
