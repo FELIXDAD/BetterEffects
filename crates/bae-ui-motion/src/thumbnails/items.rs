@@ -713,12 +713,27 @@ mod tests {
         bae_motion::register_commands(&mut commands);
         let mut stage = Stage::new();
         let author = bae_model::AuthorId::new("user:test").unwrap();
-        let imported = commands.execute(&mut stage, &author, "item.import", json!({
-            "files": [{"path":"test.mov", "attrs":{"width": Value::Int(640), "height": Value::Int(360)}}]
-        })).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("test.mov");
+        std::fs::write(&file, b"footage with metadata supplied by the test").unwrap();
+        let imported = commands
+            .execute(
+                &mut stage,
+                &author,
+                "item.import",
+                json!({
+                    "files": [{"path":file, "attrs":{
+                        "kind":Value::Enum("footage".into()),
+                        "width": Value::Int(640), "height": Value::Int(360)
+                    }}]
+                }),
+            )
+            .unwrap();
         let item = PrimPath::new(imported.output["items"][0].as_str().unwrap()).unwrap();
-        let mut copy = stage.reading_copy();
+        let shared = stage.shared_reading_copy();
+        let mut copy = shared.reading_copy();
         let comp = comp_of(&mut copy, &item).unwrap();
+        assert!(!shared.has_prim(&comp));
         assert!(query::comp_info(&copy, &comp).is_some());
         assert_ne!(copy.edit_target(), stage.edit_target());
         assert!(!stage.has_prim(&comp));
