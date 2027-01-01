@@ -1,0 +1,36 @@
++++ b/crates/bae-aex-host/src/canvas.rs
+@@ -3,0 +4,2 @@
+@@ -7 +9 @@ use serde::{Deserialize, Serialize};
+@@ -32 +34 @@ pub struct Scene {
+@@ -44 +46 @@ pub enum Field {
+@@ -62 +64 @@ pub struct Progress {
+@@ -87 +89 @@ pub struct Layer {
+@@ -100 +102 @@ pub struct Picture {
+@@ -135 +137 @@ impl Draw {
+@@ -137,0 +140 @@ pub enum Space {
+@@ -149 +152 @@ pub enum Space {
++++ b/crates/bae-aex-host/src/canvas/packet.rs
+@@ -0,0 +1,277 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1821 +1821 @@ pub enum Request {
+@@ -1825 +1825 @@ pub enum Request {
+@@ -1829 +1829 @@ pub enum Request {
+@@ -1996 +1996 @@ pub enum Reply {
+@@ -3261 +3261 @@ impl Runner {
+@@ -3355,2 +3355,3 @@ impl Runner {
+@@ -3379 +3380 @@ impl Runner {
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -134,0 +135,15 @@ pub struct Artisan {
++++ b/crates/bae-aex-runner/src/aegp/artisan.rs
+@@ -11,0 +12 @@ use after_effects_sys as ae;
+@@ -131 +132 @@ impl Session {
+@@ -133,2 +134 @@ impl Session {
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -84,4 +84 @@ pub(crate) fn artisans() -> Vec<Artisan> {
+@@ -94,8 +91,2 @@ pub(super) fn load_renderer(
+@@ -111,0 +103,16 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
+@@ -124 +131 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
+@@ -163 +170 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -899,2 +899,7 @@ impl State {
+@@ -914 +919,4 @@ impl State {
