@@ -46,6 +46,8 @@ def check(d):
     keys = d.show("Remap", "U", "Time Remap · Keyframe")
     d.settle()
     _, end = sorted((r[0] + r[2]) / 2 for r in keys)
+    d.hand.click((end, (keys[0][1] + keys[0][3]) / 2))
+    d.settle()
     d.hand.click(d.middle("^Graph Editor$", TIMELINE))
     d.settle()
     _, top, _, bottom = max(d.rects("^Graph Editor$"), key=lambda r: r[2] - r[0])
