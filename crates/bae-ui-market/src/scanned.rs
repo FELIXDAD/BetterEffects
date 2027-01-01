@@ -187,6 +187,7 @@ impl View {
                 .collect();
             if !ids.is_empty() {
                 let mut at = ui.min_rect();
+                at.max.x = area.right();
                 at.min.y = at.max.y - 32.;
                 at.min.x = at.min.x.max(at.max.x - 280.);
                 let right = &mut ui.new_child(
@@ -325,11 +326,11 @@ impl View {
     fn row(&mut self, ui: &mut Ui, service: &Arc<Service>, p: &Product, rect: Rect, removed: bool) {
         let mut selected = !removed && self.selected.contains(&p.id);
         let bg = if selected {
-            color::SELECTED
+            color::ROW_SELECTED
         } else if ui.rect_contains_pointer(rect) {
             color::HOVER
         } else {
-            color::SURFACE
+            color::ROW
         };
         ui.painter().rect_filled(rect, 5., bg);
         let mut first = rect;
@@ -459,7 +460,7 @@ impl View {
             if p.problem.is_empty() {
                 color::TEXT
             } else {
-                color::WARNING
+                color::TRAFFIC_CLOSE
             },
             theme::body(),
         );

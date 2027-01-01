@@ -471,7 +471,7 @@ fn away_ui(ui: &mut Ui, service: &Arc<Service>, date: &str) {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(text.font(theme::small()).color(color::TEXT_DIM));
         if widgets::link(ui, tr("Try Again")).clicked() {
-            service.look();
+            service.check_now();
         }
     });
     ui.add_space(8.0);
@@ -485,7 +485,7 @@ fn offline_ui(ui: &mut Ui, service: &Arc<Service>, problem: &str, date: Option<&
         text = format!("{text} {old}");
     }
     if strip_with_button(ui, &text, false, tr("Try Again")) {
-        service.look();
+        service.check_now();
     }
 }
 

@@ -215,18 +215,26 @@ fn soft(root: &Path, version: &str, number: u64) {
 
 /// A plug-in with a script in `someone/tidy` that is not in the market.
 fn repository(author: &Store, root: &Path, market: &Path) {
+    release(author, root, market, "1.0.0", "");
+}
+
+fn release(author: &Store, root: &Path, market: &Path, version: &str, extra: &str) {
     let plugin = root.join("tidy");
     fs::create_dir_all(&plugin).unwrap();
     fs::write(plugin.join("main.js"), "export function go() {}").unwrap();
     let toml = "schema_version = 1\n[plugin]\nid = \"com.example.tidy\"\nversion = \"1.0.0\"\napi = \"1.0\"\nname = \"Tidy\"\n[script]\nentry = \"main.js\"\n[[automation]]\nid = \"go\"\nname = \"Go\"\nentry = \"go\"\n";
-    fs::write(plugin.join("bae-plugin.toml"), toml).unwrap();
+    fs::write(
+        plugin.join("bae-plugin.toml"),
+        toml.replace("1.0.0", version) + extra,
+    )
+    .unwrap();
     let releases = market.join("someone/tidy/releases");
-    let files = releases.join("download/v1.0.0");
+    let files = releases.join(format!("download/v{version}"));
     fs::create_dir_all(&files).unwrap();
     fs::create_dir_all(releases.join("tag")).unwrap();
     pack(&author.stage(&plugin).unwrap(), &files).unwrap();
-    fs::write(releases.join("tag/v1.0.0"), "a page").unwrap();
-    let page = "/someone/tidy/releases/tag/v1.0.0";
+    fs::write(releases.join(format!("tag/v{version}")), "a page").unwrap();
+    let page = format!("/someone/tidy/releases/tag/v{version}");
     fs::write(releases.join("latest.moved"), page).unwrap();
 }
 
@@ -531,11 +539,9 @@ fn new_versions_come_by_themselves_when_nothing_goes_on() {
     until(&mut h, "the way back", |h| h.query_by_label(back).is_some());
     click(&mut h, back);
     until(&mut h, "Soft as it was", |h| version(h).unwrap() == "1.0.0");
-    fs::remove_file(h.state().dirs.cache.join("market/looked")).unwrap();
     calm(&mut h);
     service.keep_up();
-    let looked = h.state().dirs.cache.join("market/looked");
-    until(&mut h, "the next day", |_| looked.exists());
+    calm(&mut h);
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(version(&h).unwrap(), "1.0.0");
     until(&mut h, "it is offered", |h| {
@@ -645,4 +651,51 @@ fn a_plug_in_is_searched_for_and_looked_at() {
     h.state_mut().panel.search = "no such thing".into();
     h.step();
     assert!(h.query_by_label("Halftone").is_none());
+}
+
+#[test]
+fn repository_updates_need_a_click_and_ask_again_only_for_new_permissions() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    let service = h.state().service.clone();
+    let id = "com.example.tidy";
+    let market = root.path().join("market");
+    let author = Store::new(&AppDirs::under_root(root.path().join("author")));
+    let next = |version, extra| release(&author, root.path(), &market, version, extra);
+    until(&mut h, "initial check", |_| !service.state().looking);
+    h.state_mut().panel.search = "someone/tidy".into();
+    h.step();
+    click(&mut h, "Install someone/tidy");
+    until(&mut h, "initial permissions", |_| {
+        !service.state().asked.is_empty()
+    });
+    service.answer(true);
+    until(&mut h, "installed", |_| service.state().jobs.is_empty());
+    let installed = || service.state().installed(id).unwrap().record.clone();
+    let one = installed();
+    next("1.1.0", "");
+    service.set(false, true);
+    service.check_now();
+    until(&mut h, "release", |_| !service.state().looking);
+    assert_eq!(installed(), one);
+    assert!(service.state().update(id).is_some());
+    service.install(id);
+    until(&mut h, "version two", |_| service.state().jobs.is_empty());
+    let two = installed();
+    assert_eq!(two.version.to_string(), "1.1.0");
+    assert_ne!(one.approval, two.approval);
+    next("1.2.0", "\n[permissions]\nproject = \"write\"\n");
+    service.check_now();
+    until(&mut h, "more access", |_| !service.state().looking);
+    service.install(id);
+    until(&mut h, "new permissions", |_| {
+        !service.state().asked.is_empty()
+    });
+    service.answer(false);
+    assert_eq!(installed(), two);
+    service.go_back(id);
+    until(&mut h, "old version", |_| {
+        installed().version == one.version
+    });
+    assert_eq!(installed().approval, one.approval);
 }

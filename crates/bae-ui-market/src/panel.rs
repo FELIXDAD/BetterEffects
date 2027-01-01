@@ -55,6 +55,7 @@ pub(crate) struct MarketPanel {
     pub(crate) closed: BTreeSet<String>,
     pub(crate) entries: Option<Arc<Entries>>,
     /// By what is in them, and whether it is the small one.
+    opened: bool,
     textures: HashMap<(String, bool), egui::TextureHandle>,
 }
 
@@ -77,6 +78,7 @@ impl MarketPanel {
             .filter_map(|id| Some(id.as_str()?.to_owned()))
             .collect();
         Self {
+            opened: false,
             ae: Default::default(),
             before: page.clone(),
             page,
@@ -190,7 +192,7 @@ impl Panel for MarketPanel {
         }
         self.ae.open = installed;
         self.ae.snapshot = service.sources().map(|s| s.list.get()).unwrap_or_default();
-        service.shown();
+        service.shown(!std::mem::replace(&mut self.opened, true));
         if service.state().offline.is_some() {
             ui.ctx().request_repaint_after(crate::service::AGAIN);
         }

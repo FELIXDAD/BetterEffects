@@ -252,3 +252,57 @@ impl Discoveries {
         saved
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removed_products_survive_moves_updates_and_bad_settings_without_touching_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under_root(temp.path().join("home"));
+        dirs.create_all().unwrap();
+        let path = temp.path().join("Example.aex");
+        std::fs::write(&path, "original").unwrap();
+        let mut p = Product::file(NATIVE, &path);
+        p.id = "effect:Example".into();
+        p.version = "1.0".into();
+        let ids = BTreeSet::from([p.id.clone()]);
+        let list = Discoveries::new(&dirs);
+        list.native(vec![p.clone()]);
+        assert!(list.set_removed(&ids, true));
+        assert!(list.get().skip(NATIVE, &path));
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        let list = Discoveries::new(&dirs);
+        p.files = vec![temp.path().join("Somewhere Else.aex")];
+        p.version = "2.0".into();
+        list.native(vec![p.clone()]);
+        assert!(list.get().active.is_empty());
+        assert!(list.set_removed(&ids, false));
+        list.native(vec![p.clone()]);
+        assert_eq!(list.get().active[0].version, "2.0");
+        assert!(list.set_removed(&ids, true));
+        std::fs::write(dirs.config_file("removed-ae-products.json"), "{bad").unwrap();
+        let list = Discoveries::new(&dirs);
+        list.native(vec![p]);
+        let s = list.get();
+        assert!(s.corrupt && s.removed.is_empty());
+        assert_eq!(s.active.len(), 1);
+    }
+
+    #[test]
+    fn an_update_between_launches_is_reported_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under_root(temp.path().to_owned());
+        dirs.create_all().unwrap();
+        let mut p = Product::file(NATIVE, Path::new("One.aex"));
+        p.version = "1.0".into();
+        Discoveries::new(&dirs).native(vec![p.clone()]);
+        p.version = "1.2".into();
+        let again = Discoveries::new(&dirs);
+        again.native(vec![p]);
+        assert!(again.get().active[0].updated);
+        again.acknowledge();
+        assert!(!again.get().active[0].updated);
+    }
+}
