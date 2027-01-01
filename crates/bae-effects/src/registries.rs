@@ -176,6 +176,11 @@ impl bae_anim::EffectParams for ParamNames {
         // on every layer.
         def.params
             .iter()
+            // A missing triangle count selects the original mesh in older Puppet projects.
+            .filter(|p| {
+                match_name != bae_render::puppet::PUPPET_EFFECT
+                    || p.id != crate::effects::puppet::TRIANGLES
+            })
             .filter(|p| {
                 p.flags.point_default_space() == bae_model::effect::PointDefaultSpace::Pixels
             })
@@ -301,6 +306,14 @@ pub fn param_label(match_name: &str, param: &EffectParamDef) -> String {
         && let Some((_, zh)) = info.param_names_zh.iter().find(|(id, _)| *id == param.id)
     {
         return zh.clone();
+    }
+    // Callers outside the panel (e.g. project import warnings) have no
+    // effect dictionary. An unrelated UI label is not a plug-in translation.
+    if chinese()
+        && bae_catalog::ae_effect(match_name).is_none()
+        && definition(match_name).is_some_and(|d| d.plugin.is_some())
+    {
+        return param.name.clone();
     }
     bae_i18n::tr(&param.name).to_owned()
 }

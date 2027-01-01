@@ -12,6 +12,8 @@ use crate::ui::NoticeAction;
 
 /// The link of the notice.
 pub const SHOW: &str = "plugins.show_window";
+/// Stop the task represented by this progress notice only.
+pub const CANCEL: &str = "plugins.cancel_work";
 /// Dismisses the notice for this waiting plug-in window in the current session.
 pub const DISMISS: &str = "plugins.dismiss_waiting";
 
@@ -23,6 +25,35 @@ pub const CLOSE: &str = "Close";
 
 /// The line has so many characters of what is in the window.
 const LONGEST: usize = 80;
+
+/// Reuse the status notice and its action, including on the home page.
+pub fn progress(status: &mut crate::ui::StatusInfo, task: bae_aex::windows::Work) {
+    let title: String = task.title.chars().take(LONGEST).collect();
+    let title = if title.is_empty() {
+        tr("Plug-ins")
+    } else {
+        &title
+    };
+    let text = match task.percent {
+        _ if task.cancelled => format!("{title} · {}…", tr("Cancel")),
+        Some(percent) => format!("{title}  {percent}%"),
+        None => format!("{title}…"),
+    };
+    if !status.notice_stays || status.notice != text {
+        status.say(text);
+        status.notice_stays = true;
+    }
+    // Two jobs may have the same title and progress, but never the same id.
+    status.notice_dismiss = None;
+    status.notice_action = (!task.cancelled).then(|| NoticeAction {
+        label: if task.cancel.is_empty() {
+            tr("Cancel").to_owned()
+        } else {
+            task.cancel
+        },
+        invocation: Invocation::with_params(CANCEL, serde_json::json!({ "task": task.id })),
+    });
+}
 
 /// The notices the user has closed: they do not come again for as long as their
 /// window waits (#2836). The next time the plug-in waits it is said again.

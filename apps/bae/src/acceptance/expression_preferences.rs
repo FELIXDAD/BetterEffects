@@ -125,7 +125,7 @@ fn timeline_shows_the_evaluated_expression_error_inline() {
             .message
             .clone();
         assert_eq!(
-            find_text(&h, msg.lines().next().unwrap()).is_some(),
+            find_text(&h, &format!("Line 1: {}", msg.lines().next().unwrap())).is_some(),
             enabled,
             "{msg}"
         );

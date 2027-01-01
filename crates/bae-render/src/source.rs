@@ -149,7 +149,7 @@ pub struct GpuImage {
     /// Its view is made for this frame only ([`GpuImage::for_one_frame`]).
     pub(crate) once: bool,
     /// Pool lease: the pooled texture is reused once every clone is dropped.
-    _lease: Option<Arc<()>>,
+    pub(crate) lease: Option<Arc<u64>>,
     /// A picture as it is kept while its layer shows: with 8 bits per channel, maybe
     /// straight, and no more than this part of it, around which it is transparent
     /// (`rect` is all of it). Only composites read one, and the executor, which
@@ -195,7 +195,7 @@ impl GpuImage {
 
     /// Whether nothing but this image (and the pool) has its pooled texture.
     pub(crate) fn is_sole(&self) -> bool {
-        let holders = self._lease.as_ref().map(Arc::strong_count);
+        let holders = self.lease.as_ref().map(Arc::strong_count);
         holders == Some(2)
     }
 
@@ -224,7 +224,7 @@ impl GpuImage {
             origin: [0, 0],
             part: false,
             once: false,
-            _lease: None,
+            lease: None,
             channels: None,
             kept: None,
             missing: None,
@@ -265,10 +265,10 @@ impl GpuImage {
         rect: IRect,
         alpha: ImageAlpha,
         pixel_scale: f64,
-        lease: Arc<()>,
+        lease: Arc<u64>,
     ) -> Self {
         Self {
-            _lease: Some(lease),
+            lease: Some(lease),
             ..Self::new(texture, view, rect, alpha, pixel_scale)
         }
     }

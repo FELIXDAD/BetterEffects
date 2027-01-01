@@ -454,6 +454,65 @@ fn box_at(file: &mut std::fs::File, at: u64, len: u64) -> Option<([u8; 4], u64, 
     (size >= header).then_some((head[4..8].try_into().ok()?, size, header))
 }
 
+/// Check a newly written, non-fragmented movie without loading sample
+/// tables. A long export can have a very large moov after the pictures.
+pub(crate) fn written_video(file: &mut std::fs::File, len: u64) -> Option<()> {
+    use std::ops::Range;
+    fn next(file: &mut std::fs::File, mut span: Range<u64>, tag: &[u8; 4]) -> Option<Range<u64>> {
+        while span.end.checked_sub(span.start)? >= 8 {
+            let (kind, size, header) = box_at(file, span.start, span.end)?;
+            let end = span.start.checked_add(size)?;
+            if end > span.end {
+                return None;
+            }
+            if &kind == tag {
+                return Some(span.start + header..end);
+            }
+            span.start = end;
+        }
+        None
+    }
+    fn prefix<const N: usize>(
+        file: &mut std::fs::File,
+        span: Range<u64>,
+        tag: &[u8; 4],
+    ) -> Option<[u8; N]> {
+        let body = next(file, span, tag)?;
+        if body.end - body.start < N as u64 {
+            return None;
+        }
+        let mut bytes = [0; N];
+        file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    }
+    if next(file, 0..len, b"mdat")?.is_empty() {
+        return None;
+    }
+    let mut tracks = next(file, 0..len, b"moov")?;
+    while let Some(track) = next(file, tracks.clone(), b"trak") {
+        tracks.start = track.end;
+        let media = next(file, track, b"mdia")?;
+        if &prefix::<12>(file, media.clone(), b"hdlr")?[8..] != b"vide" {
+            continue;
+        }
+        let header = next(file, media.clone(), b"mdhd")?;
+        let mut bytes = [0; 32];
+        let count = (header.end - header.start).min(32) as usize;
+        file.read_exact(&mut bytes[..count]).ok()?;
+        let duration = match bytes[0] {
+            0 if count >= 20 => u64::from(be_u32(&bytes, 16)?),
+            1 if count >= 32 => be_u64(&bytes, 24)?,
+            _ => return None,
+        };
+        let info = next(file, media, b"minf")?;
+        let table = next(file, info, b"stbl")?;
+        let samples = prefix::<12>(file, table, b"stsz")?;
+        return (mvhd_timescale(&bytes)? > 0 && duration > 0 && be_u32(&samples, 8)? > 0)
+            .then_some(());
+    }
+    None
+}
+
 /// How many samples of the track `id` are how long in a `traf`.
 fn fragment_durations(
     part: &[u8],

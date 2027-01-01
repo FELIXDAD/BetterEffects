@@ -1513,7 +1513,9 @@ impl SettingsDialog {
                 let names: Vec<String> = (0..17).map(|i| label_name(draft, i)).collect();
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
                 let mut i = index;
-                let r = tall(ui, |ui| widgets::dropdown(ui, p.key, &mut i, &names, 120.0));
+                let r = tall(ui, |ui| {
+                    widgets::label_dropdown(ui, p.key, &mut i, &names, 120.0)
+                });
                 if r.changed() {
                     self.set(p.key, i as i64);
                 }

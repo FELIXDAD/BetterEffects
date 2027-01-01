@@ -124,7 +124,7 @@ pub fn finish() {
     let _ = rx.recv_timeout(Duration::from_secs(1));
 }
 
-fn aside(job: impl FnOnce() + Send + 'static) {
+pub(crate) fn aside(job: impl FnOnce() + Send + 'static) {
     type Job = Box<dyn FnOnce() + Send>;
     static JOBS: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
     let jobs = JOBS.get_or_init(|| {

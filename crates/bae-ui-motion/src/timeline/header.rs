@@ -137,6 +137,66 @@ pub(crate) fn ruler_label(frame: i64, rate: FrameRate, step: i64) -> String {
     }
 }
 
+impl TimeAxis {
+    /// Timecode names whole seconds; between them only the frame digits
+    /// are needed. Frame and footage counts use the same origin as the readout.
+    pub(crate) fn draw_ticks(
+        &self,
+        p: &egui::Painter,
+        info: &CompInfo,
+        style: common::TimeStyle,
+        now: Time,
+        y: f32,
+        ticks: bool,
+    ) {
+        let rate = info.frame_rate;
+        let fps = widgets::timecode_base(rate.as_f64());
+        let start = common::frame_of(info, info.display_start);
+        let format = style.frame_format(rate.as_f64(), Some(start));
+        let step = self.label_step(info);
+        let first = rate.time_to_frame(self.start) / step * step;
+        let last = rate.time_to_frame(self.start + self.span);
+        let current = rate.time_to_frame(now);
+        let highlight = self.frame_width(info) >= 9. && (first..=last).contains(&current);
+        let label = |f: i64| {
+            let frame = start + f;
+            let text = if style.frames {
+                format.format(f)
+            } else if step < fps && frame.saturating_abs() % fps >= step {
+                format!("{:02}f", frame.saturating_abs() % fps)
+            } else if frame < 0 {
+                format!("-{}", ruler_label(frame.saturating_abs(), rate, step))
+            } else {
+                ruler_label(frame, rate, step)
+            };
+            let x = self.x(rate.frame_to_time(f));
+            let active = highlight && f == current;
+            let tint = if active { color::ACCENT } else { color::TEXT };
+            let galley = p.layout_no_wrap(text, theme::small(), tint);
+            let half = galley.size() * 0.5;
+            let center = if active {
+                (x.max(self.left + half.x + 1.)).min(self.left + self.width - half.x - 1.)
+            } else {
+                x
+            };
+            p.galley(pos2(center, y) - half, galley, tint);
+        };
+        for f in (first..=last).step_by(step as usize) {
+            let x = self.x(rate.frame_to_time(f));
+            if ticks {
+                let len = if (start + f) % fps == 0 { 7. } else { 5. };
+                p.vline(x, (y + 11.5 - len)..=y + 11.5, Stroke::new(1.0, TICK));
+            }
+            if !highlight || (x - self.x(now)).abs() >= 40. {
+                label(f);
+            }
+        }
+        if highlight {
+            label(current);
+        }
+    }
+}
+
 impl TimelinePanel {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn header(
@@ -157,11 +217,7 @@ impl TimelinePanel {
         let style = cols.time_style;
         let frames_first = style.frames;
         let start = common::frame_of(info, info.display_start);
-        let start_frame = if frames_first {
-            style.origin(start)
-        } else {
-            start
-        };
+
         let format = style.frame_format(info.frame_rate.as_f64(), Some(start));
         let frames = format.format(common::frame_of(info, now));
         let tc_text = common::timecode(info, now);
@@ -348,8 +404,7 @@ impl TimelinePanel {
         }
 
         self.column_titles(ui, cx, colrow, cols, axis.left);
-        let numbers = (start_frame, frames_first.then_some(format));
-        self.ruler(ui, cx, session, info, head, colrow, axis, now, numbers);
+        self.ruler(ui, cx, session, info, head, colrow, axis, now, style);
     }
 
     /// The titles of the columns in `colrow`, left of the time graph.
@@ -515,7 +570,7 @@ impl TimelinePanel {
         colrow: Rect,
         axis: &TimeAxis,
         now: Time,
-        (start_frame, frame_format): (i64, Option<widgets::TimeFormat>),
+        style: common::TimeStyle,
     ) {
         // AE's time graph header, top to bottom: the time navigator, the ruler
         // (labels over ticks, CTI handle), and in the column-title row the work
@@ -648,42 +703,7 @@ impl TimelinePanel {
             colrow.bottom() - 0.5,
             Stroke::new(1.0, color::SEPARATOR),
         );
-        // Ticks: labels centred over them (AE).
-        // AE puts labels about 50 pt apart.
-        let step = ruler_step(axis.per_point(), info.frame_rate, 48.0);
-        let first = info.frame_rate.time_to_frame(axis.start) / step * step;
-        let mut f = first;
-        let tick_y = head.top() + 30.0;
-        let fps = info.frame_rate.as_f64().round().max(1.0) as i64;
-        loop {
-            let t = info.frame_rate.frame_to_time(f);
-            if t > axis.start + axis.span {
-                break;
-            }
-            let x = axis.x(t);
-            // AE: a tick under each label only, longer on whole seconds.
-            let len = if (start_frame + f) % fps == 0 {
-                7.0
-            } else {
-                5.0
-            };
-            p.vline(x, (tick_y - len)..=tick_y, Stroke::new(1.0, TICK));
-            p.text(
-                pos2(x, head.top() + 18.5),
-                Align2::CENTER_CENTER,
-                if let Some(format) = frame_format {
-                    match format.display {
-                        widgets::TimeDisplay::FeetFrames { .. } => format.format(f),
-                        _ => (start_frame + f).to_string(),
-                    }
-                } else {
-                    ruler_label(start_frame + f, info.frame_rate, step)
-                },
-                theme::small(),
-                color::TEXT,
-            );
-            f += step;
-        }
+        axis.draw_ticks(&p, info, style, now, head.top() + 18.5, true);
         if self.display.cache {
             let y = wa.bottom() + 2.5;
             let draw = |span: TimeRange, color| {
@@ -716,10 +736,16 @@ impl TimelinePanel {
         // CTI handle on the ruler; its line runs down through the work area.
         let x = axis.x(now);
         let handle_bottom = head.top() + 30.0;
+        // Leave the active label readable above the pointer.
+        let height = if axis.frame_width(info) >= 9. {
+            7.
+        } else {
+            14.
+        };
         p.add(Shape::convex_polygon(
             vec![
-                pos2(x - 5.0, handle_bottom - 14.0),
-                pos2(x + 5.0, handle_bottom - 14.0),
+                pos2(x - 5.0, handle_bottom - height),
+                pos2(x + 5.0, handle_bottom - height),
                 pos2(x + 5.0, handle_bottom - 6.0),
                 pos2(x, handle_bottom),
                 pos2(x - 5.0, handle_bottom - 6.0),

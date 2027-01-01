@@ -383,6 +383,7 @@ pub(crate) fn show(
     id: Id,
     buffer: &mut String,
     rows: Option<usize>,
+    error: Option<&crate::viewer::errors::Diagnostic>,
 ) -> TextEditOutput {
     let enabled = resources
         .get::<Arc<bae_prefs::PrefsStore>>()
@@ -449,7 +450,7 @@ pub(crate) fn show(
             _ => {}
         }
     }
-    let mut shown = super::field::show(ui, resources, rect, id, buffer, rows);
+    let mut shown = super::field::show(ui, resources, rect, id, buffer, rows, error);
     let response = &shown.response.response;
     state.popup = None;
     state.listed = false;

@@ -358,6 +358,27 @@ pub(super) fn outside_parts(a: Pos2, b: Pos2, r: Rect) -> impl Iterator<Item = [
     parts.into_iter().flatten()
 }
 
+/// Edges of a selected 3D layer, sharing the pasteboard's dot texture.
+pub(super) fn paint_card(painter: &Painter, handles: &[Pos2; 8], color: Color32) {
+    let mut mesh = Mesh::with_texture(dots_texture(painter));
+    mesh.vertices.reserve(16);
+    mesh.indices.reserve(24);
+    for i in 0..4 {
+        let v = mesh.vertices.len() as u32;
+        dot(
+            &mut mesh.vertices,
+            handles[i * 2],
+            handles[(i * 2 + 2) % 8],
+            color,
+        );
+        if mesh.vertices.len() > v as usize {
+            mesh.indices
+                .extend_from_slice(&[v, v + 1, v + 2, v, v + 2, v + 3]);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
 /// 1 pt on, 1 pt off: the repeating two-texel texture of the quads, one per
 /// segment however long it is.
 fn dots_texture(painter: &Painter) -> egui::TextureId {

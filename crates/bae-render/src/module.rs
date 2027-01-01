@@ -34,7 +34,8 @@ use crate::anim::{AnimEvaluator, SwitchUse};
 use crate::assets::AssetFiles;
 use crate::eval::sample;
 use crate::export::{
-    Encoders, ExportAlpha, ExportFormat, ExportJob, ExportSettings, ExportedFrame, export_frames,
+    BitRateLimit, Encoders, ExportAlpha, ExportFormat, ExportJob, ExportSettings, ExportedFrame,
+    export_frames,
 };
 use crate::geom::IRect;
 use crate::renderer::{Renderer, RendererConfig};
@@ -255,7 +256,7 @@ fn args(cmd: clap::Command) -> clap::Command {
             .value_name("MBPS")
             .value_parser(parse_bitrate)
             .help(
-                "Movies (h264, hevc, mov-h264, mov-hevc): target bit rate in Mbps, 0.1–800 \
+                "Movies (h264, hevc, mov-h264, mov-hevc): target bit rate in Mbps, 0.1–240 \
                  (default: the encoder's)",
             ),
     )
@@ -420,6 +421,7 @@ pub const ZH: &[(&str, &str)] = &[
     // One composition of a list, and the list joined one item at a time.
     ("\"{name}\" ({path})", "“{name}”（{path}）"),
     ("{list}, {item}", "{list}、{item}"),
+    BitRateLimit::WARNING,
     // `--bitrate-mode cbr` on an encoder without it.
     (
         crate::NO_CONSTANT_BIT_RATE,
@@ -529,11 +531,17 @@ fn parse_resolution(s: &str) -> anyhow::Result<Resolution> {
     })
 }
 
-/// `--bitrate`: Mbps (0.1–800) in bits per second.
+/// `--bitrate`: Mbps (0.1–240) in bits per second.
 fn parse_bitrate(s: &str) -> Result<u64, String> {
+    #[cfg(feature = "media")]
+    use bae_media::export::MAX_BIT_RATE_MBPS as MAX;
+    #[cfg(not(feature = "media"))]
+    const MAX: u64 = 240;
     match s.trim().parse::<f64>() {
-        Ok(mbps) if (0.1..=800.0).contains(&mbps) => Ok((mbps * 1e6).round() as u64),
-        _ => Err(format!("`{s}`: a bit rate in Mbps from 0.1 to 800")),
+        Ok(mbps) if (0.1..=MAX as f64).contains(&mbps) => Ok((mbps * 1e6).round() as u64),
+        _ => Err(format!(
+            "`{s}`: --bitrate must be between 0.1 and {MAX} Mbps"
+        )),
     }
 }
 
@@ -803,6 +811,11 @@ fn run(
         &mut print_frame,
     )?;
     // (Not a failed render, as in AE: the text is there, in another font.)
+    if let Some(limit) = report.bit_rate_limit {
+        report
+            .warnings
+            .push(limit.message(&wording.translate.tr(BitRateLimit::WARNING.0)));
+    }
     report.warnings.extend(missing_fonts.iter().map(|font| {
         let layers: Vec<&str> = font.users.iter().map(PrimPath::as_str).collect();
         format!(
@@ -844,7 +857,8 @@ fn run(
                     "format": format.name(),
                     "compression": compression,
                     "bits": settings.bits,
-                    "bit_rate": settings.bit_rate,
+                    "bit_rate": report.bit_rate_limit.map(|l| l.target).or(settings.bit_rate),
+                    "requested_bit_rate": settings.bit_rate,
                     // What was written (the warnings say when it is not what
                     // was asked for).
                     "constant_bit_rate": settings.constant_bit_rate
@@ -1041,6 +1055,27 @@ mod tests {
         assert_eq!(
             chinese().tr(crate::NO_CONSTANT_BIT_RATE),
             "这台电脑的编码器没有固定码率，已按 VBR 导出"
+        );
+    }
+
+    #[test]
+    fn movie_bit_rate_limits_are_reported() {
+        assert_eq!(parse_bitrate("240"), Ok(240_000_000));
+        assert!(parse_bitrate("240.01").unwrap_err().contains("240 Mbps"));
+        let limit = BitRateLimit {
+            rate: FrameRate::FPS_25,
+            target: 83_000_000,
+        };
+        let en = BitRateLimit::WARNING.0;
+        assert!(limit.message(en).ends_with("83 Mbps at 25 fps"));
+        let computer = if cfg!(target_os = "macos") {
+            "这台 Mac "
+        } else {
+            "这台电脑"
+        };
+        assert_eq!(
+            limit.message(&chinese().tr(en)),
+            format!("{computer}的编码器在 25 帧下最高按 83 Mbps 导出")
         );
     }
 

@@ -421,45 +421,87 @@ pub struct AttrOverride {
     pub spec: AttrSpec,
 }
 
+#[derive(Debug, Default)]
+struct OverrideGroup {
+    indices: Vec<usize>,
+    draws: bool,
+    lies: bool,
+}
+
+#[derive(Debug, Default)]
+struct Overrides {
+    values: Vec<AttrOverride>,
+    by_prim: FxHashMap<PrimPath, OverrideGroup>,
+}
+
+impl Overrides {
+    fn new(values: Vec<AttrOverride>) -> Arc<Self> {
+        let mut by_prim = FxHashMap::<PrimPath, OverrideGroup>::default();
+        for (i, value) in values.iter().enumerate() {
+            let group = by_prim.entry(value.prim.clone()).or_default();
+            let first = group.indices.is_empty();
+            group.indices.push(i);
+            if value.attr.starts_with("transform:") {
+                group.lies = true;
+            } else {
+                group.draws = true;
+            }
+            // A change below the layer affects what the layer draws,
+            // even if it is the transform of a nested shape.
+            if first {
+                for parent in value.prim.ancestors() {
+                    let group = by_prim.entry(parent).or_default();
+                    if group.draws {
+                        break;
+                    }
+                    group.draws = true;
+                }
+            }
+        }
+        Arc::new(Self { values, by_prim })
+    }
+
+    fn at(&self, path: &PrimPath) -> impl Iterator<Item = &AttrOverride> {
+        self.by_prim
+            .get(path)
+            .into_iter()
+            .flat_map(|group| group.indices.iter().map(|&i| &self.values[i]))
+    }
+
+    fn spec(&self, path: &PrimPath, attr: &str) -> Option<AttrSpec> {
+        self.at(path)
+            .find(|o| o.attr == attr)
+            .map(|o| o.spec.clone())
+    }
+}
+
 thread_local! {
-    /// The overrides of the evaluator compiling on this thread.
-    static OVERRIDES: RefCell<Arc<[AttrOverride]>> = RefCell::new(Arc::from([]));
+    static OVERRIDES: RefCell<Option<Arc<Overrides>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` with `overrides` in effect for [`spec_of`].
-fn with_overrides<R>(overrides: &Arc<[AttrOverride]>, f: impl FnOnce() -> R) -> R {
-    if overrides.is_empty() {
+fn with_overrides<R>(overrides: &Arc<Overrides>, f: impl FnOnce() -> R) -> R {
+    if overrides.values.is_empty() {
         return f();
     }
-    let previous = OVERRIDES.with(|o| std::mem::replace(&mut *o.borrow_mut(), overrides.clone()));
+    let previous = OVERRIDES.replace(Some(overrides.clone()));
     let r = f();
-    OVERRIDES.with(|o| *o.borrow_mut() = previous);
+    OVERRIDES.set(previous);
     r
 }
 
-/// Whether something is dragged in what `layer` draws, and in where it is and how strongly
-/// it shows: that is another with every step.
+/// Whether a drag affects what the layer draws or where it is placed.
 fn dragged(layer: &PrimPath) -> (bool, bool) {
-    OVERRIDES.with(|o| {
-        let o = o.borrow();
-        let of = o.iter().filter(|o| layer.is_prefix_of(&o.prim));
-        of.fold((false, false), |(draws, lies), o| {
-            match o.prim == *layer && o.attr.starts_with("transform:") {
-                true => (draws, true),
-                false => (true, lies),
-            }
-        })
+    OVERRIDES.with_borrow(|o| {
+        o.as_ref()
+            .and_then(|o| o.by_prim.get(layer))
+            .map_or((false, false), |group| (group.draws, group.lies))
     })
 }
 
 /// `view`'s spec of `attr`, or the override in effect for it.
 fn spec_of<'a>(view: &PrimView<'a>, attr: &str) -> Option<Cow<'a, AttrSpec>> {
-    let found = OVERRIDES.with(|o| {
-        o.borrow()
-            .iter()
-            .find(|x| x.attr == attr && x.prim == *view.path())
-            .map(|x| x.spec.clone())
-    });
+    let found = OVERRIDES.with_borrow(|o| o.as_ref()?.spec(view.path(), attr));
     match found {
         Some(spec) => Some(Cow::Owned(spec)),
         None => view.attr(attr).map(Cow::Borrowed),
@@ -468,12 +510,9 @@ fn spec_of<'a>(view: &PrimView<'a>, attr: &str) -> Option<Cow<'a, AttrSpec>> {
 
 /// Attributes of `path` overridden although they may have no opinion yet.
 fn override_names(path: &PrimPath) -> Vec<String> {
-    OVERRIDES.with(|o| {
-        o.borrow()
-            .iter()
-            .filter(|x| x.prim == *path)
-            .map(|x| x.attr.clone())
-            .collect()
+    OVERRIDES.with_borrow(|o| {
+        o.as_ref()
+            .map_or_else(Vec::new, |o| o.at(path).map(|x| x.attr.clone()).collect())
     })
 }
 
@@ -494,7 +533,11 @@ fn setting_str(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<
 }
 
 fn setting_time(view: &PrimView<'_>, prim_type: &PrimType, attr: &str) -> Option<Time> {
-    match setting(view, prim_type, attr)? {
+    // Timeline drags override layer start, in and out before the edit lands.
+    match spec_of(view, attr)
+        .and_then(|s| s.value.clone())
+        .or_else(|| schema::default_value(prim_type, attr))?
+    {
         Value::Time(t) => Some(t),
         Value::Int(f) => Some(Time(f)),
         Value::Float(s) => Some(Time::from_seconds(s)),
@@ -3332,7 +3375,7 @@ pub struct Evaluator {
     /// Layer pixels for `sampleImage`, filled by the renderer that shares it.
     samples: Option<Arc<crate::ImageSamples>>,
     /// Values shown before they are committed ([`Evaluator::set_overrides`]).
-    overrides: Arc<[AttrOverride]>,
+    overrides: Arc<Overrides>,
     /// Pre-comps compiled for pre-comp layers that give some of their
     /// essential properties other values (keyed by comp and layers), with
     /// what they depend on (the comp's dependencies and the layers) and,
@@ -3485,11 +3528,12 @@ impl Evaluator {
     /// drag passes the values it has reached; an empty list ends it). Only the
     /// compiled comps holding the overridden prims are rebuilt.
     pub fn set_overrides(&mut self, overrides: Vec<AttrOverride>) {
-        if *self.overrides == overrides[..] {
+        if self.overrides.values == overrides {
             return;
         }
         let changes: Vec<bae_model::Change> = self
             .overrides
+            .values
             .iter()
             .chain(&overrides)
             .map(|o| bae_model::Change::AttrChanged {
@@ -3499,7 +3543,7 @@ impl Evaluator {
             })
             .collect();
         self.mark_stale(&changes);
-        self.overrides = overrides.into();
+        self.overrides = Overrides::new(overrides);
     }
 
     /// Moves the compiled comps `changes` touch to [`Self::stale`] (when they
@@ -4008,9 +4052,7 @@ impl Evaluator {
         attr: &str,
     ) -> Option<AttrSpec> {
         self.overrides
-            .iter()
-            .find(|o| o.prim == *layer && o.attr == attr)
-            .map(|o| o.spec.clone())
+            .spec(layer, attr)
             .or_else(|| view.and_then(|v| v.attr(attr)).cloned())
     }
 
@@ -4066,7 +4108,7 @@ impl Evaluator {
         {
             return Ok(i.compiled.clone());
         }
-        let mut overrides: Vec<AttrOverride> = self.overrides.iter().cloned().collect();
+        let mut overrides: Vec<AttrOverride> = self.overrides.values.clone();
         let mut any = false;
         let mut held = false;
         // An expression on an Essential Property runs where the pre-comp layer
@@ -4137,7 +4179,7 @@ impl Evaluator {
         if !any {
             return self.compiled(stage, comp);
         }
-        let overrides: Arc<[AttrOverride]> = overrides.into();
+        let overrides = Overrides::new(overrides);
         let c = Arc::new(with_overrides(&overrides, || compile_comp(stage, comp))?);
         let mut deps = c.deps.clone();
         // What those expressions read: anything in the layers' comp.
@@ -4189,7 +4231,7 @@ impl Evaluator {
     fn compiled(&mut self, stage: &Stage, comp: &PrimPath) -> Result<Arc<CompiledComp>, EvalError> {
         // (What a step did so far is not in the stage's revision; nor is what changes in projects
         // attached to it.)
-        let shares = self.overrides.is_empty()
+        let shares = self.overrides.values.is_empty()
             && !stage.in_step()
             && stage.attached_projects().next().is_none();
         if let Some(c) = self.comps.get(comp) {
@@ -4402,6 +4444,18 @@ impl Evaluator {
         attr: &str,
         time: Time,
     ) -> Option<String> {
+        self.expression_diagnostic(stage, prim, attr, time)
+            .map(|e| e.message)
+    }
+
+    /// Like [`Self::expression_error`], retaining the location for editors.
+    pub fn expression_diagnostic(
+        &mut self,
+        stage: &Stage,
+        prim: &PrimPath,
+        attr: &str,
+        time: Time,
+    ) -> Option<crate::AttrError> {
         let view = stage.prim(prim)?;
         let spec = spec_of(&view, attr)?;
         spec.expression.as_ref().filter(|e| e.enabled)?;
@@ -4415,7 +4469,6 @@ impl Evaluator {
             .into_iter()
             .map(|(_, e)| e)
             .find(|e| e.prim == *prim && e.attr == attr)
-            .map(|e| e.message)
     }
 
     /// `evaluate_attribute` for an attribute with an expression: runs it in the scope of
@@ -5119,6 +5172,34 @@ mod sharing {
         };
         let done = stage.transact(&author, "set", |tx| tx.apply(op));
         done.map_err(|e: bae_model::ModelError| e).unwrap().1
+    }
+
+    #[test]
+    fn drag_groups_keep_child_changes_and_original_attribute_order() {
+        let layer = PrimPath::new("/c/layers/a").unwrap();
+        let other = PrimPath::new("/c/layers/ab").unwrap();
+        let child = PrimPath::new("/c/layers/a/effects/blur").unwrap();
+        let edit = |prim: &PrimPath, attr: &str, x| AttrOverride {
+            prim: prim.clone(),
+            attr: attr.into(),
+            spec: AttrSpec::with_value(Value::Int(x)),
+        };
+        let edits = Overrides::new(vec![
+            edit(&layer, "transform:opacity", 50),
+            edit(&child, "radius", 1),
+            edit(&layer, "transform:opacity", 60),
+            edit(&child, "direction", 2),
+        ]);
+        with_overrides(&edits, || {
+            assert_eq!(dragged(&layer), (true, true));
+            assert_eq!(dragged(&other), (false, false));
+            assert_eq!(override_names(&child), ["radius", "direction"]);
+            assert_eq!(
+                edits.spec(&layer, "transform:opacity").unwrap().value,
+                Some(Value::Int(50))
+            );
+        });
+        assert_eq!(dragged(&layer), (false, false));
     }
 
     /// One compilation for all; after an edit of one layer the others are still the same ones.
