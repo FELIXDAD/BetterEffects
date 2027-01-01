@@ -276,14 +276,33 @@ thread_local! {
     static LAST: std::cell::RefCell<Option<Live>> = const { std::cell::RefCell::new(None) };
 }
 
+fn patience(purpose: RenderPurpose) -> Patience {
+    use std::time::Duration;
+    // A superseded frame gets a short grace period for cooperative abort.
+    // In particular, CPU sampling is not available on every platform.
+    let (stall, limit) = match purpose {
+        RenderPurpose::Preview => (5, 10),
+        RenderPurpose::Final => (30, 120),
+    };
+    Patience {
+        min: Duration::from_millis(300),
+        every: Duration::from_millis(100),
+        stall: Duration::from_secs(stall),
+        limit: Duration::from_secs(limit),
+        unwatched: Duration::from_secs(limit),
+        ..Patience::FRAME
+    }
+}
+
 fn start(
     plugin: &std::path::Path,
     renderer: &crate::stay::Artisan,
     options: &bae_model::Bytes,
+    purpose: RenderPurpose,
 ) -> Result<Runner, RunnerError> {
     let exe = crate::runner_exe().ok_or_else(|| RunnerError::Failed(crate::no_runner().why))?;
     let mut runner = Runner::start_for(&exe, plugin)?;
-    runner.set_patience(Patience::FRAME);
+    runner.set_patience(patience(purpose));
     runner.set_wanted(bae_render::effect::frame_wanted());
     runner.open_artisan(plugin, renderer, options.clone())?;
     Ok(runner)
@@ -305,7 +324,7 @@ impl Job {
         } else {
             &empty
         };
-        let runner = start(plugin, renderer, options)?;
+        let runner = start(plugin, renderer, options, self.instance.purpose)?;
         Ok(Live {
             instance: self.instance.clone(),
             gpu: Arc::downgrade(ctx.gpu),
@@ -411,12 +430,35 @@ impl Work for Job {
         rect: IRect,
         scale: f64,
     ) -> Result<GpuImage, RenderError> {
-        self.draw(ctx, inputs, rect, scale)
-            .map_err(|error| match error {
-                RunnerError::Superseded | RunnerError::Abandoned => RenderError::Canceled,
-                other => RenderError::Other(format!("{}: {other}", self.instance.renderer.name)),
-            })
+        recover(self.instance.purpose, &self.instance.renderer.name, || {
+            self.draw(ctx, inputs, rect, scale)
+        })
     }
+}
+
+// A failed draw has already dropped the session, its shared mapping and
+// every cached image. Retry a still-wanted preview once in a new process.
+// Export never retries, substitutes the built-in renderer or publishes
+// partially written pixels.
+fn recover<T>(
+    purpose: RenderPurpose,
+    name: &str,
+    mut draw: impl FnMut() -> Result<T, RunnerError>,
+) -> Result<T, RenderError> {
+    let result = match draw() {
+        Err(RunnerError::Crashed(why)) if purpose == RenderPurpose::Preview => {
+            if bae_render::effect::frame_wanted().is_some_and(|wanted| !wanted()) {
+                return Err(RenderError::Canceled);
+            }
+            tracing::warn!("{name}: {why}, restarting preview renderer");
+            draw()
+        }
+        result => result,
+    };
+    result.map_err(|error| match error {
+        RunnerError::Superseded | RunnerError::Abandoned => RenderError::Canceled,
+        other => RenderError::Other(format!("{name}: {other}")),
+    })
 }
 
 /// The scripting host already evaluated the composition. Coordinate
@@ -525,7 +567,7 @@ pub(crate) fn project(
             None => (
                 comp.path.clone(),
                 Arc::clone(selected),
-                start(path, renderer, &selected.options)?,
+                start(path, renderer, &selected.options, RenderPurpose::Preview)?,
             ),
         };
         live.2.set_wanted(bae_render::effect::frame_wanted());
@@ -537,4 +579,66 @@ pub(crate) fn project(
     ask()
         .map(|m| bae_anim::glam::DMat4::from_cols_array_2d(&m))
         .map_err(|why| format!("{}: {why}", selected.name))
+}
+
+#[test]
+fn renderer_restart_is_limited_to_one_wanted_preview() {
+    use RenderPurpose::{Final, Preview};
+    let mut calls = 0;
+    let ok = recover(Preview, "test", || {
+        calls += 1;
+        if calls == 1 {
+            Err(RunnerError::Crashed("lost".into()))
+        } else {
+            Ok(45)
+        }
+    });
+    assert_eq!(ok.unwrap(), 45);
+    assert_eq!(calls, 2);
+
+    for (purpose, expected) in [(Preview, 2), (Final, 1)] {
+        let mut calls = 0;
+        let error = recover::<()>(purpose, "BAE Scene", || {
+            calls += 1;
+            Err(RunnerError::Crashed("deadline".into()))
+        })
+        .unwrap_err();
+        assert_eq!(calls, expected);
+        assert!(error.to_string().contains("BAE Scene"));
+        assert!(error.to_string().contains("deadline"));
+    }
+    let mut calls = 0;
+    let dropped = bae_render::effect::with_frame_wanted(Arc::new(|| false), || {
+        recover::<()>(Preview, "old", || {
+            calls += 1;
+            Err(RunnerError::Crashed("lost".into()))
+        })
+    });
+    assert!(matches!(dropped, Err(RenderError::Canceled)));
+    assert_eq!(calls, 1);
+    let error = recover::<()>(Final, "BAE Scene", || {
+        Err(RunnerError::Failed("invalid frame".into()))
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("invalid frame"));
+    assert!(patience(Preview).limit < patience(Final).limit);
+}
+
+#[test]
+fn viewer_context_is_nested_and_retired_before_export() {
+    let a = Arc::new(Viewport {
+        size: [540, 360],
+        ..Default::default()
+    });
+    let b = Arc::new(Viewport {
+        size: [1920, 1080],
+        ..Default::default()
+    });
+    let size = || VIEW.with_borrow(|v| v.as_deref().map(|view| view.size));
+    assert!(size().is_none());
+    with_view(a, || {
+        with_view(b, || assert_eq!(size(), Some([1920, 1080])));
+        assert_eq!(size(), Some([540, 360]));
+    });
+    assert!(size().is_none());
 }

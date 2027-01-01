@@ -3112,7 +3112,7 @@ impl Runner {
 
     /// The runner's reply to a frame, waited for with [`Patience`]: as long
     /// as the runner works on it.
-    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
+    fn receive_frame(&mut self, cancellable: bool, bounded: bool) -> Result<Reply, RunnerError> {
         let mut signalled = false;
         let p = self.patience;
         let asked = std::time::Instant::now();
@@ -3157,7 +3157,14 @@ impl Runner {
                 _ => None,
             };
             last = (now, cpu);
-            let since = now - self.progress_at.unwrap_or(asked).max(asked);
+            // Renderer initialization, queries and frames must finish even
+            // when the plug-in continuously updates a progress dialog.
+            let since = now
+                - if bounded {
+                    asked
+                } else {
+                    self.progress_at.unwrap_or(asked).max(asked)
+                };
             if let Some(why) = p.give_up(since, quiet.map(|q| q.min(since))) {
                 return Err(self.stop(why));
             }
@@ -3210,7 +3217,11 @@ impl Runner {
             *last = 0;
         }
         self.send(request)?;
-        self.receive_frame(cancellable)
+        let bounded = matches!(
+            request,
+            Request::OpenArtisan(..) | Request::DrawArtisan { .. } | Request::ArtisanTransform(_)
+        );
+        self.receive_frame(cancellable, bounded)
     }
 
     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
@@ -4347,7 +4358,7 @@ mod tests {
     fn a_hang_is_told_from_a_crash() {
         let mut blind = script("blind-hang", "exec sleep 30");
         blind.set_patience(quick());
-        let e = blind.receive_frame(false).unwrap_err();
+        let e = blind.receive_frame(false, false).unwrap_err();
         assert!(e.timed_out(), "{e:?}");
         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
@@ -4596,7 +4607,7 @@ done"#;
             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
         ));
         let asked = std::time::Instant::now();
-        let reply = slow.receive_frame(false);
+        let reply = slow.receive_frame(false, false);
         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
         assert!(asked.elapsed() >= Duration::from_millis(1000));
         assert!(slow.alive());
@@ -4618,7 +4629,7 @@ done"#;
             std::thread::sleep(Duration::from_millis(100));
             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        let e = busy.receive_frame(false).unwrap_err();
+        let e = busy.receive_frame(false, false).unwrap_err();
         flip.join().unwrap();
         let took = asked.elapsed();
         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
@@ -4636,7 +4647,7 @@ done"#;
     fn a_stuck_runner_is_stopped() {
         let mut idle = watched(script("idle", "exec sleep 30"));
         let asked = std::time::Instant::now();
-        let e = idle.receive_frame(false).unwrap_err();
+        let e = idle.receive_frame(false, false).unwrap_err();
         let took = asked.elapsed();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
@@ -4650,7 +4661,7 @@ done"#;
 
         let mut busy = watched(script("busy", "while :; do :; done"));
         let asked = std::time::Instant::now();
-        let e = busy.receive_frame(false).unwrap_err();
+        let e = busy.receive_frame(false, false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
             "{e:?}"
@@ -4660,7 +4671,7 @@ done"#;
         let mut blind = script("blind", "exec sleep 30");
         blind.set_patience(quick());
         let asked = std::time::Instant::now();
-        let e = blind.receive_frame(false).unwrap_err();
+        let e = blind.receive_frame(false, false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
             "{e:?}"

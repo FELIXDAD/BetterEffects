@@ -646,7 +646,7 @@ unsafe extern "C" fn draw(
     i: Instance,
     r: Render,
     _: Handle,
-    _: Handle,
+    instance: Handle,
     _: Handle,
 ) -> i32 {
     // SAFETY: all suites and worlds are borrowed only during this render.
@@ -655,6 +655,20 @@ unsafe extern "C" fn draw(
         let basic = (*p).pica_basicP;
         inspect(p, g, i, r, null_mut());
         event(role, "Render", 0, format!("{} {}", number(i), number(r)));
+        // Only the isolated runner tests supply these private option blocks.
+        // Never inject a fault when a real application hosts this probe.
+        if std::env::current_exe()
+            .is_ok_and(|path| path.file_stem() == Some(std::ffi::OsStr::new("bae-aex-runner")))
+        {
+            let mut marker = INITIAL;
+            if access(p, instance, |b| marker = *b) == 0 {
+                match &marker {
+                    b"TEST-EXIT" => std::process::exit(81),
+                    b"TEST-WAIT" => std::thread::sleep(std::time::Duration::from_secs(8)),
+                    _ => {}
+                }
+            }
+        }
         let result = suite::<ae::AEGP_CanvasSuite8>(basic, ae::kAEGPCanvasSuite, 14, |io| {
             let (mut bins, mut count) = (0, 0);
             let mut time = std::mem::zeroed();

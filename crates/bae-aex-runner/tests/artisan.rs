@@ -295,3 +295,70 @@ fn renderer_writes_the_shared_destination_in_each_depth() {
         assert_eq!(pixel, [&one[..], &zero, &one, &zero].concat());
     }
 }
+
+#[test]
+fn isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly() {
+    use bae_aex_host::ipc::{Patience, RunnerError};
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install(dir.path(), "artisan", true);
+    let entries = Runner::start(Path::new(RUNNER))
+        .unwrap()
+        .stay(&plugin, 0)
+        .unwrap()
+        .artisans
+        .unwrap();
+    for renderer in entries.iter() {
+        let marker = if renderer.interactive {
+            b"TEST-WAIT"
+        } else {
+            b"TEST-EXIT"
+        };
+        let open = |options: Vec<u8>| {
+            let mut child = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+            child
+                .open_artisan(&plugin, renderer, options.into())
+                .unwrap();
+            child
+        };
+        let mut failed = open(marker.to_vec());
+        let limit = Duration::from_millis(450);
+        failed.set_patience(Patience {
+            min: limit,
+            every: Duration::from_millis(50),
+            limit,
+            unwatched: limit,
+            ..Patience::FRAME
+        });
+        let frame = || {
+            let mut draw = interactive_scene();
+            if !renderer.interactive {
+                draw.scene.view = None;
+                draw.scene.bins[0].three_d = true;
+            }
+            draw
+        };
+        let layout = frame().layout().unwrap();
+        let memory = failed.frame_memory(layout.len).unwrap();
+        let began = Instant::now();
+        let error = failed.draw_artisan(frame(), memory.id).unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(matches!(error, RunnerError::Crashed(_)), "{error:?}");
+        assert!(!failed.alive());
+        if renderer.interactive {
+            assert!(began.elapsed() >= limit);
+        }
+        assert!(failed.draw_artisan(frame(), memory.id).is_err());
+        let mut fresh = open(Vec::new());
+        let memory = fresh.frame_memory(layout.len).unwrap();
+        fresh.draw_artisan(frame(), memory.id).unwrap();
+        // SAFETY: the successful call owns a fresh mapping of this layout.
+        let pixel = unsafe { std::slice::from_raw_parts(memory.ptr.add(layout.output.start), 4) };
+        let expected = if renderer.interactive {
+            [255, 0, 0, 255]
+        } else {
+            [255, 0, 255, 0]
+        };
+        assert_eq!(pixel, expected);
+    }
+}

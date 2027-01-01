@@ -1797,7 +1797,8 @@ impl GpuPreview {
             *k = key;
             return *wait;
         }
-        let wait = comp_effects::may_wait(&self.comp_effects.of(stage, comp), &effects.0);
+        let names = self.comp_effects.of(stage, comp);
+        let wait = self.comp_effects.external || comp_effects::may_wait(&names, &effects.0);
         self.may_wait = Some((key, wait));
         wait
     }
