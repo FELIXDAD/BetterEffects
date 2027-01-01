@@ -1,4 +1,4 @@
-//! The other effects on the layer that a plug-in calls (AEGP_EffectCallGeneric).
+//! The other effects in the comp that a plug-in calls (AEGP_EffectCallGeneric).
 //!
 //! In AE all plug-ins are in one process, so one hands another a pointer and the other fills
 //! in what it is set to: Stardust's effect asks each of its nodes that way, which are effects
@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use after_effects_sys as ae;
-use bae_aex_host::ipc::{Animation, BesideEffect, FrameContext, LayerDetail};
+use bae_aex_host::ipc::{Animation, BesideEffect, FrameContext, LayerDetail, LayerStack};
 
 use super::{Around, Call, FrameCall, Instance, Module, World};
 
@@ -52,9 +52,22 @@ fn module(all: &mut Vec<Called>, plugin: &(PathBuf, u32)) -> usize {
     all.len() - 1
 }
 
-/// What of `caller`'s frame another effect on its layer is told, and that effect.
-fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)> {
-    let effect = caller.beside.get(place as usize)?;
+/// Rebase the stack for nested calls, including a call back to the original layer.
+fn told(caller: &FrameCall, layer: u32, place: u32) -> Option<(&BesideEffect, FrameContext)> {
+    let here = caller.when.layer.id;
+    let mut other_stacks = caller.other_stacks.clone();
+    let stack = if layer == here {
+        &caller.beside
+    } else {
+        let stacks = caller.other_stacks.as_deref()?;
+        let i = stacks.iter().position(|s| s.layer == layer)?;
+        other_stacks.as_mut()?[i] = LayerStack {
+            layer: here,
+            effects: caller.beside.clone(),
+        };
+        &stacks[i].effects
+    };
+    let effect = stack.get(place as usize)?;
     let context = FrameContext {
         animation: Animation {
             document: caller.animation.document,
@@ -64,19 +77,21 @@ fn told(caller: &FrameCall, place: u32) -> Option<(&BesideEffect, FrameContext)>
         kept: effect.kept.clone(),
         place: Some(place),
         queue_rendering: caller.queue_rendering,
-        beside: caller.beside.clone(),
+        beside: stack.clone(),
+        other_stacks,
         ..FrameContext::default()
     };
     Some((effect, context))
 }
 
-/// Runs command `cmd` of effect `place` of the caller's layer, at `time` (the frame's when
+/// Runs command `cmd` of effect `place` of the requested layer, at `time` (the frame's when
 /// `None`), with `extra`. An error is the plug-in's, or AE's for one that is not there.
 ///
 /// # Safety
 /// `caller` is the running call; `extra` is what the effect called expects.
 pub(crate) unsafe fn call(
     caller: *mut Call,
+    layer: u32,
     place: u32,
     time: Option<ae::A_Time>,
     cmd: ae::PF_Cmd,
@@ -86,19 +101,35 @@ pub(crate) unsafe fn call(
     let Some(frame) = (unsafe { (*caller).frame.as_mut() }) else {
         return crate::aegp::bad();
     };
+    let on_other = layer != frame.when.layer.id;
+    if on_other && frame.other_stacks.is_none() {
+        frame.want_layers(LayerDetail::OtherEffects);
+        return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
+    }
     if frame.beside.is_empty() {
         frame.want_layers(LayerDetail::Effects);
         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
     }
-    let Some((effect, context)) = told(frame, place) else {
+    let Some((effect, context)) = told(frame, layer, place) else {
         return crate::aegp::bad();
     };
     let Some(plugin) = effect.plugin.clone() else {
         // One of BAE's own.
         return crate::aegp::bad();
     };
-    let when = frame.when;
-    let size = [frame.input.width, frame.input.height];
+    let mut when = frame.when;
+    let mut size = [frame.input.width, frame.input.height];
+    if on_other {
+        let Some(slot) = frame.slot(layer) else {
+            return crate::aegp::bad();
+        };
+        when = slot.when;
+        if let Some(source) = slot.facts.as_ref().and_then(|f| f.source.as_ref()) {
+            size = source
+                .size
+                .map(|n| (f64::from(n) * when.scale).round().max(1.) as i32);
+        }
+    }
     let depth = frame.depth();
     let (id, values) = (effect.instance, effect.values.clone());
     // SAFETY: BAE's layers of the frame, which outlive it.
@@ -204,4 +235,36 @@ pub(crate) unsafe fn call(
         Err(super::Error::Plugin { code, .. }) => code as ae::A_Err,
         Err(_) => crate::aegp::bad(),
     }
+}
+
+#[test]
+fn cross_layer_calls_rebase_the_stack_for_nested_requests() {
+    let mut when = super::tests::still_frame();
+    when.layer.id = 1;
+    let mut frame = FrameCall::bare(when, Vec::new(), &[]);
+    let value = |instance| BesideEffect {
+        instance,
+        ..Default::default()
+    };
+    frame.beside = vec![value(17)];
+    assert!(told(&frame, 7, 0).is_none());
+    frame.other_stacks = Some(
+        vec![LayerStack {
+            layer: 7,
+            effects: vec![value(51), value(52)],
+        }]
+        .into_boxed_slice(),
+    );
+    let (target, context) = told(&frame, 7, 1).unwrap();
+    assert_eq!(target.instance, 52);
+    assert_eq!(context.place, Some(1));
+    assert_eq!(context.beside[0].instance, 51);
+    assert!(told(&frame, 7, 2).is_none());
+    frame.when.layer.id = 7;
+    frame.beside = context.beside;
+    frame.other_stacks = context.other_stacks;
+    let (back, context) = told(&frame, 1, 0).unwrap();
+    assert_eq!(back.instance, 17);
+    assert_eq!(context.beside.len(), 1);
+    assert!(told(&frame, 8, 0).is_none());
 }
