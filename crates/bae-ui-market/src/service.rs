@@ -97,6 +97,7 @@ impl Offline {
 
 #[derive(Default)]
 pub struct State {
+    pub show_ae: bool,
     pub catalog: Option<Arc<Catalog>>,
     /// The catalog is being asked for.
     pub looking: bool,
@@ -145,6 +146,8 @@ impl State {
 }
 
 pub struct Service {
+    sources: std::sync::OnceLock<crate::scanned::Sources>,
+    checking_ae: AtomicBool,
     market: Market,
     runtime: Option<PluginRuntime>,
     dirs: Vec<bae_plugin::PluginDir>,
@@ -181,6 +184,8 @@ impl Service {
         changed: impl Fn(Changed) + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
+            sources: Default::default(),
+            checking_ae: AtomicBool::new(false),
             market: Market::new(dirs, source),
             runtime,
             dirs: bae_plugin::plugin_dirs(dirs),
@@ -192,6 +197,50 @@ impl Service {
             looked: dirs.cache.join("market").join("looked"),
             changed: Box::new(changed),
         })
+    }
+
+    /// The shell owns discovery and registry changes. Only the installed
+    /// panel calls the mutation path. There is no corresponding command.
+    pub fn connect_ae(&self, sources: crate::scanned::Sources) {
+        let _ = self.sources.set(sources);
+    }
+
+    pub(crate) fn sources(&self) -> Option<&crate::scanned::Sources> {
+        self.sources.get()
+    }
+
+    pub fn check_ae(self: &Arc<Self>) {
+        self.scan(crate::scanned::Request::Check);
+    }
+
+    pub(crate) fn scan(self: &Arc<Self>, request: crate::scanned::Request) {
+        use crate::scanned::Request;
+        let checking = matches!(request, Request::Check);
+        if self.sources.get().is_none()
+            || (checking && self.checking_ae.swap(true, Ordering::AcqRel))
+        {
+            return;
+        }
+        self.thread("bae-plugins", move |me| {
+            let Some(sources) = me.sources.get() else {
+                return;
+            };
+            let _guard = sources.turn.lock().unwrap();
+            while me.busy.load(Ordering::Acquire)
+                && matches!(request, Request::Update(_) | Request::Check)
+            {
+                if Arc::strong_count(me) == 1 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            if (sources.change)(request) || !checking {
+                me.told();
+            }
+            if checking {
+                me.checking_ae.store(false, Ordering::Release);
+            }
+        });
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {

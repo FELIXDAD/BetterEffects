@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::effect::{AexEffect, Ours, Plugin};
 
+mod products;
+
 /// Owner and plug-in id of every AE effect in the registries.
 pub const OWNER: &str = bae_aex_host::model::COMPAT_PLUGIN_ID;
 
@@ -440,6 +442,7 @@ impl Drop for SaveOnExit {
 /// What the searches found.
 #[derive(Clone, Default)]
 pub struct Known {
+    pub(crate) products: products::Index,
     pub(crate) startup: Option<Arc<crate::startup::Startup>>,
     /// The effects registered: which file each is from, and the file as it was then.
     effects: Arc<Mutex<BTreeMap<String, Source>>>,
@@ -463,7 +466,7 @@ impl Known {
             return scan(folders);
         };
         startup.begin();
-        bae_aex_host::scan::scan_if(folders, |path| startup.enabled(path))
+        self.products.scan(folders, startup)
     }
 
     fn failure(&self, unused: Unused, notices: &Notices, detail: Option<String>) {
@@ -498,11 +501,15 @@ impl Known {
         let names: std::collections::HashSet<&str> = (found.iter())
             .map(|f| f.descriptor.match_name.as_str())
             .collect();
+        let held = self.products.held();
         let mut known = self.effects.lock();
         let before = known.len();
         known.retain(|name, _| {
             // (BAE's own effect is behind these.)
-            if names.contains(name.as_str()) || PLUGIN_FIRST.contains(&name.as_str()) {
+            if held.contains(name)
+                || names.contains(name.as_str())
+                || PLUGIN_FIRST.contains(&name.as_str())
+            {
                 return true;
             }
             let id = registry_id(name);
@@ -786,6 +793,7 @@ fn register_known(
             }
         }
     }
+    known.products.keep(&found, &done.general, registries);
     let gone = known.drop_missing(registries, &found);
     found.retain(|f| !known.has(f));
     let mut files: BTreeMap<PathBuf, Vec<Installed>> = BTreeMap::new();

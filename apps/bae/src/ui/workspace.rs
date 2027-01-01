@@ -493,7 +493,6 @@ pub struct Workspace {
     ae_to_offer: Option<Option<super::home::Offer>>,
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
-    pub(crate) plugin_choices: Option<crate::plugin_failures::Choices>,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
     clear_cache: Option<super::clear_cache::ClearCache>,
     /// Import from After Effects.
@@ -597,7 +596,6 @@ impl Workspace {
             home_rows: None,
             ae_to_offer: None,
             project_requested: false,
-            plugin_choices: None,
             clear_cache: None,
             ae_import: None,
             ae_import_asked: false,
@@ -709,12 +707,10 @@ impl Workspace {
     pub fn set_folders(
         &mut self,
         folders: &[crate::folders::Folder],
-        unused: &[bae_aex::catalog::Unused],
+        _unused: &[bae_aex::catalog::Unused],
     ) {
         let rows = crate::folders::rows(folders);
         self.settings.set_table(crate::folders::TABLE, rows);
-        let notes = crate::folders::notes(unused);
-        self.settings.set_notes(crate::folders::UNUSED, notes);
     }
 
     /// The folder chosen there.
@@ -814,7 +810,6 @@ impl Workspace {
         self.home
             || !self.alerts.is_empty()
             || self.crash_repair.is_some()
-            || self.plugin_choices.is_some()
             || self.clear_cache.is_some()
             || self.ae_import.is_some()
             || self.workbench.modal_open(resources)
@@ -1029,7 +1024,6 @@ impl Workspace {
             && bae_gpu::level::machine().is_some()
             && self.crash_repair.is_none()
             && self.alerts.is_empty()
-            && self.plugin_choices.is_none()
             && self.clear_cache.is_none()
             && self.ae_import.is_none()
             && !self.settings.is_open()
@@ -1109,7 +1103,6 @@ impl Workspace {
                     || self.settings.is_open()
                     || !self.alerts.is_empty()
                     || self.crash_repair.is_some()
-                    || self.plugin_choices.is_some()
                     || self.clear_cache.is_some()
                     || self.ae_import.is_some(),
             );
@@ -1388,7 +1381,6 @@ impl Workspace {
                 || self.settings.is_open()
                 || !self.alerts.is_empty()
                 || self.crash_repair.is_some()
-                || self.plugin_choices.is_some()
                 || self.clear_cache.is_some()
                 || self.ae_import.is_some(),
         );
@@ -1517,16 +1509,6 @@ impl Workspace {
         }
         out.extend(self.show_first_level(ui.ctx()));
         self.show_ae_import(ui.ctx(), resources);
-        // Over Preferences when a button there opened it: drawn first, it
-        // takes Enter and Esc before the Preferences window sees them.
-        if let Some(choices) = &mut self.plugin_choices
-            && let Some(changed) = choices.show(ui.ctx())
-        {
-            self.plugin_choices = None;
-            if changed {
-                self.host_requests.push(crate::folders::AGAIN.to_owned());
-            }
-        }
         if let Some(dialog) = &mut self.clear_cache
             && let Some(ok) = dialog.show(ui.ctx(), resources)
         {

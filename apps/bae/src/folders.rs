@@ -9,7 +9,7 @@ use bae_aex::Whose;
 use bae_aex::catalog::Unused;
 use bae_platform::AppDirs;
 use bae_prefs::{Preferences, keys};
-use bae_ui::settings::{Note, TableRow};
+use bae_ui::settings::TableRow;
 use bae_ui_motion::scripts::{ScriptMenus, count_scripts};
 
 use crate::i18n::tr;
@@ -17,8 +17,6 @@ use crate::i18n::tr;
 /// The page, and its table and buttons (`bae_prefs::pages`).
 pub const PAGE: &str = "folders";
 pub const TABLE: &str = "BAE looks for plug-ins and scripts in these folders, the first first:";
-/// The title of the plug-ins that are not used.
-pub const UNUSED: &str = "Found, but not used:";
 pub const ADD: &str = "folders.add";
 pub const REMOVE: &str = "folders.remove";
 pub const OPEN: &str = "folders.open";
@@ -181,25 +179,85 @@ pub fn rows(folders: &[Folder]) -> Vec<TableRow> {
     folders.iter().map(row).collect()
 }
 
-/// The plug-ins that are not used as the page shows them, each file once.
-pub fn notes(unused: &[Unused]) -> Vec<Note> {
-    let mut notes: Vec<Note> = Vec::new();
-    for unused in unused {
-        let path = unused.path.display().to_string();
-        if notes.iter().all(|n| n.path != path) {
-            notes.push(Note {
-                name: unused.name(),
-                text: if unused.why == bae_aex::startup::DISABLED {
-                    tr("You disabled it.").into()
-                } else {
-                    crate::plugin_failures::reason(&unused.why)
-                },
-                path,
-            });
-        }
-    }
-    notes.sort_by_key(|n| n.name.to_lowercase());
-    notes
+/// Connect the native window to the same registries that populate the menus.
+/// Runs only on the market's background thread, never as a public invocation.
+pub fn connect(app: &bae_app::App, market: &Arc<bae_ui_market::Service>) {
+    use bae_platform::discovered::{CEP, Discoveries, NATIVE, PANEL, SCRIPT};
+    use bae_ui_market::{Request, Sources};
+    let Some(list) = app.resource::<Discoveries>().cloned() else {
+        return;
+    };
+    let Some(dirs) = app.resource::<AppDirs>().cloned() else {
+        return;
+    };
+    let scripts = app.resource::<ScriptMenus>().cloned();
+    let extensions = app.resource::<Arc<crate::cep::Finder>>().cloned();
+    let native = app.resource::<bae_aex::Again>().cloned();
+    market.connect_ae(Sources {
+        list: list.clone(),
+        turn: Default::default(),
+        reason: crate::plugin_failures::reason,
+        change: Box::new(move |request| {
+            let before = list.get();
+            let ids = match request {
+                Request::Check => return native.as_ref().is_some_and(|n| n.check_versions()),
+                Request::Search => None,
+                Request::Restore(id) => {
+                    let ids = std::collections::BTreeSet::from([id]);
+                    if !list.set_removed(&ids, false) {
+                        return false;
+                    }
+                    Some(ids)
+                }
+                Request::Remove(ids) => {
+                    if !list.set_removed(&ids, true) {
+                        return false;
+                    }
+                    let paths = before
+                        .active
+                        .iter()
+                        .filter(|p| p.kind == NATIVE && ids.contains(&p.id))
+                        .flat_map(|p| p.files.iter().cloned())
+                        .collect::<Vec<_>>();
+                    if !paths.is_empty() {
+                        bae_aex::stay::unload(&paths);
+                    }
+                    Some(ids)
+                }
+                Request::Update(ids) => {
+                    if let Some(native) = &native {
+                        native.apply_versions(&ids);
+                    }
+                    return true;
+                }
+            };
+            let touched = |kind| {
+                ids.as_ref().is_none_or(|ids| {
+                    before
+                        .active
+                        .iter()
+                        .chain(&before.removed)
+                        .any(|p| p.kind == kind && ids.contains(&p.id))
+                })
+            };
+            if (touched(SCRIPT) || touched(PANEL))
+                && let Some(scripts) = &scripts
+            {
+                scripts.search(|| bae_aex::script_folders(&dirs, &bae_aex::added_folders()));
+            }
+            if touched(CEP)
+                && let Some(finder) = &extensions
+            {
+                finder.search();
+            }
+            if touched(NATIVE)
+                && let Some(native) = &native
+            {
+                native.search();
+            }
+            true
+        }),
+    });
 }
 
 /// What a worker says.

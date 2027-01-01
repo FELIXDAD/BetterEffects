@@ -220,6 +220,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                 bae_gpu::warm_up::request_redraw();
             });
         market.show_withdrawn(&withdrawn);
+        crate::folders::connect(&app, &market);
         app.insert_resource(market);
     }
     let packages = app

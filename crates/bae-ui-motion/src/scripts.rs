@@ -263,6 +263,7 @@ pub fn count_scripts(dir: &Path) -> usize {
 /// The scripts and panels in the menus, to look for them again while the app runs.
 #[derive(Clone)]
 pub struct ScriptMenus {
+    pub(crate) discovered: bae_platform::discovered::Discoveries,
     pub(crate) menu: Arc<Registry<MenuItemSpec>>,
     pub(crate) panels: Arc<Registry<bae_ui::PanelKind>>,
     pub(crate) owner: Owner,
@@ -327,8 +328,38 @@ impl ScriptMenus {
     pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
         let _turn = self.turn.lock();
         let folders = folders();
-        let items = menu_items(&folders);
-        let panels = crate::scriptui::panel_files(&folders);
+        use bae_platform::discovered::{PANEL, Product, SCRIPT};
+        let current = self.discovered.get();
+        let mut rows = Vec::new();
+        let mut keep = |kind, path: &Path| {
+            let Some((whose, root)) = folders.iter().find(|(_, root)| path.starts_with(root))
+            else {
+                return true;
+            };
+            if *whose == Whose::Bae {
+                return true;
+            }
+            let mut row = Product::file(kind, path);
+            if let Ok(rel) = path.strip_prefix(root) {
+                row.id = format!("{kind}:{whose:?}:{}", rel.display());
+            }
+            if current.excluded(&row.id) || current.skip(kind, path) {
+                let key = crate::scriptui::key(path);
+                self.windows.remove_installed_script(&key, path);
+                return false;
+            }
+            rows.push(row);
+            true
+        };
+        let mut items = menu_items(&folders);
+        items.retain(|(_, item)| {
+            item.params["path"]
+                .as_str()
+                .is_none_or(|p| keep(SCRIPT, Path::new(p)))
+        });
+        let mut panels = crate::scriptui::panel_files(&folders);
+        panels.retain(|p| keep(PANEL, &p.path));
+        self.discovered.publish(&[SCRIPT, PANEL], rows);
         let old = self.menu.snapshot();
         let old = old.iter().map(|e| e.id()).filter(|id| id.starts_with(ITEM));
         let old: Vec<String> = old.map(|id| id.to_string()).collect();
@@ -908,6 +939,7 @@ mod tests {
             std::fs::write(file, "1").unwrap();
         };
         let menus = ScriptMenus {
+            discovered: Default::default(),
             menu: Arc::new(Registry::new()),
             panels: Arc::new(Registry::new()),
             owner: Owner::Core,

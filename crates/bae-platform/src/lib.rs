@@ -29,6 +29,7 @@ pub mod console;
 pub mod crash;
 pub mod curl;
 pub mod dirs;
+pub mod discovered;
 pub mod disk;
 pub mod download;
 pub mod links;
