@@ -57,12 +57,27 @@ fn our_own_plug_ins_are_complete() {
         let shown = path.file_name().unwrap().to_string_lossy().into_owned();
         let staged = store.stage(&path);
         let staged = staged.unwrap_or_else(|e| panic!("{shown}: {}", e.sentence()));
-        staged
-            .fits()
-            .unwrap_or_else(|e| panic!("{shown}: {}", e.sentence()));
+        // The samples for the next release must also be checked before dev is versioned.
+        let release = semver::Version::new(0, 2, 18);
+        let here = semver::Version::parse(bae_platform::VERSION).unwrap();
+        if here < release && matches!(shown.as_str(), "quick-rename") {
+            let manifest = staged.manifest();
+            assert_eq!(
+                manifest.plugin.host.as_ref().unwrap().to_string(),
+                ">=0.2.18"
+            );
+            manifest
+                .fits(&release, bae_plugin::id::current_platform())
+                .unwrap();
+        } else {
+            staged
+                .fits()
+                .unwrap_or_else(|e| panic!("{shown}: {}", e.sentence()));
+        }
         let (manifest, zh) = (staged.manifest(), &staged.package.locale);
         assert_eq!(manifest.plugin.id, format!("org.bae.{shown}"));
-        assert!(staged.level() != Level::Native);
+        assert!(manifest.native.is_none());
+        assert!(staged.level() != Level::Native || !manifest.ae_scripts.is_empty());
         assert!(
             staged.package.warnings.is_empty(),
             "{shown}: {:?}",

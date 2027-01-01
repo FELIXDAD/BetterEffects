@@ -15,7 +15,8 @@ const EXTENSIONS: &[&str] = &[
     "mjs",
     "html",
     "css",
-    "jsx", // what BAE reads
+    "jsx",
+    "jsxinc", // what BAE reads
     "baepreset",
     "ffx",
     "bae",

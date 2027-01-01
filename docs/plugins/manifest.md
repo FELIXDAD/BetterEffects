@@ -37,7 +37,7 @@ replaces = ["com.example.old-vignette"]           # 可选：取代的旧插件 
 icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 ```
 
-`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。现在的宿主是 API 1.0（M1 起稳定）；按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。原生插件的 `abi_required` 必须等于这里的值。
+`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。AE 脚本需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
 
 ## `[[effect]]`
 
@@ -222,9 +222,17 @@ description = "..."
 id = "lower-third"
 name = "Lower Third"
 file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 .baez
+
+[[ae_script]]                       # AE 脚本（API 1.1）：出现在“文件 ▸ 脚本”里
+id = "number-layers"
+name = "Number Layers"              # 菜单里显示这个名字
+file = "scripts/number-layers.jsx"  # .jsx 或 .js；看不到源码的 .jsxbin 不收
+panel = false                       # true：脚本面板，出现在“窗口”菜单最下面
 ```
 
 只有效果、预设、模板的插件不带代码，安装时不用问用户。
+
+AE 脚本能读这台电脑上的文件。首选项里“允许脚本写入文件和访问网络”开着时，还能写文件、上网、启动别的程序。所以安装前一定会问用户，换一个版本再问一次。`#include` 的文件和图片放在插件文件夹里，用相对路径。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 

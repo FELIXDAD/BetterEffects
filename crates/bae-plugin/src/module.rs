@@ -16,6 +16,7 @@
 //! entries.
 
 use bae_model::ColdSort as _;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -60,12 +61,16 @@ pub struct PluginFile {
     pub plugin: String,
     /// The plug-in's name.
     pub plugin_name: String,
+    /// Its id in the plug-in.
+    pub id: String,
     /// The name of what is in the file.
     pub name: String,
     /// What the plug-in says of it.
     pub description: String,
     /// Where the file is.
     pub path: PathBuf,
+    /// It is a script with a panel.
+    pub panel: bool,
 }
 
 impl PluginRuntime {
@@ -112,6 +117,7 @@ impl PluginRuntime {
 
     fn files(
         &self,
+        kind: &str,
         which: impl Fn(&crate::PluginManifest) -> &[crate::manifest::FileDecl],
     ) -> Vec<PluginFile> {
         let host = self.host.lock();
@@ -121,25 +127,39 @@ impl PluginRuntime {
                 continue;
             };
             let manifest = &plugin.package.manifest;
-            files.extend(which(manifest).iter().map(|file| PluginFile {
-                plugin: manifest.plugin.id.clone(),
-                plugin_name: manifest.plugin.name.clone(),
-                name: file.name.clone(),
-                description: file.description.clone(),
-                path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+            files.extend(which(manifest).iter().map(|file| {
+                PluginFile {
+                    plugin: manifest.plugin.id.clone(),
+                    plugin_name: manifest.plugin.name.clone(),
+                    id: file.id.clone(),
+                    name: plugin
+                        .package
+                        .locale
+                        .get(&[kind, &file.id, "name"])
+                        .unwrap_or(&file.name)
+                        .to_owned(),
+                    description: file.description.clone(),
+                    path: file.file.split('/').fold(root.clone(), |p, s| p.join(s)),
+                    panel: file.panel,
+                }
             }));
         }
         files
     }
 
+    /// The scripts made for After Effects in the loaded plug-ins.
+    pub fn ae_scripts(&self) -> Vec<PluginFile> {
+        self.files("ae_script", |m| &m.ae_scripts)
+    }
+
     /// The animation presets of the loaded plug-ins.
     pub fn presets(&self) -> Vec<PluginFile> {
-        self.files(|m| &m.presets)
+        self.files("preset", |m| &m.presets)
     }
 
     /// Their project templates.
     pub fn templates(&self) -> Vec<PluginFile> {
-        self.files(|m| &m.templates)
+        self.files("template", |m| &m.templates)
     }
 
     /// The scripts of the loaded plug-ins that are in a menu.
@@ -448,11 +468,9 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     isolation: Option<&'static str>,
     effects: Vec<String>,
-    /// Animation presets and project templates, by name.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    presets: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    templates: Vec<String>,
+    /// Animation presets, project templates and the like, by name: `presets`, `ae_scripts`.
+    #[serde(flatten)]
+    files: BTreeMap<String, Vec<String>>,
     problems: Vec<String>,
 }
 
@@ -537,11 +555,12 @@ fn list(
                     .iter()
                     .map(|e| c.manifest.effect_full_id(e))
                     .collect(),
-                presets: (c.manifest.presets.iter())
-                    .map(|f| f.name.clone())
-                    .collect(),
-                templates: (c.manifest.templates.iter())
-                    .map(|f| f.name.clone())
+                files: (c.manifest.file_tables().iter())
+                    .filter(|table| !table.files.is_empty())
+                    .map(|table| {
+                        let names = table.files.iter().map(|f| f.name.clone());
+                        (format!("{}s", table.name), names.collect())
+                    })
                     .collect(),
                 problems,
             }
@@ -555,8 +574,7 @@ fn list(
         status: "failed",
         isolation: None,
         effects: Vec::new(),
-        presets: Vec::new(),
-        templates: Vec::new(),
+        files: BTreeMap::new(),
         problems: diags.iter().map(ToString::to_string).collect(),
     }));
     rows.cold_sort_by(|a, b| (&a.id, &a.version).cmp(&(&b.id, &b.version)));
@@ -600,9 +618,9 @@ fn list(
         for e in &r.effects {
             println!("            effect {e}");
         }
-        for (what, names) in [("preset", &r.presets), ("template", &r.templates)] {
+        for (what, names) in &r.files {
             for name in names {
-                println!("            {what} {name}");
+                println!("            {} {name}", what.trim_end_matches('s'));
             }
         }
         for p in &r.problems {
