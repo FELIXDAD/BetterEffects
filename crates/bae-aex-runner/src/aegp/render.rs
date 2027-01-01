@@ -497,6 +497,37 @@ fn scaled_layer(
     })
 }
 
+impl Options {
+    /// Start while the requester is still running. Editor inputs and frame-local layers
+    /// belong to this call only and must be obtained from it on the calling thread.
+    pub(super) fn begin(&self) -> Option<u32> {
+        if !self.alone || self.upstream || super::draws() {
+            return None;
+        }
+        super::pictures::begin(
+            &format!("app.project.layerByID({})", self.layer),
+            self.world,
+            self.time,
+            self.downsample,
+            (self.effects != ALL).then_some(self.effects),
+        )
+    }
+
+    pub(super) fn collect(
+        &self,
+        id: u32,
+        wait: bool,
+    ) -> Result<Option<ae::AEGP_FrameReceiptH>, ae::A_Err> {
+        let format = format_of(self.world).ok_or_else(bad)?;
+        let straight = self.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+        let frame = super::pictures::collect(format, id, wait)?;
+        Ok(frame.map(|f| {
+            f.grid(self.downsample)
+                .receipt(format, self.downsample, straight, false)
+        }))
+    }
+}
+
 /// Suite 4 has one more argument before the cancellation callback. Reading
 /// its receipt from the v5 slot would dereference the cancel refcon.
 unsafe extern "C" fn render_layer_v4(
