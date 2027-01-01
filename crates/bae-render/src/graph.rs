@@ -4937,6 +4937,7 @@ impl Builder<'_, '_> {
             roi = effect.required_input(&params, roi, bounds_chain[i]);
             rois[i] = roi;
         }
+
         let has_effects = !effects.is_empty();
         let roi_px = Rect::new(
             f64::from(roi.x0) * scale,
@@ -5988,7 +5989,7 @@ impl Builder<'_, '_> {
         let mut region = rect;
         // From the top of the stack down.
         for layer in &comp.layers[first_layer..] {
-            if region.is_empty() || region.union(&domain) == region {
+            if region.is_empty() {
                 break;
             }
             if !(layer.adjustment && layer.visible && layer.active) || layer.opacity <= 0.0 {
@@ -5996,7 +5997,16 @@ impl Builder<'_, '_> {
             }
             let effects = self.plan_effects(layer);
             let (_, regions, _) = self.adjustment_regions(comp, layer, &effects, region, scale);
-            region = region.union(&regions[0].intersect(&domain));
+            // The backdrop an effect above reads can reach past the comp (tiles
+            // drawn around a layer below); ask the layers below for that far,
+            // bounded by one more comp around it so huge reads stay finite.
+            let room = IRect::new(
+                domain.x0 - domain.width() as i32,
+                domain.y0 - domain.height() as i32,
+                domain.x1 + domain.width() as i32,
+                domain.y1 + domain.height() as i32,
+            );
+            region = region.union(&regions[0].intersect(&room));
         }
         region
     }
@@ -6194,6 +6204,20 @@ impl Builder<'_, '_> {
                 asked = effect.required_input(&params, asked, alls[i]);
             }
         }
+        // A layer below with Motion Tile draws past the comp's edges too, and the
+        // first effect on this adjustment layer (Scale Wipe, Offset, Warp …) may
+        // sample there. Let its requested input reach that far into the backdrop
+        // (within one comp's width and height), not stop at the comp's edge.
+        let room = IRect::new(
+            domain.x0 - domain.width() as i32,
+            domain.y0 - domain.height() as i32,
+            domain.x1 + domain.width() as i32,
+            domain.y1 + domain.height() as i32,
+        );
+        if !effects.is_empty() {
+            let requested = effects[0].0.required_input(&params(0, room), rois[1], room);
+            rois[0] = domain.union(&requested.intersect(&room));
+        }
         let sees = (0..effects.len())
             .map(|i| (alls[i], told[i], only(i)))
             .collect();
@@ -6251,7 +6275,7 @@ impl Builder<'_, '_> {
         let domain = units(&comp.rect(), scale);
         let (frame, mut rois, sees) = self.adjustment_regions(comp, layer, &effects, canvas, scale);
         let whole = rois.clone();
-        let mut base_rect = rois[0].union(&canvas).intersect(&domain);
+        let mut base_rect = rois[0].union(&canvas);
         let allowed = in_parts(&effects).is_some_and(|exact| {
             let preview = self.purpose != crate::RenderPurpose::Final;
             exact || self.clamp && self.gentle && preview
@@ -6286,7 +6310,7 @@ impl Builder<'_, '_> {
                 );
                 let some = on_grid(drawn, 64).intersect(&base_rect);
                 if ink.is_some() && !some.is_empty() {
-                    base_rect = some;
+                    base_rect = some.union(&rois[0]);
                 }
             }
         }
