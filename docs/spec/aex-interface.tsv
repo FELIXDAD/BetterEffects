@@ -3206,7 +3206,6 @@ suite	AEGP Text Layer Suite	1	AEGP_GetNewTextOutlines
 suite	AEGP Text Layer Suite	1	AEGP_DisposeTextOutlines
 suite	AEGP Text Layer Suite	1	AEGP_GetNumTextOutlines
 suite	AEGP Text Layer Suite	1	AEGP_GetIndexedTextOutline
-suite	AEGP Text Layer Suite	2	*
 suite	AEGP Tracker Suite	1	AEGP_GetNumFeatures
 suite	AEGP Tracker Suite	1	AEGP_GetFeatureRegionByIndex
 suite	AEGP Tracker Suite	1	AEGP_GetSearchRegionByIndex
@@ -3768,6 +3767,16 @@ suite	SP Basic Suite	4	AllocateBlock
 suite	SP Basic Suite	4	FreeBlock
 suite	SP Basic Suite	4	ReallocateBlock
 suite	SP Basic Suite	4	Undefined
+suite	AEGP Artisan Util Suite	2	AEGP_GetGlobalContextFromInstanceContext
+suite	AEGP Artisan Util Suite	2	AEGP_GetInstanceContextFromRenderContext
+suite	AEGP Artisan Util Suite	2	AEGP_GetInstanceContextFromQueryContext
+suite	AEGP Artisan Util Suite	2	AEGP_GetGlobalData
+suite	AEGP Artisan Util Suite	2	AEGP_GetInstanceData
+suite	AEGP Artisan Util Suite	2	AEGP_GetRenderData
+suite	AEGP Text Layer Suite	2	AEGP_GetNewTextOutlines
+suite	AEGP Text Layer Suite	2	AEGP_DisposeTextOutlines
+suite	AEGP Text Layer Suite	2	AEGP_GetNumTextOutlines
+suite	AEGP Text Layer Suite	2	AEGP_GetIndexedTextOutline
 suite	PF AE Channel Suite	1	PF_GetLayerChannelCount
 suite	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc
 suite	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc
