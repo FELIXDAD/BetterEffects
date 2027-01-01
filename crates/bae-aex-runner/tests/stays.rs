@@ -235,11 +235,11 @@ fn tracker_preserves_fractional_bounds_and_ignores_disabled_points() {
         pictures: vec![[6, 4]],
         current: 0,
         points: vec![
-            point,
             TrackPoint {
                 enabled: false,
                 ..point
             },
+            point,
         ],
     };
     let located = runner
@@ -250,14 +250,17 @@ fn tracker_preserves_fractional_bounds_and_ignores_disabled_points() {
             Ok(())
         })
         .unwrap();
-    assert_eq!(located, [[1.75, 2.75, 0.875], [0.75, 2.75, 0.]]);
+    assert_eq!(located, [[0.75, 2.75, 0.], [1.75, 2.75, 0.875]]);
     runner.close_tracker().unwrap();
     let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
     assert!(
         text.contains("feature\tworld\ttrack\t0\t3 3 Some([255, 11, 22, 33])"),
         "{text}"
     );
-    assert!(text.contains("enabled\t1\ttrack\t0\t0"), "{text}");
+    // AE keeps both points in the project but only supplies enabled features.
+    assert!(text.contains("source\tsize\ttrack\t0\t1 6 4"), "{text}");
+    assert!(text.contains("enabled\t0\ttrack\t0\t1"), "{text}");
+    assert!(!text.contains("enabled\t1\ttrack"), "{text}");
     assert!(text.contains("cancelled\tvalue\ttracker\t0\t0"), "{text}");
 }
 
