@@ -38,6 +38,7 @@ pub const LABEL_GAP: f32 = 4.0;
 pub const BUTTON_GAP: f32 = 4.0;
 /// Space on both sides of a button's text.
 const BUTTON_PAD: f32 = 11.0;
+const TIGHT_BUTTON_PAD: f32 = BUTTON_PAD - 4.0;
 /// A control in a panel too narrow for the form keeps this width.
 const MIN_CONTROL: f32 = 56.0;
 
@@ -124,22 +125,56 @@ impl Form {
         form.inset(ui, add)
     }
 
-    /// Keep a two-column form intact even in a stack narrower than its
-    /// panel minimum. Only the narrow stack needs a horizontal scrollbar.
-    /// Returns the preferred width for the next dock layout.
-    pub fn show_full(ui: &mut Ui, spec: Spec<'_>, add: impl FnOnce(&mut Ui, &Form)) -> f32 {
-        let form = Self::new(ui, spec, f32::INFINITY);
-        let width = form.width() + 2.0 * metrics::PANEL_PADDING;
-        let draw = |ui: &mut Ui| form.inset(ui, add);
-        if ui.available_width() < width {
+    /// Least width for two buttons or a single evenly spaced row of checks.
+    /// The fields can shrink down to `spec.control_width` before scrolling.
+    pub fn compact(ui: &Ui, spec: Spec<'_>, checks: &[&str]) -> Self {
+        let mut form = Self::new(
+            ui,
+            Spec {
+                buttons: &[],
+                ..spec
+            },
+            f32::INFINITY,
+        );
+        let button = spec
+            .buttons
+            .iter()
+            .map(|text| button_width(ui, text) - 2.0 * (BUTTON_PAD - TIGHT_BUTTON_PAD))
+            .fold(0.0, f32::max);
+        let mut width = 2.0 * button + BUTTON_GAP;
+        if let Some((last, rest)) = checks.split_last() {
+            // Match the integral pitch in checks(), including at fractional scales.
+            let pitch = rest
+                .iter()
+                .map(|t| widgets::checkbox_width(ui, t))
+                .fold(0.0, f32::max)
+                .ceil()
+                + LABEL_GAP;
+            width = width.max(pitch * rest.len() as f32 + widgets::checkbox_width(ui, last).ceil());
+        }
+        form.control = form.control.max(width - form.label - LABEL_GAP);
+        form
+    }
+
+    /// Dock minimum, including the same margins as the drawn form.
+    pub fn minimum_panel_width(&self) -> f32 {
+        self.width() + 2.0 * metrics::PANEL_PADDING
+    }
+
+    /// Prefer complete fields. Only start scrolling when even the compact
+    /// form cannot fit the viewport outside the horizontal scroll area.
+    pub fn show_fitting(&self, ui: &mut Ui, preferred: f32, add: impl FnOnce(&mut Ui, &Form)) {
+        let spare = (ui.available_width() - self.minimum_panel_width()).floor();
+        if spare < 0.0 {
             egui::ScrollArea::horizontal()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .min_scrolled_width(0.0)
                 .auto_shrink([false, true])
-                .show(ui, draw);
+                .show(ui, |ui| self.inset(ui, add));
         } else {
-            draw(ui);
+            let control = (self.control + spare).min(preferred).max(self.control);
+            Self { control, ..*self }.inset(ui, add);
         }
-        width
     }
 
     fn inset<R>(&self, ui: &mut Ui, add: impl FnOnce(&mut Ui, &Form) -> R) -> R {
@@ -369,7 +404,7 @@ pub fn button(ui: &mut Ui, text: &str, width: f32) -> Response {
     p.rect_filled(rect, CornerRadius::same((height / 2.0) as u8), fill);
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), button_font(ui), ink);
     // A panel too narrow for the text: cut it with an ellipsis.
-    job.wrap.max_width = (width - 2.0 * (BUTTON_PAD - 4.0)).max(1.0);
+    job.wrap.max_width = (width - 2.0 * TIGHT_BUTTON_PAD).max(1.0);
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = p.layout_job(job);
