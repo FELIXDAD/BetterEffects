@@ -507,6 +507,9 @@ pub struct Workspace {
     host_requests: Vec<String>,
     /// Preferences opened: the default app for `.aep` files is read again.
     aep_query: bool,
+    /// Retire the local source with its discarded draft, even if the
+    /// imported file is never edited again.
+    pub(crate) skin_watch: Option<crate::shell::skin_files::Watch>,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
     /// The first start with performance levels asks for one.
@@ -604,6 +607,7 @@ impl Workspace {
             ae_put_back_asked: false,
             host_requests: Vec::new(),
             aep_query: false,
+            skin_watch: None,
             settings_page: None,
             first_level: None,
             card_memory: Default::default(),
@@ -788,15 +792,14 @@ impl Workspace {
         self.settings.set_cache_free_space(dir, free);
     }
 
-    /// Preferences ▸ Appearance ▸ Skin ▸ Import…: adds the skin in `text`
-    /// (the chosen file) and selects it; returns its name.
-    pub fn import_skin(&mut self, text: &str) -> Result<String, bae_ui::skin::SkinError> {
-        self.settings.import_skin(text)
+    /// A file the host has checked, with its decoded resources.
+    pub fn import_skin(&mut self, skin: bae_ui::skin::Skin) {
+        self.settings.import_resolved(skin);
     }
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Export…: a file name and the file.
-    pub fn skin_to_export(&self) -> Option<(String, String)> {
-        self.settings.skin_to_export()
+    pub fn skin_to_export(&self) -> Option<(String, bae_ui::skin::Skin)> {
+        self.settings.skin_and_stem()
     }
 
     /// Answers a Choose Folder… button.
@@ -1561,22 +1564,49 @@ impl Workspace {
                 }
             } else {
                 self.prefs.preview_display(None);
+                let before = self.prefs.current();
+                let confirmed = matches!(&outcome, bae_ui::settings::Outcome::Ok(_))
+                    && self.settings.use_skin_layout();
                 if let bae_ui::settings::Outcome::Ok(prefs) = outcome
-                    && let Err(error) = self.prefs.set(prefs)
+                    && let Err(error) = crate::shell::skin_files::save(
+                        resources.get::<bae_platform::AppDirs>(),
+                        &prefs,
+                    )
+                    .and_then(|()| self.prefs.set(prefs))
                 {
                     out.push(bae_ui::panel::settings_not_saved(&error));
                 }
-                bae_ui::settings::apply(&self.prefs.current());
+                let current = self.prefs.current();
+                bae_ui::skin::Skin::retain_resources(&current);
+                bae_ui::settings::apply(&current);
+                if before.str(bae_prefs::keys::SKIN) != current.str(bae_prefs::keys::SKIN) {
+                    self.workbench.end_skin_layout();
+                }
+                if confirmed
+                    && current.str(bae_prefs::keys::SKIN)
+                        == self.settings.draft().str(bae_prefs::keys::SKIN)
+                    && let Some(skin) = bae_ui::skin::selected(&current)
+                    && let Some(extra) = &skin.extension
+                {
+                    self.workbench.apply_skin_layout(&extra.layout);
+                }
                 ui.ctx().request_repaint();
             }
         }
         let page = self.settings.is_open().then(|| self.settings.page());
         if page != self.settings_page {
+            if page.is_none() {
+                crate::shell::skin_files::Watch::retain_selected(
+                    &mut self.skin_watch,
+                    &self.prefs.current(),
+                );
+            }
             self.settings_page = page;
             if page == Some(crate::folders::PAGE) {
                 self.host_requests.push(crate::folders::LIST.to_owned());
             }
         }
+        bae_ui::theme::finish_skin(ui.ctx());
         out
     }
 

@@ -12,6 +12,7 @@ use egui::{Color32, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
 use crate::theme::color;
 
 mod vector;
+pub(crate) use vector::bind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {

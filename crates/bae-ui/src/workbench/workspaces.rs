@@ -112,6 +112,86 @@ impl Workbench {
         self.workspaces = list;
     }
 
+    pub(super) fn persistent_layout(&self) -> &Layout {
+        self.before_skin.as_ref().unwrap_or(&self.dock.layout)
+    }
+
+    /// Apply a recommendation only after explicit consent. Missing modules
+    /// cannot produce empty frames, and the previous dock stays available
+    /// both for serialization and for switching back.
+    pub fn apply_skin_layout(&mut self, suggestion: &crate::skin::Layout) {
+        self.end_skin_layout();
+        let group = |names: &[String]| {
+            let ids: Vec<_> = names
+                .iter()
+                .filter(|s| self.kinds.get(s).is_some())
+                .map(String::as_str)
+                .collect();
+            (!ids.is_empty()).then(|| Node::tabs(&ids))
+        };
+        let mut temporary = None;
+        if let Some(center) = group(&suggestion.center) {
+            let left = group(&suggestion.left);
+            let right = group(&suggestion.right);
+            let a = if left.is_some() {
+                f32::from(suggestion.left_pct)
+            } else {
+                0.
+            };
+            let b = if right.is_some() {
+                f32::from(suggestion.right_pct)
+            } else {
+                0.
+            };
+            let mut row = Vec::new();
+            if let Some(left) = left {
+                row.push((a, left));
+            }
+            row.push((100. - a - b, center));
+            if let Some(right) = right {
+                row.push((b, right));
+            }
+            let top = if row.len() == 1 {
+                row.remove(0).1
+            } else {
+                Node::row(row)
+            };
+            let root = match group(&suggestion.bottom) {
+                Some(bottom) => {
+                    let h = f32::from(suggestion.bottom_pct);
+                    Node::column(vec![(100. - h, top), (h, bottom)])
+                }
+                None => top,
+            };
+            temporary = Some(Layout {
+                root,
+                floating: Vec::new(),
+                closed: Vec::new(),
+            });
+        }
+        if temporary.is_none() && suggestion.toolbar.is_empty() {
+            return;
+        }
+        self.before_skin = Some(self.dock.layout.clone());
+        if let Some(layout) = temporary {
+            self.set_layout(layout);
+        }
+        if let Some(bar) = self.toolbars.get(&self.keymap_id()) {
+            bar.skin_order(&suggestion.toolbar);
+        }
+    }
+
+    pub fn end_skin_layout(&mut self) -> bool {
+        let Some(previous) = self.before_skin.take() else {
+            return false;
+        };
+        if let Some(bar) = self.toolbars.get(&self.keymap_id()) {
+            bar.skin_order(&[]);
+        }
+        self.set_layout(previous);
+        true
+    }
+
     /// "Save as New Workspace": the current layout under a new name; switches to it.
     /// Returns the new workspace id.
     pub fn save_as_new_workspace(&mut self, title: &str) -> Option<String> {
@@ -119,7 +199,7 @@ impl Workbench {
         if title.is_empty() {
             return None;
         }
-        let id = self.add_workspace(title, self.keymap_id(), self.dock.layout.clone());
+        let id = self.add_workspace(title, self.keymap_id(), self.persistent_layout().clone());
         self.switch_workspace(&id);
         Some(id)
     }
@@ -154,7 +234,7 @@ impl Workbench {
             return false;
         };
         let now = match id == self.active {
-            true => Some(&self.dock.layout),
+            true => Some(self.persistent_layout()),
             false => self.state.current.get(id),
         };
         // (As the dock takes it.)
