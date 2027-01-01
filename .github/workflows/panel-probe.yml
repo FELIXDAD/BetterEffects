@@ -1,0 +1,43 @@
+name: Panel review
+on: { push: { branches: ['tmp/feedback018-panels-mac-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: Set up the first-frame counter and the system WebView probes
+        if: always() && !cancelled()
+        run: |
+          mkdir -p screenshots
+          python3 -m venv "$RUNNER_TEMP/testenv"
+          source "$RUNNER_TEMP/testenv/bin/activate"
+          pip install -q pillow
+          python3 tools/windows/launch_fixture.py
+          cargo build --locked -p bae
+      - name: Verify first and second launch and the foreground error windows
+        if: always() && !cancelled()
+        run: |
+          source "$RUNNER_TEMP/testenv/bin/activate"
+          test -x target/debug/bae
+          ret=0
+          python -u tools/windows/launch_ink.py || ret=$?
+          python -u tools/windows/mouse_check.py target/debug/bae screenshots/pointer || ret=$?
+          python -u tools/windows/alert_check.py target/debug/bae screenshots/warnings || ret=$?
+          exit $ret
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-native
+          path: |
+            screenshots/**/*.png
+            screenshots/*size.json
+            screenshots/*/denied.json
+          retention-days: 2
