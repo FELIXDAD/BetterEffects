@@ -168,7 +168,7 @@ pub(super) unsafe extern "C" fn color_transform(
 
 #[test]
 fn viewport_pairs_are_local_to_the_active_view() {
-    use super::super::Scope;
+    use super::Scope;
     use crate::aegp::artisan::{Context, token};
     let r = token();
     let ctx = Context {

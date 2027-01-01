@@ -213,3 +213,6 @@ AEGP QueryXform Suite	AEGP_QueryFrozenProxy	part	交互时按窗口查询提供�
 AEGP QueryXform Suite	AEGP_QuerySwapBuffer	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
 AEGP QueryXform Suite	AEGP_QueryGetData	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
 AEGP QueryXform Suite	AEGP_QuerySetData	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
+AEGP QueryXform Suite	AEGP_QueryDrawProcs	part	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。
+AEGP QueryXform Suite	AEGP_QueryPrepareForLineDrawing	part	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。
+AEGP QueryXform Suite	AEGP_QueryUnprepareForLineDrawing	part	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。

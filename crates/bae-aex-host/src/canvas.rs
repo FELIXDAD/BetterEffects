@@ -58,6 +58,21 @@ pub struct Viewport {
     pub exposure: u32,
     /// Active display conversion, applied by the host after rendering.
     pub transform: Option<u64>,
+    /// Projected camera and light controls for the viewer.
+    pub lines: Vec<Mark>,
+}
+
+/// A viewer control, already projected to window pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Mark {
+    /// Segment, stroked ellipse or filled ellipse.
+    pub kind: u8,
+    /// Endpoints or opposite corners as f32 bits.
+    pub points: [u32; 4],
+    /// RGBA pen color and device-pixel width.
+    pub color: [u8; 4],
+    /// Pen width as f32 bits.
+    pub width: u32,
 }
 
 /// A progressive frame or one field of an interlaced output.

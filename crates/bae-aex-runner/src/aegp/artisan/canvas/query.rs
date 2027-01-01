@@ -8,6 +8,9 @@ use bae_aex_host::canvas::{Space, Transform};
 use std::ffi::c_void;
 use std::sync::Mutex;
 
+mod lines;
+use lines::{draw_procs, prepare_lines, unprepare_lines};
+
 type Window = ae::AEGP_PlatformWindowRef;
 type Bounds = ae::A_LegacyRect;
 type Data = *mut c_void;
@@ -46,6 +49,10 @@ impl Session {
             }
         }
         let code = render();
+        if code != 0 {
+            return code;
+        }
+        let code = self.lines();
         if code != 0 {
             return code;
         }
@@ -277,6 +284,25 @@ pub(in crate::aegp) fn suite(version: i32) -> Option<*const c_void> {
     }
     let functions = [
         callback!("AEGP_QueryWindowRef", window_ref, Window),
+        callback!(
+            "AEGP_QueryDrawProcs",
+            draw_procs,
+            ae::PR_InteractiveDrawProcs
+        ),
+        (
+            "AEGP_QueryPrepareForLineDrawing",
+            slot!(
+                prepare_lines,
+                unsafe extern "C" fn(
+                    Query,
+                    *mut Window,
+                    *mut Bounds,
+                    *mut ae::A_LPoint,
+                    *mut ae::A_FloatPoint,
+                ) -> i32
+            ),
+        ),
+        callback!("AEGP_QueryUnprepareForLineDrawing", unprepare_lines, Window),
         (
             "AEGP_QueryWindowClear",
             slot!(

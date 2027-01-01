@@ -3,7 +3,7 @@
 use bae_aex_host::canvas::{Bin, Scene};
 use bae_render::three_d::Segment;
 
-pub use bae_aex_host::canvas::Viewport;
+pub use bae_aex_host::canvas::{Mark, Viewport};
 
 thread_local! {
     static VIEW: std::cell::RefCell<Option<Arc<Viewport>>> = const { std::cell::RefCell::new(None) };

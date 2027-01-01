@@ -400,6 +400,30 @@ unsafe extern "C" fn end(
     0
 }
 
+unsafe extern "C" fn move_to(x: f64, y: f64) {
+    event("view", "Move", 0, format!("{x},{y}"));
+}
+
+unsafe extern "C" fn line_to(x: f64, y: f64) {
+    event("view", "Line", 0, format!("{x},{y}"));
+}
+
+unsafe extern "C" fn pen_size(x: f64, y: f64) {
+    event("view", "Pen", 0, format!("{x},{y}"));
+}
+
+unsafe extern "C" fn fore_color(value: *const ae::A_Color) {
+    // SAFETY: the host lends a color during this callback.
+    if let Some(c) = unsafe { value.as_ref() } {
+        event(
+            "view",
+            "Color",
+            0,
+            format!("{},{},{},{}", c.red, c.green, c.blue, c.alpha),
+        );
+    }
+}
+
 unsafe fn inspect_window(
     io: &ae::AEGP_QueryXformSuite2,
     q: ae::PR_QueryContextH,
@@ -444,6 +468,46 @@ unsafe fn inspect_window(
             let mut on = 0;
             let code = slot!(io.AEGP_QueryFrozenProxy)(q, &mut on);
             event("view", "Frozen", code, on);
+            return code;
+        }
+        if kind == ae::PR_QueryType_INTERACTIVE_DRAW_PROCS as u32 {
+            let mut procs: ae::PR_InteractiveDrawProcs = std::mem::zeroed();
+            procs.move_to_func = Some(move_to);
+            procs.line_to_func = Some(line_to);
+            procs.pen_size_func = Some(pen_size);
+            procs.fore_color_func = Some(fore_color);
+            let code = slot!(io.AEGP_QueryDrawProcs)(q, &mut procs);
+            event("view", "DrawProcs", code, number(window));
+            return code;
+        }
+        if kind == ae::PR_QueryType_PREPARE_FOR_LINE_DRAWING as u32 {
+            let (mut rect, mut origin, mut scale) =
+                (std::mem::zeroed(), std::mem::zeroed(), std::mem::zeroed());
+            let code = slot!(io.AEGP_QueryPrepareForLineDrawing)(
+                q,
+                &mut same,
+                &mut rect,
+                &mut origin,
+                &mut scale,
+            );
+            let (w, h) = (rect.right, rect.bottom);
+            event(
+                "view",
+                "Prepare",
+                code,
+                format!("{w},{h} {},{} {},{}", origin.x, origin.y, scale.x, scale.y),
+            );
+            if same != window {
+                return BAD;
+            }
+            return code;
+        }
+        if kind == ae::PR_QueryType_UNPREPARE_FOR_LINE_DRAWING as u32 {
+            let code = slot!(io.AEGP_QueryUnprepareForLineDrawing)(q, &mut same);
+            event("view", "Unprepare", code, number(same));
+            if same != window {
+                return BAD;
+            }
             return code;
         }
         if kind == ae::PR_QueryType_INTERACTIVE_SWAP_BUFFER as u32 {

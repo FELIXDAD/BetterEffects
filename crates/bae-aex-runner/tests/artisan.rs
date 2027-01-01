@@ -105,6 +105,12 @@ fn interactive_scene() -> bae_aex_host::canvas::Draw {
             channel: 4,
             exposure: (-1.5f32).to_bits(),
             transform: Some(44),
+            lines: vec![bae_aex_host::canvas::Mark {
+                kind: 0,
+                points: [1., 2., 19., 22.].map(f32::to_bits),
+                color: [0, 255, 0, 255],
+                width: 2f32.to_bits(),
+            }],
         }),
         bins: vec![Bin {
             three_d: false,
@@ -156,6 +162,66 @@ fn interactive_renderer_writes_blue_through_the_viewport_buffer() {
     export.scene.view = None;
     let memory = child.frame_memory(export.layout().unwrap().len).unwrap();
     assert!(child.draw_artisan(export, memory.id).is_err());
+}
+
+#[test]
+fn interactive_draws_controls_between_prepare_and_swap() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install(dir.path(), "artisan", true);
+    std::fs::write(
+        dir.path().join("examiner-folder.txt"),
+        dir.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let entries = Runner::start(Path::new(RUNNER))
+        .unwrap()
+        .stay(&plugin, 0)
+        .unwrap()
+        .artisans
+        .unwrap();
+    let view = entries.iter().find(|r| r.interactive).unwrap();
+    let mut child = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    child
+        .open_artisan(&plugin, view, Default::default())
+        .unwrap();
+    for frame in 0..3 {
+        let mut draw = interactive_scene();
+        draw.scene.time = frame * 1001;
+        if frame == 2 {
+            draw.output.size[0] += 1;
+            draw.scene.view.as_mut().unwrap().lines.clear();
+        }
+        let memory = child.frame_memory(draw.layout().unwrap().len).unwrap();
+        child.draw_artisan(draw, memory.id).unwrap();
+    }
+    let log = std::fs::read_to_string(dir.path().join("answers.tsv")).unwrap();
+    let mut lines = log.lines();
+    for _ in 0..2 {
+        for (action, value) in [
+            ("Clear", ""),
+            ("Frozen", "0"),
+            ("DrawProcs", ""),
+            ("Prepare", "80,60 -7,9 1.5,1"),
+            ("Color", "0,1,0,1"),
+            ("Pen", "2,2"),
+            ("Move", "1,2"),
+            ("Line", "19,22"),
+            ("Unprepare", ""),
+            ("Swap", ""),
+        ] {
+            let entry = lines
+                .find(|v| v.split('\t').nth(1) == Some(action))
+                .unwrap_or_else(|| panic!("missing {action}"));
+            assert!(entry.contains(&format!("\t0\t{value}")), "{entry}");
+        }
+    }
+    assert!(lines.all(|v| !v.contains("\tDrawProcs\t")));
+    let hits: Vec<_> = log
+        .lines()
+        .filter(|v| v.contains("\tViewport\t"))
+        .map(|v| !v.ends_with("cached=0"))
+        .collect();
+    assert_eq!(hits, [false, true, false]);
 }
 
 #[test]

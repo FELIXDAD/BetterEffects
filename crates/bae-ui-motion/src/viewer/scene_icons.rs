@@ -5,11 +5,12 @@
 //! in their label color, the others grey. Looking through a camera, that
 //! camera is not drawn.
 
+use bae_aex::artisan::Mark;
 use bae_anim::EvaluatedComp;
 use bae_anim::glam::{DMat4, DVec3};
 use bae_model::{LayerKind, PrimPath, Stage};
 use bae_motion::query;
-use egui::{Color32, Painter, Stroke};
+use egui::{Color32, Painter, Pos2, Stroke};
 
 use crate::render::View;
 
@@ -22,7 +23,76 @@ fn label(stage: &Stage, l: &PrimPath) -> Color32 {
     bae_ui::theme::label_color(i)
 }
 
-fn line(painter: &Painter, view: &View, a: DVec3, b: DVec3, stroke: Stroke) {
+trait Target {
+    fn line_segment(&mut self, points: [Pos2; 2], stroke: Stroke);
+    fn circle_stroke(&mut self, p: Pos2, r: f32, stroke: Stroke);
+    fn circle_filled(&mut self, p: Pos2, r: f32, color: Color32);
+}
+
+impl Target for &Painter {
+    fn line_segment(&mut self, points: [Pos2; 2], stroke: Stroke) {
+        Painter::line_segment(self, points, stroke);
+    }
+    fn circle_stroke(&mut self, p: Pos2, r: f32, stroke: Stroke) {
+        Painter::circle_stroke(self, p, r, stroke);
+    }
+    fn circle_filled(&mut self, p: Pos2, r: f32, color: Color32) {
+        Painter::circle_filled(self, p, r, color);
+    }
+}
+
+struct Controls {
+    origin: Pos2,
+    px: f32,
+    lines: Vec<Mark>,
+}
+
+impl Controls {
+    fn push(&mut self, kind: u8, a: Pos2, b: Pos2, stroke: Stroke) {
+        let a = (a - self.origin) * self.px;
+        let b = (b - self.origin) * self.px;
+        self.lines.push(Mark {
+            kind,
+            points: [a.x, a.y, b.x, b.y].map(f32::to_bits),
+            color: stroke.color.to_array(),
+            width: (stroke.width * self.px).to_bits(),
+        });
+    }
+}
+
+impl Target for Controls {
+    fn line_segment(&mut self, [a, b]: [Pos2; 2], stroke: Stroke) {
+        self.push(0, a, b, stroke);
+    }
+    fn circle_stroke(&mut self, p: Pos2, r: f32, stroke: Stroke) {
+        let radius = egui::vec2(r, r);
+        self.push(1, p - radius, p + radius, stroke);
+    }
+    fn circle_filled(&mut self, p: Pos2, r: f32, color: Color32) {
+        let radius = egui::vec2(r, r);
+        self.push(2, p - radius, p + radius, Stroke::new(1.0, color));
+    }
+}
+
+pub(super) fn marks(
+    stage: &Stage,
+    comp: &EvaluatedComp,
+    view: &View,
+    selected: &[PrimPath],
+    looking_through: Option<&PrimPath>,
+    origin: Pos2,
+    px: f32,
+) -> Vec<Mark> {
+    let mut controls = Controls {
+        origin,
+        px,
+        lines: Vec::new(),
+    };
+    emit(&mut controls, stage, comp, view, selected, looking_through);
+    controls.lines
+}
+
+fn line(painter: &mut impl Target, view: &View, a: DVec3, b: DVec3, stroke: Stroke) {
     if let (Some(p), Some(q)) = (view.project(a, true), view.project(b, true)) {
         painter.line_segment([p, q], stroke);
     }
@@ -30,7 +100,18 @@ fn line(painter: &Painter, view: &View, a: DVec3, b: DVec3, stroke: Stroke) {
 
 /// `looking_through`: the camera layer the view shows the comp through, if any.
 pub(super) fn paint(
-    painter: &Painter,
+    mut painter: &Painter,
+    stage: &Stage,
+    comp: &EvaluatedComp,
+    view: &View,
+    selected: &[PrimPath],
+    looking_through: Option<&PrimPath>,
+) {
+    emit(&mut painter, stage, comp, view, selected, looking_through);
+}
+
+fn emit(
+    painter: &mut impl Target,
     stage: &Stage,
     comp: &EvaluatedComp,
     view: &View,

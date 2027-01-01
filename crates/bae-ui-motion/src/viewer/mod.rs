@@ -2309,12 +2309,17 @@ impl Panel for CompositionViewer {
             )
         };
         let histogram_now = histogram_wanted.map(|effect| (effect, comp.time, cx.stage.revision()));
+        let selected = session.lock().selected_layers.clone();
+        let through = match session.lock().views3d.get(&info.path).map(|v| v.current) {
+            None | Some(view3d::View3d::Active) => comp.camera.map(|i| comp.layers[i].path.clone()),
+            Some(_) => None,
+        };
         let external = comp.external_renderer.as_ref();
         if let Some(g) = self.gpu.as_mut() {
-            g.external_view = external.and_then(|selected| {
+            g.external_view = external.and_then(|renderer| {
                 // Even an ordinary renderer can wait on another process.
                 g.live_edit.get_or_insert(false);
-                bae_aex::stay::renderers().interactive(&selected.name)?;
+                bae_aex::stay::renderers().interactive(&renderer.name)?;
                 let px = ui.ctx().pixels_per_point();
                 let pan = (view.origin - area.min) * px;
                 let prefs = prefs::ViewerPrefs::current(cx.resources);
@@ -2344,6 +2349,19 @@ impl Panel for CompositionViewer {
                     channel,
                     exposure: display.exposure.to_bits(),
                     transform: transform.map(|_| key),
+                    lines: if opts.layer_controls {
+                        scene_icons::marks(
+                            cx.stage,
+                            &comp,
+                            &view,
+                            &selected,
+                            through.as_ref(),
+                            area.min,
+                            px,
+                        )
+                    } else {
+                        Vec::new()
+                    },
                 }))
             });
         }
@@ -2659,7 +2677,6 @@ impl Panel for CompositionViewer {
 
         // Selection: bounding boxes, handles, anchor points (AE draws them in the
         // layer's label color).
-        let selected = session.lock().selected_layers.clone();
         let outer = Affine::new(DMat4::IDENTITY);
         // Editing the points of a path: AE hides the layer's box and anchor.
         let points_edited = tool == Tool::Selection
@@ -2771,10 +2788,6 @@ impl Panel for CompositionViewer {
             &mut self.particle_paths,
         );
         // Cameras and lights in the 3D views (not the camera looked through).
-        let through = match session.lock().views3d.get(&info.path).map(|v| v.current) {
-            None | Some(view3d::View3d::Active) => comp.camera.map(|i| comp.layers[i].path.clone()),
-            Some(_) => None,
-        };
         scene_icons::paint(
             &painter,
             cx.stage,
