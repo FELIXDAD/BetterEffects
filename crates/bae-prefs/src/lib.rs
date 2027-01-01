@@ -21,6 +21,8 @@ mod expr_themes;
 pub mod i18n;
 pub mod pages;
 pub mod schema;
+#[cfg(feature = "skin")]
+pub mod skin;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};

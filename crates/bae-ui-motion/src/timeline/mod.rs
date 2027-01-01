@@ -82,8 +82,14 @@ pub(crate) use switches::has_switch;
 // Registration contract of the footage optical-flow backend.
 const FRAME_INTERPOLATOR_ID: &str = "bae.render/frame-interpolator";
 
-/// Row height and switch cell width: AE 26's (17 and about 15 points).
-const ROW_H: f32 = 17.0;
+/// Classic row pitch, also the minimum for the original hit targets.
+const ROW_H: f32 = bae_ui::skin::SkinStyle::CLASSIC.timeline.row_height;
+
+#[inline]
+fn row_height() -> f32 {
+    theme::skin_style().timeline.row_height
+}
+
 /// AE 26: a 31 pt header over a 1 pt line, 18 pt column titles over a line.
 const HEAD_H: f32 = 32.0;
 const COLS_H: f32 = 19.0;
@@ -92,7 +98,9 @@ const PREVIEW_LINE: Color32 = Color32::from_rgb(252, 0, 0);
 const FOOT_H: f32 = 19.0;
 /// The shortest the Timeline lays out: header, column titles, footer and
 /// three rows; a shorter panel scrolls.
-const MIN_PANEL_H: f32 = HEAD_H + COLS_H + FOOT_H + 3.0 * ROW_H;
+fn min_panel_height() -> f32 {
+    HEAD_H + COLS_H + FOOT_H + 3.0 * row_height()
+}
 const SW: f32 = 15.0;
 /// Rows an expression field grows to.
 const MAX_EXPR_LINES: usize = 30;
@@ -1357,13 +1365,14 @@ impl TimelinePanel {
         };
         let first = rows.iter().position(is_text)?;
         let lines = rows[first..].iter().take_while(|r| is_text(r)).count();
-        let mut top = first.saturating_sub(1) as f32 * ROW_H;
-        let bottom = (first + lines) as f32 * ROW_H;
+        let row_h = row_height();
+        let mut top = first.saturating_sub(1) as f32 * row_h;
+        let bottom = (first + lines) as f32 * row_h;
         // (Of an error that was asked for its layer as well, where there is room.)
         if s.error_line.is_some() {
             let mut above = rows[..first].iter();
             let layer = above.rposition(|r| matches!(r.kind, RowKind::Layer));
-            let from = layer.map_or(top, |i| i as f32 * ROW_H);
+            let from = layer.map_or(top, |i| i as f32 * row_h);
             if bottom - from <= height {
                 top = from;
             }
@@ -1391,6 +1400,7 @@ impl TimelinePanel {
         {
             return rows;
         }
+        let row_h = row_height();
         let mut out = Vec::with_capacity(rows.len());
         for row in rows.iter() {
             let RowKind::Expression {
@@ -1420,7 +1430,7 @@ impl TimelinePanel {
             let width = if error.is_some() { width - 12.0 } else { width };
             let height = crate::expr_menu::field_height(ui, resources, source, width);
             let hard_lines = source.bytes().filter(|c| *c == b'\n').count() + 1;
-            let lines = ((height / ROW_H).ceil() as usize)
+            let lines = ((height / row_h).ceil() as usize)
                 .max(hard_lines)
                 .min(MAX_EXPR_LINES);
             let lines = lines + usize::from(error.is_some());
@@ -1857,13 +1867,15 @@ impl Panel for TimelinePanel {
         crate::import::drop_on_panel(ui, cx);
         // Too short for the header and a few rows (a small window, #750): the
         // whole panel scrolls, so the rows and their scroll bar stay reachable.
-        if full.height() < MIN_PANEL_H {
+        if full.height() < min_panel_height() {
             egui::ScrollArea::vertical()
                 .id_salt("timeline_short")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let (rect, _) =
-                        ui.allocate_exact_size(vec2(full.width(), MIN_PANEL_H), Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(
+                        vec2(full.width(), min_panel_height()),
+                        Sense::hover(),
+                    );
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     let cols = self.columns.layout(&child, rect, cx.stage);
                     self.contents(&mut child, cx, &cols);
@@ -2046,7 +2058,7 @@ impl TimelinePanel {
         let [head, colrow, body, foot] = bands(full);
         // The ruler, column titles and footer are outside the row ScrollArea.
         // In a short dock the outer ScrollArea needs these surfaces to reach the footer.
-        if full.height() > MIN_PANEL_H
+        if full.height() > min_panel_height()
             && ui.rect_contains_pointer(full)
             && !ui.rect_contains_pointer(body)
             && ui.ctx().dragged_id().is_none()
@@ -2226,13 +2238,14 @@ impl TimelinePanel {
         if let Some(y) = self.pan_rows.take() {
             area = area.vertical_scroll_offset(y);
         }
+        let row_h = row_height();
         // X: the first selected layer's row at the top.
         if std::mem::take(&mut self.scroll_to_selected) {
             let selected = session.lock().selected_layers.clone();
             if let Some(i) = rows.iter().position(|r| {
                 matches!(r.kind, RowKind::Layer) && selected.contains(&layers.paths[r.layer_index])
             }) {
-                area = area.vertical_scroll_offset(i as f32 * ROW_H);
+                area = area.vertical_scroll_offset(i as f32 * row_h);
             }
         }
         if let Some(y) = self.to_new_expression(&rows, &session.lock(), body.height()) {
@@ -2251,7 +2264,7 @@ impl TimelinePanel {
         // Rows announced in the manifest may not have a prim yet.
         let missing = layer_progress::missing(transfers.as_deref(), &layers);
         let count = rows.len() + missing.len();
-        let scrolled = area.show_rows(&mut child, ROW_H, count, |ui, range| {
+        let scrolled = area.show_rows(&mut child, row_h, count, |ui, range| {
             let mut outline = ui.new_child(egui::UiBuilder::new().id_salt("outline_rows"));
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
@@ -2259,13 +2272,13 @@ impl TimelinePanel {
             let current = if self.graph_mode {
                 None
             } else {
-                let bottom = ui.next_widget_position().y + range.len() as f32 * ROW_H;
+                let bottom = ui.next_widget_position().y + range.len() as f32 * row_h;
                 axis.cells(ui.painter(), &info, graph_body, bottom, indicator)
             };
             let visible_end = range.end;
             for i in range {
                 let width = graph_right - full.left();
-                let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
                 let Some(row) = rows.get(i) else {
                     let item = missing[i - rows.len()];
                     layer_progress::placeholder(
@@ -2824,7 +2837,10 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
+    theme::on_skin_style_change(layer_bar::bind);
+    theme::on_skin_style_change(switches::bind);
     bae_ui::i18n::register(ZH);
+    theme::on_skin_style_change(keys::bind);
     crate::register_panel(
         app,
         "timeline",
