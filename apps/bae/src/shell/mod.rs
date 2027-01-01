@@ -813,7 +813,6 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         aex_questions: Default::default(),
         app,
         proxy: Proxy::new(proxy),
-        skin_watch: None,
         smoke: global.smoke_test.map(SmokeTest::new),
         play_report: play_report::PlayReport::from_env(),
         window_file,
@@ -1153,7 +1152,6 @@ struct Shell {
     emergency: Option<crate::emergency::Emergency>,
     app: App,
     proxy: Proxy,
-    skin_watch: Option<skin_files::Watch>,
     smoke: Option<SmokeTest>,
     play_report: Option<play_report::PlayReport>,
     window_file: Option<SettingsFile<WindowState>>,
@@ -3286,7 +3284,7 @@ impl Shell {
         };
         let id = bae_ui::skin::new_custom_id(self.workspace.settings_draft());
         match skin_files::Watch::start(self.proxy.clone(), id, path) {
-            Ok(watch) => self.skin_watch = Some(watch),
+            Ok(watch) => self.workspace.skin_watch = Some(watch),
             Err(error) => self.skin_error(&error.to_string()),
         }
     }

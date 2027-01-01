@@ -49,11 +49,11 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
-/// The shell owns the only strong reference. Opening another file or
-/// shutting down retires the old observer and any queued results.
-pub(super) struct Watch {
+/// The workspace owns the only strong reference. Discarding an import,
+/// opening another file or quitting retires the observer and queued results.
+pub(crate) struct Watch {
     token: Arc<()>,
-    last: Option<serde_json::Value>,
+    last: Option<(String, serde_json::Value)>,
 }
 
 #[derive(Debug)]
@@ -85,6 +85,17 @@ fn sources(path: &Path, skin: &Skin) -> Vec<PathBuf> {
 }
 
 impl Watch {
+    pub(crate) fn retain_selected(watch: &mut Option<Self>, prefs: &Preferences) {
+        if let Some(source) = watch
+            && !source
+                .last
+                .as_ref()
+                .is_some_and(|(id, last)| may_replace(prefs, id, last))
+        {
+            *watch = None;
+        }
+    }
+
     pub(super) fn start(proxy: Proxy, id: String, path: PathBuf) -> io::Result<Self> {
         let watch = Self {
             token: Arc::new(()),
@@ -138,7 +149,7 @@ fn may_replace(prefs: &Preferences, id: &str, last: &serde_json::Value) -> bool 
 
 impl Shell {
     pub(super) fn accept_skin_file(&mut self, loaded: Loaded) {
-        let Some(watch) = &mut self.skin_watch else {
+        let Some(watch) = &self.workspace.skin_watch else {
             return;
         };
         if !loaded.token.ptr_eq(&Arc::downgrade(&watch.token)) {
@@ -147,7 +158,7 @@ impl Shell {
         let skin = match loaded.result {
             Ok(skin) => *skin,
             Err(error) if watch.last.is_none() => {
-                self.skin_watch = None;
+                self.workspace.skin_watch = None;
                 self.skin_error(&error);
                 return;
             }
@@ -165,19 +176,20 @@ impl Shell {
         };
         let allowed = match &watch.last {
             None => open && prefs.custom_skin(&skin.id).is_none(),
-            Some(last) => may_replace(prefs, &skin.id, last),
+            Some((id, last)) => id == &skin.id && may_replace(prefs, id, last),
         };
         if !allowed {
-            self.skin_watch = None;
+            self.workspace.skin_watch = None;
             return;
         }
+        let id = skin.id.clone();
         let value = skin.to_json();
-        watch.last = Some(value.clone());
         if open {
             self.workspace.import_skin(skin);
+            Skin::retain_referenced(&[&current, self.workspace.settings_draft()]);
         } else {
             let mut next = (*current).clone();
-            next.set_custom_skin(&skin.id, value);
+            next.set_custom_skin(&skin.id, value.clone());
             if let Err(error) =
                 save(self.app.resource::<AppDirs>(), &next).and_then(|()| self.prefs.set(next))
             {
@@ -187,8 +199,34 @@ impl Shell {
             Skin::retain_resources(&self.prefs.current());
             bae_ui::settings::apply(&self.prefs.current());
         }
+        if let Some(watch) = &mut self.workspace.skin_watch {
+            watch.last = Some((id, value));
+        }
         self.request_redraw();
     }
+}
+
+#[test]
+fn closing_preferences_stops_unselected_and_pending_sources() {
+    let mut prefs = Preferences::default();
+    let value = serde_json::json!({"name":"From file"});
+    let mut watch = Some(Watch {
+        token: Arc::new(()),
+        last: Some(("custom-1".into(), value.clone())),
+    });
+    let worker = Arc::downgrade(&watch.as_ref().unwrap().token);
+    prefs.set(bae_prefs::keys::SKIN, "custom-1");
+    prefs.set_custom_skin("custom-1", value);
+    Watch::retain_selected(&mut watch, &prefs);
+    assert!(worker.upgrade().is_some());
+    Watch::retain_selected(&mut watch, &Preferences::default());
+    assert!(worker.upgrade().is_none());
+    let mut pending = Some(Watch {
+        token: Arc::new(()),
+        last: None,
+    });
+    Watch::retain_selected(&mut pending, &prefs);
+    assert!(pending.is_none());
 }
 
 #[test]
