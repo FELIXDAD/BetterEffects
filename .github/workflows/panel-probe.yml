@@ -1,0 +1,29 @@
+name: Panel probe
+on: { push: { branches: ['tmp/feedback018-cep-mac'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - run: |
+          cargo xtask size --no-breakdown
+          cargo xtask dist --no-build
+          mkdir screenshots
+          python3 -m venv "$RUNNER_TEMP/testenv"
+          source "$RUNNER_TEMP/testenv/bin/activate"
+          pip install -q pillow
+          exe=$(find target/dist/ -type f -path '*/Contents/MacOS/bae' |head -1)
+          python -u tools/windows/cep_probe.py "$exe" screenshots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: screenshots, retention-days: 2 }
