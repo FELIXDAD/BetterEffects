@@ -30,6 +30,8 @@ egui 0.36.2 的 epaint 用 skrifa 0.44 + harfrust 0.12（+ read-fonts 0.41），
 
 `git log -p -- vendor/epaint` 能看到：第一个提交是原样拷贝，第二个提交是回移的差异，之后是上面这处改动。
 
+- Windows 低于 200% 时，只有界面的中文常规和粗体补字启用 `FontData::snap_small_glyphs`。物理字号小于 20 时按整数像素量字、排版和栅格化，避免 11.5 像素的全角字落在相邻的 11、12 像素列里。`FontsView::glyph_width` 也传入当前缩放倍数，单字测量与整行一致。全角空格和标点与相邻汉字采用相同的像素起点，避免跟在英文后面时交替挤宽挤窄。Mac、英文和工程文字继续走原路径。
+
 ## 验证
 
 用同一组字符串（中英混排、PingFang/SF、emoji、连字、可变字体 `wght`、自动换行，1x 和 2x）分别跑原版和补丁版 epaint：
