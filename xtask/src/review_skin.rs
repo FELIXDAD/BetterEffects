@@ -312,20 +312,20 @@ mod tests {
     fn motion_preview_uses_checked_atlas_and_rejects_mismatched_categories() {
         let tmp = tempfile::tempdir().unwrap();
         let package = tmp.path().join("installed");
-        fs::create_dir(&package).unwrap();
+        fs::create_dir_all(package.join("actors")).unwrap();
         let doc = package.join("bae-plugin.toml");
         let file = "[[skin]]\nid='p'\nfile='demo.toml'\n";
         fs::write(&doc, format!("[market]\ncategory='motion'\n{file}")).unwrap();
-        fs::write(package.join("demo.toml"), "skin_version=2\n[[actor]]\nwho='agent:*'\nidle={file='idle.png'}\nportrait='large.png'\n").unwrap();
+        fs::write(package.join("demo.toml"), "skin_version=2\n[[actor]]\nwho='agent:*'\nidle={file='actors/idle.png'}\nportrait='actors/large.png'\n").unwrap();
         let frame = tmp.path().join("fixed.jpg");
         image::RgbImage::new(1280, 720).save(&frame).unwrap();
         let apply = || review(&package, Some(("p", &frame)));
         let sprite = image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 0, 0, 255]));
-        sprite.save(package.join("idle.png")).unwrap();
+        sprite.save(package.join("actors/idle.png")).unwrap();
         assert!(apply().is_err());
-        fs::write(package.join("large.png"), b"not an image").unwrap();
+        fs::write(package.join("actors/large.png"), b"not an image").unwrap();
         assert!(apply().is_err());
-        sprite.save(package.join("large.png")).unwrap();
+        sprite.save(package.join("actors/large.png")).unwrap();
         apply().unwrap();
         let result = image::open(&frame).unwrap().to_rgb8();
         assert!(result.get_pixel(640, 360)[0] > 220);

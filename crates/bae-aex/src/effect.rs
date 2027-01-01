@@ -2131,7 +2131,7 @@ impl AexEffect {
         let id = bae_render::effect::registry_id(&self.def.match_name);
         if !registries.effects.get(&id).is_some_and(|current| {
             std::ptr::eq(
-                Arc::as_ptr(current).cast::<()>(),
+                Arc::as_ptr(&current).cast::<()>(),
                 std::ptr::from_ref(self).cast(),
             )
         }) {
