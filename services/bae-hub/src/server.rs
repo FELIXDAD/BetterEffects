@@ -1,12 +1,8 @@
 //! The listening socket (`services/bae-hub/README.md` lists the routes).
 //!
-//! Each incoming connection gets a short-lived thread that peeks at the HTTP
-//! request head without consuming it. Plain HTTP requests (health, info, status,
-//! project list) are answered there. A WebSocket request for
-//! `/projects/<id>` is authenticated and routed here, then the untouched socket
-//! goes to `bae_sync::HubTransport::accept_granting` for the handshake (the
-//! same WebSocket code the clients use; the response tells the client its
-//! access level) and the connection is attached to the project's relay.
+//! TLS is supplied by the platform. Read the bounded request head once,
+//! authenticate it here, then replay the same bytes through the very same
+//! stream for the WebSocket handshake. The client never switches to raw TCP.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -14,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use bae_sync::HubTransport;
+use bae_sync::{HubStream, HubTransport};
 use serde_json::json;
 
 use crate::auth::{Auth, AuthError, Grant, token_from_request};
@@ -35,6 +31,7 @@ const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING: usize = 128;
 
 pub(crate) struct Shared {
+    pub secure: Option<Arc<crate::Accept>>,
     pub config: Arc<HubConfig>,
     pub auth: Auth,
     #[cfg(feature = "team")]
@@ -54,8 +51,7 @@ impl Drop for PendingGuard<'_> {
     }
 }
 
-/// Accept connections until `shared.stopping` is set (the stopper then makes
-/// one connection to wake this loop).
+/// Stop on the next accept or when the desktop listener is unparked.
 pub(crate) fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     for conn in listener.incoming() {
         if shared.stopping.load(Ordering::Acquire) {
@@ -63,6 +59,10 @@ pub(crate) fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         }
         let stream = match conn {
             Ok(s) => s,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::park_timeout(Duration::from_millis(8));
+                continue;
+            }
             Err(e) => {
                 // E.g. out of file descriptors: back off instead of spinning.
                 tracing::warn!(error = %e, "accept failed");
@@ -74,16 +74,18 @@ pub(crate) fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
             shared.pending.fetch_sub(1, Ordering::AcqRel);
             continue;
         }
-        let shared = shared.clone();
+        let worker = shared.clone();
         let spawned = std::thread::Builder::new()
             .name("hub-conn".into())
             .spawn(move || {
+                let shared = worker;
                 let _guard = PendingGuard(&shared.pending);
                 if let Ok(addr) = stream.peer_addr() {
                     handle(stream, addr, &shared);
                 }
             });
         if let Err(e) = spawned {
+            shared.pending.fetch_sub(1, Ordering::AcqRel);
             tracing::warn!(error = %e, "cannot start a connection thread");
         }
     }
@@ -167,29 +169,73 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Peek until the whole request head (up to the blank line) has arrived.
-fn peek_head(stream: &TcpStream) -> io::Result<Option<Vec<u8>>> {
-    stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
-    let deadline = Instant::now() + HEAD_TIMEOUT;
-    let mut buf = vec![0u8; MAX_HEAD];
-    loop {
-        let n = stream.peek(&mut buf)?;
-        if n == 0 {
-            return Ok(None);
+/// Buffered reads must not lose any WebSocket frames or body bytes that
+/// arrived in the same TLS record as the upgrade request.
+struct Channel {
+    prefix: io::Cursor<Vec<u8>>,
+    inner: Box<dyn HubStream>,
+}
+
+impl HubStream for Channel {
+    fn socket(&self) -> &TcpStream {
+        self.inner.socket()
+    }
+}
+
+impl Read for Channel {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        if self.prefix.position() < self.prefix.get_ref().len() as u64 {
+            self.prefix.read(dst)
+        } else {
+            self.inner.read(dst)
         }
-        if let Some(end) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n") {
-            buf.truncate(end + 4);
-            return Ok(Some(buf));
-        }
-        if n == buf.len() {
-            return Err(io::Error::other("request head too large"));
-        }
-        if Instant::now() >= deadline {
+    }
+}
+
+impl Write for Channel {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+struct Timed<'a>(&'a mut dyn HubStream, Instant);
+
+impl Read for Timed<'_> {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        // Part of the head is here; wait for the rest.
-        std::thread::sleep(Duration::from_millis(2));
+        self.0.socket().set_read_timeout(Some(left))?;
+        self.0.read(dst)
     }
+}
+
+fn receive(stream: TcpStream, shared: &Shared) -> Option<(Channel, usize)> {
+    stream.set_nonblocking(false).ok()?;
+    stream.set_nodelay(true).ok()?;
+    stream.set_read_timeout(Some(HEAD_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(HEAD_TIMEOUT)).ok()?;
+    let mut inner: Box<dyn HubStream> = match &shared.secure {
+        Some(accept) => accept(stream)?,
+        None => Box::new(stream),
+    };
+    let timed = Timed(&mut *inner, Instant::now() + HEAD_TIMEOUT);
+    let mut reader = io::BufReader::new(timed);
+    let mut head = bae_sync::http_head::read(&mut reader, MAX_HEAD).ok()??;
+    let len = head.len();
+    head.extend_from_slice(reader.buffer());
+    Some((
+        Channel {
+            prefix: io::Cursor::new(head),
+            inner,
+        },
+        len,
+    ))
 }
 
 /// An HTTP response: status, body (JSON or text).
@@ -220,7 +266,7 @@ impl Reply {
         }
     }
 
-    fn write(&self, stream: &mut TcpStream) -> io::Result<()> {
+    fn write(&self, stream: &mut dyn Write) -> io::Result<()> {
         let reason = match self.status {
             200 => "OK",
             400 => "Bad Request",
@@ -277,17 +323,11 @@ impl From<HubError> for Reply {
 }
 
 fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
-    let _ = stream.set_nodelay(true);
-    let head = match peek_head(&stream) {
-        Ok(Some(h)) => h,
-        Ok(None) => return,
-        Err(_) => {
-            tracing::debug!("no request");
-            return;
-        }
+    let Some((stream, len)) = receive(stream, shared) else {
+        return;
     };
-    let Some(req) = Request::parse(&head) else {
-        return answer(stream, head.len(), Reply::error(400, "malformed request"));
+    let Some(req) = Request::parse(&stream.prefix.get_ref()[..len]) else {
+        return answer(stream, len, Reply::error(400, "malformed request"));
     };
     #[cfg(feature = "team")]
     if req.method == "POST" && req.path == "/v1/team" {
@@ -319,7 +359,7 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
 /// Management requests never use the query string or a cookie. A single
 /// bounded HTTP body is consumed and the socket is always closed.
 #[cfg(feature = "team")]
-fn team(mut stream: TcpStream, addr: SocketAddr, req: Request, shared: &Shared) {
+fn team(mut stream: Channel, addr: SocketAddr, req: Request, shared: &Shared) {
     use crate::members::Error;
     let length = req
         .header("content-length")
@@ -343,7 +383,7 @@ fn team(mut stream: TcpStream, addr: SocketAddr, req: Request, shared: &Shared) 
     let mut bytes = buf.as_mut_slice();
     while !bytes.is_empty() {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || stream.set_read_timeout(Some(remaining)).is_err() {
+        if remaining.is_zero() || stream.socket().set_read_timeout(Some(remaining)).is_err() {
             return;
         }
         let Ok(n) = stream.read(bytes) else { return };
@@ -365,18 +405,13 @@ fn team(mut stream: TcpStream, addr: SocketAddr, req: Request, shared: &Shared) 
         Err(Error::Storage) => Reply::error(500, "membership unavailable"),
         Err(Error::Full) => Reply::error(503, "membership limit reached"),
     };
-    let _ = stream.set_write_timeout(Some(HEAD_TIMEOUT));
     answer(stream, 0, reply)
 }
 
 /// Consume the request head, write `reply`, close.
-fn answer(mut stream: TcpStream, head_len: usize, reply: Reply) {
-    let mut head = vec![0u8; head_len];
-    // Read what was only peeked, so closing does not reset the connection
-    // before the client has read the reply.
-    let _ = stream.read_exact(&mut head);
+fn answer(mut stream: Channel, head_len: usize, reply: Reply) {
+    stream.prefix.set_position(head_len as u64);
     let _ = reply.write(&mut stream);
-    let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
 fn authenticate(req: &Request, shared: &Shared) -> Result<Grant, Reply> {
@@ -454,12 +489,12 @@ fn projects(req: &Request, shared: &Shared) -> Reply {
 /// not exist creates it (write access only). On refusal the stream comes back
 /// with the reply to send.
 fn sync(
-    stream: TcpStream,
+    stream: Channel,
     addr: SocketAddr,
     req: &Request,
     id: &str,
     shared: &Shared,
-) -> Result<(), (TcpStream, Reply)> {
+) -> Result<(), (Channel, Reply)> {
     if !req.is_websocket() {
         return Err((stream, Reply::error(426, "connect with a WebSocket client")));
     }

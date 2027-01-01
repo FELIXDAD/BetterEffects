@@ -30,6 +30,46 @@ fn desktop_keeps_sync_without_administrative_routes() {
 }
 
 #[test]
+fn desktop_services_share_one_project_and_never_bypass_the_acceptor() {
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let temp = tempfile::tempdir().unwrap();
+    let cfg = config(temp.path());
+    let listeners = [0, 1].map(|_| TcpListener::bind(cfg.listen).unwrap());
+    let [one, two] = listeners.each_ref().map(|l| l.local_addr().unwrap());
+    let enabled = Arc::new(AtomicBool::new(false));
+    let accept = enabled.clone();
+    let hub = bae_hub::start_secure(
+        cfg,
+        Vec::from(listeners),
+        Arc::new(move |stream| {
+            if !accept.load(Ordering::Acquire) {
+                return None;
+            }
+            Some(Box::new(stream))
+        }),
+    )
+    .unwrap();
+    assert!(connect(one, PROJECT, Some(WRITE)).is_err());
+    assert!(connect(two, PROJECT, Some(WRITE)).is_err());
+    enabled.store(true, Ordering::Release);
+    let base = base_snapshots();
+    let mut clients = vec![
+        Client::join(one, PROJECT, WRITE, "alice", &base),
+        Client::join(two, PROJECT, WRITE, "bob", &base),
+    ];
+    clients[0].edit(&mut Rng::new(7));
+    pump_until(&mut clients, Duration::from_secs(20), converged);
+    assert_eq!(clients[0].fingerprint(), clients[1].fingerprint());
+    drop(clients);
+    hub.shutdown();
+    for addr in [one, two] {
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err());
+    }
+}
+
+#[test]
 fn clients_converge_and_the_hub_keeps_the_project() {
     let data = tempfile::tempdir().unwrap();
     let hub = start(config(data.path()));
