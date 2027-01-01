@@ -22,6 +22,7 @@ pub mod auth;
 pub mod config;
 mod error;
 mod link;
+mod members;
 pub mod probe;
 mod project;
 mod registry;
@@ -126,6 +127,7 @@ pub fn start(config: HubConfig) -> Result<RunningHub, HubError> {
     let config = Arc::new(config);
     let shared = Arc::new(Shared {
         auth: Auth::new(&config.tokens, config.anonymous),
+        members: members::Membership::load(&config.data_dir)?,
         registry: Registry::new(config.clone())?,
         stopping: AtomicBool::new(false),
         started: Instant::now(),
@@ -133,8 +135,6 @@ pub fn start(config: HubConfig) -> Result<RunningHub, HubError> {
         config: config.clone(),
     });
     tracing::info!(
-        %addr,
-        data = %config.data_dir.display(),
         tokens = config.tokens.len(),
         anonymous = ?config.anonymous,
         "bae-hub {} listening",

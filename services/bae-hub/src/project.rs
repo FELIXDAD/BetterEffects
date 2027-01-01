@@ -862,8 +862,6 @@ impl RelayThread {
                         tracing::info!(
                             project = %self.id,
                             peer = ?handle,
-                            addr = %info.addr,
-                            token = %info.token,
                             access = info.access.as_str(),
                             "client connected"
                         );
@@ -883,8 +881,8 @@ impl RelayThread {
             for (handle, e) in out.disconnected {
                 if Some(handle) == store {
                     self.store_failed(&e, &mut store, &mut retry_store_at);
-                } else if let Some(info) = peers.remove(&handle) {
-                    tracing::info!(project = %self.id, peer = ?handle, addr = %info.addr, reason = %e, "client disconnected");
+                } else if peers.remove(&handle).is_some() {
+                    tracing::info!(project = %self.id, peer = ?handle, "client disconnected");
                 }
             }
             notes.check(&self.id, &relay, store);
@@ -959,8 +957,8 @@ impl RelayThread {
             for (handle, e) in out.disconnected {
                 if Some(handle) == store {
                     self.store_failed(&e, &mut store, &mut retry_store_at);
-                } else if let Some(info) = peers.remove(&handle) {
-                    tracing::info!(project = %self.id, peer = ?handle, addr = %info.addr, reason = %e, "client disconnected");
+                } else if peers.remove(&handle).is_some() {
+                    tracing::info!(project = %self.id, peer = ?handle, "client disconnected");
                 }
             }
             std::thread::sleep(self.ticks.active);
@@ -1021,7 +1019,6 @@ impl RelayThread {
                     tracing::warn!(
                         project = %self.id,
                         peer = ?handle,
-                        addr = ?info.map(|i| i.addr),
                         error = %e,
                         "a document does not fit in one message to this client; it is not \
                          sent to it until the client has more of it from elsewhere or \
@@ -1039,7 +1036,6 @@ impl RelayThread {
                     tracing::warn!(
                         project = %self.id,
                         peer = ?handle,
-                        addr = ?info.map(|i| i.addr),
                         error = %e,
                         "a collaborator's presence (a very long selection) does not fit in \
                          one message to this client; it is not shown to it until a smaller \
