@@ -242,6 +242,12 @@ fn forget(
 
 impl Command for AcceptProposal {
     type Params = AcceptProposalParams;
+    bae_model::read_command_params!(AcceptProposalParams {
+        sublayer,
+        into = default,
+        path = default,
+        attr = default,
+    });
     type Output = ProposalOutput;
     const ID: &'static str = "proposal.accept";
     const TITLE: &'static str = "Accept Proposal";
@@ -344,6 +350,11 @@ pub struct RejectProposalParams {
 
 impl Command for RejectProposal {
     type Params = RejectProposalParams;
+    bae_model::read_command_params!(RejectProposalParams {
+        sublayer,
+        path = default,
+        attr = default,
+    });
     type Output = ProposalOutput;
     const ID: &'static str = "proposal.reject";
     const TITLE: &'static str = "Reject Proposal";
@@ -514,6 +525,11 @@ pub struct UseProposedParams {
 
 impl Command for UseProposed {
     type Params = UseProposedParams;
+    bae_model::read_command_params!(UseProposedParams {
+        sublayer,
+        path,
+        attr
+    });
     type Output = ProposalOutput;
     const ID: &'static str = "proposal.use_proposed";
     const TITLE: &'static str = "Use Proposed Value";

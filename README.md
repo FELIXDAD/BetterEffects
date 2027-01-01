@@ -24,7 +24,7 @@
 <p align="center"><sub>BAE 是 BetterEffects 的简称。兼容 After Effects 工程。BAE 是独立的软件，与 Adobe 没有关系；After Effects 是 Adobe 的商标。</sub></p>
 
 <!-- 宣传片上线后，“看看它怎么工作”换成视频链接。 -->
-<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.17"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="docs/user/README.md"><ins>使用文档</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
+<h3 align="center"><a href="https://github.com/FELIXDAD/BetterEffects/releases/latest"><ins>下载 BAE</ins></a> &nbsp;·&nbsp; <a href="#能做什么"><ins>看看它怎么工作 →</ins></a> &nbsp;·&nbsp; <a href="docs/user/README.md"><ins>使用文档</ins></a> &nbsp;·&nbsp; <a href="https://github.com/FELIXDAD/bae-promo-film"><ins>宣传片工程</ins></a></h3>
 
 <p align="center">
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE 的主界面：蓝色动效工程的合成、时间轴和属性面板；右下是 Claude 通过 MCP 搭这个工程时的真实调用记录" width="960">
@@ -213,10 +213,12 @@ BAE 自带 MCP 接口。动图是 Claude 写的 MCP 调用从空工程一步步�
 
 ## 安装
 
-到 [0.2.17 发布页](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.17) 下载和你的系统对应的文件。打不开 GitHub 时，可以从 [BAE 官网](https://rimlight.studio/docs/bae/#download) 下载。
+到 [最新发布页](https://github.com/FELIXDAD/BetterEffects/releases/latest) 下载和你的系统对应的文件。打不开 GitHub 时，可以从 [BAE 官网](https://rimlight.studio/docs/bae/#download) 下载。
 
-- **Mac**：`aarch64-macos.dmg`，Apple 芯片，macOS 12 及以上。打开后把 BAE 拖进“应用程序”。
+- **Mac**（macOS 12 及以上）打开“苹果菜单 ▸ 关于本机”。写着 Apple M 系列（如 M1、M2）的下 `aarch64-macos.dmg`，写着 Intel 的下 `x86_64-macos.dmg`（从 0.2.18 起提供）。打开 DMG，把 BAE 拖进“应用程序”。
 - **Windows**：`x86_64-windows.zip`，Windows 10 / 11，64 位。完整解压后双击 `bae.exe`。
+
+Intel Mac 如果提示“无法打开应用程序‘BAE’，因为这台 Mac 不支持它”，请检查是否下成了 Apple 芯片版。Apple 芯片的 Mac 如果提示安装 Rosetta，改下 `aarch64` 版即可。
 
 <details>
 <summary>Mac 第一次打开被拦住？看这里</summary>
@@ -241,7 +243,7 @@ Windows 上如果出现“Windows 已保护你的电脑”，点“更多信息�
 - 不支持 Cineware 和 mocha shape，其他第三方插件还在一款一款地试。
 - `wiggle()` 和 `random()` 晃动的幅度、快慢和 AE 一样，但同一帧的具体数值不同。
 - 浮动面板在 Windows 上还画在主窗口里，独立窗口目前只有 Mac 版。
-- 还没有 Intel Mac 和 Linux 的安装包。
+- 还没有 Linux 的安装包。
 
 ## 遇到问题
 

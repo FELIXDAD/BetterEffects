@@ -183,6 +183,7 @@ pub struct ReplaceWithPrecompParams {
 
 impl Command for ReplaceWithPrecomp {
     type Params = ReplaceWithPrecompParams;
+    bae_model::read_command_params!(ReplaceWithPrecompParams { item });
     type Output = PrecomposeOutput;
     const ID: &'static str = "item.replace_with_precomp";
     const TITLE: &'static str = "Replace with Precomp";
@@ -268,6 +269,13 @@ fn keep_settings(
 
 impl Command for Precompose {
     type Params = PrecomposeParams;
+    bae_model::read_command_params!(PrecomposeParams {
+        layers,
+        name = default,
+        mode = default,
+        adjust_duration = default,
+        time = default,
+    });
     type Output = PrecomposeOutput;
     const ID: &'static str = "layer.precompose";
     const TITLE: &'static str = "Pre-compose";

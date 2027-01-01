@@ -69,6 +69,7 @@ pub struct AddDash;
 
 impl Command for AddDash {
     type Params = DashParams;
+    bae_model::read_command_params!(DashParams { strokes });
     type Output = ();
     const ID: &'static str = "shape.add_dash";
     const TITLE: &'static str = "Add a Dash or Gap";
@@ -94,6 +95,7 @@ pub struct RemoveDash;
 
 impl Command for RemoveDash {
     type Params = DashParams;
+    bae_model::read_command_params!(DashParams { strokes });
     type Output = ();
     const ID: &'static str = "shape.remove_dash";
     const TITLE: &'static str = "Remove a Dash or Gap";

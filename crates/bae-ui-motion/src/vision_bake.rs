@@ -68,7 +68,7 @@ pub(super) fn register(app: &mut bae_app::AppBuilder) {
     let jobs = Jobs::default();
     app.insert_resource(jobs.clone());
     let _ = app.register_arc::<dyn bae_ui::DialogHost>("vision.jobs", Arc::new(jobs));
-    bae_ui::i18n::register(&[
+    bae_ui::i18n::register_table!(&[
         ("Freezing @0 of @1", "正在冻结第 @0 帧，共 @1 帧"),
         ("Cancel Freeze", "取消冻结"),
         (

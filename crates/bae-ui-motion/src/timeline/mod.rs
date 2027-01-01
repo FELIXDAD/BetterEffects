@@ -182,6 +182,11 @@ struct Found {
 #[derive(Clone, Debug)]
 enum Drag {
     Cti,
+    /// Grab position on the footer thumb and the visible start at press.
+    TimeScroll {
+        origin: f32,
+        from: Time,
+    },
     /// The Time Navigator: its middle scrolls, an end zooms (`start` / `end`
     /// say which edges move); the shown span when the drag began.
     Navigator {
@@ -523,6 +528,8 @@ pub struct TimelinePanel {
     /// the reveal they keep (a new P, S … shows the layer again).
     folded: HashMap<PrimPath, Reveal>,
     waveforms: waveform::Waveforms,
+    /// Only the visible sound rows of the current layer in a bar drag.
+    bar_audio: Option<waveform::Preview>,
     /// 0 = whole comp, 1 = a few frames.
     zoom: f32,
     /// Start of the visible range when zoomed (comp time).
@@ -1590,6 +1597,20 @@ impl TimelinePanel {
             panel.columns = Columns::load(state);
             panel.display = serde_json::from_value(state["display"].clone()).unwrap_or_default();
             panel.zoom = state["zoom"].as_f64().unwrap_or_default().clamp(0.0, 1.0) as f32;
+            let graph = &state["graph"];
+            let s = &mut panel.graph.settings;
+            if let Ok(kind) = serde_json::from_value(graph["type"].clone()) {
+                s.graph_type = kind;
+            }
+            for (name, value) in [
+                ("selected", &mut s.show_selected),
+                ("animated", &mut s.show_animated),
+                ("set", &mut s.show_set),
+            ] {
+                if let Some(on) = graph[name].as_bool() {
+                    *value = on;
+                }
+            }
         }
         panel
     }
@@ -1783,7 +1804,14 @@ impl Panel for TimelinePanel {
     }
 
     fn save_state(&self) -> Option<serde_json::Value> {
-        Some(json!({"zoom": self.zoom, "columns":self.columns, "display": self.display}))
+        let s = &self.graph.settings;
+        Some(json!({
+            "zoom": self.zoom, "columns": self.columns, "display": self.display,
+            "graph": {
+                "type": s.graph_type, "selected": s.show_selected,
+                "animated": s.show_animated, "set": s.show_set,
+            }
+        }))
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
@@ -2058,6 +2086,14 @@ impl TimelinePanel {
             pos2(graph_right, body.bottom()),
         );
 
+        let time_scroll = if axis.span < info.duration {
+            self.scroll_time(ui, graph_area, foot, info.duration, &mut axis)
+        } else {
+            None
+        };
+        if time_scroll.is_none() && matches!(self.drag, Some(Drag::TimeScroll { .. })) {
+            self.drag = None;
+        }
         self.follow_ruler(ui, cx, &session, &info, &mut axis);
         #[cfg(test)]
         {
@@ -2073,6 +2109,8 @@ impl TimelinePanel {
             ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
         self.marker_plan = self.plan_marker_drag(stage, &info, &axis, indicator, pointer_x, shift);
         self.bar_plan = self.plan_bar_drag(stage, &info, &axis, indicator, pointer_x, shift);
+        self.bar_audio = None;
+        self.waveforms.local_edits = None;
         self.header(
             ui, cx, &session, &info, head, colrow, cols, &axis, indicator,
         );
@@ -2098,7 +2136,8 @@ impl TimelinePanel {
             rows
         };
         let rows = self.expression_lines(stage, rows, ui, cx.resources, graph_body.width() - 8.0);
-        if let Some(m) = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers)) {
+        let press = ui.input(|i| i.pointer.primary_pressed().then_some(i.modifiers));
+        if let Some(m) = press {
             self.press_mods = m;
         }
         self.start_key_drag(ui, stage, &session);
@@ -2495,6 +2534,7 @@ impl TimelinePanel {
                         area,
                         color::TEXT_DIM.gamma_multiply(0.5),
                         self.display.rectified,
+                        self.bar_audio.as_ref().filter(|a| a.layer == *layer),
                     );
                 },
             );
@@ -2531,6 +2571,9 @@ impl TimelinePanel {
         let render_time = session.lock().frame_render_time;
         let comp = Some((&info, &axis, indicator));
         self.footer(ui, foot, comp, graph_left, switches_x, render_time);
+        if let Some(bar) = time_scroll {
+            bar.paint(ui.painter(), axis.start);
+        }
         self.columns.scrollbar(ui, foot, cols);
 
         // Keyframe dialogs (modal; Enter and Esc are theirs).
@@ -2736,7 +2779,7 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         "timeline",

@@ -35,6 +35,8 @@ def check(d):
     keys = d.show("Box", "S", "Scale · Keyframe")
     d.settle()
     x, end = sorted((r[0] + r[2]) / 2 for r in keys)
+    d.hand.click(d.middle("“Box” · Scale$", TIMELINE))
+    d.settle()
     d.hand.click(d.middle("^Graph Editor$", TIMELINE))
     d.settle()
     _, top, _, bottom = max(d.rects("^Graph Editor$"), key=lambda r: r[2] - r[0])

@@ -70,7 +70,7 @@ pub(crate) const STUB_SLOTS: usize = 64;
 /// in AE, and is told when it calls one of their functions.
 const SPARE_TABLES: usize = 8;
 
-/// A suite function slot. Stubs read the first eight integer arguments
+/// A suite function slot. Stubs read up to eight integer arguments
 /// (registers or stack slots of the call; those a caller did not pass are
 /// never dereferenced); a slot's real function has the suite's signature.
 type Stub =
@@ -78,6 +78,13 @@ type Stub =
 
 /// The integer arguments a stub saw.
 pub(crate) type Args = [usize; 8];
+
+const INTEL_MAC: bool = cfg!(all(target_os = "macos", target_arch = "x86_64"));
+const HAS_OUTPUTS: bool = INTEL_MAC
+    || cfg!(any(
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ));
 
 // Only known slots can have output arguments. Keep the much more numerous
 // extensions as a jump with one index, even on the older untyped tables.
@@ -121,13 +128,12 @@ unsafe extern "C" fn stub<const S: usize, const I: usize>(
     a6: usize,
     a7: usize,
 ) -> ae::PF_Err {
-    // Only the two supported ABIs have output slot metadata (see zero).
-    if !cfg!(any(
-        all(windows, target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64")
-    )) || (S < NAMED.len() && I >= NAMED[S])
-    {
+    // Only these ABIs have output slot metadata (see zero).
+    if !HAS_OUTPUTS || (S < NAMED.len() && I >= NAMED[S]) {
         return extension(S * STUB_SLOTS + I);
+    }
+    if INTEL_MAC {
+        return stub_called(S, I, &[a0, a1, a2, a3, a4, a5, 0, 0]);
     }
     stub_called(S, I, &[a0, a1, a2, a3, a4, a5, a6, a7])
 }
@@ -267,7 +273,7 @@ pub(crate) struct Fun {
 }
 
 /// An output pointer: its argument slot on Windows x64, its integer
-/// register on Apple arm64 (255: none), and the bytes it points to.
+/// register on macOS (255: unknown), and the bytes it points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Out {
     pub(crate) win: u8,
@@ -404,9 +410,14 @@ fn discovered_callback(path: &str, args: &Args) -> ae::PF_Err {
 /// Zeroes outputs `outs` among a call's integer arguments.
 fn zero(outs: &[Out], args: &Args) {
     for out in outs {
+        // The generator counts integers and pointers separately from floating
+        // point and stops at unknown aggregates. SysV has only six such
+        // registers. Never infer the position of a stack argument.
         let at = if cfg!(all(windows, target_arch = "x86_64")) {
             out.win
-        } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        } else if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            || (INTEL_MAC && out.mac < 6)
+        {
             out.mac
         } else {
             u8::MAX
@@ -4068,6 +4079,20 @@ mod tests {
         assert!(left.is_empty(), "leave what was there: {left:#?}");
     }
 
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    #[test]
+    fn intel_mac_only_clears_known_integer_registers() {
+        let mut places = [1usize; 8];
+        let args = std::array::from_fn(|i| (&raw mut places[i]) as usize);
+        let outs = [0, 5, 6, 7, 255].map(|mac| Out {
+            win: 2,
+            mac,
+            size: size_of::<usize>(),
+        });
+        zero(&outs, &args);
+        assert_eq!(places, [0, 1, 1, 1, 1, 0, 1, 1]);
+    }
+
     /// Discover mode: an unprovided function's output is zeroed and the
     /// call is named after the suite version the plug-in got.
     #[test]
@@ -4081,10 +4106,7 @@ mod tests {
             discovered_slot(suite, 0, &args),
             ae::PF_Err_NONE as ae::PF_Err
         );
-        if cfg!(any(
-            all(windows, target_arch = "x86_64"),
-            all(target_os = "macos", target_arch = "aarch64")
-        )) {
+        if HAS_OUTPUTS {
             assert_eq!(layers, 0);
         }
         assert!(
@@ -4202,7 +4224,7 @@ mod tests {
     /// error frees what is there. What it would free is looked at too.
     #[test]
     fn what_is_not_there_leaves_no_handle() {
-        if !cfg!(any(windows, target_arch = "aarch64")) {
+        if !HAS_OUTPUTS {
             return;
         }
         let suite = ae::kAEGPFootageSuite;

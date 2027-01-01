@@ -498,6 +498,7 @@ pub struct InsertVertexOutput {
 
 impl Command for InsertVertex {
     type Params = InsertVertexParams;
+    bae_model::read_command_params!(InsertVertexParams { path, segment, t = default });
     type Output = InsertVertexOutput;
     const ID: &'static str = "path.insert_vertex";
     const TITLE: &'static str = "Add Vertex";
@@ -534,6 +535,7 @@ pub struct DeleteVertexParams {
 
 impl Command for DeleteVertex {
     type Params = DeleteVertexParams;
+    bae_model::read_command_params!(DeleteVertexParams { path, index });
     type Output = ();
     const ID: &'static str = "path.delete_vertex";
     const TITLE: &'static str = "Delete Vertex";

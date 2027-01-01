@@ -36,6 +36,7 @@ pub struct SetTextPathParams {
 
 impl Command for SetTextPath {
     type Params = SetTextPathParams;
+    bae_model::read_command_params!(SetTextPathParams { layer, mask = default });
     type Output = ();
     const ID: &'static str = "text.set_path";
     const TITLE: &'static str = "Change Path";

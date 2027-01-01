@@ -38,7 +38,7 @@ impl bae_script::ScriptView for crate::SharedSession {
 
     fn selection(&self) -> bae_script::ScriptSelection {
         let session = self.lock();
-        bae_script::ScriptSelection {
+        let mut selection = bae_script::ScriptSelection {
             comp: session.active_comp.clone(),
             layers: session.selected_layers.clone(),
             props: session.selected_props.clone(),
@@ -53,7 +53,15 @@ impl bae_script::ScriptView for crate::SharedSession {
             keys: session.selected_keys.clone(),
             items: session.selected_items.clone(),
             time: session.active_time(),
+        };
+        // Include the owning rows, without treating them as whole
+        // objects for Copy or Delete.
+        for p in session.property_groups() {
+            if !selection.groups.contains(p) {
+                selection.groups.push(p.clone());
+            }
         }
+        selection
     }
 
     fn open_comp(&self, comp: &bae_model::PrimPath) {

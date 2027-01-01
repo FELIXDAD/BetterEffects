@@ -14,6 +14,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Start: {start}, End: {end}", "开始: {start}，结束: {end}"),
     ("Work Area Duration: {d}", "工作区域持续时间: {d}"),
     ("Time Navigator", "时间导航器范围"),
+    ("Scroll Timeline", "横向滚动时间轴"),
+    (
+        "Drag to scroll or click beside the slider to move one page.",
+        "拖动滑块横移时间轴，或单击滑块两侧翻页。",
+    ),
     ("Show Cache Indicators", "显示缓存指示器"),
     ("Rectified Audio Waveforms", "调整的音频波形"),
     ("Enable Auto-keyframe", "启用自动关键帧"),
@@ -221,6 +226,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "表示应用于此属性的表达式中存在错误。",
     ),
     ("Expression language menu", "表达式语言菜单"),
+    ("Show Post-Expression Graph", "显示表达式执行后的图表"),
     ("Expression:", "表达式:"),
     (
         "Expression pick whip (insert reference to target)",
