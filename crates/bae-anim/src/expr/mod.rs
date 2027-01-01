@@ -187,14 +187,40 @@ pub(crate) struct ProjectInfo {
     pub(crate) assets: Vec<(String, PrimPath, crate::AssetInfo)>,
 }
 
+/// Compiled comps and their path/name lookup tables shared across expression
+/// scopes while the stage revision is unchanged.
+#[derive(Debug)]
+pub(crate) struct Comps {
+    pub(crate) list: Vec<Arc<CompiledComp>>,
+    pub(crate) by_path: rustc_hash::FxHashMap<PrimPath, usize>,
+    pub(crate) by_name: rustc_hash::FxHashMap<String, usize>,
+}
+
+impl Comps {
+    pub(crate) fn new(list: Vec<Arc<CompiledComp>>) -> Arc<Self> {
+        let by_path = list
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.path.clone(), i))
+            .collect();
+        let mut by_name = rustc_hash::FxHashMap::default();
+        for (i, c) in list.iter().enumerate() {
+            by_name.entry(c.name.clone()).or_insert(i);
+        }
+        Arc::new(Self {
+            list,
+            by_path,
+            by_name,
+        })
+    }
+}
+
 /// State of one top-level evaluation.
 pub(crate) struct Scope {
-    comps: Vec<Arc<CompiledComp>>,
+    comps: Arc<Comps>,
     project: Arc<ProjectInfo>,
     /// Layer pixels for `sampleImage` (none: transparent black).
     samples: Option<Arc<crate::ImageSamples>>,
-    by_path: HashMap<PrimPath, usize>,
-    by_name: HashMap<String, usize>,
     memo: Memo,
     stack: Vec<Key>,
     /// Errors by comp id, deduplicated by (prim, attr).
@@ -321,22 +347,11 @@ const MOST_TURNS: usize = 100_000;
 const MAX_DEPTH: usize = 4;
 
 impl Scope {
-    pub(crate) fn new(comps: Vec<Arc<CompiledComp>>) -> Scope {
-        let by_path = comps
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.path.clone(), i))
-            .collect();
-        let mut by_name = HashMap::new();
-        for (i, c) in comps.iter().enumerate() {
-            by_name.entry(c.name.clone()).or_insert(i);
-        }
+    pub(crate) fn from_comps(comps: Arc<Comps>) -> Scope {
         Scope {
             comps,
             project: Arc::default(),
             samples: None,
-            by_path,
-            by_name,
             memo: MEMO_POOL.with(|p| std::mem::take(&mut *p.borrow_mut())),
             stack: Vec::new(),
             errors: Vec::new(),
@@ -371,7 +386,7 @@ impl Scope {
     }
 
     pub(crate) fn comp_id(&self, path: &PrimPath) -> Option<usize> {
-        self.by_path.get(path).copied()
+        self.comps.by_path.get(path).copied()
     }
 }
 
@@ -379,7 +394,7 @@ impl Scope {
 pub(crate) struct ScopeResult {
     pub errors: Vec<(usize, AttrError)>,
     pub deps: BTreeSet<((usize, usize), (usize, usize))>,
-    pub comps: Vec<Arc<CompiledComp>>,
+    pub comps: Arc<Comps>,
     /// Sorted reads of a traced scope.
     pub reads: Vec<ExprRead>,
     pub untracked: bool,
@@ -501,7 +516,11 @@ fn data_to_js<'js>(
 }
 
 fn scope_comp(c: usize) -> Option<Arc<CompiledComp>> {
-    SCOPE.with(|s| s.borrow().as_ref().and_then(|s| s.comps.get(c).cloned()))
+    SCOPE.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|s| s.comps.list.get(c).cloned())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -534,7 +553,7 @@ pub(crate) fn evaluate(ctx: &Ctx<'_>, cx: &Cx<'_, '_>, e: &ExprProp) -> Value {
                     && !s.stack.is_empty()
                     && let Some(reads) = &mut s.reads
                 {
-                    e.settled.get(s.comps[cx.comp].epoch, |cached| {
+                    e.settled.get(s.comps.list[cx.comp].epoch, |cached| {
                         if let Some(cached) = cached {
                             reads.extend_from_slice(cached);
                         }
@@ -1214,7 +1233,7 @@ impl fast::Env for FastEnv<'_, '_, '_> {
         which: fast::Which<'_>,
     ) -> Option<(PrimPath, bool)> {
         let comp = scope_comp(comp)?;
-        let e = find_effect(&comp.layers.get(layer)?.effects, which)?;
+        let (_, e) = find_effect(comp.layers.get(layer)?, which)?;
         note_read(|| ExprRead::attr(e.path.clone(), "enabled", None));
         Some((e.path.clone(), e.match_name == "ADBE Layer Control"))
     }
@@ -1227,12 +1246,7 @@ impl fast::Env for FastEnv<'_, '_, '_> {
         which: fast::Which<'_>,
     ) -> Option<fast::Attr> {
         let comp = scope_comp(comp)?;
-        let e = comp
-            .layers
-            .get(layer)?
-            .effects
-            .iter()
-            .find(|e| e.path == *effect)?;
+        let (_, e) = comp.layers.get(layer)?.effect_by_path(effect.as_str())?;
         let attr = e.names.attr(which, || param_attr(e, which))?;
         // (One that is a layer is no property: the engine makes the layer of it.)
         layer_param(e, attr.as_str()).is_none().then_some(attr)
@@ -2087,14 +2101,9 @@ fn property_chain(
             "expansion" => "Mask Expansion".to_owned(),
             other => ae_attr_name(other, three_d),
         }
-    } else if let Some(e) = layer.effects.iter().find(|e| e.path.as_str() == prim) {
+    } else if let Some((index, e)) = layer.effect_by_path(prim) {
         let mut g = Group::named(&e.name, "effect");
-        g.index = layer
-            .effects
-            .iter()
-            .position(|item| item.path == e.path)
-            .unwrap()
-            + 1;
+        g.index = index + 1;
         g.path = prim.to_owned();
         groups.push(g);
         groups.push(Group::named("Effects", "effects"));
@@ -2209,8 +2218,8 @@ fn property_index(layer: &crate::eval::CompiledLayer, prim: &str, attr: &str) ->
         // An effect parameter's position as AE numbers it (`effect(…)(n)`
         // reads it back); its id for an effect the app does not know.
         let id: u32 = param.parse().ok()?;
-        let Some((p, effect)) = crate::effect_params::effect_params()
-            .zip(layer.effects.iter().find(|e| e.path.as_str() == prim))
+        let Some((p, (_, effect))) =
+            crate::effect_params::effect_params().zip(layer.effect_by_path(prim))
         else {
             return Some(id as usize);
         };
@@ -2999,16 +3008,15 @@ fn legacy_puppet(e: &crate::eval::CompiledEffect) -> bool {
 /// nobody renamed has its name in the user's language in AE, and here in both:
 /// `effect("滑块控制")` finds a Slider Control added in BAE, which shows it so.
 fn find_effect<'a>(
-    effects: &'a [crate::eval::CompiledEffect],
+    layer: &'a crate::eval::CompiledLayer,
     which: fast::Which<'_>,
-) -> Option<&'a crate::eval::CompiledEffect> {
+) -> Option<(usize, &'a crate::eval::CompiledEffect)> {
     match which {
-        fast::Which::Index(i) => effects.get(i.wrapping_sub(1)),
-        fast::Which::Name(name) => effects
-            .iter()
-            .find(|e| e.name == name)
-            .or_else(|| (effects.iter()).find(|e| e.elsewhere.iter().any(|n| n == name)))
-            .or_else(|| effects.iter().find(|e| e.match_name == name)),
+        fast::Which::Index(i) => {
+            let idx = i.wrapping_sub(1);
+            Some((idx, layer.effects.get(idx)?))
+        }
+        fast::Which::Name(name) => layer.effect_by_name(name),
     }
 }
 
@@ -3961,7 +3969,7 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
             SCOPE.with(|s| {
                 s.borrow()
                     .as_ref()
-                    .and_then(|s| s.by_name.get(&name).copied())
+                    .and_then(|s| s.comps.by_name.get(&name).copied())
                     .map_or(-1, |i| i as i32)
             })
         })?,
@@ -3974,22 +3982,19 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
             |ctx: Ctx<'js>, c: i32, l: i32, which: rquickjs::Value<'js>| {
                 let comp = comp_or_throw(&ctx, c)?;
                 let li = layer_or_throw(&ctx, &comp, l)?;
-                let effects = &comp.layers[li].effects;
+                let layer = &comp.layers[li];
                 let mut name = String::new();
                 let found = match which_of(&which, &mut name) {
-                    Some(i) => find_effect(effects, fast::Which::Index(i)),
-                    None => find_effect(effects, fast::Which::Name(&name)),
+                    Some(i) => find_effect(layer, fast::Which::Index(i)),
+                    None => find_effect(layer, fast::Which::Name(&name)),
                 };
-                let Some(e) = found else {
+                let Some((index, e)) = found else {
                     return Ok::<_, rquickjs::Error>(None);
                 };
                 note_read(|| ExprRead::attr(e.path.clone(), "enabled", None));
                 let info = Object::new(ctx.clone())?;
                 info.set("path", e.path.as_str())?;
-                info.set(
-                    "index",
-                    effects.iter().position(|item| item.path == e.path).unwrap() + 1,
-                )?;
+                info.set("index", index + 1)?;
                 info.set("name", e.name.as_str())?;
                 info.set("active", e.enabled)?;
                 if !e.layers.is_empty() {
@@ -4041,8 +4046,8 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 let found = SCOPE.with(|s| {
                     let s = s.borrow();
                     let s = s.as_ref()?;
-                    let sc = *s.by_path.get(path)?;
-                    let tl = s.comps[sc]
+                    let sc = *s.comps.by_path.get(path)?;
+                    let tl = s.comps.list[sc]
                         .layers
                         .iter()
                         .position(|l| l.path.is_prefix_of(&p.target))?;
@@ -4068,11 +4073,7 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
             |ctx: Ctx<'js>, c: i32, l: i32, effect: String, which: rquickjs::Value<'js>| {
                 let comp = comp_or_throw(&ctx, c)?;
                 let li = layer_or_throw(&ctx, &comp, l)?;
-                let Some(e) = comp.layers[li]
-                    .effects
-                    .iter()
-                    .find(|e| e.path.as_str() == effect)
-                else {
+                let Some((_, e)) = comp.layers[li].effect_by_path(&effect) else {
                     return Ok::<_, rquickjs::Error>(None);
                 };
                 let mut name = String::new();
@@ -4094,7 +4095,7 @@ fn install_host<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
                 let layer = &comp.layers[li];
                 note_dependency(c as usize, li);
                 let Some(prop) = layer.find_prop(&prim, &attr) else {
-                    let e = layer.effects.iter().find(|e| e.path.as_str() == prim);
+                    let e = layer.effect_by_path(&prim).map(|(_, e)| e);
                     let own = e.and_then(|e| layer_param(e, &attr)).unwrap_or(true);
                     return Ok::<_, rquickjs::Error>(if own { li as i32 } else { -1 });
                 };

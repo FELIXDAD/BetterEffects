@@ -4969,3 +4969,304 @@ fn one_of_ten_thousand_keyframes_takes_no_longer() {
         "{few:?}, {many:?}"
     );
 }
+
+#[test]
+fn large_effect_index_matches_javascript() {
+    // Layer with 50 effects (> EFFECT_INDEX_THRESHOLD) covering:
+    // - duplicate names (first wins)
+    // - name taking precedence over an earlier effect's match_name
+    // - match_name fallback when no effect has that display name
+    // - 1-based index lookup, propertyGroup/propertyIndex, and missing effect error parity
+    let s = stage(|b| {
+        let ctrl = b.layer(MAIN, "Ctrl", "null");
+        let fxs = format!("{ctrl}/effects");
+        b.prim(&fxs, PrimType::FOLDER);
+        for k in 0..50usize {
+            let ep = format!("{fxs}/e_{k:02}");
+            let (name, match_name) = match k {
+                3 => ("Dup", "ADBE Slider Control"),
+                17 => ("Dup", "ADBE Slider Control"),
+                25 => ("ADBE Slider Control", "ADBE Slider Control"),
+                40 => ("UniqueAngle", "ADBE Angle Control"),
+                _ => ("", "ADBE Slider Control"),
+            };
+            let display = if name.is_empty() {
+                format!("Slider {k}")
+            } else {
+                name.to_owned()
+            };
+            b.prim(&ep, PrimType::EFFECT)
+                .set(&ep, "name", display.as_str())
+                .set(&ep, "match_name", match_name)
+                .set(&ep, "enabled", true)
+                .set(&ep, "param:0001", (k + 1) as f64 * 10.0);
+        }
+
+        let cases: &[&str] = &[
+            "thisComp.layer('Ctrl').effect('Slider 49')('Slider')",
+            "thisComp.layer('Ctrl').effect('Dup')('Slider')",
+            "thisComp.layer('Ctrl').effect('ADBE Slider Control')('Slider')",
+            "thisComp.layer('Ctrl').effect('ADBE Angle Control')('Angle')",
+            "thisComp.layer('Ctrl').effect(50)('Slider')",
+            "thisComp.layer('Ctrl').effect('Slider 49').propertyIndex",
+            "thisComp.layer('Ctrl').effect('Missing')('Slider')",
+        ];
+        for (i, src) in cases.iter().enumerate() {
+            let l = b.layer(MAIN, &format!("T{i}"), "null");
+            b.expr(&l, "transform:rotation", -1.0, src);
+        }
+    });
+
+    for t in [0.0, 0.5] {
+        let run = |on: bool| {
+            bae_anim::set_compiled_expressions(on);
+            let ec = eval(&s, t);
+            bae_anim::set_compiled_expressions(true);
+            let vals: Vec<u64> = ec
+                .layers
+                .iter()
+                .skip(1)
+                .map(|l| l.transform.rotation.z.to_bits())
+                .collect();
+            let errs: Vec<_> = ec
+                .errors
+                .iter()
+                .map(|e| (e.prim.clone(), e.attr.clone(), e.message.clone(), e.line))
+                .collect();
+            (vals, errs)
+        };
+        let (js, fast) = (run(false), run(true));
+        assert_eq!(js, fast, "large effect index mismatch at t={t}");
+        // Verify precedence expectations directly against values:
+        // Slider 49 -> 500, Dup -> first (k=3 -> 40), name "ADBE Slider Control" (k=25 -> 260),
+        // match_name "ADBE Angle Control" (k=40 -> 410), index 50 -> 500, propertyIndex -> 50.
+        assert_eq!(f64::from_bits(fast.0[0]), 500.0);
+        assert_eq!(f64::from_bits(fast.0[1]), 40.0);
+        assert_eq!(f64::from_bits(fast.0[2]), 260.0);
+        assert_eq!(f64::from_bits(fast.0[3]), 410.0);
+        assert_eq!(f64::from_bits(fast.0[4]), 500.0);
+        assert_eq!(f64::from_bits(fast.0[5]), 50.0);
+        assert_eq!(fast.1.len(), 1);
+    }
+}
+
+#[test]
+fn evaluate_attribute_same_frame_cache_and_invalidation() {
+    let mut s = stage(|b| {
+        for i in 0..30 {
+            let cp = format!("/extra_{i}");
+            b.prim(&cp, PrimType::COMP)
+                .set(&cp, "name", format!("Extra_{i}").as_str())
+                .set(&cp, "width", Value::Int(1920))
+                .set(&cp, "height", Value::Int(1080))
+                .set(
+                    &cp,
+                    "frame_rate",
+                    Value::FrameRate(bae_model::FrameRate::FPS_30),
+                )
+                .prim(&format!("{cp}/layers"), PrimType::FOLDER);
+            let el = b.layer(&cp, "Src", "null");
+            b.set(&el, "transform:rotation", (i + 1) as f64);
+        }
+        let ctrl = b.layer(MAIN, "Ctrl", "null");
+        b.set(&ctrl, "transform:rotation", 10.0);
+        let l1 = b.layer(MAIN, "L1", "null");
+        b.expr(
+            &l1,
+            "transform:rotation",
+            0.0,
+            "thisComp.layer('Ctrl').transform.rotation + comp('Extra_29').layer('Src').transform.rotation + time * 10",
+        );
+        let l2 = b.layer(MAIN, "Rnd", "null");
+        b.expr(&l2, "transform:rotation", 0.0, "Math.random() * 1000");
+        let l3 = b.layer(MAIN, "Bad", "null");
+        b.expr(
+            &l3,
+            "transform:rotation",
+            7.0,
+            "thisComp.layer('NoSuch').transform.rotation",
+        );
+    });
+
+    let l1 = p(&format!("{MAIN}/layers/L1"));
+    let l2 = p(&format!("{MAIN}/layers/Rnd"));
+    let l3 = p(&format!("{MAIN}/layers/Bad"));
+    let ctrl = p(&format!("{MAIN}/layers/Ctrl"));
+
+    let mut ev = Evaluator::new();
+    let t1 = secs(1.0);
+    let t2 = secs(2.0);
+
+    // Same frame repeated lookup matches fresh Evaluator bit-for-bit.
+    let v1a = ev
+        .evaluate_attribute(&s, &l1, "transform:rotation", t1)
+        .unwrap();
+    let v1b = ev
+        .evaluate_attribute(&s, &l1, "transform:rotation", t1)
+        .unwrap();
+    let fresh1 = Evaluator::new()
+        .evaluate_attribute(&s, &l1, "transform:rotation", t1)
+        .unwrap();
+    assert_eq!(v1a, Value::Float(50.0));
+    assert_eq!(v1a, v1b);
+    assert_eq!(v1a, fresh1);
+
+    // Time change invalidates same-frame cache immediately.
+    let v2 = ev
+        .evaluate_attribute(&s, &l1, "transform:rotation", t2)
+        .unwrap();
+    assert_eq!(v2, Value::Float(60.0));
+
+    // Overrides invalidate even when stage.revision() is unchanged.
+    ev.set_overrides(vec![bae_anim::AttrOverride {
+        prim: ctrl.clone(),
+        attr: "transform:rotation".into(),
+        spec: AttrSpec::with_value(Value::Float(100.0)),
+    }]);
+    let v_ov = ev
+        .evaluate_attribute(&s, &l1, "transform:rotation", t2)
+        .unwrap();
+    assert_eq!(v_ov, Value::Float(150.0));
+    ev.set_overrides(Vec::new());
+    let v_back = ev
+        .evaluate_attribute(&s, &l1, "transform:rotation", t2)
+        .unwrap();
+    assert_eq!(v_back, Value::Float(60.0));
+
+    // Stage edit + invalidate refreshes both attr_cache and comp roster.
+    let (_, ev_stage) = s
+        .transact(&AuthorId::new("user:test").unwrap(), "edit", |tx| {
+            tx.apply(Op::SetAttr {
+                path: p("/extra_29/layers/Src"),
+                attr: "transform:rotation".into(),
+                spec: Some(AttrSpec::with_value(Value::Float(50.0))),
+            })
+        })
+        .unwrap();
+    ev.invalidate(&ev_stage);
+    let v_edited = ev
+        .evaluate_attribute(&s, &l1, "transform:rotation", t2)
+        .unwrap();
+    assert_eq!(v_edited, Value::Float(80.0));
+
+    // Untracked expressions (Math.random()) must never serve a stale cached value.
+    let draws: std::collections::HashSet<u64> = (0..12)
+        .map(|_| {
+            ev.evaluate_attribute(&s, &l2, "transform:rotation", t2)
+                .unwrap()
+                .as_f64()
+                .unwrap()
+                .to_bits()
+        })
+        .collect();
+    assert!(
+        draws.len() > 1,
+        "Math.random() returned identical value across 12 calls"
+    );
+
+    // expression_error reports verbatim error message consistently with JS.
+    let err_fast = ev.expression_error(&s, &l3, "transform:rotation", t2);
+    bae_anim::set_compiled_expressions(false);
+    let err_js = Evaluator::new().expression_error(&s, &l3, "transform:rotation", t2);
+    bae_anim::set_compiled_expressions(true);
+    assert!(err_fast.is_some());
+    assert_eq!(err_fast, err_js);
+}
+
+#[test]
+fn evaluate_attribute_skips_caching_large_values() {
+    use std::sync::Arc;
+
+    let make_path = |n: usize, offset: f64| {
+        Arc::new(bae_model::BezierPath {
+            vertices: (0..n).map(|i| [i as f64 + offset, offset]).collect(),
+            in_tangents: vec![[0.0, 0.0]; n],
+            out_tangents: vec![[0.0, 0.0]; n],
+            closed: true,
+            feather: Vec::new(),
+        })
+    };
+
+    // 2,000 vertices * 48 B = 96 KiB (> 64 KiB cap); 64 vertices * 48 B = 3 KiB (<= 64 KiB cap).
+    let big_p0 = make_path(2_000, 0.0);
+    let big_p1 = make_path(2_000, 10.0);
+    let small_p0 = make_path(64, 0.0);
+    let small_p1 = make_path(64, 10.0);
+    let big_floats: Vec<f64> = (0..10_000).map(|i| i as f64 * 0.25).collect(); // 80 KiB
+    let big_string = "x".repeat(70 * 1024); // 70 KiB
+
+    let keyed_path = |p0, p1, expr: Option<&str>| {
+        let mut spec = AttrSpec::default();
+        spec.keyframes
+            .insert(secs(0.0), Keyframe::linear(Value::Bezier(p0)));
+        spec.keyframes
+            .insert(secs(1.0), Keyframe::linear(Value::Bezier(p1)));
+        spec.expression = expr.map(Expression::new);
+        spec
+    };
+
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "L", "null");
+        let masks = format!("{l}/masks");
+        let m_big = format!("{masks}/big");
+        let m_small = format!("{masks}/small");
+        let m_expr = format!("{masks}/expr_big");
+        b.prim(&masks, PrimType::FOLDER)
+            .prim(&m_big, PrimType::MASK)
+            .prim(&m_small, PrimType::MASK)
+            .prim(&m_expr, PrimType::MASK)
+            .spec(
+                &m_big,
+                "path",
+                keyed_path(big_p0.clone(), big_p1.clone(), None),
+            )
+            .spec(&m_small, "path", keyed_path(small_p0, small_p1, None))
+            .spec(&m_expr, "path", keyed_path(big_p0, big_p1, Some("value")))
+            .set(&l, "small_floats", Value::FloatList(vec![1.0, 2.0, 3.0]))
+            .set(&l, "custom_floats", Value::FloatList(big_floats))
+            .set(&l, "custom_text", Value::String(big_string));
+    });
+
+    let layer = p(&format!("{MAIN}/layers/L"));
+    let m_big = p(&format!("{MAIN}/layers/L/masks/big"));
+    let m_small = p(&format!("{MAIN}/layers/L/masks/small"));
+    let m_expr = p(&format!("{MAIN}/layers/L/masks/expr_big"));
+    let t = secs(0.5);
+
+    let mut ev = Evaluator::new();
+
+    // Small interpolated path stays cached: AttrCache holds a second strong reference
+    // and same-frame rereads return the exact same Arc allocation.
+    let Value::Bezier(small_a) = ev.evaluate_attribute(&s, &m_small, "path", t).unwrap() else {
+        panic!("expected Bezier");
+    };
+    assert_eq!(Arc::strong_count(&small_a), 2);
+    let Value::Bezier(small_b) = ev.evaluate_attribute(&s, &m_small, "path", t).unwrap() else {
+        panic!("expected Bezier");
+    };
+    assert!(Arc::ptr_eq(&small_a, &small_b));
+
+    // Large interpolated and expression-evaluated paths skip AttrCache: caller owns the
+    // sole strong reference while getting bit-for-bit identical values to a fresh Evaluator.
+    for mp in [&m_big, &m_expr] {
+        let Value::Bezier(big_a) = ev.evaluate_attribute(&s, mp, "path", t).unwrap() else {
+            panic!("expected Bezier");
+        };
+        assert_eq!(Arc::strong_count(&big_a), 1, "{mp} should not stay cached");
+        let big_fresh = Evaluator::new()
+            .evaluate_attribute(&s, mp, "path", t)
+            .unwrap();
+        assert_eq!(Value::Bezier(big_a), big_fresh);
+    }
+
+    // FloatList (any size) and large non-Arc String skip caching and match uncached evaluation.
+    for attr in ["small_floats", "custom_floats", "custom_text"] {
+        let v1 = ev.evaluate_attribute(&s, &layer, attr, t).unwrap();
+        let v2 = ev.evaluate_attribute(&s, &layer, attr, t).unwrap();
+        let fresh = Evaluator::new()
+            .evaluate_attribute(&s, &layer, attr, t)
+            .unwrap();
+        assert_eq!(v1, fresh, "{attr} first read mismatch");
+        assert_eq!(v2, fresh, "{attr} reread mismatch");
+    }
+}

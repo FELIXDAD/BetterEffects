@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use bae_model::{
     AttrSpec, BezierPath, FrameRate, LayerKind, PrimPath, PrimType, PrimView, SoloGroup, Stage,
@@ -953,6 +953,7 @@ pub(crate) struct CompiledLayer {
     pub(crate) transform: CompiledTransform,
     pub(crate) masks: Vec<CompiledMask>,
     pub(crate) effects: Vec<CompiledEffect>,
+    effect_index: OnceLock<Arc<EffectIndex>>,
     layer_styles: Option<CompiledEffect>,
     /// Layer markers, by layer time (expressions' `thisLayer.marker`).
     pub(crate) markers: Arc<[CompiledMarker]>,
@@ -985,6 +986,39 @@ pub(crate) struct CompiledLayer {
     pub(crate) essential: Vec<(String, Prop)>,
     /// What its comp publishes, in list order (a pre-comp layer).
     pub(crate) published: Vec<Published>,
+}
+
+/// Layers with more effects than this build [`EffectIndex`] lazily on first lookup;
+/// smaller layers scan linearly with zero heap allocation.
+const EFFECT_INDEX_THRESHOLD: usize = 8;
+
+/// Lazy O(1) lookup index for a layer's effects by path and AE name precedence
+/// (`name` -> `elsewhere` -> `match_name`).
+#[derive(Debug)]
+struct EffectIndex {
+    by_path: FxHashMap<Box<str>, usize>,
+    by_name: FxHashMap<Box<str>, usize>,
+}
+
+impl EffectIndex {
+    fn build(effects: &[CompiledEffect]) -> Self {
+        let mut by_path = FxHashMap::with_capacity_and_hasher(effects.len(), Default::default());
+        let mut by_name =
+            FxHashMap::with_capacity_and_hasher(effects.len() * 2, Default::default());
+        for (i, e) in effects.iter().enumerate() {
+            by_path.entry(Box::from(e.path.as_str())).or_insert(i);
+            by_name.entry(Box::from(e.name.as_str())).or_insert(i);
+        }
+        for (i, e) in effects.iter().enumerate() {
+            for name in &e.elsewhere {
+                by_name.entry(Box::from(name.as_str())).or_insert(i);
+            }
+        }
+        for (i, e) in effects.iter().enumerate() {
+            by_name.entry(Box::from(e.match_name.as_str())).or_insert(i);
+        }
+        Self { by_path, by_name }
+    }
 }
 
 /// A pre-comp layer an evaluation of a comp is for, its time and the comp it
@@ -1990,6 +2024,7 @@ fn compile_layer(
         transform,
         masks,
         effects,
+        effect_index: OnceLock::new(),
         layer_styles,
         markers: compile_markers(
             stage,
@@ -3382,6 +3417,12 @@ pub struct Evaluator {
     /// Project settings and items for expressions (`colorDepth`, `footage()`);
     /// rebuilt after an edit of one, and when there are others.
     project: Option<Project>,
+    /// Cached compiled comp roster and project info for [`Self::expression_scope`],
+    /// keyed by `stage.revision()`. Cleared on [`Self::mark_stale`] and [`Self::clear`].
+    roster: Option<CachedRoster>,
+    /// Single-frame cache for [`Self::evaluate_attribute`] at one `(stage.revision(), time)`.
+    /// Cleared on frame change, edits, overrides, or image samples.
+    attr_cache: AttrCache,
     /// Layer pixels for `sampleImage`, filled by the renderer that shares it.
     samples: Option<Arc<crate::ImageSamples>>,
     /// Values shown before they are committed ([`Evaluator::set_overrides`]).
@@ -3418,6 +3459,99 @@ pub struct OnlySeen {
 /// Evaluations [`Evaluator::evaluate_comp_shared`] keeps, one per comp.
 const KEPT_EVALUATIONS: usize = 4;
 
+/// Cached comp roster and project info shared across [`Evaluator::expression_scope`] calls
+/// while the stage revision and overrides stay unchanged.
+#[derive(Debug)]
+struct CachedRoster {
+    revision: u64,
+    comps: Arc<expr::Comps>,
+    project: Arc<expr::ProjectInfo>,
+}
+
+/// Upper bound on estimated heap bytes for a single [`Value`] kept in
+/// [`AttrCache`]. Larger values (such as multi-megabyte mask paths or opaque
+/// byte blobs) skip caching so they neither pin freshly interpolated paths nor
+/// deep-copy large buffers until the frame changes.
+const MAX_CACHED_VALUE_BYTES: usize = 64 * 1024;
+
+fn should_cache_value(v: &Value) -> bool {
+    let bytes = match v {
+        // `FloatList` is an unshared `Vec<f64>`: caching it would deep-copy
+        // the entire vector on the first read (and again on every cache hit).
+        Value::FloatList(_) => return false,
+        Value::String(s) | Value::Enum(s) => s.len(),
+        Value::Bytes(b) => b.len(),
+        Value::Bezier(p) => p
+            .vertices
+            .len()
+            .saturating_add(p.in_tangents.len())
+            .saturating_add(p.out_tangents.len())
+            .saturating_mul(std::mem::size_of::<[f64; 2]>())
+            .saturating_add(
+                p.feather
+                    .len()
+                    .saturating_mul(std::mem::size_of::<bae_model::FeatherPoint>()),
+            ),
+        Value::TextDocument(d) => {
+            d.text
+                .len()
+                .saturating_add(d.runs.len().saturating_mul(std::mem::size_of::<
+                    bae_model::StyleRun<bae_model::TextStyle>,
+                >()))
+                .saturating_add(d.paragraphs.len().saturating_mul(std::mem::size_of::<
+                    bae_model::StyleRun<bae_model::ParagraphStyle>,
+                >()))
+        }
+        Value::Float(_)
+        | Value::Int(_)
+        | Value::Bool(_)
+        | Value::Vec2(_)
+        | Value::Vec3(_)
+        | Value::Color(_)
+        | Value::AssetRef(_)
+        | Value::PrimRef(_)
+        | Value::Time(_)
+        | Value::FrameRate(_) => 0,
+    };
+    bytes <= MAX_CACHED_VALUE_BYTES
+}
+
+/// Single-frame cache for [`Evaluator::evaluate_attribute`] results.
+#[derive(Debug, Default)]
+struct AttrCache {
+    revision: u64,
+    time: Time,
+    valid: bool,
+    values: FxHashMap<PrimPath, FxHashMap<Box<str>, Value>>,
+}
+
+impl AttrCache {
+    fn clear(&mut self) {
+        self.valid = false;
+        self.values.clear();
+    }
+
+    fn get(&self, revision: u64, time: Time, prim: &PrimPath, attr: &str) -> Option<&Value> {
+        if !self.valid || self.revision != revision || self.time != time {
+            return None;
+        }
+        self.values.get(prim)?.get(attr)
+    }
+
+    fn insert(&mut self, revision: u64, time: Time, prim: &PrimPath, attr: &str, value: Value) {
+        if !self.valid || self.revision != revision || self.time != time {
+            self.values.clear();
+            self.revision = revision;
+            self.time = time;
+            self.valid = true;
+        }
+        self.values
+            .entry(prim.clone())
+            .or_default()
+            .insert(Box::from(attr), value);
+    }
+}
+
 /// An evaluation [`Evaluator::evaluate_comp_shared`] keeps, and what changed
 /// since.
 #[derive(Debug)]
@@ -3448,6 +3582,7 @@ impl Evaluator {
     pub fn set_image_samples(&mut self, samples: Option<Arc<crate::ImageSamples>>) {
         self.samples = samples;
         self.last.clear();
+        self.attr_cache.clear();
     }
 
     /// From now on pre-comps nobody sees are not evaluated: [`EvaluatedComp::unseen`]. For
@@ -3559,6 +3694,8 @@ impl Evaluator {
     /// Moves the compiled comps `changes` touch to [`Self::stale`] (when they
     /// stay inside some of their layers) or drops them.
     fn mark_stale(&mut self, changes: &[bae_model::Change]) {
+        self.roster = None;
+        self.attr_cache.clear();
         for last in &mut self.last {
             last.edited = true;
             let compiled = self
@@ -4285,24 +4422,48 @@ impl Evaluator {
         stage: &Stage,
         compiled: &Arc<CompiledComp>,
     ) -> (expr::Scope, usize) {
-        let mut comps = self.all_comps(stage);
-        let id = match comps.iter().position(|c| Arc::ptr_eq(c, compiled)) {
-            Some(i) => i,
+        let rev = stage.revision();
+        let cacheable = !stage.in_step() && stage.attached_projects().next().is_none();
+        let (comps, project) = if cacheable
+            && let Some(roster) = self.roster.as_ref()
+            && roster.revision == rev
+        {
+            (roster.comps.clone(), roster.project.clone())
+        } else {
+            let comps = expr::Comps::new(self.all_comps(stage));
+            let of = (
+                stage.prims_of(&PrimType::PROJECT),
+                stage.prims_of(&PrimType::ASSET),
+            );
+            let project = match self.project.take().filter(|p| p.is_of(&of)) {
+                Some(project) => project,
+                None => Project::new(stage, of),
+            };
+            let project = self.project.insert(project).info.clone();
+            if cacheable {
+                self.roster = Some(CachedRoster {
+                    revision: rev,
+                    comps: comps.clone(),
+                    project: project.clone(),
+                });
+            }
+            (comps, project)
+        };
+        let (comps, id) = match comps
+            .by_path
+            .get(&compiled.path)
+            .copied()
+            .filter(|&i| Arc::ptr_eq(&comps.list[i], compiled))
+        {
+            Some(i) => (comps, i),
             None => {
-                comps.push(compiled.clone());
-                comps.len() - 1
+                let mut list = comps.list.clone();
+                list.push(compiled.clone());
+                let id = list.len() - 1;
+                (expr::Comps::new(list), id)
             }
         };
-        let of = (
-            stage.prims_of(&PrimType::PROJECT),
-            stage.prims_of(&PrimType::ASSET),
-        );
-        let project = match self.project.take().filter(|p| p.is_of(&of)) {
-            Some(project) => project,
-            None => Project::new(stage, of),
-        };
-        let project = self.project.insert(project).info.clone();
-        let scope = expr::Scope::new(comps)
+        let scope = expr::Scope::from_comps(comps)
             .with_project(project)
             .with_samples(self.samples.clone());
         (scope, id)
@@ -4343,7 +4504,7 @@ impl Evaluator {
                 if c1 != id {
                     continue;
                 }
-                let path = r.comps[c2].layers[l2].path.clone();
+                let path = r.comps.list[c2].layers[l2].path.clone();
                 let deps = &mut out.layers[l1].depends_on;
                 if !deps.contains(&path) {
                     deps.push(path);
@@ -4442,22 +4603,67 @@ impl Evaluator {
         time: Time,
         trace: bool,
     ) -> Result<(Value, Vec<crate::ExprRead>), EvalError> {
+        let rev = stage.revision();
+        let cacheable = !trace
+            && self.frame_reads.is_none()
+            && !stage.in_step()
+            && stage.attached_projects().next().is_none()
+            && !self.samples.as_ref().is_some_and(|s| s.is_waiting());
+        if cacheable && let Some(v) = self.attr_cache.get(rev, time, prim, attr) {
+            return Ok((v.clone(), Vec::new()));
+        }
         let own = || crate::ExprRead::attr(prim.clone(), attr, Some(time));
         let view = stage
             .prim(prim)
             .ok_or_else(|| EvalError::NoSuchPrim(prim.clone()))?;
-        let local = match enclosing_layer(stage, prim) {
+        let enclosing = enclosing_layer(stage, prim);
+        let spec = with_overrides(&self.overrides, || spec_of(&view, attr));
+        let has_expr = spec
+            .as_ref()
+            .and_then(|s| s.expression.as_ref())
+            .is_some_and(|e| e.enabled && !e.source.trim().is_empty());
+        if has_expr && let Some((layer, comp)) = enclosing {
+            let spec = spec.as_deref().expect("checked");
+            let (v, mut reads, untracked) = self.evaluate_expression_attribute(
+                stage,
+                &comp,
+                &layer,
+                prim,
+                attr,
+                time,
+                || {
+                    Prop::from_spec(spec, &view, attr)
+                        .map(|prop| prop.shared(crate::effect_params::share(&view, attr)))
+                },
+                trace,
+            );
+            if cacheable
+                && !untracked
+                && !self.samples.as_ref().is_some_and(|s| s.is_waiting())
+                && should_cache_value(&v)
+            {
+                self.attr_cache.insert(rev, time, prim, attr, v.clone());
+            }
+            if trace {
+                let own = own();
+                if let Err(i) = reads.binary_search(&own) {
+                    reads.insert(i, own);
+                }
+            }
+            return Ok((v, reads));
+        }
+        let local = match &enclosing {
             Some((layer, comp)) => {
-                let lv = stage.prim(&layer).expect("enclosing layer exists");
+                let lv = stage.prim(layer).expect("enclosing layer exists");
                 let duration = stage
-                    .prim(&comp)
+                    .prim(comp)
                     .map_or(Time::from_seconds(10.0), |cv| comp_duration(&cv));
                 layer_timing(&lv, duration).layer_time(time)
             }
             None => time,
         };
         let prim_type = view.prim_type();
-        let prop = match with_overrides(&self.overrides, || spec_of(&view, attr)) {
+        let prop = match spec {
             Some(spec) => Prop::from_spec(&spec, &view, attr)
                 .map(|prop| prop.shared(crate::effect_params::share(&view, attr))),
             None => None,
@@ -4467,18 +4673,6 @@ impl Evaluator {
             prim: prim.clone(),
             attr: attr.to_owned(),
         })?;
-        if let (Prop::Expr(_), Some((layer, comp))) = (&prop, enclosing_layer(stage, prim)) {
-            let (v, mut reads) = self.evaluate_expression_attribute(
-                stage, &comp, &layer, prim, attr, time, &prop, trace,
-            );
-            if trace {
-                let own = own();
-                if let Err(i) = reads.binary_search(&own) {
-                    reads.insert(i, own);
-                }
-            }
-            return Ok((v, reads));
-        }
         let cx = Cx {
             comp: 0,
             layer: 0,
@@ -4486,8 +4680,12 @@ impl Evaluator {
             lt: local,
             js: None,
         };
+        let value = prop.sample(&cx);
+        if cacheable && should_cache_value(&value) {
+            self.attr_cache.insert(rev, time, prim, attr, value.clone());
+        }
         let reads = if trace { vec![own()] } else { Vec::new() };
-        Ok((prop.sample(&cx), reads))
+        Ok((value, reads))
     }
 
     /// The error `attr`'s enabled expression on `prim` gives at comp time
@@ -4515,12 +4713,23 @@ impl Evaluator {
     ) -> Option<crate::AttrError> {
         let view = stage.prim(prim)?;
         let spec = spec_of(&view, attr)?;
-        spec.expression.as_ref().filter(|e| e.enabled)?;
+        spec.expression
+            .as_ref()
+            .filter(|e| e.enabled && !e.source.trim().is_empty())?;
         let (layer, comp) = enclosing_layer(stage, prim)?;
-        let prop =
-            Prop::from_spec(&spec, &view, attr)?.shared(crate::effect_params::share(&view, attr));
-        let (_, result) =
-            self.run_expression_attribute(stage, &comp, &layer, prim, attr, time, &prop, false);
+        let (_, result) = self.run_expression_attribute(
+            stage,
+            &comp,
+            &layer,
+            prim,
+            attr,
+            time,
+            || {
+                Prop::from_spec(&spec, &view, attr)
+                    .map(|prop| prop.shared(crate::effect_params::share(&view, attr)))
+            },
+            false,
+        );
         result?
             .errors
             .into_iter()
@@ -4539,17 +4748,18 @@ impl Evaluator {
         prim: &PrimPath,
         attr: &str,
         time: Time,
-        fallback: &Prop,
+        fallback: impl FnOnce() -> Option<Prop>,
         trace: bool,
-    ) -> (Value, Vec<crate::ExprRead>) {
+    ) -> (Value, Vec<crate::ExprRead>, bool) {
         let (v, result) =
             self.run_expression_attribute(stage, comp, layer, prim, attr, time, fallback, trace);
+        let untracked = result.as_ref().is_none_or(|r| r.untracked);
         if let Some(frame) = &mut self.frame_reads {
             frame.unknown |= result
                 .as_ref()
                 .is_none_or(|r| r.untracked || !r.errors.is_empty());
         }
-        (v, result.map(|r| r.reads).unwrap_or_default())
+        (v, result.map(|r| r.reads).unwrap_or_default(), untracked)
     }
 
     /// [`Self::evaluate_expression_attribute`] with what the scope reported.
@@ -4562,20 +4772,22 @@ impl Evaluator {
         prim: &PrimPath,
         attr: &str,
         time: Time,
-        fallback: &Prop,
+        fallback: impl FnOnce() -> Option<Prop>,
         trace: bool,
     ) -> (Value, Option<expr::ScopeResult>) {
         let Ok(compiled) = self.compiled(stage, comp) else {
-            let v = fallback.sample(&Cx {
-                comp: 0,
-                layer: 0,
-                ct: time,
-                lt: time,
-                js: None,
+            let v = fallback().map_or(Value::Float(0.0), |prop| {
+                prop.sample(&Cx {
+                    comp: 0,
+                    layer: 0,
+                    ct: time,
+                    lt: time,
+                    js: None,
+                })
             });
             return (v, None);
         };
-        let index = compiled.layers.iter().position(|l| &l.path == layer);
+        let index = compiled.places.get(layer).copied();
         let (scope, id) = self.expression_scope(stage, &compiled);
         let scope = if trace { scope.traced() } else { scope };
         let (v, result) = expr::with_scope(scope, || {
@@ -4584,9 +4796,20 @@ impl Evaluator {
                     Some(i) => (i, compiled.layers[i].timing.layer_time(time)),
                     None => (0, time),
                 };
-                let prop = index
+                let existing = index
                     .and_then(|i| compiled.layers[i].find_prop(prim.as_str(), attr))
-                    .unwrap_or(fallback);
+                    .filter(|p| matches!(p, Prop::Expr(_)));
+                let owned_fallback;
+                let prop = match existing {
+                    Some(p) => p,
+                    None => match fallback() {
+                        Some(p) => {
+                            owned_fallback = p;
+                            &owned_fallback
+                        }
+                        None => return Value::Float(0.0),
+                    },
+                };
                 let cx = Cx {
                     comp: id,
                     layer: li,
@@ -4618,6 +4841,8 @@ impl Evaluator {
         self.last.clear();
         self.instances.clear();
         self.project = None;
+        self.roster = None;
+        self.attr_cache.clear();
         if let Some(s) = &self.samples {
             s.clear();
         }
@@ -4720,10 +4945,59 @@ impl CompiledPrim {
 }
 
 impl CompiledLayer {
+    fn effect_index(&self) -> Option<&EffectIndex> {
+        if self.effects.len() <= EFFECT_INDEX_THRESHOLD {
+            return None;
+        }
+        Some(
+            self.effect_index
+                .get_or_init(|| Arc::new(EffectIndex::build(&self.effects))),
+        )
+    }
+
+    /// Look up an effect of this layer by prim path (0-based index and effect).
+    pub(crate) fn effect_by_path(&self, prim: &str) -> Option<(usize, &CompiledEffect)> {
+        if let Some(idx) = self.effect_index() {
+            let &i = idx.by_path.get(prim)?;
+            return Some((i, &self.effects[i]));
+        }
+        self.effects
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.path.as_str() == prim)
+    }
+
+    /// Look up an effect of this layer by AE name precedence (`name` -> `elsewhere` ->
+    /// `match_name`), returning its 0-based index and effect.
+    pub(crate) fn effect_by_name(&self, name: &str) -> Option<(usize, &CompiledEffect)> {
+        if let Some(idx) = self.effect_index() {
+            let &i = idx.by_name.get(name)?;
+            return Some((i, &self.effects[i]));
+        }
+        self.effects
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.name == name)
+            .or_else(|| {
+                self.effects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, e)| e.elsewhere.iter().any(|n| n == name))
+            })
+            .or_else(|| {
+                self.effects
+                    .iter()
+                    .enumerate()
+                    .find(|(_, e)| e.match_name == name)
+            })
+    }
+
     /// How an expression sees property `attr` of `prim`, if as a share.
     pub(crate) fn share(&self, prim: &str, attr: &str) -> Option<Share> {
-        let shares = || self.effects.iter().filter(|e| !e.shares.is_empty());
-        let effect = shares().find(|e| e.path.as_str() == prim)?;
+        let (_, effect) = self.effect_by_path(prim)?;
+        if effect.shares.is_empty() {
+            return None;
+        }
         Some(effect.shares.iter().find(|(a, _)| a == attr)?.1)
     }
 
@@ -4811,12 +5085,11 @@ impl CompiledLayer {
                 _ => None,
             };
         }
-        if let Some(e) = self
-            .effects
-            .iter()
-            .chain(&self.layer_styles)
-            .find(|e| e.path.as_str() == prim)
-        {
+        if let Some(e) = self.effect_by_path(prim).map(|(_, e)| e).or_else(|| {
+            self.layer_styles
+                .as_ref()
+                .filter(|e| e.path.as_str() == prim)
+        }) {
             if attr == bae_model::effect::OPACITY_ATTR {
                 return Some(&e.opacity);
             }
@@ -5352,5 +5625,74 @@ mod sharing {
         };
         let event = set(&mut stage, "/c/layers/b", "transform:rotation", expression);
         assert!(!same(&compiled(&stage, Some(&event))));
+    }
+
+    #[test]
+    fn attr_cache_skips_float_lists_and_large_paths() {
+        use bae_model::{AuthorId, Op};
+
+        let make_path = |n: usize| {
+            Arc::new(BezierPath {
+                vertices: vec![[1.0, 2.0]; n],
+                in_tangents: vec![[0.0, 0.0]; n],
+                out_tangents: vec![[0.0, 0.0]; n],
+                closed: true,
+                feather: Vec::new(),
+            })
+        };
+
+        let author = AuthorId::new("user:test").unwrap();
+        let mut stage = Stage::new();
+        stage
+            .transact(&author, "setup", |tx| {
+                for (path, ty) in [
+                    ("/c", PrimType::COMP),
+                    ("/c/layers", PrimType::FOLDER),
+                    ("/c/layers/a", PrimType::LAYER),
+                ] {
+                    tx.apply(Op::CreatePrim {
+                        path: PrimPath::new(path)?,
+                        specifier: Default::default(),
+                        prim_type: Some(ty),
+                        index: None,
+                    })?;
+                }
+                for (attr, val) in [
+                    ("scalar", Value::Float(42.0)),
+                    ("small_path", Value::Bezier(make_path(64))),
+                    ("large_path", Value::Bezier(make_path(2_000))),
+                    ("small_floats", Value::FloatList(vec![1.0, 2.0, 3.0])),
+                    ("large_floats", Value::FloatList(vec![0.5; 10_000])),
+                ] {
+                    tx.apply(Op::SetAttr {
+                        path: PrimPath::new("/c/layers/a")?,
+                        attr: attr.into(),
+                        spec: Some(AttrSpec::with_value(val)),
+                    })?;
+                }
+                Ok::<_, bae_model::ModelError>(())
+            })
+            .unwrap();
+
+        let layer = PrimPath::new("/c/layers/a").unwrap();
+        let t = Time::from_seconds(0.5);
+        let rev = stage.revision();
+        let mut ev = Evaluator::new();
+
+        for attr in [
+            "scalar",
+            "small_path",
+            "large_path",
+            "small_floats",
+            "large_floats",
+        ] {
+            ev.evaluate_attribute(&stage, &layer, attr, t).unwrap();
+        }
+
+        assert!(ev.attr_cache.get(rev, t, &layer, "scalar").is_some());
+        assert!(ev.attr_cache.get(rev, t, &layer, "small_path").is_some());
+        assert!(ev.attr_cache.get(rev, t, &layer, "large_path").is_none());
+        assert!(ev.attr_cache.get(rev, t, &layer, "small_floats").is_none());
+        assert!(ev.attr_cache.get(rev, t, &layer, "large_floats").is_none());
     }
 }
