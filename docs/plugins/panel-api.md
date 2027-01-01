@@ -4,7 +4,7 @@
 
 从 BetterEffects 0.2.18 开始，网页面板可用 API 1.2。面板在「窗口 ▸ 扩展」里打开，可以停靠或浮动。Windows 用 WebView2，macOS 用 WKWebView。网页入口是扩展包内的 HTML，脚本用 `<script src="panel.js"></script>` 引入。宿主提供 `window.bae`。没有 Node.js、CEP 对象或宿主原生代码入口。
 
-按[本地打包与安装说明](market.md)装好示例后，在「窗口 ▸ 扩展」里按清单中的英文标题打开。示例界面提供中文和英文。宿主只加载已安装的网页面板，工程目录和 `BAE_PLUGIN_PATH` 中的网页不会执行。
+按[本地打包与安装说明](market.md)装好示例后，在「窗口 ▸ 扩展」里按下表的标题打开。示例把英文名称和说明写在 `bae-plugin.toml`，把中文翻译放在 `locales/zh-CN.toml` 的 `[plugin]` 和 `[panel.<id>]` 中。宿主只加载已安装的网页面板，工程目录和 `BAE_PLUGIN_PATH` 中的网页不会执行。
 
 | 菜单标题 | 最低版本 | 试一试 |
 |---|---|---|

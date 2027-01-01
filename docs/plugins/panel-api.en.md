@@ -4,7 +4,7 @@
 
 Choose **Window ▸ Extensions** to open a panel. You can dock it or let it float. Windows uses WebView2 and macOS uses WKWebView. Put the HTML entry point and scripts in the extension package. Load JavaScript with `<script src="panel.js"></script>`. The host provides `window.bae`. Panels have no Node.js, CEP objects or entry point for native code.
 
-Follow the [market guide](market.en.md) to package and install an example locally, then choose its English title from **Window ▸ Extensions**. The controls support English and Chinese. Only installed extensions can open web panels. BAE does not run pages found in the project directory or on `BAE_PLUGIN_PATH`.
+Follow the [market guide](market.en.md) to package and install an example locally, then choose its title from **Window ▸ Extensions**. The examples keep English names and descriptions in `bae-plugin.toml` and Chinese translations under `[plugin]` and `[panel.<id>]` in `locales/zh-CN.toml`. Only installed extensions can open web panels. BAE does not run pages found in the project directory or on `BAE_PLUGIN_PATH`.
 
 | Menu title | Minimum versions | Try it |
 |---|---|---|
