@@ -1,0 +1,21 @@
+name: Physics Drop compatibility
+on:
+  push:
+    branches: [tmp/market018-compat]
+permissions:
+  contents: read
+jobs:
+  compat:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/market
+          persist-credentials: false
+      - run: python tools/market/backwards.py compat
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: entry
+          path: candidate/
