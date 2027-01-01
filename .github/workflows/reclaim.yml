@@ -1,0 +1,56 @@
+name: Compare ScriptUI control changes with dev on the same Windows runner
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-windows*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 82
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install || rustup show
+          cp tools/ci/measure.py "$RUNNER_TEMP/"
+          mkdir results
+          fixed=$(git rev-parse HEAD^)
+          base=$(git rev-parse HEAD^^)
+          git diff --stat "$base" "$fixed" |tee results/changes.txt
+          git diff --name-only "$base" "$fixed" >results/paths.txt
+          printf '%s\n' crates/bae-script/src/callbacks.rs crates/bae-script/src/scriptui.js crates/bae-script/tests/scripts.rs crates/bae-ui-motion/src/scriptui.rs |diff -u - results/paths.txt
+          echo "FIXED=$fixed" >> "$GITHUB_ENV"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          rustc -Vv >results/compiler.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Compare release app and runner together on the same machine
+        run: |
+          set -euo pipefail
+          python -u "$RUNNER_TEMP/measure.py" fixed "$FIXED"
+          python -u "$RUNNER_TEMP/measure.py" base "$BASE"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-controls-executables
+          path: dist/
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paired-controls-sizes
+          path: results
+          retention-days: 3
+          if-no-files-found: error
