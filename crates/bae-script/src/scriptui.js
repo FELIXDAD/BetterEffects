@@ -233,10 +233,10 @@
   });
   // As if the user did it: a click on a checkbox or radio button changes it first (AE 26.2.1).
   Control.prototype.notify = function (event) {
-    if (!event) event = /^(button|iconbutton|custombutton|checkbox|radiobutton)$/.test(this.type) ? "onClick" : "onChange";
+    if (!event) event = /^(button|iconbutton|custombutton|checkbox|radiobutton)$/i.test(this.type) ? "onClick" : "onChange";
     if (event === "onClick" && this.type === "checkbox") this.value = !this.value;
     else if (event === "onClick" && this.type === "radiobutton") pick(this);
-    else if (event === "onChange" && /^(button|iconbutton|custombutton|checkbox|radiobutton)$/.test(this.type)) return;
+    else if (event === "onChange" && /^(button|iconbutton|custombutton|checkbox|radiobutton)$/i.test(this.type)) return;
     if (typeof this[event] === "function") this[event]();
     if (event === "onClick") listen(this, "click", g.ScriptUI.environment.keyboardState);
   };
@@ -542,15 +542,21 @@
   };
   Control.prototype.add = function (type, bounds, text, options, maximum) {
     if (typeof type === "string" && type.indexOf("{") >= 0) return resource(this, type);
-    type = String(type).toLowerCase();
+    var spelling = String(type);
+    type = spelling.toLowerCase();
     if (type === "item" || type === "node" || type === "separator") return addItem(this, type, bounds, text);
     if (!CONTROLS.test(type)) throw new Error("unknown ScriptUI control " + type);
     var picture = type === "iconbutton" || type === "image";
     var child = Object.create(classes[type].prototype);
     Control.call(child, type, this, picture ? "" : text, options);
+    if (classes[type] === Custom) {
+      child._custom = type;
+      child.type = spelling;
+    }
     if (picture) child.image = text;
     if (bounds) child.bounds = bounds;
-    if (type === "slider" || type === "scrollbar" || type === "progressbar" || type === "customboundedvalue") {
+    if (type === "customboundedvalue") child.maxvalue = 1;
+    if (type === "slider" || type === "scrollbar" || type === "progressbar") {
       child.value = Number(text) || 0;
       child.minvalue = Number(options) || 0;
       child.maxvalue = maximum === undefined ? 100 : Number(maximum);
@@ -605,16 +611,17 @@
     return more && c.text !== "" ? [size[0], size[1] + more] : size;
   }
   function usual(c, w) {
-    switch (c.type) {
+    switch (c._custom || c.type) {
       case "button": return [Math.max(80, w + 28), 31];
       case "iconbutton": return [37, 37];
-      case "custombutton": return [w ? w + 28 : 24, 24];
-      case "image": case "customview": return [0, 0];
+      case "custombutton": return [10, 29];
+      case "customboundedvalue": case "customview": return [10, 10];
+      case "image": return [0, 0];
       case "checkbox": case "radiobutton": return [w + 28, 23];
       case "edittext":
         var chars = c.characters || c.properties.characters;
         return c.properties.multiline ? [w + 32, 62] : [chars ? Math.round(chars * 6.4) + 22 : w ? w + 13 : 31, 27];
-      case "slider": case "progressbar": case "customboundedvalue": return [100, 17];
+      case "slider": case "progressbar": return [100, 17];
       case "scrollbar": return [120, 16];
       case "dropdownlist": return [Math.max(42, 33 + Math.max.apply(null, [0].concat(c.items.map(function (i) { return textWidth(i.text); })))), 27];
       case "listbox": case "treeview":
@@ -891,7 +898,7 @@
   var CONTAINERS = /^(dialog|palette|window|panel|tabbedpanel|tab|group)$/;
   // The controls where the last layout or the script put them. What neither has reached has no
   // place, and is not shown.
-  function snapshot(node, nodes) {
+  function snapshot(node, nodes, deferDrawing) {
     nodes[node.id] = node;
     var box = boxOf(node);
     var listeners = node._listeners || {}, gr = node._graphics;
@@ -899,13 +906,15 @@
     var tabs = node.type === "tabbedpanel", tree = node.type === "treeview";
     var items = tabs ? node.children : tree ? rows(node, true) : node.items;
     var selection = node.selection;
-    var draw = drawn(node, box);
+    // Keep an already shown palette closable while delivering the startup
+    // error. The next pointer event can ask for its custom drawing again.
+    var draw = deferDrawing && typeof node.onDraw === "function" ? [{ os: true }] : drawn(node, box);
     // A list with more than one column: how wide they are, and their titles where they show.
     var columns = !tree && props.numberOfColumns > 1 ? { widths: node.columnWidths || props.columnWidths || null,
       titles: props.showHeaders ? [].concat(props.columnTitles || []).map(String) : null } : null;
     function asks(name) { return typeof node[name] === "function"; }
     function heard(type) { return !!(listeners[type] && listeners[type].length); }
-    return {id: node.id, type: node.type, text: String(node.text), enabled: !!node.enabled, draw: draw,
+    return {id: node.id, type: node._custom || node.type, text: String(node.text), enabled: !!node.enabled, draw: draw,
       value: node.value, min: node.minvalue, max: node.maxvalue,
       items: items.map(function (i) {
         if (i.type === "separator") return null;
@@ -934,7 +943,7 @@
       keys: heard("keydown") || heard("keyup"), focus: node.active && node.window._focus || null,
       activates: asks("onActivate") || asks("onDeactivate"), enters: asks("onEnterKey"), doubles: asks("onDoubleClick"),
       children: node.children.filter(function (c) { return c.visible && (tabs ? c === node.selection : c._box || c._bounds); })
-        .map(function (c) { return snapshot(c, nodes); })
+        .map(function (c) { return snapshot(c, nodes, deferDrawing); })
     };
   }
   // The image sources the host has not had yet ({number: source}).
@@ -972,9 +981,10 @@
     root.visible = true;
     if (error === undefined) error = null;
     while (open()) {
-      var nodes = {}, tree = snapshot(root, nodes);
+      var deferDrawing = error !== null;
+      var nodes = {}, tree = snapshot(root, nodes, deferDrawing);
       var others = palettes.concat(docked && docked.visible ? [docked] : []).filter(function (w) { return w !== root; });
-      if (others.length) tree.others = others.map(function (w) { return snapshot(w, nodes); });
+      if (others.length) tree.others = others.map(function (w) { return snapshot(w, nodes, deferDrawing); });
       tree.images = newImages();
       // A callback error is reported for that event; the window stays usable, as in AE.
       if (error !== null) { tree.error = error; error = null; }
@@ -1010,6 +1020,25 @@
         }
         continue;
       }
+      // On a custom surface, click is a listener event before mouseup.
+      // Only a custom button invokes the onClick method.
+      if (event.kind === "onClick" && (c._custom === "customview" || c._custom === "customboundedvalue")) {
+        var held = c._pressed;
+        c._pressed = false;
+        try {
+          listen(c, "click", g.ScriptUI.environment.keyboardState, event.value);
+          if (held) listen(c, "mouseup", g.ScriptUI.environment.keyboardState, event.value);
+        } catch (e) {
+          if (!open()) throw e;
+          error = describe(e);
+        }
+        continue;
+      }
+      // AE 26.2.1: on a custom button with an onClick method, a completed
+      // press goes straight from mousedown to that method. Don't also send
+      // mouseup and click to listeners. A release outside still gets mouseup.
+      var customAction = event.kind === "onClick" && c._custom === "custombutton" && typeof c.onClick === "function";
+      if (customAction) c._pressed = false;
       if (event.kind === "onClick" && c._pressed) {
         c._pressed = false;
         try { listen(c, "mouseup", g.ScriptUI.environment.keyboardState); } catch (e) { error = describe(e); }
@@ -1040,7 +1069,7 @@
       if (event.kind === "onChange" && LISTS.test(c.type)) {
         fn = function () { if (c.type === "dropdownlist") c.selection = event.value; else choose(c, event.value, keys); };
       }
-      var clicks = event.kind === "onClick" && c._listeners && c._listeners.click && c._listeners.click.length;
+      var clicks = !customAction && event.kind === "onClick" && c._listeners && c._listeners.click && c._listeners.click.length;
       if (typeof fn === "function" || clicks) {
         try {
           if (typeof fn === "function") fn.call(c);
@@ -1119,7 +1148,10 @@
   // The script has ended, with `error` (or null). False: there is no window and no
   // task, so nobody has told the error.
   g.__finishUI = function (panel, error) {
-    docked = panel && panel.children.length ? panel : null;
+    // A failed constructor leaves the dock half built. Its first snapshot
+    // could call onDraw and block on a second dialog before showing the error.
+    // Already shown palettes and scheduled tasks still belong to the script.
+    docked = error === null && panel && panel.children.length ? panel : null;
     var root = docked || palettes.filter(function (w) { return w.visible; })[0] || null;
     if (!root && !g.__tasksLeft()) return false;
     if (root) { interact(root, error); error = null; }
