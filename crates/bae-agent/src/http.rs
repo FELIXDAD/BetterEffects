@@ -664,6 +664,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn header_limit_applies_before_reading_the_next_line() {
+        let bytes = vec![b'X'; MAX_HEADERS + 32];
+        let mut reader = bytes.as_slice();
+        assert!(read_request(&mut reader).is_err());
+        assert_eq!(reader.len(), 32);
+    }
+
+    #[test]
     fn loopback_hosts_only() {
         assert!(loopback("127.0.0.1:4100", 4100));
         assert!(loopback("localhost:4100", 4100));
