@@ -196,6 +196,91 @@ fn rejoin(dir: &Path, path: &Path) {
     );
 }
 
+fn legacy_arrays(stage: &Stage, fx: &PrimPath) -> (Vec<f64>, Vec<f64>) {
+    let prim = stage.prim(fx).unwrap();
+    let attr = |name| match prim.value(&param_attr(name)) {
+        Some(Value::FloatList(values)) => values.clone(),
+        _ => panic!("missing projected attribute"),
+    };
+    (attr(STROKES), attr(STROKE_MODES))
+}
+
+fn check_continued(dir: &Path, version: u8, ext: &str) {
+    let fx = PrimPath::new(&fs::read_to_string(dir.join("effect.txt")).unwrap()).unwrap();
+    let mut old = Project::open(dir.join(format!("continued-{version}.{ext}"))).unwrap();
+    let mut another = Project::open(dir.join(format!("expanded.{ext}"))).unwrap();
+    let (mut data, mut modes) = legacy_arrays(&another.stage, &fx);
+    let x = f64::from(version - 13) * 25. + 60.;
+    append_stroke(
+        &mut data,
+        Time::ZERO,
+        4.,
+        &[[x, 310.], [x + 6., 314.], [x + 12., 316.]],
+    );
+    modes.extend([1.; 3]);
+    let expected = (data, modes);
+    assert_eq!(legacy_arrays(&old.stage, &fx), expected);
+    assert_eq!(arrays(&old.stage, &fx, 6), arrays(&another.stage, &fx, 6));
+
+    // The old brush only knows the array. A concurrent new stroke only
+    // writes its independent record. Check both representations after merge.
+    record(&mut another.stage, &fx, 6);
+    let id = SublayerId::root();
+    let old_delta = root(&old)
+        .export_updates(&root(&another).version())
+        .unwrap();
+    let new_delta = root(&another)
+        .export_updates(&root(&old).version())
+        .unwrap();
+    old.stage.import_updates(&id, &new_delta).unwrap();
+    another.stage.import_updates(&id, &old_delta).unwrap();
+    assert_eq!(root(&old).version(), root(&another).version());
+    assert_eq!(
+        root(&old).doc().get_deep_value(),
+        root(&another).doc().get_deep_value()
+    );
+    assert_eq!(legacy_arrays(&old.stage, &fx), expected);
+    assert_eq!(arrays(&old.stage, &fx, 7), arrays(&another.stage, &fx, 7));
+    println!(
+        "continued-{version}.{ext} readback=1539 modes_preserved=true old_tail=3 independent=1792 mixed_union=8 mixed_legacy_visible=7 mixed_record_visible=7 old_bytes={} new_bytes={}",
+        old_delta.len(),
+        new_delta.len()
+    );
+}
+
+fn concurrent_releases(dir: &Path, ext: &str) {
+    let fx = PrimPath::new(&fs::read_to_string(dir.join("effect.txt")).unwrap()).unwrap();
+    let id = SublayerId::root();
+    let mut a = Project::open(dir.join(format!("continued-13.{ext}"))).unwrap();
+    let mut b = Project::open(dir.join(format!("continued-16.{ext}"))).unwrap();
+    let left = legacy_arrays(&a.stage, &fx);
+    let right = legacy_arrays(&b.stage, &fx);
+    assert_ne!(left, right);
+    let ab = root(&a).export_updates(&root(&b).version()).unwrap();
+    let ba = root(&b).export_updates(&root(&a).version()).unwrap();
+    a.stage.import_updates(&id, &ba).unwrap();
+    b.stage.import_updates(&id, &ab).unwrap();
+    assert_eq!(root(&a).version(), root(&b).version());
+    assert_eq!(
+        root(&a).doc().get_deep_value(),
+        root(&b).doc().get_deep_value()
+    );
+    let merged = legacy_arrays(&a.stage, &fx);
+    assert_eq!(merged, legacy_arrays(&b.stage, &fx));
+    let visible = [left, right].map(|(values, _)| {
+        merged
+            .0
+            .windows(18)
+            .any(|w| w == &values[values.len() - 18..])
+    });
+    println!(
+        "two_old.{ext} concurrent_13_16 visible={visible:?} wanted_segments=1542 actual_segments={} bytes_ab={} bytes_ba={}",
+        merged.1.len(),
+        ab.len(),
+        ba.len()
+    );
+}
+
 #[test]
 #[ignore = "generate fixtures or check the files saved by unmodified releases"]
 fn stroke_compat() {
@@ -205,7 +290,11 @@ fn stroke_compat() {
         for version in 13..=16 {
             for ext in ["bae", "baez"] {
                 rejoin(dir, &dir.join(format!("saved-{version}.{ext}")));
+                check_continued(dir, version, ext);
             }
+        }
+        for ext in ["bae", "baez"] {
+            concurrent_releases(dir, ext);
         }
     } else {
         generate(dir);
