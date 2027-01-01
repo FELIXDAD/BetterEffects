@@ -500,15 +500,20 @@ fn team_invitation_review_requires_an_explicit_click() {
     click_at(&mut h, paste.center());
     settle(&mut h);
     let field = find_text(&h, "Invitation link or six-digit code").expect("link entry");
-    click_at(&mut h, field.center());
     let link = format!(
         "https://rimlight.studio/join#v=1&project=film&fp={}&ticket={}&via=studio.test:443",
         "a".repeat(64),
         "b".repeat(64)
     );
-    type_text(&mut h, &link);
+    assert!(bae_platform::invitation::Invitation::parse(&link).is_some());
+    send(&mut h, Event::Paste(link));
     settle(&mut h);
-    let review = find_text(&h, "Review").expect("review");
+    assert!(find_text(&h, "Invitation link or six-digit code").is_none());
+    // The workspace switcher also has a Review button above the dialog.
+    let review = find_texts(&h, |t| t == "Review")
+        .into_iter()
+        .find(|r| r.top() >= field.bottom())
+        .expect("review button below the invitation field");
     click_at(&mut h, review.center());
     settle(&mut h);
     assert!(find_text(&h, "studio.test:443").is_some());
