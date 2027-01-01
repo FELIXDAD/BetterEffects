@@ -6600,3 +6600,39 @@ fn solids_folder_takes_only_new_sources_and_survives_reopening() {
     assert_eq!(query::display_name_of(&f.stage, &rebuilt), "Child");
     assert_eq!(add(&mut f, "null").parent(), Some(rebuilt));
 }
+
+/// AE 26.2.1: setting 64 between 10 and 90 takes the original segment's
+/// derivative, even though its value at the insertion time would be 50.
+#[test]
+fn feedback019_an_insert_between_two_easy_eases_follows_the_old_curve() {
+    for attr in ["transform:opacity", "transform:position"] {
+        let mut fx = Fx::new();
+        let comp = fx.comp();
+        let layer = fx.layer(&comp, "null", json!({}));
+        let set = |t, value: f64| {
+            let value = if attr == "transform:opacity" {
+                Value::Float(value)
+            } else {
+                Value::Vec3([value, 10., 0.])
+            };
+            json!({"path":layer, "attr":attr, "time":t, "value":value, "auto_key":true})
+        };
+        fx.run("attr.set_at", set(SEC, 10.));
+        fx.run("attr.set_at", set(3 * SEC, 90.));
+        fx.run(
+            "key.ease",
+            json!({"keys":[key(&layer, attr, SEC), key(&layer, attr, 3 * SEC)]}),
+        );
+        fx.run("attr.set_at", set(2 * SEC, 64.));
+        let keys = &query::attr_spec(&fx.stage, &layer, attr).unwrap().keyframes;
+        let k = &keys[&Time(2 * SEC)];
+        assert_eq!([k.interp_in, k.interp_out], [Interpolation::Bezier; 2]);
+        assert!(k.flags.temporal_continuous && !k.flags.temporal_auto_bezier);
+        assert_eq!(k.ease_in.len(), 1);
+        assert_eq!(k.ease_in, k.ease_out);
+        assert!((k.ease_in[0].speed - 60.).abs() < 1e-6);
+        assert!((k.ease_in[0].influence - 100. / 3.).abs() < 1e-6);
+        assert_eq!(keys[&Time(SEC)].ease_out[0].speed, 0.);
+        assert_eq!(keys[&Time(3 * SEC)].ease_in[0].speed, 0.);
+    }
+}
