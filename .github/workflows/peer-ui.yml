@@ -1,0 +1,83 @@
+name: Timeline painter integration and Windows motion review
+on:
+  push:
+    branches: [checks/peer-ui-review18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  BAE_LEVEL: high
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+      - run: rustup toolchain install || rustup show
+      - name: Native dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev
+      - name: Compare old and new paint with both skin PRs
+        run: |
+          set -euo pipefail
+          t=crates/bae-ui-motion/src/timeline
+          git restore --source=e6f15e70b9cd61ab29da4164053c1157120a7a16 -- "$t"
+          tests=(remote_skin_geometry_uses_the_same_centers_as_the_painters numbered_keys_keep_their_own_centers_after_clipping_and_retargeting placeholder_shares_name_and_ring_columns_without_a_second_playhead)
+          if cargo test --locked -p bae-ui-motion --lib -- "${tests[@]}" --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/red.log"; then exit 1; fi
+          git restore -- "$t"
+          grep -F 'placeholder name drifted' "$RUNNER_TEMP/red.log"
+          grep -F 'skin detached the key' "$RUNNER_TEMP/red.log"
+          cargo test --locked -p bae-ui-motion --lib -- "${tests[@]}" --nocapture --test-threads=1
+      - name: Lint both changes
+        if: always()
+        run: |
+          t=crates/bae-ui-motion/src/timeline
+          git restore -- "$t"
+          cargo clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+  window:
+    needs: focused
+    runs-on: windows-latest
+    timeout-minutes: 32
+    defaults:
+      run:
+        shell: bash
+    env:
+      BAE_LANG: zh
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+      - run: |
+          mkdir -p "$RUNNER_TEMP/fixture"
+          cp tools/ci/{capture.py,capture_document.rs,capture_shell.rs,normal_motion.py} "$RUNNER_TEMP/fixture/"
+          git switch --detach f1534c917cea5d2afcbfc309ff48a931f90d2309
+          cp "$RUNNER_TEMP/fixture/"* tools/ci/
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build the motion PR alone
+        run: |
+          python tools/ci/capture.py
+          cargo build --locked -p bae --bin bae
+      - name: Record 164 successful native presents
+        timeout-minutes: 10
+        env:
+          BAE_HOME: ${{ runner.temp }}/fixture-home
+          CAPTURE_DIR: ${{ runner.temp }}/frames
+        run: |
+          mkdir -p "$BAE_HOME" "$CAPTURE_DIR"
+          python tools/ci/normal_motion.py 2>&1 | tee "$CAPTURE_DIR/capture.log"
+          test "$(ls "$CAPTURE_DIR"/frame-*.png | wc -l)" = 164
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: timeline-window-Windows
+          path: ${{ runner.temp }}/frames
