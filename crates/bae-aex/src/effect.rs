@@ -113,6 +113,7 @@ pub struct Plugin {
     misplaced: std::sync::atomic::AtomicBool,
     /// It calls the other effects on its layer (AEGP_EffectCallGeneric), as the others.
     calls_effects: std::sync::atomic::AtomicBool,
+    calls_other_layers: std::sync::atomic::AtomicBool,
     match_name: String,
     learned: Arc<crate::learned::Learned>,
     /// Its runner waits in [`WARM_UP_QUEUE`] or warms up ([`Plugin::prepare`]).
@@ -1156,7 +1157,8 @@ impl Plugin {
     ) -> Self {
         use LayerDetail as Detail;
         let looks = [Detail::Facts, Detail::Trees, Detail::Keys, Detail::Effects];
-        if looks.iter().any(|what| learned.layers(&match_name, *what)) {
+        let other_layers = learned.layers(&match_name, Detail::OtherEffects);
+        if other_layers || looks.iter().any(|what| learned.layers(&match_name, *what)) {
             bae_render::effect::known_to_look_around(&match_name);
         }
         Plugin {
@@ -1172,7 +1174,9 @@ impl Plugin {
             asks_keys: learned.layers(&match_name, LayerDetail::Keys).into(),
             asks_whole: learned.whole(&match_name).into(),
             misplaced: Default::default(),
-            calls_effects: learned.layers(&match_name, LayerDetail::Effects).into(),
+            calls_effects: (learned.layers(&match_name, LayerDetail::Effects) || other_layers)
+                .into(),
+            calls_other_layers: other_layers.into(),
             match_name,
             learned,
             queued: std::sync::atomic::AtomicBool::new(false),
@@ -1232,6 +1236,11 @@ impl Plugin {
             LayerDetail::Keys => &self.asks_keys,
             LayerDetail::Trees => &self.walks_layers,
             LayerDetail::Effects => &self.calls_effects,
+            LayerDetail::OtherEffects => {
+                self.calls_effects
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                &self.calls_other_layers
+            }
         };
         seen.store(true, std::sync::atomic::Ordering::Relaxed);
         bae_render::effect::looks_around_from_now(&self.match_name);
@@ -2188,6 +2197,8 @@ impl AexEffect {
     /// What the plug-in is told besides values and pixels: its parameters
     /// over time, its comp and its layer's masks.
     fn context(&self, params: &EffectParams<'_>) -> FrameContext {
+        let own = Self::own_place(params);
+        let given = own.and_then(|(l, _)| l.given.as_deref());
         FrameContext {
             animation: self.animation(params),
             comp: params.comp.map(|c| comp_info(c, params.scale)),
@@ -2215,8 +2226,9 @@ impl AexEffect {
             sounds: Vec::new(),
             ahead: false,
             queue_rendering: ACTIVE_QUEUES.load(std::sync::atomic::Ordering::Relaxed) != 0,
-            place: Self::own_place(params).map(|(_, place)| place),
-            beside: Self::beside(params),
+            place: own.map(|(_, place)| place),
+            beside: given.map_or_else(Vec::new, |g| Self::stack(params, g)),
+            other_stacks: given.and_then(|_| self.other_stacks(params, &own?.0.path)),
             ocio: params.ocio.map(ocio_names),
             masks_move: params.masks_move,
             moments: params
@@ -2283,11 +2295,47 @@ impl AexEffect {
         })
     }
 
-    /// The effects on its layer as the plug-ins they are would get them, once the plug-in
-    /// called one ([`LayerDetail::Effects`]).
-    fn beside(params: &EffectParams<'_>) -> Vec<bae_aex_host::ipc::BesideEffect> {
-        let given = Self::own_place(params).and_then(|(layer, _)| layer.given.as_ref());
-        let given = given.map_or(&[][..], |g| g);
+    /// Collect other stacks only for an effect that asked to call across layers.
+    fn other_stacks(
+        &self,
+        params: &EffectParams<'_>,
+        own: &bae_model::PrimPath,
+    ) -> Option<Box<[bae_aex_host::ipc::LayerStack]>> {
+        if !self
+            .plugin
+            .calls_other_layers
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return None;
+        }
+        Some(
+            params
+                .comp_layers
+                .iter()
+                .filter(|l| &l.path != own)
+                .filter_map(|layer| {
+                    let given = layer.given.as_deref()?;
+                    let time = if layer.time_scale == 0.0 {
+                        Time::ZERO
+                    } else {
+                        Time::from_seconds(
+                            (params.comp_time - layer.start_time).as_seconds() / layer.time_scale,
+                        )
+                    };
+                    let at = EffectParams { time, ..*params };
+                    Some(bae_aex_host::ipc::LayerStack {
+                        layer: layer.ae_id.unwrap_or_else(|| layer_id(&layer.path)),
+                        effects: Self::stack(&at, given),
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn stack(
+        params: &EffectParams<'_>,
+        given: &[bae_render::effect::GivenEffect],
+    ) -> Vec<bae_aex_host::ipc::BesideEffect> {
         let one = |g: &bae_render::effect::GivenEffect| {
             let Some(other) = dialog::find(&g.effect.effect) else {
                 return Default::default();
@@ -3381,6 +3429,7 @@ impl AexEffect {
                         LayerDetail::Keys,
                         LayerDetail::Trees,
                         LayerDetail::Effects,
+                        LayerDetail::OtherEffects,
                     ];
                     let says =
                         |what: &LayerDetail| *e == RunnerError::NeedsLayers(*what).to_string();
@@ -4439,6 +4488,7 @@ fn asked_for_layers(e: &str, layers: &[bae_render::effect::SceneLayer]) -> bool 
         && (asked(LayerDetail::Facts) && layers.iter().all(|l| l.facts.is_none())
             || asked(LayerDetail::Keys) && layers.iter().all(|l| l.curves.is_none())
             || asked(LayerDetail::Trees) && layers.iter().all(|l| l.tree.is_none())
+            || asked(LayerDetail::OtherEffects)
             || asked(LayerDetail::Effects) && layers.iter().all(|l| l.given.is_none()))
 }
 
@@ -4942,6 +4992,7 @@ impl Effect for AexEffect {
                     LayerDetail::Keys,
                     LayerDetail::Trees,
                     LayerDetail::Effects,
+                    LayerDetail::OtherEffects,
                 ];
                 let asks = asks.map(|what| RunnerError::NeedsLayers(what).to_string());
                 let own = own.filter(|_| !asks.contains(&e));

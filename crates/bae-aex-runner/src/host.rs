@@ -1478,6 +1478,7 @@ pub(crate) struct FrameCall {
     /// The effects on its layer ([`beside`]), and the calls of them it made: what they
     /// handed it goes with the frame.
     beside: Vec<bae_aex_host::ipc::BesideEffect>,
+    other_stacks: Option<Box<[bae_aex_host::ipc::LayerStack]>>,
     called: Vec<(&'static Module, Box<Call>)>,
     /// The comp's layers as BAE sent them, which outlive the frame.
     layers: *const [CompLayer],
@@ -6561,6 +6562,7 @@ impl Module {
                 missed: instance.missed,
                 place: context.place,
                 beside: context.beside.clone(),
+                other_stacks: context.other_stacks.clone(),
                 called: Vec::new(),
                 layers: comp,
                 sounds: context.sounds.clone(),

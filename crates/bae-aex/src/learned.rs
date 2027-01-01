@@ -24,6 +24,8 @@ struct Stored {
     #[serde(default)]
     calls_effects: BTreeSet<String>,
     #[serde(default)]
+    calls_other_layers: BTreeSet<String>,
+    #[serde(default)]
     several: BTreeMap<String, Several>,
 }
 
@@ -65,6 +67,7 @@ impl Stored {
             LayerDetail::Keys => &mut self.asks_keys,
             LayerDetail::Trees => &mut self.walks_layers,
             LayerDetail::Effects => &mut self.calls_effects,
+            LayerDetail::OtherEffects => &mut self.calls_other_layers,
         }
     }
 }
