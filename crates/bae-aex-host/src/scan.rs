@@ -740,11 +740,21 @@ fn leads_back(path: &Path) -> bool {
 /// that is not the newest, only what the newest does not come with too.
 fn files_in(folders: &[PathBuf], installed: &[AfterEffects]) -> Walked {
     let compare = !PREFERRED.lock().unwrap().is_empty();
-    collect_files(folders, installed, compare)
+    collect_files(folders, installed, compare, |_| true)
 }
 
-fn collect_files(folders: &[PathBuf], installed: &[AfterEffects], compare: bool) -> Walked {
+fn collect_files(
+    folders: &[PathBuf],
+    installed: &[AfterEffects],
+    compare: bool,
+    mut enabled: impl FnMut(&Path) -> bool,
+) -> Walked {
     let newest = installed.last();
+    let latest = newest
+        .filter(|_| installed.len() > 1)
+        .map(AfterEffects::plug_ins)
+        .filter(|root| folders.contains(root));
+    let mut walked_latest = false;
     let mut seen = std::collections::HashSet::new();
     let real = |path: &PathBuf| path.canonicalize().unwrap_or_else(|_| path.clone());
     let (mut all, mut files) = (Walked::default(), Vec::new());
@@ -757,15 +767,30 @@ fn collect_files(folders: &[PathBuf], installed: &[AfterEffects], compare: bool)
         let older = installed
             .iter()
             .any(|ae| Some(ae) != newest && ae.plug_ins() == *folder);
-        if let Some(newest) = newest.filter(|_| older).map(AfterEffects::plug_ins) {
-            let again = |file: &PathBuf| {
-                let of = file.strip_prefix(folder);
-                // After a choice, compare third-party versions even at identical relative paths.
-                of.is_ok_and(|of| newest.join(of).exists()) && (!compare || is_adobes(file))
-            };
-            found.retain(|file| !again(file));
+        if let Some(root) = &latest {
+            if older {
+                // A disabled file or an excluded newer installation must
+                // not shadow an enabled copy in an older installation.
+                found.retain(|file| {
+                    let Ok(relative) = file.strip_prefix(folder) else {
+                        return true;
+                    };
+                    let other = root.join(relative);
+                    let active = if walked_latest {
+                        seen.contains(&other)
+                    } else {
+                        other.exists() && enabled(&other)
+                    };
+                    !active || (compare && !is_adobes(file))
+                });
+            }
+            walked_latest |= root == folder;
         }
-        files.extend(found.into_iter().filter(|file| seen.insert(file.clone())));
+        files.extend(
+            found
+                .into_iter()
+                .filter(|file| enabled(file) && seen.insert(file.clone())),
+        );
     }
     if all.aliases {
         // (An alias can lead to what is found without it, by another path.)
@@ -873,9 +898,10 @@ pub fn scan(folders: &[PathBuf]) -> Found {
 }
 
 /// Exclude disabled files before resolving duplicate effects and discovering general plug-ins.
-pub fn scan_if(folders: &[PathBuf], mut enabled: impl FnMut(&Path) -> bool) -> Found {
+pub fn scan_if(folders: &[PathBuf], enabled: impl FnMut(&Path) -> bool) -> Found {
     let installed = installed_ae();
-    let Walked { files, shut, .. } = files_in(folders, &installed);
+    let compare = !PREFERRED.lock().unwrap().is_empty();
+    let Walked { files, shut, .. } = collect_files(folders, &installed, compare, enabled);
     // (One that was copied here has its plug-ins in a folder like the installed ones.)
     let copied: Vec<PathBuf> = (folders.iter())
         .filter_map(|f| ae_in_folder(f.parent()?))
@@ -892,7 +918,7 @@ pub fn scan_if(folders: &[PathBuf], mut enabled: impl FnMut(&Path) -> bool) -> F
     let (mut skipped, mut unread, mut general) = (shut, Vec::new(), Vec::new());
     let mut fx_console = None;
     let mut by_name: BTreeMap<String, Vec<Installed>> = BTreeMap::new();
-    for path in files.into_iter().filter(|path| enabled(path)) {
+    for path in files {
         if is_cineware(&path) {
             tracing::debug!("{}: BAE does not support Cineware", path.display());
             continue;
@@ -1285,9 +1311,22 @@ mod folder_tests {
         let a = alone;
         let b = put(new.plug_ins().join("Vendor/Glow"));
         let folders = [old.plug_ins(), new.plug_ins()];
-        let both = collect_files(&folders, &[old, new], true).files;
+        let installed = [old, new];
+        let both = collect_files(&folders, &installed, true, |_| true).files;
         let copies: Vec<_> = both.into_iter().filter(|p| p == &a || p == &b).collect();
-        assert_eq!(copies, [a, b]);
+        assert_eq!(copies, [a.clone(), b.clone()]);
+        for roots in [
+            folders.to_vec(),
+            vec![folders[1].clone(), folders[0].clone()],
+            vec![folders[0].clone()],
+        ] {
+            let enabled = collect_files(&roots, &installed, false, |p| {
+                roots.len() == 1 || p != b.as_path()
+            })
+            .files;
+            assert!(enabled.contains(&a));
+            assert!(!enabled.contains(&b));
+        }
     }
 
     #[test]
