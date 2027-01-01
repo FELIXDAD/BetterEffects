@@ -286,7 +286,7 @@ fn file_association_shows_the_default_app_and_greys_buttons() {
 
 #[test]
 fn color_theme_cards() {
-    let mut h = harness("appearance", &Preferences::default());
+    let mut h = harness_in(900., "appearance", &Preferences::default());
     h.get_by_label("Light").click();
     h.run();
     assert_eq!(h.state().dialog.draft().str(keys::COLOR_THEME), "light");
@@ -380,11 +380,56 @@ fn grid_and_safe_margins_follow_preferences() {
 }
 
 #[test]
+fn skin_cards_wrap_inside_the_page_with_actions_on_the_same_margin() {
+    let h = harness_in(900., "appearance", &Preferences::default());
+    let edge = h.get_by_label("OK").rect().left();
+    let cards: Vec<_> = crate::skin::presets()
+        .iter()
+        .map(|s| h.get_by_label(s.display_name()).rect())
+        .collect();
+    let first = cards[0];
+    let last = cards.last().unwrap();
+    assert!(last.top() > first.bottom(), "all cards are on one line");
+    for card in &cards {
+        assert!(
+            card.left() >= first.left() && card.right() < edge,
+            "{card:?}"
+        );
+        assert_eq!(card.size(), first.size());
+    }
+    let actions = h.get_by_label("Duplicate as Custom Skin").rect();
+    assert_eq!(actions.left(), first.left());
+    assert!(actions.top() > last.bottom());
+    for label in ["Import Skin...", "Export Skin..."] {
+        assert_eq!(h.get_by_label(label).rect().top(), actions.top());
+    }
+}
+
+#[test]
+fn skin_cards_click_to_preview_and_cancel_without_saving() {
+    let prefs = Preferences::default();
+    let mut h = harness("appearance", &prefs);
+    let next = &crate::skin::presets()[1];
+    h.get_by_label(next.display_name()).click();
+    h.run();
+    let dialog = &mut h.state_mut().dialog;
+    assert_eq!(dialog.draft().str(keys::SKIN), next.id);
+    assert_eq!(
+        dialog.take_display_preview().unwrap().str(keys::SKIN),
+        next.id
+    );
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert_eq!(h.state().outcomes.last(), Some(&Outcome::Cancel));
+    assert_eq!(prefs.str(keys::SKIN), crate::skin::ADOBE);
+}
+
+#[test]
 fn skins_duplicate_export_import_and_delete() {
     use crate::skin::{self, Skin};
     let mut prefs = Preferences::default();
     prefs.set(keys::SKIN, "nord");
-    let mut h = harness("appearance", &prefs);
+    let mut h = harness_in(900., "appearance", &prefs);
     // Color Theme is the Classic skin's.
     assert!(h.get_by_label("Light").accesskit_node().is_disabled());
 

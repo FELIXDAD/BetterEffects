@@ -447,6 +447,7 @@ pub struct SettingsDialog {
     color_before: Option<(&'static str, String)>,
     /// A custom skin's color being picked: the skin before, for Cancel.
     skin_edit: Option<skins::SkinEdit>,
+    skin_hover: skins::Hover,
     /// Draws the page called About ([`Self::with_about`]).
     about: Option<HostPage>,
 }
@@ -599,6 +600,7 @@ impl SettingsDialog {
         self.save_theme_name = None;
         self.display_changed = false;
         self.skin_edit = None;
+        self.skin_hover = skins::Hover::default();
         self.lang_at_open = Some((
             crate::i18n::lang(),
             current.str(bae_prefs::keys::LANGUAGE).to_owned(),
@@ -649,7 +651,8 @@ impl SettingsDialog {
 
     /// New display values from this frame, including an in-progress number drag.
     pub fn take_display_preview(&mut self) -> Option<&Preferences> {
-        std::mem::take(&mut self.display_changed).then_some(&self.draft)
+        std::mem::take(&mut self.display_changed)
+            .then_some(self.skin_hover.preview.as_ref().unwrap_or(&self.draft))
     }
 
     /// Buttons pressed since the last call that the host has to run.
@@ -662,6 +665,7 @@ impl SettingsDialog {
         if !self.open {
             return Outcome::None;
         }
+        self.skin_hover.seen = false;
         let mut outcome = Outcome::None;
         // Clicks outside the window do nothing (modal), without dimming the app.
         let screen = ctx.content_rect();
@@ -718,6 +722,7 @@ impl SettingsDialog {
             let ok = shown == Some(dialog::Outcome::Ok) || enter;
             if ok {
                 self.draft = self.draft.factory_defaults();
+                self.skin_hover.cards = None;
                 self.request_disk_measurement();
                 self.display_changed = true;
             }
@@ -736,8 +741,12 @@ impl SettingsDialog {
         } else if enter || (!typing && ctx.input(|i| i.key_pressed(Key::Enter))) {
             outcome = Outcome::Ok(self.draft.clone());
         }
+        if !self.skin_hover.seen || outcome != Outcome::None {
+            self.restore_skin();
+        }
         self.preview_language(outcome == Outcome::Cancel);
         if outcome != Outcome::None {
+            self.skin_hover.cards = None;
             self.open = false;
         }
         outcome
@@ -1817,6 +1826,11 @@ fn swatch(ui: &mut Ui, c: Color32) {
 
 /// A Color Theme card: a small picture of the theme above its name.
 fn theme_card(ui: &mut Ui, id: &str, name: &str, selected: bool) -> bool {
+    // The general "Light" translation names a light layer, not a brightness.
+    let name = match (id, crate::i18n::lang()) {
+        ("light", crate::Lang::Zh) => "浅色",
+        _ => name,
+    };
     let (bg, fg) = match id {
         "light" => (Color32::from_gray(0xe1), Color32::from_gray(0x50)),
         "dark" => (Color32::from_gray(0x32), Color32::from_gray(0xb8)),
