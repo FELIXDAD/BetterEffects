@@ -1,0 +1,698 @@
+--- a/crates/bae-ui-motion/src/ae_panels/character.rs
++++ b/crates/bae-ui-motion/src/ae_panels/character.rs
+@@ -926,66 +926,14 @@
+     Ended,
+ }
+ 
+-#[derive(Clone, Copy, Default, PartialEq)]
+-struct FontScroll {
+-    smoothing: bool,
+-    gesture: bae_ui::wheel::ScrollGesture,
+-}
+-
+ /// Only a closed field under the pointer takes the wheel. An open menu
+ /// keeps it for scrolling through the list.
+ fn font_steps(resp: &egui::Response, id: Id) -> isize {
+-    use egui::{Event::MouseWheel, MouseWheelUnit::Point};
+-    let ctx = &resp.ctx;
+-    let hovered = resp.hovered() && !egui::Popup::is_any_open(ctx);
+-    let owner = id.with("font scroll");
+-    let last = ctx.data(|d| d.get_temp::<FontScroll>(owner).unwrap_or_default());
+-    if !hovered && last == FontScroll::default() {
+-        return 0;
+-    }
+-    let mut scroll = last;
+-    let take = ctx.input_mut(|i| {
+-        let now = i.time;
+-        let mut take = scroll.smoothing;
+-        let over = hovered && !i.pointer.any_down();
+-        // Keep a trackpad flick's momentum out of both the field and the
+-        // surrounding ScrollArea, even if the pointer has moved away.
+-        i.events.retain(|e| {
+-            let MouseWheel {
+-                unit, phase, delta, ..
+-            } = e
+-            else {
+-                return true;
+-            };
+-            let momentum = *unit == Point && !scroll.gesture.advance(*phase, now);
+-            if delta.y != 0. {
+-                take = over || momentum;
+-            }
+-            !momentum
+-        });
+-        if take {
+-            i.smooth_scroll_delta.y = 0.;
+-        }
+-        scroll.smoothing = take && i.is_scrolling();
+-        if let bae_ui::wheel::ScrollGesture::Released(end) = scroll.gesture
+-            && now - end > 0.080
+-        {
+-            scroll.gesture = Default::default();
+-        }
+-        take
+-    });
+-    if scroll != last {
+-        ctx.data_mut(|d| d.insert_temp(owner, scroll));
+-    }
+-    if !take || !hovered {
+-        return 0;
+-    }
+-    let steps = bae_ui::dock::wheel_notches(ctx, id.with("font wheel"));
+-    ctx.input_mut(|i| {
+-        i.events
+-            .retain(|e| !matches!(e, MouseWheel { delta, .. } if delta.y != 0.))
+-    });
+-    steps
++    if resp.hovered() && !egui::Popup::is_any_open(&resp.ctx) {
++        bae_ui::dock::wheel_notches(&resp.ctx, id.with("font wheel"))
++    } else {
++        0
++    }
+ }
+ 
+ /// The font style menu of `resp`: the faces of the current family.
+--- a/crates/bae-ui-motion/src/menus.rs
++++ b/crates/bae-ui-motion/src/menus.rs
+@@ -26,7 +26,7 @@
+ /// A hidden Timeline can retain a draft. Only defer Duplicate for a
+ /// field that actually received keyboard input in the last UI pass.
+ pub fn clicked(mut inv: Invocation, ctx: Option<&egui::Context>) -> Invocation {
+-    if inv.id == actions::ids::DUPLICATE && ctx.is_some_and(bae_ui::keymap::repeats_lines) {
++    if inv.id == actions::ids::DUPLICATE {
+         inv.params["finish_expression"] = serde_json::Value::Bool(true);
+     }
+     inv
+--- a/crates/bae-render/src/mask.rs
++++ b/crates/bae-render/src/mask.rs
+@@ -774,50 +774,6 @@
+         .chain(m.motion.iter().map(|s| (&s.shape, s.expansion)))
+ }
+ 
+-/// Smooth convex contours have no hidden joins until an edge collapses.
+-/// Compute the offset of every vertex once for the whole shutter.
+-fn convex_offsets(shape: &BezierPath, fine: f64, reach: f64) -> Option<Vec<(Point, kurbo::Vec2)>> {
+-    if !shape.closed {
+-        return None;
+-    }
+-    let points = polygons(&to_bez_path(shape), fine).pop()?;
+-    let n = points.len();
+-    let mut offsets = Vec::with_capacity(n);
+-    let mut turn = 0.;
+-    let mut side = 0.;
+-    for i in 0..n {
+-        let p = points[i];
+-        let a = (p - points[(i + n - 1) % n]).normalize();
+-        let b = (points[(i + 1) % n] - p).normalize();
+-        let cross = a.cross(b);
+-        if a.dot(b) < 0.99 || side * cross < 0. {
+-            return None;
+-        }
+-        if cross != 0. {
+-            side = cross.signum();
+-        }
+-        turn += cross.abs().asin();
+-        let v = (a + b) / (1. + a.dot(b));
+-        offsets.push((p, kurbo::Vec2::new(v.y, -v.x)));
+-    }
+-    // A convex path turns just once. Fall back for loops and for
+-    // contractions that reverse even one of the parallel edges.
+-    if (turn - std::f64::consts::TAU).abs() > 1e-5 {
+-        return None;
+-    }
+-    for i in 0..n {
+-        let (p, v) = offsets[i];
+-        let (q, w) = offsets[(i + 1) % n];
+-        if ((q - p) - (w - v) * (reach * side)).dot(q - p) <= 0. {
+-            return None;
+-        }
+-    }
+-    for (_, v) in &mut offsets {
+-        *v *= side;
+-    }
+-    Some(offsets)
+-}
+-
+ /// When only expansion moves, the normals, corners and nearest-edge index
+ /// are the same for every sample. Reuse them across the entire shutter.
+ fn expanded<'a>(
+@@ -882,8 +838,6 @@
+ pub struct Outline {
+     /// The Mask Expansion in layer pixels.
+     pub distance: f32,
+-    /// Shutter samples that share the same distance field, if any.
+-    pub shutter: Vec<f32>,
+     /// The tiles within reach of the distance.
+     pub tiles: Vec<OutlineTile>,
+     /// Path segments `[x0, y0, x1, y1]` in layer pixels from the raster's
+@@ -967,25 +921,17 @@
+ fn outline(
+     segments: &[[f64; 4]],
+     distance: f64,
+-    shutter: Vec<f32>,
+     pixel_scale: [f64; 2],
+     texels: [u32; 2],
+ ) -> Outline {
+     let mut out = Outline {
+-        shutter,
+         distance: distance as f32,
+         ..Outline::default()
+     };
+     // Coverage ramps over one texel across the distance, and counts the cells
+     // it touches (see `mask.wgsl`).
+     let margin = (0.5 + 1.0 / 16.0) * pixel_scale[0].max(pixel_scale[1]);
+-    let (lo, hi) =
+-        out.shutter
+-            .iter()
+-            .fold((distance - margin, distance + margin), |(lo, hi), d| {
+-                let r = f64::from(d.abs());
+-                (lo.min(r - margin), hi.max(r + margin))
+-            });
++    let (lo, hi) = (distance - margin, distance + margin);
+     let mut stack: Vec<([u32; 4], Vec<u32>)> = Vec::new();
+     if texels[0] > 0 && texels[1] > 0 && !segments.is_empty() {
+         stack.push((
+@@ -1709,13 +1655,7 @@
+     let share = 1.0 / m.motion.len().max(1) as f32;
+     // A fixed expansion still uses the single distance outline below, even
+     // for a moving path. A varying one must be applied BEFORE averaging.
+-    // Keep the distance outline if the whole shutter stays in the same
+-    // 1/16-pixel coverage cell. Switching rasterizers there would flicker.
+-    let cell = |d: f32| (f64::from(d) * 16. / unit).round();
+-    let varying = m
+-        .motion
+-        .iter()
+-        .any(|s| s.expansion != m.expansion && cell(s.expansion) != cell(m.expansion));
++    let varying = m.motion.iter().any(|s| s.expansion != m.expansion);
+     let reach = if varying {
+         m.motion
+             .iter()
+@@ -1724,38 +1664,13 @@
+     } else {
+         0.
+     };
+-    let fine = unit.max(ps[0].min(ps[1])).max(2e-3);
+-    let stationary = varying
+-        && m.shape.closed
+-        && m.shape.feather.is_empty()
+-        && m.motion.iter().all(|s| s.shape == m.shape);
+-    let convex = stationary
+-        .then(|| convex_offsets(&m.shape, fine, reach))
+-        .flatten();
+-    // At sharp or concave corners use the same nearest-segment distance
+-    // as a still mask. Compute it once, resolve each radius before blending.
+-    let distances =
+-        stationary && convex.is_none() && m.motion.iter().all(|s| s.expansion * m.expansion > 0.);
+-    let varying = varying && !distances;
+     let mut cached = None;
+     for (k, (shape, expansion)) in samples(m).enumerate() {
+-        if distances && k > 0 {
+-            break;
+-        }
+         let shifted = varying && expansion != 0.;
+         let mut contours = if empty {
+             Vec::new()
+         } else if shifted && shape.feather.is_empty() {
+-            if let Some(offsets) = &convex {
+-                vec![
+-                    offsets
+-                        .iter()
+-                        .map(|(p, v)| *p + *v * f64::from(expansion))
+-                        .collect(),
+-                ]
+-            } else {
+-                expanded(shape, f64::from(expansion), reach, &mut cached)
+-            }
++            expanded(shape, f64::from(expansion), reach, &mut cached)
+         } else {
+             feather_contours_of(m, shape, if shifted { f64::from(expansion) } else { 0. })
+         };
+@@ -1764,15 +1679,15 @@
+         if shifted && contours.is_empty() {
+             continue;
+         }
+-        let weight = if distances {
+-            1.
+-        } else if shape.feather.is_empty() || contours.is_empty() {
++        let weight = if shape.feather.is_empty() || contours.is_empty() {
+             share
+         } else {
+             share / FEATHER_STEPS as f32
+         };
+         if !empty {
+             let path = to_bez_path(shape);
++            // As finely as AE's raster has them, or a feather's coarser one.
++            let fine = unit.max(ps[0].min(ps[1])).max(2e-3);
+             edges.reserve(contours.iter().map(Vec::len).sum());
+             let mut edge = |a: Point, b: Point| {
+                 let (p0, p1) = (to_texel(a), to_texel(b));
+@@ -1826,18 +1741,7 @@
+                 });
+                 // The fill closes open sub-paths: so does the outline.
+                 segment(last, start);
+-                let shutter = if distances {
+-                    m.motion.iter().map(|s| s.expansion).collect()
+-                } else {
+-                    Vec::new()
+-                };
+-                expansion_outline = outline(
+-                    &segments,
+-                    f64::from(m.expansion.abs()),
+-                    shutter,
+-                    ps,
+-                    [tw, th],
+-                );
++                expansion_outline = outline(&segments, f64::from(m.expansion.abs()), ps, [tw, th]);
+                 if m.expansion < 0.0 {
+                     // Taken away: its cells are the ones the rest leaves.
+                     expansion_outline.distance *= -1.0;
+@@ -2662,7 +2566,7 @@
+             (60.0, [1.0, 1.0]),
+         ] {
+             let texels = [(200.0 / ps[0]) as u32, (180.0 / ps[1]) as u32];
+-            let o = outline(&segments, distance, vec![], ps, texels);
++            let o = outline(&segments, distance, ps, texels);
+             let r = MaskRaster {
+                 mode: MaskMode::Add,
+                 value: [0.0, 1.0],
+@@ -2709,7 +2613,7 @@
+                 [961.0 + 129.0 * a.cos(), 540.0 + 129.0 * a.sin()]
+             })
+             .collect();
+-        let o = outline(&polygon(&circle), 2000.0, vec![], [1.0, 1.0], [1920, 1080]);
++        let o = outline(&polygon(&circle), 2000.0, [1.0, 1.0], [1920, 1080]);
+         assert_eq!(o.tiles.len(), 1);
+         assert_eq!(o.tiles[0].segments, [0, 0]);
+         assert!(o.segments.is_empty());
+--- a/crates/bae-render/src/exec/masks.rs
++++ b/crates/bae-render/src/exec/masks.rs
+@@ -399,18 +399,6 @@
+             chan: 3,
+             ..EdgeData::default()
+         }));
+-        if !r.outline.shutter.is_empty() {
+-            // Segment size stores the relative offset and count of the
+-            // distances following this mask's segments.
+-            let count = r.outline.shutter.len() as f32;
+-            for (i, s) in segments[base as usize..].iter_mut().rev().enumerate() {
+-                s.size = [(i + 1) as f32, count];
+-            }
+-            segments.extend(r.outline.shutter.iter().map(|&xmax| EdgeData {
+-                xmax,
+-                ..Default::default()
+-            }));
+-        }
+         let count = (edges.len() as u32) - first;
+         if count > 0 {
+             edge_draws[place.page].push(Draw {
+--- a/crates/bae-render/src/gpu/mask.wgsl
++++ b/crates/bae-render/src/gpu/mask.wgsl
+@@ -141,20 +141,8 @@
+         step = length(ps * dir) / d;
+         n = abs(dir) / d;
+     }
+-    let samples = vec2<u32>(edges[first].size);
+-    if samples.y == 0u {
+-        return distance_cov(e.xmax, d, step, n);
+-    }
+-    var total = 0.0;
+-    for (var i = 0u; i < samples.y; i++) {
+-        total += distance_cov(edges[first + samples.x + i].xmax, d, step, n);
+-    }
+-    return total / f32(samples.y);
+-}
+-
+-fn distance_cov(radius: f32, d: f32, step: f32, n: vec2<f32>) -> f32 {
+-    let grown = radius > 0.0;
+-    var c = clamp((abs(radius) - d) / step + 0.5, 0.0, 1.0);
++    let grown = e.xmax > 0.0;
++    var c = clamp((abs(e.xmax) - d) / step + 0.5, 0.0, 1.0);
+     if min(n.x, n.y) < 1e-4 {
+         // Along the texels: on a line between cells.
+         return select(floor(c * 16.0 + 1e-3), ceil(c * 16.0 - 1e-3), grown) / 16.0;
+--- a/crates/bae-ui-motion/src/render_queue.rs
++++ b/crates/bae-ui-motion/src/render_queue.rs
+@@ -36,7 +36,6 @@
+ mod claims;
+ mod filenames;
+ mod item_menu;
+-mod output_picker;
+ pub(crate) use filenames::add as add_to_queue;
+ pub mod ae_templates;
+ pub(crate) mod scripting;
+@@ -3382,20 +3381,39 @@
+             return true;
+         };
+         let queue = shared(cx.resources);
+-        let request = queue.lock().item_mut(id).and_then(|item| {
+-            let module = item.outputs.get(index)?;
+-            Some(module.output_request(&item.comp_name))
+-        });
+-        if let Some((request, folder, checked)) = request
++        let request = queue
++            .lock()
++            .item_mut(id)
++            .and_then(|i| i.outputs.get(index))
++            .map(|module| {
++                let initial = Path::new(&module.output);
++                bae_ui::files::SaveRequest {
++                    title: tr("Output Movie To").to_owned(),
++                    filters: vec![(
++                        tr(format_label(module.format)).to_owned(),
++                        vec![module.format.extension().to_owned()],
++                    )],
++                    directory: initial
++                        .parent()
++                        .filter(|dir| !dir.as_os_str().is_empty())
++                        .map(Path::to_owned),
++                    file_name: initial
++                        .file_name()
++                        .unwrap_or_default()
++                        .to_string_lossy()
++                        .into_owned(),
++                }
++            });
++        if let Some(request) = request
+             && let Some(picker) = cx.resources.get::<bae_ui::files::SharedFilePicker>()
+-            && let Some((path, folder)) = picker.0.save_output(&request, &folder, checked)
++            && let Some(path) = picker.0.save(&request)
+             && let Some(module) = queue
+                 .lock()
+                 .item_mut(id)
+                 .and_then(|i| i.outputs.get_mut(index))
+-            && !module.pick_output(&path, folder.as_deref())
+         {
+-            cx.notice(tr("Enter a single valid folder name."));
++            module.set_picked(&path);
++            module.naming = Default::default();
+         }
+         true
+     }
+@@ -4469,10 +4487,6 @@
+     ("Plus Per Frame Info", "增加每帧信息"),
+     ("Not yet specified", "未指定"),
+     ("Output Movie To", "将影片输出到"),
+-    (
+-        "Enter a single valid folder name.",
+-        "请输入一个有效的文件夹名。",
+-    ),
+     (
+         "Output modules must use different files.",
+         "每个输出模块需要使用不同的文件。",
+--- a/crates/bae-ui-motion/src/viewer/mod.rs
++++ b/crates/bae-ui-motion/src/viewer/mod.rs
+@@ -298,33 +298,26 @@
+     }
+ }
+ 
++/// Points of pixel-precise scrolling that make one wheel notch (Windows and
++/// Linux high-resolution wheels report pixels).
++const POINTS_PER_NOTCH: f32 = 50.0;
++
+ /// Read this frame's wheel input. A mouse wheel zooms, twice as fast with
+ /// Shift and half as fast with Cmd/Ctrl (AE 26.2); pixel-precise scrolling
+ /// pans on macOS (AE 25.3+ trackpads; it zooms with Trackpad Scroll: Zoom;
+ /// Shift scrolls sideways) and zooms elsewhere, where it comes from
+ /// high-resolution wheels (#571).
+ pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
+-    let id = ui.make_persistent_id("zoom scroll");
+-    let precise = cfg!(target_os = "macos")
+-        && ui.input(|i| {
+-            i.events.iter().any(|e| {
+-                matches!(
+-                    e,
+-                    egui::Event::MouseWheel {
+-                        unit: egui::MouseWheelUnit::Point,
+-                        ..
+-                    }
+-                )
+-            })
+-        });
+-    let mut scroll: bae_ui::wheel::ScrollGesture = if precise {
+-        ui.data(|d| d.get_temp(id)).unwrap_or_default()
+-    } else {
+-        Default::default()
+-    };
+-    let w = ui.input(|i| {
++    ui.input(|i| {
+         let mut w = Wheel {
+-            pinch: crate::zoom_input::pinch(i),
++            pinch: i
++                .events
++                .iter()
++                .filter_map(|e| match e {
++                    egui::Event::Zoom(f) => Some(*f),
++                    _ => None,
++                })
++                .product(),
+             rate: 1.0,
+             alt: i.modifiers.alt,
+             ..Wheel::default()
+@@ -334,17 +327,11 @@
+                 unit,
+                 delta,
+                 modifiers,
+-                phase,
++                ..
+             } = e
+             {
+                 // A notch: with Shift macOS turns the wheel sideways.
+                 let notch = if delta.y != 0.0 { delta.y } else { delta.x };
+-                let amount = if modifiers.command || modifiers.shift {
+-                    notch
+-                } else {
+-                    delta.y
+-                };
+-                let steps = scroll.notches(*unit, amount, *phase, i.time);
+                 match unit {
+                     egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page
+                         if modifiers.shift || modifiers.command =>
+@@ -355,9 +342,9 @@
+                         } else {
+                             1.0
+                         };
+-                        w.notches += steps * page;
++                        w.notches += notch * page;
+                     }
+-                    _ if modifiers.command => w.notches += steps,
++                    _ if modifiers.command => w.notches += notch / POINTS_PER_NOTCH,
+                     _ if modifiers.shift => {
+                         let lines = if *unit == egui::MouseWheelUnit::Point {
+                             1.0
+@@ -366,24 +353,21 @@
+                         };
+                         w.pan.x += (delta.x + delta.y) * lines;
+                     }
+-                    egui::MouseWheelUnit::Point
+-                        if cfg!(target_os = "macos") && !m.trackpad_zooms =>
+-                    {
+-                        w.pan += *delta;
++                    egui::MouseWheelUnit::Point if cfg!(target_os = "macos") => {
++                        if m.trackpad_zooms {
++                            w.notches += delta.y / POINTS_PER_NOTCH;
++                        } else {
++                            w.pan += *delta;
++                        }
+                     }
+-                    egui::MouseWheelUnit::Point | egui::MouseWheelUnit::Line => {
+-                        w.notches += steps;
+-                    }
++                    egui::MouseWheelUnit::Point => w.notches += delta.y / POINTS_PER_NOTCH,
++                    egui::MouseWheelUnit::Line => w.notches += delta.y,
+                     egui::MouseWheelUnit::Page => w.notches += delta.y * 4.0,
+                 }
+             }
+         }
+         w
+-    });
+-    if precise {
+-        ui.data_mut(|d| d.insert_temp(id, scroll));
+-    }
+-    w
++    })
+ }
+ /// Magnification change per mouse-wheel notch, in and out (AE 26 Smooth Zoom:
+ /// ×9/8 and ×7/8, R1; Shift doubles it, Cmd/Ctrl halves it).
+@@ -1873,17 +1857,14 @@
+         }
+         // The overlay and the rendered image must use the same uncommitted
+         // values, even if the current time already has a cached frame.
+-        let (scrub, editing, defer_mask) = {
++        let (scrub, editing) = {
+             let s = session.lock();
+             (
+                 s.scrub.clone(),
+                 s.key_preview.is_some() || s.remote_editing(),
+-                s.defer_mask_preview,
+             )
+         };
+-        let drawing_mask = !defer_mask && self.shape.as_ref().is_some_and(|d| d.previews_mask());
+         let editing = editing
+-            || drawing_mask
+             || scrub.is_some()
+             || self.nudge.is_some()
+             || self.select.drag.is_some()
+@@ -2288,13 +2269,6 @@
+             ..view
+         };
+         self.last_view = Some(view);
+-        // A mask drag already underway needs no hit testing. Advance it
+-        // before rendering so the picture and outline use the same path.
+-        // On release keep showing that picture until mask.create runs.
+-        let advanced = drawing_mask && ui.input(|i| i.pointer.primary_down());
+-        if advanced {
+-            shape_tool::follow(&mut self.shape, ui, &resp, cx, &session, &info, &view);
+-        }
+         // Double-clicking a shape tool button: a layer- or comp-sized shape.
+         let tools = crate::tools::shared(cx.resources);
+         let fill = tools.lock().fill_request.take();
+@@ -2314,12 +2288,7 @@
+             // thread has made the next one.
+             g.never_waits = true;
+             // Edits render on the live thread, never on this one.
+-            g.draft_mask = self
+-                .shape
+-                .as_ref()
+-                .filter(|_| drawing_mask)
+-                .and_then(|d| d.mask_preview());
+-            g.live_edit = editing.then(|| !drawing_mask && ui.input(|i| !i.raw.events.is_empty()));
++            g.live_edit = editing.then(|| ui.input(|i| !i.raw.events.is_empty()));
+             g.edit_overrides = if follow { edits } else { Vec::new() };
+         }
+         // Display colour management for every preview (stills, playback,
+@@ -2929,26 +2898,19 @@
+                 }
+             }
+         }
+-        if !advanced {
+-            shape_tool::frame(
+-                &mut self.shape,
+-                ui,
+-                &resp,
+-                cx,
+-                &session,
+-                &info,
+-                &comp,
+-                &view,
+-                effective,
+-                self.mask_start_color,
+-                None,
+-            );
+-            if !defer_mask && self.shape.as_ref().is_some_and(|d| d.previews_mask()) {
+-                // A new drag starts after hit testing. Render its first position
+-                // even if the pointer stops here.
+-                ui.ctx().request_repaint();
+-            }
+-        }
++        shape_tool::frame(
++            &mut self.shape,
++            ui,
++            &resp,
++            cx,
++            &session,
++            &info,
++            &comp,
++            &view,
++            effective,
++            self.mask_start_color,
++            None,
++        );
+         if let Some(d) = &self.shape {
+             d.paint(&painter, &view);
+         }
+--- a/crates/bae-ui-motion/src/timeline/wheel.rs
++++ b/crates/bae-ui-motion/src/timeline/wheel.rs
+@@ -7,7 +7,6 @@
+     layer: LayerId,
+     rect: Rect,
+     notches: f32,
+-    scroll: bae_ui::wheel::ScrollGesture,
+     pass: u64,
+ }
+ 
+@@ -32,9 +31,7 @@
+                     unit,
+                     delta,
+                     phase,
+-                } if modifiers.alt && delta.y != 0.
+-                    || cfg!(target_os = "macos") && *unit == MouseWheelUnit::Point =>
+-                {
++                } if modifiers.alt && delta.y != 0.0 => {
+                     let Some(pos) = pointer else { continue };
+                     let Some(target) = self.targets.iter_mut().rev().find(|t| {
+                         t.viewport == input.viewport_id
+@@ -43,14 +40,10 @@
+                     }) else {
+                         continue;
+                     };
+-                    let now = input
+-                        .time
+-                        .unwrap_or_else(|| ctx.input_for(input.viewport_id, |i| i.time));
+-                    let steps = target.scroll.notches(*unit, delta.y, *phase, now);
+-                    if !modifiers.alt || delta.y == 0. {
+-                        continue;
+-                    }
+-                    target.notches += steps;
++                    target.notches += match unit {
++                        MouseWheelUnit::Point => delta.y / 50.0,
++                        MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
++                    };
+                     // Stop any previous plain-wheel momentum when switching to zoom.
+                     // The next unmodified notch starts a fresh scroll immediately.
+                     *delta = egui::Vec2::ZERO;
+@@ -92,7 +85,6 @@
+             rect,
+             pass,
+             notches: 0.0,
+-            scroll: Default::default(),
+         });
+         0.0
+     }
+--- a/crates/bae-ui-motion/src/graph.rs
++++ b/crates/bae-ui-motion/src/graph.rs
+@@ -2083,31 +2083,15 @@
+         // Wheel: Alt = time zoom; with Auto-Zoom off, plain = vertical pan and
+         // Cmd/Ctrl = vertical zoom.
+         if resp.hovered() {
+-            let trackpad = cfg!(target_os = "macos")
+-                && ui.input(|i| {
+-                    i.events.iter().any(|event| {
+-                        matches!(
+-                            event,
+-                            egui::Event::MouseWheel {
+-                                unit: egui::MouseWheelUnit::Point,
+-                                ..
+-                            }
+-                        )
+-                    })
+-                });
+-            // Alt+wheel is already routed by the Timeline. For vertical
+-            // zoom, read raw Cmd+wheel instead of egui's smoothed pinch.
+-            let manual_zoom = cfg!(target_os = "macos") && mods.command && !mods.alt;
+-            let dy = if manual_zoom {
+-                crate::viewer::wheel(ui, crate::viewer::Magnification::default()).notches * 40.
+-            } else if trackpad {
++            let trackpad = cfg!(target_os = "macos") && ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } if delta.y != 0.0)));
++            let dy = if trackpad {
+                 crate::viewer::wheel(ui, crate::viewer::Magnification::default())
+                     .pan
+                     .y
+             } else {
+                 ui.input(|i| i.smooth_scroll_delta.y)
+             };
+-            if trackpad && dy != 0.0 && !mods.alt && !manual_zoom {
++            if trackpad && dy != 0.0 && !mods.alt {
+                 self.settings.auto_zoom = false;
+             }
+             if dy != 0.0 {
+--- a/crates/bae-ui-motion/src/timeline/mod.rs
++++ b/crates/bae-ui-motion/src/timeline/mod.rs
+@@ -1998,7 +1998,7 @@
+         let pinch = cfg!(target_os = "macos") && ui.rect_contains_pointer(graph_area);
+         let smart = pinch && crate::viewer::smart_zoom(ui.ctx());
+         let factor = if pinch {
+-            ui.input(crate::zoom_input::pinch)
++            ui.input(|i| i.zoom_delta())
+         } else {
+             1.0
+         } * ALT_WHEEL_ZOOM.powf(notches);

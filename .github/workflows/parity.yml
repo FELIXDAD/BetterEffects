@@ -1,0 +1,54 @@
+name: AE parity focused Ubuntu checks
+on:
+  push:
+    branches: ['tmp/ae-parity0218-linux04']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: '1.100'
+  BASE: '470cac5241151b5a0709af4b228e890451cce9b5'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+      - name: Toolchain and software Vulkan
+        run: |
+          set -eo pipefail
+          {
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt --no-self-update
+            mkdir -m700 "$RUNNER_TEMP/xdg"
+            echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+            printf '\n[profile.dev.package."*"]\nopt-level = 0\n[profile.test.package.bae-render]\nopt-level = 2\n' >> .cargo/config.toml
+          } 2>&1 | tee "$RUNNER_TEMP/setup.log"
+      - name: Establish previous behavior
+        run: |
+          set -eo pipefail
+          bash tools/ci/review-cases.sh old 2>&1 | tee "$RUNNER_TEMP/baseline.log" || true
+          grep -q '^test result: FAILED' "$RUNNER_TEMP/baseline.log"
+          ! grep -q '^error\[' "$RUNNER_TEMP/baseline.log"
+      - name: Targeted checks after review
+        if: always()
+        run: |
+          set -eo pipefail
+          bash tools/ci/review-cases.sh new 2>&1 | tee "$RUNNER_TEMP/candidate.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-linux
+          path: |
+            ${{ runner.temp }}/setup.log
+            ${{ runner.temp }}/baseline.log
+            ${{ runner.temp }}/candidate.log
+          retention-days: 5
