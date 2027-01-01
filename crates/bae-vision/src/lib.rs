@@ -31,6 +31,8 @@ pub const XRAY: u32 = 50_009;
 /// A mode per STROKES segment. 0 (also absent) is Object Matte, 1 is
 /// the exact Selection Brush and 2 is local Quick Selection.
 pub const STROKE_MODES: u32 = 50_010;
+/// Optional BAE model generation. Missing on all existing effects.
+pub const ROTO_MODEL: u32 = 50_011;
 pub const SEGMENT_SHADER: &str = include_str!("segment.wgsl");
 
 /// Consecutive segments preserve pen order and the source time of each seed.

@@ -28,6 +28,7 @@ pub mod patience;
 mod place;
 mod problem;
 mod product;
+pub mod roto;
 pub mod signature;
 mod stage;
 mod state;

@@ -9,6 +9,7 @@ pub(crate) mod downloads;
 mod home;
 pub(crate) mod performance;
 mod renderer;
+pub(crate) mod roto_download;
 pub(crate) mod step_notice;
 mod workspace;
 

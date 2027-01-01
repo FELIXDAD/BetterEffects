@@ -261,6 +261,13 @@ impl Roto {
         } else {
             image_grid::layer_rect(p)
         };
+        if matches!(
+            p.value(bae_vision::ROTO_MODEL),
+            Some(bae_model::Value::Int(1))
+        ) && p.value(bae_vision::FROZEN).is_none()
+        {
+            crate::ROTO_MODEL_NEEDED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let cells = Grid::new(layer, grid);
         let route = Route::new(p, span);
         let follow = follow(&self.def, p);

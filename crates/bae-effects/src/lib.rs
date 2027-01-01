@@ -60,6 +60,9 @@ mod project_warmup;
 pub use project_warmup::{prepare_distribution, prepare_project};
 pub mod profile;
 pub mod registries;
+/// Only an active, unfrozen effect requesting the model can trigger the offer.
+pub static ROTO_MODEL_NEEDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 mod target;
 #[cfg(test)]
 mod target_tests;

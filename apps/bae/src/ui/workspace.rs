@@ -515,6 +515,7 @@ pub struct Workspace {
     card_memory: super::card_memory::CardMemory,
     /// AE-style alerts in turn (the first shows), over everything else.
     alerts: std::collections::VecDeque<PendingAlert>,
+    roto: super::roto_download::Model,
     /// New versions of BAE; none in tests and where nobody looks.
     pub updates: Option<crate::updates::Updates>,
     /// Why BAE cannot be restarted for one now ([`Self::updates`]), as the shell knows.
@@ -608,6 +609,7 @@ impl Workspace {
             first_level: None,
             card_memory: Default::default(),
             alerts: std::collections::VecDeque::new(),
+            roto: super::roto_download::Model::new(app.resource::<bae_platform::AppDirs>()),
             updates: None,
             busy: None,
             prefs,
@@ -636,6 +638,8 @@ impl Workspace {
                     IMPORT_FROM_AE,
                     bae_ui::settings::EXPORT_SKIN,
                     crate::updates::CHECK_NOW,
+                    super::roto_download::GET,
+                    super::roto_download::REMOVE,
                     super::downloads::BUTTONS[0],
                     super::downloads::BUTTONS[1],
                     crate::folders::ADD,
@@ -743,6 +747,9 @@ impl Workspace {
         let mut requests = std::mem::take(&mut self.host_requests);
         requests.extend(self.settings.take_requests());
         requests.retain(|id| {
+            if self.roto.request(id) {
+                return false;
+            }
             if id == "appearance.reset_coachmarks" {
                 self.workbench.reset_coachmarks();
                 return false;
@@ -1193,7 +1200,12 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
-        let answered = self.show_alert(ui.ctx(), resources);
+        if let Some(offer) = self.roto.tick(ui.ctx(), &mut self.settings) {
+            self.alert(offer);
+        }
+        let answered = self
+            .show_alert(ui.ctx(), resources)
+            .filter(|inv| !self.roto.request(&inv.id));
         if self.settings.is_open()
             && let Some(updates) = &self.updates
         {

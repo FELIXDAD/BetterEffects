@@ -150,12 +150,17 @@ BAE_PAGES = [
         'Item::P(b("updates.plug_ins_automatically", "Update plug-ins that carry no code by themselves, once a day", true)'
         '.when(When::On("updates.check_automatically"))), '
         'Item::Info("Only versions that draw the same. The one before is kept: Window > Plug-in Market > Installed goes back to it.", "")]), '
+        'Item::Group("Roto model (34 MB)", &[Item::Row(&[Item::Button("updates.roto_get", "Download"), '
+        'Item::Button("updates.roto_remove", "Delete"), Item::Info("", "<RotoStatus>")])]), '
         'Item::Info("This version:", "<Version>"), Item::Info("Last checked:", "<LastChecked>"), '
         'Item::Row(&[Item::Button("updates.github", "GitHub Downloads"), '
         'Item::Button("updates.site", "rimlight.studio Downloads")])',
         {
             "Plug-ins": "插件",
             "New Versions": "新版本",
+            "Roto model (34 MB)": "Roto 模型（34 MB）",
+            "Download": "下载",
+            "Delete": "删除",
             "Check for new versions automatically": "自动检查新版本",
             "Download new versions in the background, then ask": "在后台先下好，再问我要不要更新",
             "Install them when BAE quits, without asking": "不用问我，退出 BAE 时直接装好",

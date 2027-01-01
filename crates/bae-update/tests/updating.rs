@@ -1564,3 +1564,74 @@ mod mac {
         assert!(said.contains("problem NoSpace"), "{said}");
     }
 }
+
+// The same loopback servers and release keys, without an application update.
+#[test]
+fn roto_model_is_optional_resumes_and_rechecks_the_exact_bytes() {
+    use bae_update::roto::{self, Action::*, State::*};
+    use std::sync::atomic::AtomicBool;
+
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path();
+    let first = Releases::new("unused");
+    let other = Releases::new("unused");
+    let mut product = Product::bae("0.2.19");
+    product.keys = vec![public_key(SEED)];
+    product.releases = vec![first.url.clone(), other.url.clone()];
+    let run = |op| roto::run(data, op, &product, &AtomicBool::new(false));
+    assert!(matches!(run(Inspect), Ok(Missing)));
+    assert!(matches!(run(Use), Ok(Ask)));
+    assert!(matches!(run(Use), Ok(Missing)));
+    assert!(first.asked.lock().unwrap().is_empty());
+    let stop = AtomicBool::new(true);
+    assert!(matches!(
+        roto::run(data, Download, &product, &stop),
+        Err(Problem::Stopped)
+    ));
+    let lock = std::fs::File::open(data.join("roto/download.lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(matches!(run(Download), Err(Problem::Elsewhere)));
+    drop(lock);
+
+    let name = format!("roto-v1.0.0/{}", roto::FILE);
+    let bytes = vec![42; 256 * 1024];
+    let path = data.join("payload");
+    std::fs::write(&path, &bytes).unwrap();
+    let (size, sha256) = measure(&path).unwrap();
+    let mut claim = Statement {
+        product: "BAE-ROTO".into(),
+        version: "0.9.9".into(),
+        file: roto::FILE.into(),
+        size,
+        sha256,
+    };
+    let publish = |server: &Releases, claim: &Statement| {
+        let mut files = server.files.lock().unwrap();
+        files.insert(format!("{name}.sig"), claim.sign(SEED).into_bytes());
+        files.insert(name.clone(), bytes.clone());
+    };
+    publish(&first, &claim);
+    assert!(run(Download).is_err());
+    claim.version = "1.0.0".into();
+    publish(&other, &claim);
+    first.change(&name, |b| b[1000] = 9);
+    let partial = data.join("roto/1.0.0.part");
+    std::fs::create_dir_all(&partial).unwrap();
+    std::fs::write(partial.join("model.zip"), &bytes[..512]).unwrap();
+    assert!(matches!(run(Download), Ok(Ready(b)) if b == bytes));
+    assert!([&first, &other].iter().any(|server| {
+        server
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.to_lowercase().contains("range: bytes=512-"))
+    }));
+    assert!(matches!(run(Use), Ok(Ready(b)) if b == bytes));
+    std::fs::write(data.join("roto/1.0.0/model.zip"), vec![1; bytes.len()]).unwrap();
+    assert!(matches!(run(Use), Err(Problem::Damaged)));
+    assert!(matches!(run(Remove), Ok(Missing)));
+    assert!(matches!(run(Use), Ok(Missing)));
+    assert!(!data.join("roto/1.0.0").exists());
+    assert!(!partial.exists());
+}
