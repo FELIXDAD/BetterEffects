@@ -612,6 +612,60 @@ macro_rules! table {
     };
 }
 
+// Registrations belong to the plug-in's main thread. The block is caller-owned
+// only for the duration of RegisterListener. Keep a copy with the opaque refcon.
+type Listener = (
+    ae::AEGP_PluginID,
+    ae::AEGP_RQM_Refcon,
+    ae::AEGP_RQM_FunctionBlock1,
+);
+
+thread_local! {
+    static LISTENERS: std::cell::RefCell<Vec<Listener>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe extern "C" fn register_listener(
+    plugin: ae::AEGP_PluginID,
+    data: ae::AEGP_RQM_Refcon,
+    callbacks: *const ae::AEGP_RQM_FunctionBlock1,
+) -> E {
+    // SAFETY: the plug-in supplies its callback table for this call.
+    let Some(&callbacks) = (unsafe { callbacks.as_ref() }) else {
+        return bad();
+    };
+    if !crate::general::is_primary(plugin) {
+        return bad();
+    }
+    LISTENERS.with_borrow_mut(|entries| {
+        if entries.iter().any(|e| (e.0, e.1) == (plugin, data)) {
+            return bad();
+        }
+        entries.push((plugin, data, callbacks));
+        ok()
+    })
+}
+
+unsafe extern "C" fn remove_listener(plugin: ae::AEGP_PluginID, data: ae::AEGP_RQM_Refcon) -> E {
+    LISTENERS.with_borrow_mut(|entries| {
+        let Some(i) = entries.iter().position(|e| (e.0, e.1) == (plugin, data)) else {
+            return bad();
+        };
+        entries.remove(i);
+        ok()
+    })
+}
+
+/// The measured renders never opened a monitoring session. In particular,
+/// do not manufacture a session ID or pass thumbnails to a dormant listener.
+pub(super) fn monitor_suite(version: i32) -> Option<*const c_void> {
+    static TABLES: Tables = Mutex::new(Vec::new());
+    let given = table![
+        ("AEGP_RegisterListener", register_listener, unsafe extern "C" fn(ae::AEGP_PluginID, ae::AEGP_RQM_Refcon, *const ae::AEGP_RQM_FunctionBlock1) -> E),
+        ("AEGP_DeregisterListener", remove_listener, unsafe extern "C" fn(ae::AEGP_PluginID, ae::AEGP_RQM_Refcon) -> E),
+    ];
+    by_name(ae::kAEGPRenderQueueMonitorSuite, version, &given, &TABLES)
+}
+
 /// The Render Queue suite at `version`.
 pub(super) fn queue_suite(version: i32) -> Option<*const c_void> {
     static TABLES: Tables = Mutex::new(Vec::new());
@@ -686,4 +740,29 @@ pub(super) fn module_suite(version: i32) -> Option<*const c_void> {
         ("AEGP_GetExtraOutputModuleInfo", extra, unsafe extern "C" fn(Item, Module, Handle, Handle, Bool, Bool) -> E),
     ];
     by_name(ae::kAEGPOutputModuleSuite, version, &given, &TABLES)
+}
+
+#[test]
+fn a_general_listener_can_be_registered_removed_and_registered_again() {
+    // AE 26.2.1, case 100: all three returned zero. Neither manual
+    // nor scripted queue renders reached a listener callback.
+    let suite = super::own(ae::kAEGPRenderQueueMonitorSuite, 1).unwrap();
+    let plugin = crate::general::test_general(false);
+    let sibling = crate::general::test_general(false);
+    let mut tag = 0u8;
+    let data = std::ptr::from_mut(&mut tag).cast();
+    // SAFETY: this test owns the refcon and the block of optional callbacks.
+    // The acquired table is permanent and has the SDK's v1 layout.
+    unsafe {
+        let suite = &*suite.cast::<ae::AEGP_RenderQueueMonitorSuite1>();
+        let register = suite.AEGP_RegisterListener.unwrap();
+        let remove = suite.AEGP_DeregisterListener.unwrap();
+        let callbacks = std::mem::zeroed::<ae::AEGP_RQM_FunctionBlock1>();
+        assert_eq!(register(plugin, data, &callbacks), 0);
+        assert_ne!(remove(sibling, data), 0);
+        assert_eq!(remove(plugin, data), 0);
+        assert_eq!(register(plugin, data, &callbacks), 0);
+        assert_ne!(register(plugin, data, std::ptr::null()), 0);
+        assert_eq!(remove(plugin, data), 0);
+    }
 }
