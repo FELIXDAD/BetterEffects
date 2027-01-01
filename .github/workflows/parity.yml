@@ -1,0 +1,52 @@
+name: Check the subfolder field during native Windows resize
+on:
+  push:
+    branches: ['tmp/ae-parity0218-resize']
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+  BAE_LANG: en
+jobs:
+  resize:
+    runs-on: windows-latest
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          New-Item -ItemType Directory -Path results
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow --quiet
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          "RUSTUP_TOOLCHAIN=1.100" >> $env:GITHUB_ENV
+          "BAE_HOME=$env:RUNNER_TEMP\native" >> $env:GITHUB_ENV
+          "RESIZE_SCRIPT=$pwd\tools\ci\resize.py" >> $env:GITHUB_ENV
+          "RESIZE_DIR=$pwd\results" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Native dialog host layout
+        shell: bash
+        run: |
+          set -eo pipefail
+          cat tools/ci/resize.rs >> apps/bae/src/shell/win_save.rs
+          cargo --config 'profile.dev.package."*".opt-level=0' test --locked -p bae-shell --lib output_control_fits_when_the_native_dialog_resizes -- --nocapture 2>&1 | tee results/resize.log
+      - name: Host lint
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -eo pipefail
+          git restore -- apps/bae/src/shell/win_save.rs
+          cargo fmt -p bae-shell -- --check --config newline_style=Auto 2>&1 | tee results/format.log
+          cargo --config 'profile.dev.package."*".opt-level=0' clippy --locked -p bae-shell --lib --no-deps -- -D warnings 2>&1 | tee results/clippy.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: parity-resize
+          path: results
+          retention-days: 7
