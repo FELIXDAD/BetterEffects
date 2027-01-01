@@ -549,26 +549,44 @@ fn value_at(curve: &Curve, t: Time, dims: usize) -> Vec<f64> {
 
 /// Speeds (graph units per comp second) at keyframe time `t` inside the segment
 /// `[ta, tb]`: one per drawn curve.
-fn speed_at(p: &Prop, curve: &Curve, t: Time, ta: Time, tb: Time) -> Vec<f64> {
+fn speed_at(
+    p: &Prop,
+    curve: &Curve,
+    t: Time,
+    ta: Time,
+    tb: Time,
+    key: Option<&Keyframe>,
+) -> Vec<f64> {
+    // At 0.1% influence even a tiny finite difference can miss a zero
+    // tangent entirely. Use the same endpoint ease as the displayed arm.
+    if !p.one_ease()
+        && ta < tb
+        && let Some(key) = key
+    {
+        let side = if t == ta && key.interp_out == Interpolation::Bezier {
+            Some(Side::Out)
+        } else if t == tb && key.interp_in == Interpolation::Bezier {
+            Some(Side::In)
+        } else {
+            None
+        };
+        if let Some(side) = side {
+            return (0..p.dims)
+                .map(|d| ease_of(key, side, d).speed * p.rate())
+                .collect();
+        }
+    }
     // Differencing rounded source times can turn a constant playback rate
     // into a jagged line when the graph auto-fits the rounding error.
     if p.attr == "time_remap"
         && ta < tb
         && let Some(a) = p.spec.keyframes.get(&ta)
         && let Some(b) = p.spec.keyframes.get(&tb)
+        && a.interp_out == Interpolation::Linear
+        && b.interp_in == Interpolation::Linear
+        && let (Value::Time(from), Value::Time(to)) = (&a.value, &b.value)
     {
-        if a.interp_out == Interpolation::Linear
-            && b.interp_in == Interpolation::Linear
-            && let (Value::Time(from), Value::Time(to)) = (&a.value, &b.value)
-        {
-            return vec![(*to - *from).as_seconds() / (tb - ta).as_seconds() * p.rate()];
-        }
-        if t == ta && a.interp_out == Interpolation::Bezier {
-            return vec![ease_of(a, Side::Out, 0).speed * p.rate()];
-        }
-        if t == tb && b.interp_in == Interpolation::Bezier {
-            return vec![ease_of(b, Side::In, 0).speed * p.rate()];
-        }
+        return vec![(*to - *from).as_seconds() / (tb - ta).as_seconds() * p.rate()];
     }
     let span = (tb - ta).0.max(1);
     let h = Time((Time::FLICKS_PER_SECOND / 10_000).min(span / 1000).max(1));
@@ -681,7 +699,14 @@ pub(crate) fn sample(
                 p.key_time(axis.t(x)).clamp(lo, hi)
             };
             let v = if speed {
-                speed_at(p, curve, t, lo, hi)
+                let key = if t == ta {
+                    Some(a)
+                } else if t == tb {
+                    Some(b)
+                } else {
+                    None
+                };
+                speed_at(p, curve, t, lo, hi, key)
             } else {
                 value_at(curve, t, p.dims)
             };
@@ -815,7 +840,7 @@ fn key_values(p: &Prop, curve: &Curve, speed: bool) -> Vec<(Time, Vec<f64>)> {
             match seg {
                 Some((a, b, o, inn)) if o != Interpolation::Hold && inn != Interpolation::Hold => {
                     let (lo, hi) = sorted(a, b);
-                    speed_at(p, curve, *t, lo, hi)
+                    speed_at(p, curve, *t, lo, hi, Some(k))
                 }
                 _ => vec![0.0; n],
             }
@@ -841,7 +866,7 @@ fn arriving_speeds(p: &Prop, curve: &Curve) -> Vec<(Time, Vec<f64>)> {
         let (lo, hi) = sorted(*before, *t);
         let ys = match held {
             true => vec![0.0; n],
-            false => speed_at(p, curve, *t, lo, hi),
+            false => speed_at(p, curve, *t, lo, hi, Some(k)),
         };
         (*t, ys)
     });
@@ -2256,7 +2281,7 @@ impl GraphEditor {
                         dim: h.dim,
                         side: h.side,
                         split: mods.alt,
-                        offset_x: h.offset_x,
+                        offset_x: h.offset_x + (origin.x - h.pos.x),
                         keys: shown_selected.clone(),
                     })
                 }
@@ -3733,7 +3758,7 @@ mod tests {
             false,
             true,
         );
-        let speed = speed_at(&p, &p.curve().unwrap(), one, Time::ZERO, one);
+        let speed = speed_at(&p, &p.curve().unwrap(), one, Time::ZERO, one, None);
         assert!((speed[0] - 1.).abs() < 0.001);
         let axis = TimeAxis {
             left: 0.,

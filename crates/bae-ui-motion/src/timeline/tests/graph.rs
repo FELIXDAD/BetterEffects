@@ -1034,7 +1034,10 @@ fn speed_box_short_arms_are_six_points_and_leave_both_keys_selectable() {
         h.click(&mut tl, point, Modifiers::NONE);
         assert_eq!(h.session().lock().selected_keys, std::slice::from_ref(key));
         h.frame(&mut tl, vec![], Modifiers::NONE);
-        let r = h.drag(&mut tl, handle, handle - vec2(0., 25.), Modifiers::NONE);
+        // A real pointer can grab the arm slightly off center. A vertical
+        // drag still edits speed only.
+        let grab = handle + vec2(if i == 0 { 1. } else { -1. }, 0.);
+        let r = h.drag(&mut tl, grab, grab - vec2(0., 25.), Modifiers::NONE);
         h.apply(&r);
         let spec = h.spec(ROT);
         let k = &spec.keyframes[&key.time];
