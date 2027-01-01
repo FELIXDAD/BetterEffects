@@ -1600,3 +1600,117 @@ fn whip_dropdown_leaves_the_arrow_clear_with_long_labels() {
         assert!(field.right() <= whip.x - 10., "{scale}: {field:?} {whip:?}");
     }
 }
+
+/// The expression graph colors the evaluated result. All controls remain on
+/// the original curve, including a non-zero outgoing speed at a key.
+#[test]
+fn post_expression_graph_shows_scale_and_speed_without_moving_the_keys() {
+    use crate::graph::GraphType;
+    const SCALE: &str = "transform:scale";
+    let mut h = H::new();
+    h.keys(SCALE, &[(1., vec3(50., 50.)), (4., vec3(350., 350.))]);
+    let first = h.key(SCALE, 1.);
+    for (time, speed) in [(1., 200.), (4., 0.)] {
+        let ease = vec![
+            bae_model::Ease {
+                speed,
+                influence: 100. / 3.
+            };
+            3
+        ];
+        h.run(
+            "key.edit",
+            json!({"edits":[{"key":h.key(SCALE, time), "interp_in":"bezier", "interp_out":"bezier",
+            "ease_in":ease, "ease_out":ease}]}),
+        );
+    }
+    h.run(
+        "attr.set_expression",
+        json!({"path":h.layer,"attr":SCALE,"source":"value*2"}),
+    );
+    let mut tl = h.graph();
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.selected_keys = vec![first.clone()];
+        s.selected_props = vec![(h.layer.clone(), SCALE.into())];
+        s.reveal
+            .insert(h.layer.clone(), crate::session::Reveal::Animated);
+        s.open_expressions.insert((h.layer.clone(), SCALE.into()));
+    }
+    h.painted_text = Some(Vec::new());
+    tl.graph.settings.show_reference = false;
+    tl.graph.settings.graph_type = GraphType::Speed;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let at = |h: &H, target: Pos2| {
+        h.painted_shapes
+            .iter()
+            .filter_map(|s| {
+                let egui::Shape::Path(path) = &s.shape else {
+                    return None;
+                };
+                if path.points.len() < 5 || !path.points.iter().any(|pt| pt.distance(target) < 0.6)
+                {
+                    return None;
+                }
+                match path.stroke.color {
+                    egui::epaint::ColorMode::Solid(c) => Some(c.a()),
+                    _ => None,
+                }
+            })
+            .max()
+    };
+    let x = x_of(&tl, 1.);
+    assert_eq!(at(&h, pos2(x, vaxis(&mut tl, SCALE).y(200.))), Some(255));
+    let switch = tl.last_expr.iter().find(|e| e.1 == SCALE).unwrap().2 + vec2(50., 0.);
+    h.click(&mut tl, switch, Modifiers::NONE);
+    for (kind, base) in [(GraphType::Speed, 200.), (GraphType::Value, 50.)] {
+        tl.graph.settings.graph_type = kind;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let va = vaxis(&mut tl, SCALE);
+        let raw = pos2(x, va.y(base));
+        assert!(key_pos(&mut tl, &first, 0).distance(raw) < 0.5);
+        assert!(
+            at(&h, raw).is_some_and(|alpha| alpha < 255),
+            "{kind:?} base"
+        );
+        assert_eq!(
+            at(&h, pos2(x, va.y(base * 2.))),
+            Some(255),
+            "{kind:?} result"
+        );
+        if kind == GraphType::Speed {
+            assert!((handle_pos(&mut tl, &first, true).y - raw.y).abs() < 0.5);
+        }
+    }
+    h.click(&mut tl, switch, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert_eq!(at(&h, pos2(x, vaxis(&mut tl, SCALE).y(50.))), Some(255));
+}
+
+#[test]
+fn post_expression_graph_can_animate_a_constant_without_inventing_keys() {
+    use crate::graph::GraphType;
+    let mut h = H::new();
+    h.run(
+        "attr.set_expression",
+        json!({"path":h.layer,"attr":ROT,"source":"time*10"}),
+    );
+    let mut tl = h.graph();
+    let pair = (h.layer.clone(), ROT.to_owned());
+    h.session().lock().selected_props = vec![pair.clone()];
+    tl.graph.settings.post_expressions.insert(pair);
+    for (kind, expected) in [(GraphType::Value, 10.), (GraphType::Speed, 10.)] {
+        tl.graph.settings.graph_type = kind;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let va = vaxis(&mut tl, ROT);
+        assert!(
+            va.lo <= 0. && va.hi >= expected,
+            "{kind:?}: {} .. {}",
+            va.lo,
+            va.hi
+        );
+        assert!(tl.graph.last.keys.is_empty());
+        assert!(tl.graph.last.handles.is_empty());
+    }
+}
