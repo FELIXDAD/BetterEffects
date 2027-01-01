@@ -61,6 +61,16 @@ impl Collaborator {
     }
 }
 
+/// The shell determines the kind of share. Only the owner can request
+/// the member dialog, which resolves a presence ID before any removal.
+#[derive(Clone, Copy, Default)]
+pub enum MemberMenu {
+    #[default]
+    Hidden,
+    Folder,
+    Owner(fn(&bae_app::Resources, &str)),
+}
+
 /// Everyone else on the shared project and whom the local user follows (an
 /// app resource; empty while the project is not shared).
 #[derive(Clone, Default)]
@@ -70,9 +80,18 @@ pub struct Collaborators(Arc<RwLock<State>>);
 struct State {
     list: Arc<[Collaborator]>,
     following: Option<String>,
+    menu: MemberMenu,
 }
 
 impl Collaborators {
+    pub fn set_member_menu(&self, menu: MemberMenu) {
+        self.0.write().unwrap().menu = menu;
+    }
+
+    pub fn member_menu(&self) -> MemberMenu {
+        self.0.read().unwrap().menu
+    }
+
     pub fn get(&self) -> Arc<[Collaborator]> {
         self.0.read().unwrap().list.clone()
     }

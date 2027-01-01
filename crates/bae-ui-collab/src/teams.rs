@@ -400,7 +400,7 @@ impl List {
                             .is_some_and(|(p, s)| p == &team.place && s == &team.project);
                         let (r, _) = ui.allocate_exact_size(vec2(WIDTH, 34.), Sense::hover());
                         let can_invite =
-                            matches!(&team.place, Place::Secure(p) if !p.hosted || current);
+                            matches!(&team.place, Place::Secure(p) if p.managed || (p.hosted && current));
                         let hit = Rect::from_min_max(
                             r.min,
                             r.max - vec2(if can_invite { 92. } else { 26. }, 0.),
