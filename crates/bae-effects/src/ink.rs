@@ -23,7 +23,6 @@ const FROM_INK: &[&str] = &[
     "ADBE Bilateral",
     "ADBE Reduce Interlace Flicker",
     "ADBE Sharpen",
-    "ADBE Smart Blur",
     // Channel
     "ADBE Arithmetic",
     "ADBE Invert",
@@ -447,6 +446,9 @@ fn transparency(def: &EffectDef, params: &EffectParams<'_>) -> Transparency {
 /// they go through half-size copies, add up along rows, scatter things, or need what only a
 /// frame has (`tests/ink.rs` has the others draw both and compares every bit).
 const NOT_IN_PARTS: &[&str] = &[
+    // Clipping the triangles of a folded patch to a different viewport
+    // changes the interpolated source coordinates, even at 32 bpc.
+    "ADBE BEZMESH",
     "ADBE Basic Text2",
     "ADBE Bilateral",
     "ADBE Block Dissolve",
