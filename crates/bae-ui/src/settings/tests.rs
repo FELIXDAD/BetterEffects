@@ -450,12 +450,17 @@ fn preference_columns_align_across_groups_and_languages() {
             let mut dialog = SettingsDialog::default().with_installed_ram(Some(32 << 30));
             dialog.set_graphics_cards(vec![card.into()], card);
             dialog.open(Some("memory_cpu"), &Preferences::default());
+            let mut setup = true;
             let mut h = Harness::builder()
                 .with_size(vec2(940.0, 680.0))
                 .with_pixels_per_point(scale)
                 .build_ui_state(
-                    |ui, dialog: &mut SettingsDialog| {
-                        if !crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                    move |ui, dialog: &mut SettingsDialog| {
+                        if std::mem::take(&mut setup) {
+                            // Include the actual note font and row spacing.
+                            crate::theme::apply(ui.ctx());
+                            ui.ctx().request_discard("Install the UI theme");
+                        } else {
                             dialog.show(ui.ctx());
                         }
                     },
