@@ -151,7 +151,7 @@ field	layer_ui_width	part	按窗口保留登记尺寸。未给端口时用登记
 field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	evt_in_flags	part	窗口正常可见时为零，控件滚出窗口后的待处理输入带禁止绘制标志，待核对 AE
 field	horiz_offset	part	新建上下文为零，布局后给出控件相对标题区左侧的偏移，待核对 AE
-field	my_version	part	启动时读取插件自报版本，同名效果按版本选用，未接磁盘帧缓存
+field	my_version	nothing	插件自报版本参与同名效果选择和磁盘帧缓存键，旧缓存未保存自报版本时沿用文件版本
 out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘回调结束再取图，请求同一控件重绘，未接跨事件缓存和并行渲染
 AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	常驻通用插件启动时登记。按批次发开始、任务、输出进度、告警、错误、完成和结束通知
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按插件和用户数据撤销，不影响其他监听器

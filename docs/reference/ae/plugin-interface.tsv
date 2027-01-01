@@ -1401,7 +1401,7 @@
 结构字段	PF_InData		pre_effect_source_origin_x	做了			有	
 结构字段	PF_InData		pre_effect_source_origin_y	做了			有	
 结构字段	PF_InData		shutter_phase	做了			有	
-结构字段	PF_OutData		my_version	没做	不填、不读			
+结构字段	PF_OutData		my_version	做了	插件版本参与登记与磁盘帧缓存键			
 结构字段	PF_OutData		name	做了			有	
 结构字段	PF_OutData		global_data	做了			有	量过
 结构字段	PF_OutData		num_params	做了			有	

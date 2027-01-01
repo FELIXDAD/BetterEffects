@@ -1317,6 +1317,23 @@ pub(crate) fn drawn_by_bae(
     })
 }
 
+/// The disk frame key includes the registered version. A static descriptor
+/// can predate the code version reported at GLOBAL_SETUP, including its build.
+fn registered_definition(
+    desc: &PluginDescriptor,
+    info: &EffectInfo,
+) -> Result<bae_model::EffectDef, String> {
+    let mut def = effect_def(desc, &info.caps, &info.params)
+        .map_err(|e| format!("{}: {e}", desc.match_name.as_str()))?
+        .def;
+    if let Some(reported) = info.version.filter(|v| *v != desc.version)
+        && let Some(plugin) = &mut def.plugin
+    {
+        plugin.version = bae_aex_host::model::version_string(reported);
+    }
+    Ok(def)
+}
+
 /// Registers one effect; `false` when BAE has its own.
 fn register(
     registries: &AppEffectRegistries,
@@ -1327,9 +1344,7 @@ fn register(
     learned: &Arc<crate::learned::Learned>,
 ) -> Result<bool, String> {
     let name = installed.descriptor.match_name.as_str();
-    let mut def = effect_def(&installed.descriptor, &info.caps, &info.params)
-        .map_err(|e| format!("{name}: {e}"))?
-        .def;
+    let mut def = registered_definition(&installed.descriptor, info)?;
     def.category = category(&def.category).to_owned();
     let id = registry_id(name).into_owned();
     let own = PLUGIN_FIRST
@@ -2054,6 +2069,29 @@ mod tests {
             let got = bae_model::read_json::<EffectInfo>(&bytes).unwrap();
             assert_eq!(got.version, version);
         }
+    }
+
+    #[test]
+    fn reported_build_overrides_the_static_version_in_registered_frame_inputs() {
+        let d = PluginDescriptor::registered(MatchName::new("One").unwrap());
+        let mut info = described("One");
+        let version = |i: &EffectInfo| {
+            registered_definition(&d, i)
+                .unwrap()
+                .plugin
+                .unwrap()
+                .version
+        };
+        let old = version(&info);
+        assert_eq!(old, bae_aex_host::model::version_string(d.version));
+        let mut reported = d.version;
+        reported.build = reported.build.wrapping_add(1);
+        info.version = Some(reported);
+        assert_eq!(
+            version(&info),
+            bae_aex_host::model::version_string(reported)
+        );
+        assert_ne!(old, version(&info));
     }
 
     fn described(match_name: &str) -> EffectInfo {
