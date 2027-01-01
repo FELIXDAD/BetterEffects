@@ -390,6 +390,47 @@ fn what_does_not_belong_into_a_plug_in_is_not_installed() {
 /// BAE's own effects and presets are there without being installed. Nobody can remove them: they
 /// are switched off, and stay so. A newer one from the market takes their place.
 #[test]
+fn interrupted_update_holds_back_only_its_own_plugin() {
+    let mut place = Place::new();
+    let program = place.root.path().join("app");
+    place.dirs.bundled_plugins = Some(program.join("Plug-ins"));
+    place.store = Store::new(&place.dirs);
+    let ours = program.join("market/built-in").join(TINT);
+    fs::create_dir_all(ours.parent().unwrap()).unwrap();
+    fs::rename(place.tint("1.0.0"), &ours).unwrap();
+    let ids = ["org.test.broken", "org.test.second", "org.test.third"];
+    for id in ids {
+        let preset = "[[preset]]\nid = \"soft\"\nname = \"Soft\"\nfile = \"soft.baepreset\"";
+        let text = manifest(id, "1.0.0", preset);
+        place
+            .install(&place.folder(id, &[("bae-plugin.toml", &text), ("soft.baepreset", "{}")]))
+            .unwrap();
+    }
+    let root = &place.dirs.user_plugins;
+    let to = root.join(".old-12");
+    fs::create_dir(&to).unwrap();
+    fs::write(to.join("soft.baepreset"), b"new").unwrap();
+    let journal = serde_json::json!({"from": "org.test.broken/1.0.0", "to": ".old-12", "files": ["soft.baepreset"]});
+    fs::write(root.join(".moving.json"), journal.to_string()).unwrap();
+    let app = place.app();
+    let runtime = app.resource::<PluginRuntime>().unwrap();
+    place.store.prepare_scan(runtime);
+    assert_eq!(place.store.interrupted(), Some((ids[0].to_owned(), to)));
+    bae_plugin::load_installed(&app);
+    let loaded = |id: &str| runtime.with_host(|h| h.plugins().any(|p| p.id() == id));
+    assert!(!loaded(ids[0]));
+    assert!(loaded(ids[1]) && loaded(ids[2]) && loaded(TINT));
+    fs::rename(
+        root.join("org.test.broken/1.0.0/soft.baepreset"),
+        root.join("kept"),
+    )
+    .unwrap();
+    place.store.prepare_scan(runtime);
+    runtime.search_again(&plugin_dirs(&place.dirs));
+    assert!(loaded(ids[0]));
+}
+
+#[test]
 fn what_comes_with_bae_is_there_until_it_is_switched_off() {
     let mut place = Place::new();
     let program = place.root.path().join("app");
@@ -501,6 +542,41 @@ fn a_script_is_installed_only_as_it_was_approved() {
     assert_eq!(with(&ask.approval), Ok(bae_market::Done::Installed));
     let there = place.store.get(id).unwrap();
     assert_eq!(there.record.approval.as_ref(), Some(&ask.approval));
+}
+
+/// Windows moves no folder with a file in it that somebody uses: a font a text is drawn with, a
+/// plug-in that runs. It is replaced and removed all the same.
+#[cfg(windows)]
+#[test]
+fn what_is_in_use_goes_all_the_same() {
+    let place = Place::new();
+    // (A program that waits, called as something else.)
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+    let install = |version: &str| {
+        let folder = place.tint(version);
+        let file = folder.join("presets/soft.baepreset");
+        fs::copy(system.join("System32/cmd.exe"), file).unwrap();
+        place.install(&folder).unwrap();
+        let there = place.store.get(TINT).unwrap().path;
+        let file = there.join("presets/soft.baepreset");
+        let mut program = std::process::Command::new(&file);
+        let program = program.stdin(std::process::Stdio::piped());
+        let program = program.stdout(std::process::Stdio::null()).spawn().unwrap();
+        assert!(fs::remove_file(&file).is_err(), "it is in use");
+        (there, program)
+    };
+    let (first, mut one) = install("1.0.0");
+    let (second, mut two) = install("1.1.0");
+    assert!(first != second && !first.exists());
+    assert_eq!(place.store.go_back(TINT).unwrap().path, first);
+    assert!(first.join("bae-plugin.toml").is_file() && !second.exists());
+    place.store.remove(TINT).unwrap();
+    assert!(place.store.get(TINT).is_err() && !place.dirs.user_plugins.join(TINT).exists());
+    for program in [&mut one, &mut two] {
+        assert!(program.try_wait().unwrap().is_none(), "it still runs");
+        program.kill().unwrap();
+        program.wait().unwrap();
+    }
 }
 
 #[test]

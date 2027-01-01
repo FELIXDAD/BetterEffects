@@ -29,6 +29,13 @@ struct Folder(PathBuf);
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        if self
+            .0
+            .parent()
+            .is_some_and(|root| root.join(crate::store::JOURNAL).exists())
+        {
+            return;
+        }
         // (After it was installed there is none.)
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -41,8 +48,13 @@ pub(crate) const GOING: &str = ".old-";
 /// A name nobody else has.
 pub(crate) fn passing(root: &Path, kind: &str) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    root.join(format!("{kind}{}-{n}", std::process::id()))
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(format!("{kind}{}-{n}", std::process::id()));
+        if !path.exists() {
+            return path;
+        }
+    }
 }
 
 impl Staged {
@@ -64,11 +76,9 @@ impl Staged {
             false => files::inside(from)?,
         };
         let folder = passing(root, COMING);
-        if folder.exists() {
-            // (Of a BAE with the same number that was ended.)
-            fs::remove_dir_all(&folder).map_err(|e| Problem::from(e).at(root))?;
-        }
-        fs::create_dir_all(&folder).map_err(|e| Problem::from(e).at(root))?;
+        fs::create_dir_all(root)
+            .and_then(|()| fs::create_dir(&folder))
+            .map_err(|e| Problem::from(e).at(root))?;
         let folder = Folder(folder);
         if is_folder {
             copy(from, &folder.0)?;

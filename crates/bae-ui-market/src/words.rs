@@ -33,9 +33,17 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Animation Presets", "动画预设"),
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
+    ("Font", "字体"),
+    ("Font List", "字体列表"),
+    ("Open Character Panel", "打开字符面板"),
+    ("Languages", "语言"),
     ("Asking the plug-in market...", "正在读取插件市场……"),
     ("The plug-in market is empty.", "插件市场里还没有东西。"),
     ("Try Again", "重试"),
+    (
+        "{id}: the last update did not finish. Files are in {folder}.",
+        "{id} 上次更新没做完，文件在 {folder}。",
+    ),
     ("Back", "返回"),
     ("What It Can Do on This Computer", "它能在这台电脑上做什么"),
     (
