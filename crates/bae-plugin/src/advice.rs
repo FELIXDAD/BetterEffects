@@ -227,8 +227,10 @@ fn names(package: &Package) -> Vec<(&str, String)> {
     let m = &package.manifest;
     let mut names = vec![(m.plugin.name.as_str(), "plugin".to_owned())];
     names.extend((m.effects.iter()).map(|e| (e.name.as_str(), format!("effect.{}", e.id))));
-    names.extend((m.presets.iter()).map(|f| (f.name.as_str(), format!("preset.{}", f.id))));
-    names.extend((m.templates.iter()).map(|f| (f.name.as_str(), format!("template.{}", f.id))));
+    for table in m.file_tables() {
+        let name = table.name;
+        names.extend((table.files.iter()).map(|f| (f.name.as_str(), format!("{name}.{}", f.id))));
+    }
     names.extend((m.commands.iter()).map(|c| (c.name.as_str(), format!("command.{}", c.id))));
     let automations = m.automations.iter();
     names.extend(automations.map(|a| (a.name.as_str(), format!("automation.{}", a.id))));
@@ -403,16 +405,18 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
         let wrong = all.iter().filter(|(name, size)| wrong(name, *size));
         wrong.map(|(name, _)| name.clone()).collect()
     };
+    let manifest = &package.manifest;
+    let has_a_use = |name: &str| contents::has_a_use(name) || contents::names(manifest, name);
     let say = |names: Vec<String>, text: &'static str| {
         (!names.is_empty()).then(|| said(text, &[("{names}", &listed(&names))], true))?
     };
     let mut advice = vec![
         say(
-            of(&|name, _| !contents::has_a_use(name)),
+            of(&|name, _| !has_a_use(name)),
             "A plug-in may not have files of this kind, and is not packed with them: {names}. Take them out of the folder.",
         ),
         say(
-            of(&|name, _| contents::has_a_use(name) && !contents::is_plain(name)),
+            of(&|name, _| has_a_use(name) && !contents::is_plain(name)),
             "Not every system can have a file of this name: {names}. Name it differently.",
         ),
     ];
