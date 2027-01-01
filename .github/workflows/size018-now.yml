@@ -1,0 +1,86 @@
+name: Check release byte counts and symbol ranges
+on:
+  push:
+    branches: [tmp/size-018-now]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 195
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 15
+      - run: |
+          kit="$RUNNER_TEMP/kit"
+          mkdir -p "$kit"
+          cp tools/ci/now018*.py "$kit/"
+          if [[ "$RUNNER_OS" = Windows ]]; then echo "PY=python"; else echo "PY=python3"; fi >> "$GITHUB_ENV"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: runner.os == 'Windows'
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure timeline
+        if: ${{ !cancelled() }}
+        run: $PY -u "$RUNNER_TEMP/kit/now018.py" timeline 29734a584fa300872eb958e716a8f67cc116145a
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: timeline-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/timeline/
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Measure skin
+        if: ${{ !cancelled() }}
+        run: $PY -u "$RUNNER_TEMP/kit/now018.py" skin 20ce66427881583e92d6cc991e72ec999095fc39
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: skin-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/skin/
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Measure market
+        if: ${{ !cancelled() }}
+        run: $PY -u "$RUNNER_TEMP/kit/now018.py" market market/integration-018
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: market-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/market/
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Measure latest
+        if: ${{ !cancelled() }}
+        run: $PY -u "$RUNNER_TEMP/kit/now018.py" latest next/0.2.18
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: latest-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/latest/
+          retention-days: 5
+          if-no-files-found: warn
+      - name: Measure joint
+        if: ${{ !cancelled() }}
+        run: $PY -u "$RUNNER_TEMP/kit/now018.py" joint market/integration-018
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: joint-${{ runner.os }}
+          path: ${{ runner.temp }}/sizes/joint/
+          retention-days: 5
+          if-no-files-found: warn
