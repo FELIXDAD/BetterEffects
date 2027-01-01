@@ -1,0 +1,35 @@
+name: Skin linux8
+on:
+  push:
+    branches: [tmp/skin-018-linux8]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: skin-018-linux
+          save-if: false
+      - name: Install system font discovery and development files
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-noto-cjk libasound2-dev libudev-dev
+      - name: Verify the card grid is within the visible page
+        run: |
+          cargo test --locked -p bae-ui --lib -- settings::tests::skin_cards_wrap_inside --test-threads=1 | tee "$RUNNER_TEMP/grid.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/grid.log"
