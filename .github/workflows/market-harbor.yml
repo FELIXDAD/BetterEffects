@@ -1,0 +1,48 @@
+name: Market skin previews
+on:
+  push:
+    branches: [tmp/market018-harbor]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  preview:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Artifact source and signing checks
+        run: |
+          python -m unittest tools.market.test_skin_previews
+          cargo clippy --locked -p xtask --all-targets -- -D warnings
+          cargo test --locked -p xtask only_the_reviewers_screenshots_get_published
+      - name: Generate the sample from the installed skin
+        if: always()
+        run: |
+          cargo build --locked -p bae
+          python tools/market/try_skin.py
+      - name: Readability and skin diagnostics
+        if: always()
+        run: |
+          cargo test --locked -p bae-plugin --lib skins::tests
+          cargo clippy --locked -p bae-shell --all-targets -- -D warnings
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: harbor
+          path: capture
