@@ -172,7 +172,7 @@ mod tests {
         let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128., 96.));
         let panel = area.shrink(8.);
         let draw = || {
-            let out = ctx.run_ui(Default::default(), |ui| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
                 paint_backdrop(ui.painter(), area);
                 paint_panel(ui.painter(), panel);
             });
@@ -189,6 +189,7 @@ mod tests {
                 .set
                 .iter()
                 .any(|(id, _)| Some(*id) == texture);
+            out.textures_delta.clear();
             (texture, alpha, uploaded)
         };
         apply(style, Some(image.clone()), false);
@@ -207,10 +208,11 @@ mod tests {
         let ctx = crate::testing::ctx_with_fonts();
         let area = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128., 96.));
         let draw = || {
-            let out = ctx.run_ui(Default::default(), |ui| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
                 paint_panel(ui.painter(), area);
                 paint_panel_interior(ui.painter(), area);
             });
+            out.textures_delta.clear();
             out.shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
