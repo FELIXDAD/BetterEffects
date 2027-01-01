@@ -1,0 +1,308 @@
++++ b/crates/bae-aex-host/src/general.rs
+@@ -30,0 +31,4 @@ pub enum Question {
+@@ -58 +62,5 @@ impl Question {
+@@ -65,0 +74,4 @@ impl Question {
+@@ -74,0 +87,2 @@ pub enum Answer {
+@@ -165 +179,5 @@ impl General {
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -495,0 +496,43 @@ pub struct FrameContext {
+@@ -617,0 +661,3 @@ pub struct SoundAsk {
+@@ -630,0 +677,3 @@ impl SoundAsk {
+@@ -644 +693 @@ pub struct Sound {
+@@ -1196,0 +1246,13 @@ pub struct SourceItem {
+@@ -1203,0 +1266,3 @@ pub struct Footage {
+@@ -1276,0 +1342,3 @@ pub struct LayerRender {
+@@ -1571,0 +1640,3 @@ pub struct Dialog {
+@@ -1959,0 +2031,9 @@ pub enum Request {
+@@ -1982,0 +2063,2 @@ pub enum Reply {
+@@ -2394,0 +2477,2 @@ pub struct Runner {
+@@ -2468,0 +2553,10 @@ fn serves(plugin: &Path, effect: u32) -> String {
+@@ -2499,0 +2594,3 @@ impl Runner {
+@@ -2578,0 +2676,2 @@ impl Runner {
+@@ -2777 +2876,24 @@ impl Runner {
+@@ -2797 +2919 @@ impl Runner {
+@@ -2819 +2941 @@ impl Runner {
+@@ -2857 +2979,3 @@ impl Runner {
+@@ -2900,2 +3024,7 @@ impl Runner {
+@@ -3002,0 +3132,5 @@ impl Runner {
+@@ -3031,0 +3166,7 @@ impl Runner {
+@@ -3051 +3192 @@ impl Runner {
+@@ -3065,0 +3207 @@ impl Runner {
+@@ -3071 +3213 @@ impl Runner {
+@@ -3105,0 +3248 @@ impl Runner {
+@@ -3136,0 +3280,24 @@ impl Runner {
+@@ -3160 +3327,5 @@ impl Runner {
+@@ -3176 +3347 @@ impl Runner {
+@@ -3236 +3407,5 @@ impl Runner {
+@@ -3256 +3431,11 @@ impl Runner {
+@@ -3269 +3454,3 @@ impl Runner {
+@@ -3308 +3495 @@ impl Runner {
+@@ -3364 +3551 @@ impl Runner {
+@@ -3452 +3639 @@ impl Runner {
+@@ -3519 +3706 @@ impl Runner {
+@@ -3614 +3801 @@ impl Runner {
+@@ -3627 +3814 @@ impl Runner {
+@@ -3631 +3818 @@ impl Runner {
+@@ -3822 +4009 @@ impl Runner {
+@@ -4048,0 +4236 @@ mod tests {
+@@ -4153 +4341,3 @@ mod tests {
+@@ -4180,0 +4371 @@ mod tests {
+@@ -4403 +4594 @@ done"#;
+@@ -4425 +4616,3 @@ done"#;
+@@ -4443 +4636,3 @@ done"#;
+@@ -4457 +4652,3 @@ done"#;
+@@ -4467 +4664,3 @@ done"#;
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -185,0 +186,4 @@ crate-type = ["cdylib"]
++++ b/crates/bae-aex-runner/examples/frame_answers.rs
+@@ -0,0 +1,394 @@
++++ b/crates/bae-aex-runner/examples/sampling_answers.rs
+@@ -42 +42 @@ unsafe fn run(
+@@ -80 +80,52 @@ unsafe fn run(
+@@ -84 +135 @@ unsafe fn ask(i: &ae::PF_InData, src: *mut ae::PF_EffectWorld) {
+@@ -94 +145,4 @@ unsafe fn ask(i: &ae::PF_InData, src: *mut ae::PF_EffectWorld) {
+@@ -117,0 +172 @@ pub unsafe extern "C" fn EffectMain(
+@@ -122,2 +177,4 @@ pub unsafe extern "C" fn EffectMain(
+@@ -135,0 +193,39 @@ pub unsafe extern "C" fn EffectMain(
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -37,3 +37,3 @@ PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变
+@@ -42 +42 @@ PF AE Adv Item Suite	PF_TouchActiveItem	nothing
+@@ -49,3 +49,6 @@ AE Plugin Helper Suite2	PF_ParseClipboard	nothing
+@@ -102,5 +105,5 @@ AEGP Render Options Suite	AEGP_GetFieldRender	part	按缩采样后整图行号
+@@ -119,2 +122,2 @@ AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询
++++ b/crates/bae-aex-runner/gen/measured.tsv
+@@ -35,0 +36,8 @@ command	PF_Cmd	PF_Cmd_SEQUENCE_SETUP	20-aex-compat: sequence data for rendering
+@@ -186,0 +195 @@ suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	20-aex-compat: layers r
+@@ -205,0 +215 @@ suite	PF AE App Suite	PF_AppGetColor	aex-runner drawbot.rs: AE's answers
++++ b/crates/bae-aex-runner/src/aegp/adv_app.rs
+@@ -34,17 +34,2 @@ unsafe extern "C" fn save_project() -> ae::PF_Err {
+@@ -165,0 +151,58 @@ fn save_uses_the_current_project_and_reports_the_host_error() {
++++ b/crates/bae-aex-runner/src/aegp/adv_app/focus.rs
+@@ -0,0 +1,224 @@
++++ b/crates/bae-aex-runner/src/aegp/footage.rs
+@@ -145,0 +146 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
++++ b/crates/bae-aex-runner/src/aegp/item_sound.rs
+@@ -47,4 +46,0 @@ unsafe fn rendered(
+@@ -53,0 +50,37 @@ unsafe fn rendered(
+@@ -83,2 +116,2 @@ pub(super) unsafe extern "C" fn of_render_suite(
+@@ -87,2 +120,19 @@ pub(super) unsafe extern "C" fn of_render_suite(
++++ b/crates/bae-aex-runner/src/aegp/pictures.rs
+@@ -229,0 +230,17 @@ pub(super) struct Drawn {
+@@ -238 +255 @@ pub(super) fn drawn(
+@@ -241 +258 @@ pub(super) fn drawn(
+@@ -244 +261 @@ pub(super) fn drawn(
+@@ -252,0 +270,6 @@ pub(super) fn drawn(
+@@ -258 +281 @@ pub(super) fn begin(
+@@ -262,2 +285,2 @@ pub(super) fn begin(
+@@ -265 +288 @@ pub(super) fn begin(
+@@ -277,0 +301,7 @@ impl Asked {
+@@ -293 +323 @@ impl Asked {
+@@ -303,2 +333,4 @@ impl Asked {
+@@ -307 +339 @@ impl Asked {
+@@ -347,0 +380,71 @@ impl Drawn {
+@@ -365,0 +469 @@ impl Drawn {
+@@ -367 +471,5 @@ impl Drawn {
+@@ -369 +477 @@ impl Drawn {
+@@ -374 +482 @@ impl Drawn {
+@@ -376 +484,6 @@ impl Drawn {
+@@ -388 +501 @@ impl Drawn {
+@@ -398 +511 @@ impl Drawn {
+@@ -437,3 +550,3 @@ impl Drawn {
+@@ -453,2 +566,2 @@ pub(super) unsafe extern "C" fn render(
+@@ -456,0 +570,20 @@ pub(super) unsafe extern "C" fn render(
+@@ -468 +601 @@ pub(super) unsafe extern "C" fn render(
+@@ -470 +603 @@ pub(super) unsafe extern "C" fn render(
+@@ -485 +618 @@ pub(super) unsafe extern "C" fn render(
+@@ -488,6 +621,5 @@ pub(super) unsafe extern "C" fn render(
+@@ -495 +627,7 @@ pub(super) unsafe extern "C" fn render(
+@@ -877,0 +1016,37 @@ mod tests {
+@@ -938,0 +1114,75 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/render.rs
+@@ -501 +501 @@ impl Options {
+@@ -511 +510,0 @@ impl Options {
+@@ -514 +513,49 @@ impl Options {
+@@ -515,0 +563 @@ impl Options {
+@@ -535,2 +583,25 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -555 +626 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -557,0 +629,7 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -584 +662 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -586 +664,7 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -589 +673,3 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -601,0 +688,2 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -602,0 +691 @@ pub(super) unsafe extern "C" fn render_layer(
+@@ -1187,0 +1277,78 @@ mod tests {
+@@ -1324,0 +1492,54 @@ mod tests {
+@@ -1331,0 +1553 @@ mod tests {
+@@ -1407 +1629 @@ mod tests {
+@@ -1423,3 +1645,10 @@ mod tests {
+@@ -1446,0 +1676,5 @@ mod tests {
+@@ -1492 +1726 @@ mod tests {
+@@ -1556 +1790,2 @@ mod tests {
+@@ -1624,0 +1860 @@ mod tests {
++++ b/crates/bae-aex-runner/src/aegp/sounds.rs
+@@ -105 +105 @@ pub(super) fn give(
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -185,0 +186,20 @@ pub(crate) fn view(pixels: Vec<[u32; 4]>) -> Option<(u64, Vec<[u32; 4]>)> {
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -40,0 +41 @@ mod blur;
+@@ -411,0 +413,5 @@ fn new_handle(size: usize) -> ae::PF_Handle {
+@@ -842 +848,2 @@ unsafe extern "C" fn force_rerender(
+@@ -844 +851 @@ unsafe extern "C" fn effect_is_active(
+@@ -847 +854 @@ unsafe extern "C" fn effect_is_active(
+@@ -850 +857,9 @@ unsafe extern "C" fn effect_is_active(
+@@ -956 +971 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
+@@ -1490,0 +1506 @@ pub(crate) struct FrameCall {
+@@ -1976 +1992,4 @@ impl FrameCall {
+@@ -4565,45 +4583,0 @@ unsafe extern "C" fn composite_rect(
+@@ -6570,0 +6545 @@ impl Module {
+@@ -6824 +6799 @@ impl Module {
+@@ -6827,0 +6803 @@ impl Module {
+@@ -6938 +6914 @@ impl Module {
+@@ -7988 +7964 @@ pub struct Instance {
++++ b/crates/bae-aex-runner/src/host/channels.rs
+@@ -0,0 +1,230 @@
++++ b/crates/bae-aex-runner/src/host/dialog.rs
+@@ -4 +4 @@ use super::*;
+@@ -8 +8,2 @@ use bae_model::Value;
+@@ -30 +31 @@ impl Asks {
+@@ -39,0 +41 @@ pub(crate) struct Session {
+@@ -56,0 +59 @@ impl Session {
+@@ -70 +73,10 @@ impl Session {
+@@ -159,0 +172,5 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
+@@ -168,0 +186 @@ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
+@@ -460,0 +479 @@ impl Module {
+@@ -779,0 +799 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/host/events.rs
+@@ -19,0 +20,31 @@ struct Context {
+@@ -64,0 +96 @@ impl Editor {
+@@ -253,0 +286 @@ impl Module {
+@@ -1057,0 +1091,76 @@ pub(super) mod tests {
+@@ -1298 +1407 @@ pub(super) mod tests {
++++ b/crates/bae-aex-runner/src/host/scene.rs
+@@ -79,0 +80 @@ impl FrameCall {
++++ b/crates/bae-aex-runner/src/host/sound.rs
+@@ -97,0 +98 @@ pub(super) unsafe extern "C" fn checkout(
+@@ -195,0 +197 @@ mod tests {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -1542 +1542 @@ fn frames_through(
+@@ -1546 +1546,7 @@ fn frames_through(
++++ b/crates/bae-aex-runner/src/using.rs
+@@ -510,0 +511 @@ impl Use {
++++ b/crates/bae-aex-runner/tests/examiner/exr-26.2.1.tsv
+@@ -0,0 +1,92 @@
++++ b/crates/bae-aex-runner/tests/unseen.rs
+@@ -228,0 +229 @@ fn ask(
++++ b/crates/bae-aex/src/effect.rs
+@@ -38,0 +39 @@ use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
+@@ -45,0 +47,5 @@ mod own_blur;
+@@ -1217,0 +1224 @@ impl Plugin {
+@@ -1934,0 +1942 @@ pub struct AexEffect {
+@@ -2050,0 +2059 @@ impl AexEffect {
+@@ -2865,3 +2874,8 @@ impl AexEffect {
+@@ -2870,2 +2884 @@ impl AexEffect {
+@@ -3870,2 +3883,8 @@ impl AexEffect {
+@@ -4560 +4579,12 @@ fn layer_facts(
+@@ -4573,0 +4604 @@ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
+@@ -4836,0 +4868,8 @@ impl Effect for AexEffect {
++++ b/crates/bae-aex/src/effect/channels.rs
+@@ -0,0 +1,346 @@
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -5 +5 @@ use super::*;
+@@ -522 +522 @@ pub(super) fn stays(
+@@ -556 +556 @@ fn ask_quietly(
+@@ -783,0 +784 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
+@@ -909 +910 @@ fn run_with<'r>(
+@@ -956,0 +958 @@ fn run_with<'r>(
+@@ -968,0 +971 @@ fn run_with<'r>(
+@@ -997 +1000 @@ fn run_with<'r>(
+@@ -1003,0 +1007,51 @@ fn run_with<'r>(
+@@ -1009 +1062,0 @@ fn run_with<'r>(
+@@ -1013,4 +1065,0 @@ fn run_with<'r>(
+@@ -1068 +1117 @@ fn run_with<'r>(
+@@ -1074,0 +1124 @@ fn run_with<'r>(
++++ b/crates/bae-aex/src/sound.rs
+@@ -44 +44 @@ impl Listening {
+@@ -67,0 +68,14 @@ impl Listening {
+@@ -134,0 +149,39 @@ pub(crate) fn listen(
+@@ -197,0 +251 @@ mod tests {
+@@ -205,0 +260,60 @@ mod tests {
++++ b/crates/bae-ipc/src/shm.rs
+@@ -6 +6 @@ use serde::{Deserialize, Serialize};
++++ b/crates/bae-media/src/still.rs
+@@ -24,0 +25 @@ mod openexr;
++++ b/crates/bae-media/src/still/openexr.rs
+@@ -462,6 +462 @@ fn parallel_blocks_preserve_half_and_float_rows_and_reject_bad_data() {
+@@ -511,5 +506,62 @@ fn channels(
++++ b/crates/bae-render/src/anim.rs
+@@ -323 +323,10 @@ impl AnimEvaluator {
+@@ -326,0 +336 @@ impl AnimEvaluator {
++++ b/crates/bae-render/src/effect.rs
+@@ -100,0 +101,2 @@ pub struct SceneLayer {
+@@ -335,0 +338,10 @@ pub use crate::source_sound::{CompSound, SourceSound};
+@@ -649,0 +662,2 @@ pub struct CompFacts {
+@@ -705,0 +720,13 @@ impl CompFacts {
+@@ -706,0 +734 @@ impl CompFacts {
+@@ -1200,0 +1229,11 @@ pub enum Colors {
+@@ -1217,3 +1256,2 @@ pub enum LayerStage {
+@@ -1336,0 +1375,10 @@ pub trait Effect: Send + Sync {
++++ b/crates/bae-render/src/eval.rs
+@@ -94,0 +95,27 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
+@@ -135 +162,6 @@ impl crate::graph::CompFrames for EvaluatorFrames<'_> {
+@@ -1105,0 +1138 @@ pub fn comp_facts(stage: &Stage, path: &PrimPath) -> Option<crate::effect::CompF
++++ b/crates/bae-render/src/graph.rs
+@@ -913,0 +914,13 @@ pub fn scene_layers(
+@@ -1348,0 +1362,5 @@ pub trait CompFrames {
+@@ -4694 +4712 @@ impl Builder<'_, '_> {
+@@ -4883 +4901 @@ impl Builder<'_, '_> {
+@@ -6052 +6070 @@ impl Builder<'_, '_> {
+@@ -6694 +6712 @@ impl Builder<'_, '_> {
+@@ -7252,2 +7270 @@ impl Builder<'_, '_> {
+@@ -7255,9 +7272,11 @@ impl Builder<'_, '_> {
+@@ -7264,0 +7284,2 @@ impl Builder<'_, '_> {
+@@ -7266,7 +7287,7 @@ impl Builder<'_, '_> {
+@@ -7277 +7298 @@ impl Builder<'_, '_> {
+@@ -7440 +7461,3 @@ impl Builder<'_, '_> {
+@@ -7580 +7603 @@ impl Builder<'_, '_> {
+@@ -8008,0 +8032 @@ impl Builder<'_, '_> {
+@@ -8013,2 +8037,23 @@ impl Builder<'_, '_> {
+@@ -8016,3 +8061 @@ impl Builder<'_, '_> {
++++ b/crates/bae-render/tests/effect_inputs.rs
+@@ -51 +51,10 @@ fn dependency(params: &EffectParams<'_>) -> Option<LayerDependency> {
+@@ -405,0 +415,39 @@ fn an_effect_can_read_the_hidden_layer_in_a_nested_comp_at_its_own_time() {
++++ b/crates/bae-script/src/project_services.js
+@@ -804 +804 @@
+@@ -807,0 +808 @@
+@@ -818 +819 @@
+@@ -821,0 +823 @@
++++ b/crates/bae-ui-motion/src/script_services.rs
+@@ -478 +478 @@ impl Desktop {
+@@ -499,0 +500,12 @@ impl Desktop {
+@@ -524 +536 @@ impl Desktop {
+@@ -534 +546 @@ impl Desktop {
+@@ -624 +636 @@ impl Desktop {
+@@ -637,0 +650 @@ impl Desktop {
+@@ -647,0 +661 @@ impl Desktop {
+@@ -673,2 +687,6 @@ impl Desktop {
++++ b/docs/spec/aex-compat.md
+@@ -571,0 +572,4 @@ AEGP RenderQueue Monitor 的监听器可以在通用插件启动时登记。即
++++ b/crates/bae-ui-motion/src/script_services/frame_jobs.rs
+@@ -0,0 +1,165 @@
++++ b/crates/bae-aex-runner/src/aegp/profiles.rs
+@@ -100 +100,3 @@ pub(super) unsafe extern "C" fn working(
+@@ -377,0 +380,41 @@ mod tests {
++++ b/crates/bae-aex-runner/Cargo.toml
+@@ -189,0 +190,5 @@ crate-type = ["cdylib"]
++++ b/crates/bae-aex-runner/examples/inquiry/edits.rs
+@@ -0,0 +1,236 @@
++++ b/crates/bae-aex-runner/examples/inquiry/entry.rs
+@@ -0,0 +1,194 @@
++++ b/crates/bae-aex-runner/examples/inquiry/events.rs
+@@ -0,0 +1,255 @@
++++ b/crates/bae-aex-runner/examples/inquiry/menus.rs
+@@ -0,0 +1,395 @@
++++ b/crates/bae-aex-runner/examples/inquiry/panel.rs
+@@ -0,0 +1,98 @@
++++ b/crates/bae-aex-runner/examples/inquiry/pictures.rs
+@@ -0,0 +1,299 @@
++++ b/crates/bae-aex-runner/examples/inquiry/support.rs
+@@ -0,0 +1,261 @@
