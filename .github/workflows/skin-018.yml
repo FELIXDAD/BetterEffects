@@ -1,0 +1,71 @@
+name: Skin mac-draw
+on:
+  push:
+    branches: [tmp/skin-018-mac-draw]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Save verification driver outside source revisions
+        run: cp .github/skin-qa.py run-skin-qa.py
+      - name: Query the native modifier flags and the hosted Metal device
+        run: |
+          sed -n '/^#\[cfg(target_os = "macos")\]$/,/^}$/p' apps/bae/src/startup.rs > "$RUNNER_TEMP/shift.rs"
+          echo 'fn main() {println!("Shift state {}", shift_down())}' >> "$RUNNER_TEMP/shift.rs"
+          rustc --edition 2024 "$RUNNER_TEMP/shift.rs" -o "$RUNNER_TEMP/shift"
+          "$RUNNER_TEMP/shift"
+          swift -e 'import Metal; print(MTLCreateSystemDefaultDevice()?.name ?? "no_adapter")' | tee "$RUNNER_TEMP/metal.txt"
+          if ! grep -Fxq no_adapter "$RUNNER_TEMP/metal.txt"; then echo "METAL=1" >> "$GITHUB_ENV"; fi
+      - name: Build the integrated Mac app for screenshots
+        if: always() && !cancelled() && env.METAL == '1'
+        run: python run-skin-qa.py build full 1
+      - name: BAE full screen and appearance cards
+        if: always() && !cancelled() && env.METAL == '1'
+        run: python run-skin-qa.py demo
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && env.METAL == '1'
+        with:
+          name: skin-018-screen-${{ runner.os }}
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Six Classic captures
+        if: always() && !cancelled() && env.METAL == '1'
+        run: python run-skin-qa.py capture classic
+      - name: Build the Mac reference with the same screenshot clock
+        if: always() && !cancelled() && env.METAL == '1'
+        run: python run-skin-qa.py build 3863 2
+      - name: Six reference captures
+        if: always() && !cancelled() && env.METAL == '1'
+        run: python run-skin-qa.py capture parent
+      - name: Compare every pixel
+        if: always() && !cancelled() && env.METAL == '1'
+        run: python run-skin-qa.py pixels
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && env.METAL == '1'
+        with:
+          name: skin-018-pixels-${{ runner.os }}
+          path: out-skin/shots
+          if-no-files-found: warn
+          retention-days: 7
+
