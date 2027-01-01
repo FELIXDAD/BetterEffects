@@ -215,7 +215,7 @@ impl Gesture {
     fn collect(&mut self, ui: &Ui, resp: &Response, m: DMat3) {
         // Response click queries also take the context's input lock.
         let here = resp.hovered() || resp.is_pointer_button_down_on() || resp.clicked();
-        let double_clicked = resp.double_clicked();
+        let double_clicked = bae_ui::clicks::double_clicked(resp);
         ui.input(|i| {
             let p = &i.pointer;
             let position = p.interact_pos().or_else(|| self.last.map(|l| l.0));
