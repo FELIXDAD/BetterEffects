@@ -1,10 +1,9 @@
-//! Timeline clipboard conversions. A path is in layer (or shape group) space,
-//! whereas Position is in parent space. Keep the source space at Copy, even if
-//! the layer changes or is cut before Paste.
+//! Path and Position conversions as measured in AE 26.2.1. The clipboard
+//! carries pixel offsets and relative tangents, independent of world transforms.
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use bae_anim::glam::{DMat4, DVec3, DVec4};
+use bae_anim::{Curve, CurveKind, Evaluator};
 use bae_model::{BezierPath, ColdSort as _, Keyframe, PrimPath, PrimType, Stage, Time, Value};
 use bae_motion::{CopiedKey, KeyRef, query};
 use bae_ui::PanelContext;
@@ -15,10 +14,14 @@ use crate::session::{CopiedProp, Session};
 const POSITION: &str = "transform:position";
 
 #[derive(Clone, Debug)]
-pub(crate) struct Source {
-    to_comp: DMat4,
-    path: Option<Arc<BezierPath>>,
-    backwards: bool,
+pub(crate) enum Source {
+    Path {
+        route: Arc<BezierPath>,
+        offset: [f64; 2],
+    },
+    Position {
+        backwards: bool,
+    },
 }
 
 fn path_prim(stage: &Stage, path: &PrimPath) -> bool {
@@ -27,56 +30,33 @@ fn path_prim(stage: &Stage, path: &PrimPath) -> bool {
         .is_some_and(|p| p.is_a(&PrimType::MASK) || p.is_a(&PrimType::PATH))
 }
 
-// Match the vector scene's transform order, including skew and its axis.
-fn group_space(group: &bae_anim::EvaluatedPrim) -> DMat4 {
-    let pair = |name, default| match group.get(name) {
-        Some(Value::Vec2(v)) => *v,
-        Some(Value::Vec3([x, y, _])) => [*x, *y],
-        _ => default,
-    };
-    let [a, b, c, d, x, y] = bae_vector::GroupTransform {
-        anchor_point: pair("transform:anchor_point", [0.; 2]),
-        position: pair("transform:position", [0.; 2]),
-        scale: pair("transform:scale", [100.; 2]),
-        skew: group.f64("transform:skew").unwrap_or_default(),
-        skew_axis: group.f64("transform:skew_axis").unwrap_or_default(),
-        rotation: group.f64("transform:rotation").unwrap_or_default(),
-        ..Default::default()
-    }
-    .matrix()
-    .as_coeffs();
-    DMat4::from_cols(
-        DVec4::new(a, b, 0., 0.),
-        DVec4::new(c, d, 0., 0.),
-        DVec4::Z,
-        DVec4::new(x, y, 0., 1.),
-    )
-}
-
-fn space(stage: &Stage, path: &PrimPath, now: Time) -> Option<DMat4> {
+// Offsets are relative to the centre of the destination comp. A mask uses
+// the source dimensions even after moving its layer or changing its anchor.
+// Only group translations contribute to a shape path's offset.
+fn offset(stage: &Stage, path: &PrimPath, now: Time) -> Option<[f64; 2]> {
     let layer = query::owning_layer(stage, path)?;
-    if layer == *path && stage.prim(path)?.value("parent").is_none() {
-        return Some(DMat4::IDENTITY);
+    if stage.prim(path)?.is_a(&PrimType::MASK) {
+        let size = stage
+            .prim(&layer)?
+            .value("source")
+            .and_then(|v| bae_motion::layer::source_size_and_duration(stage, v.as_prim_ref()?))
+            .map_or([0.; 2], |(size, _)| size);
+        return Some(size.map(|v| -0.5 * v));
     }
-    let comp = query::owning_comp(stage, &layer)?;
-    let evaluated =
-        bae_anim::evaluate_layers_alone(stage, &comp, std::slice::from_ref(&layer), now)
-            .or_else(|| bae_anim::evaluate_comp(stage, &comp, now).ok())?;
-    let owner = evaluated.layer(&layer)?;
-    if layer == *path {
-        return Some(evaluated.parent_space(owner));
-    }
-    let mut m = owner.world_matrix;
-    if stage.prim(path)?.is_a(&PrimType::PATH) {
-        let mut items = owner.contents.as_ref();
-        while let Some(group) = items.iter().find(|p| p.path.is_ancestor_of(path)) {
-            if group.prim_type.as_ref() == Some(&PrimType::SHAPE_GROUP) {
-                m *= group_space(group);
-            }
-            items = &group.children;
+    let mut delta = [0.; 2];
+    let mut eval = Evaluator::new();
+    for group in path.ancestors().take_while(|p| *p != layer) {
+        if stage
+            .prim(&group)
+            .is_some_and(|p| p.is_a(&PrimType::SHAPE_GROUP))
+            && let Some(Value::Vec2([x, y]) | Value::Vec3([x, y, _])) =
+                crate::common::current_value(&mut eval, stage, &group, POSITION, now)
+        {
+            delta[0] += x;
+            delta[1] += y;
         }
     }
-    Some(m)
+    Some(delta)
 }
 
 pub(crate) fn capture(
@@ -84,9 +64,9 @@ pub(crate) fn capture(
     props: &[CopiedProp],
     path: &PrimPath,
     now: Time,
-) -> Option<Box<Source>> {
+) -> Option<Source> {
     let [prop] = props else { return None };
-    let (shape, backwards) = match prop.attr.as_str() {
+    match prop.attr.as_str() {
         "path" if path_prim(stage, path) => {
             let value = match prop.keys.as_slice() {
                 [key] => key.keyframe.value.clone(),
@@ -104,23 +84,26 @@ pub(crate) fn capture(
             if stage.prim(path)?.value("direction").and_then(Value::as_str) == Some("reversed") {
                 route = bae_vector::path::reversed(&route).into();
             }
-            (Some(route), false)
+            Some(Source::Path {
+                route,
+                offset: offset(stage, path, now)?,
+            })
         }
-        POSITION if prop.rel.is_empty() && prop.keys.len() >= 2 => {
-            (None, query::key_timing(stage, path).stretch < 0.)
-        }
-        _ => return None,
-    };
-    Some(Box::new(Source {
-        to_comp: space(stage, path, now)?,
-        path: shape,
-        backwards,
-    }))
+        POSITION if prop.rel.is_empty() && prop.keys.len() >= 2 => Some(Source::Position {
+            backwards: query::key_timing(stage, path).stretch < 0.,
+        }),
+        _ => None,
+    }
 }
 
 /// Only intercept an explicit cross-property paste. An invalid target must
 /// not fall back to writing Position on the mask's owning layer.
-pub(crate) fn paste(cx: &mut PanelContext<'_>, s: &mut Session, now: Time) -> bool {
+pub(crate) fn paste(
+    cx: &mut PanelContext<'_>,
+    s: &mut Session,
+    now: Time,
+    info: &query::CompInfo,
+) -> bool {
     let Some(clip) = &s.clipboard else {
         return false;
     };
@@ -134,25 +117,28 @@ pub(crate) fn paste(cx: &mut PanelContext<'_>, s: &mut Session, now: Time) -> bo
         _ => return false,
     };
     let mut converted = || {
-        let source = clip.spatial.as_deref()?;
+        let source = clip.spatial.as_ref()?;
         if query::locked_layer_of(stage, target).is_some()
             || (forward && bae_motion::dimensions::is_separated(stage, target))
             || (!forward && crate::masks::locked(stage, target))
         {
             return None;
         }
-        let dest = space(stage, target, now)?;
-        if dest.determinant() == 0. {
-            return None;
-        }
-        let map = dest.inverse() * source.to_comp;
-        if !map.is_finite() {
-            return None;
-        }
-        if forward {
-            position(cx, target, now, source.path.as_deref()?, map)
-        } else {
-            outline(cx, target, now, &prop.keys, source.backwards, map)
+        match source {
+            Source::Path {
+                route,
+                offset: [x, y],
+            } if forward => {
+                let origin = [
+                    x + f64::from(info.width) * 0.5,
+                    y + f64::from(info.height) * 0.5,
+                ];
+                position(cx, target, now, route, origin)
+            }
+            Source::Position { backwards } if !forward => {
+                outline(cx, target, now, &prop.keys, *backwards)
+            }
+            _ => None,
         }
     };
     if let Some(keys) = converted() {
@@ -168,7 +154,7 @@ fn position(
     target: &PrimPath,
     now: Time,
     path: &BezierPath,
-    map: DMat4,
+    origin: [f64; 2],
 ) -> Option<Vec<KeyRef>> {
     let n = path.vertices.len();
     if n < 2 || !path.is_consistent() {
@@ -181,13 +167,12 @@ fn position(
     let span = from.max(to) - start;
     let last = n - 1 + usize::from(path.closed);
     let backwards = to < from;
-    let vector = |[x, y]: [f64; 2]| map.transform_vector3(DVec3::new(x, y, 0.)).to_array();
+    let vector = |[x, y]: [f64; 2]| [x, y, 0.];
     let mut keys: BTreeMap<Time, Keyframe> = BTreeMap::new();
     for i in 0..=last {
         let v = (if backwards { last - i } else { i }) % n;
         let [x, y] = path.vertices[v];
-        let point = map.transform_point3(DVec3::new(x, y, 0.));
-        let mut k = Keyframe::linear(Value::Vec3(point.to_array()));
+        let mut k = Keyframe::linear(Value::Vec3([origin[0] + x, origin[1] + y, 0.]));
         k.spatial_in = Some(vector(path.in_tangents[v]));
         k.spatial_out = Some(vector(path.out_tangents[v]));
         if backwards {
@@ -213,20 +198,50 @@ fn position(
     if keys.len() < 2 {
         return None;
     }
-    // The command re-times the roving keys by arc length. Predict those
-    // exact times for selection instead of selecting the seed times.
-    let times = bae_anim::Curve::new(&keys, bae_anim::CurveKind::Spatial)?.roving_times();
-    let landing = times
-        .into_iter()
-        .map(|t| KeyRef::new(target.clone(), POSITION, start + t))
-        .collect();
+    // Rove the path on its own first. A pre-existing fixed key can lie
+    // between a vertex's uniform seed and its arrival on the actual curve.
+    let times = Curve::new(&keys, CurveKind::Spatial)?.roving_times();
     let copied: Vec<_> = keys
-        .into_iter()
-        .map(|(offset, keyframe)| CopiedKey { offset, keyframe })
+        .into_values()
+        .zip(times)
+        .map(|(keyframe, offset)| CopiedKey { offset, keyframe })
         .collect();
+    let mut landing: Vec<_> = copied
+        .iter()
+        .map(|c| KeyRef::new(target.clone(), POSITION, start + c.offset))
+        .collect();
+    // key.paste merges the two tracks, so old keys bound the new roving
+    // spans. Predict the resulting selection inside the two fixed endpoints.
+    if copied.len() > 2
+        && let Some(track) = query::attr_spec(cx.stage, target, POSITION)
+    {
+        let mut combined: BTreeMap<_, _> = track
+            .keyframes
+            .range(start..start + span)
+            .map(|(&time, k)| (time, k.clone()))
+            .collect();
+        if !combined.is_empty() {
+            combined.extend(
+                copied
+                    .iter()
+                    .map(|c| (start + c.offset, c.keyframe.clone())),
+            );
+            let updated = bae_anim::edit::update_auto_values(&combined, CurveKind::Spatial);
+            let mut selected = landing.iter_mut();
+            let mut next = selected.next();
+            for (&before, &after) in combined.keys().zip(updated.keys()) {
+                if let Some(k) = &mut next
+                    && k.time == before
+                {
+                    k.time = after;
+                    next = selected.next();
+                }
+            }
+        }
+    }
     cx.invoke_with(
         "key.paste",
-        json!({"path":target, "attr":POSITION, "time":start, "keys":copied, "replace_span":true}),
+        json!({"path":target, "attr":POSITION, "time":start, "keys":copied}),
     );
     Some(landing)
 }
@@ -237,7 +252,6 @@ fn outline(
     now: Time,
     keys: &[CopiedKey],
     backwards: bool,
-    map: DMat4,
 ) -> Option<Vec<KeyRef>> {
     let mut keys: Vec<_> = keys.iter().collect();
     keys.cold_sort_by_key(|k| k.offset);
@@ -246,28 +260,21 @@ fn outline(
     }
     let mut route = BezierPath::default();
     let vector = |t: Option<[f64; 3]>| {
-        map.transform_vector3(DVec3::from_array(t.unwrap_or_default()))
-            .truncate()
-            .to_array()
+        let [x, y, _] = t.unwrap_or_default();
+        [x, y]
     };
     for key in keys {
         let k = &key.keyframe;
-        let Value::Vec3(p) = k.value else { return None };
-        route.vertices.push(
-            map.transform_point3(DVec3::from_array(p))
-                .truncate()
-                .to_array(),
-        );
+        let Value::Vec3([x, y, _]) = k.value else {
+            return None;
+        };
+        route.vertices.push([x, y]);
         let (a, b) = (vector(k.spatial_in), vector(k.spatial_out));
         route.in_tangents.push(if backwards { b } else { a });
         route.out_tangents.push(if backwards { a } else { b });
     }
-    if route.vertices.len() > 2 && route.vertices.first() == route.vertices.last() {
-        route.closed = true;
-        route.vertices.pop();
-        route.in_tangents[0] = route.in_tangents.pop()?;
-        route.out_tangents.pop();
-    }
+    // Even coincident endpoints remain two distinct vertices of an open
+    // path. Replacing the complete shape also removes old feather points.
     let time = query::to_key_time(cx.stage, target, now);
     let mut params = json!(route);
     params["path"] = json!(target);

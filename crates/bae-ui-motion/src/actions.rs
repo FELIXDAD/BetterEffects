@@ -5628,7 +5628,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 before,
             });
         }
-        ids::PASTE if crate::path_paste::paste(cx, &mut s, now) => {}
+        ids::PASTE if crate::path_paste::paste(cx, &mut s, now, &info) => {}
         ids::PASTE | ids::PASTE_REVERSED => {
             let Some(clip) = s.clipboard.clone() else {
                 if id == ids::PASTE_REVERSED {

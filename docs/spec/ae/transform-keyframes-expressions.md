@@ -1346,9 +1346,10 @@ Conventions used in this file (apply to every item unless an item says otherwise
   - Sources: mask path, shape-layer path, paint-stroke path, or a path copied from Illustrator/Photoshop; targets: Position, Anchor Point, effect point controls.
 - **Priority:** P2
 - **Owner:** bae-motion (+ bae-anim)
-- **BAE 0.2.18（#3721）** 时间轴复制单个蒙版路径或贝塞尔形状路径，选另一层未分离维度的「位置」后粘贴。复制时取图层和嵌套组变换，粘贴时换入目标父级坐标，切线只变换方向和长度。闭合路径回到首点，羽化控制点不参与运动。按合成时间从播放头走两秒，漂浮键按弧长分配。仅这次粘贴传 `key.paste` 的可选参数 `replace_span: true`，替换首尾之间的旧键，默认仍只替换同一时刻的键。
-- **反向操作** 复制同一个「位置」属性的多个键，选蒙版路径粘贴。按时间顺序把顶点和空间切线换入目标局部坐标，首尾重合时合并为闭合轮廓。用 `path.set_vertices` 更新静态值或当前时刻的路径键。两个方向各一步撤销。
-- **核对范围** [Adobe 的运动路径说明](https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/assorted-animation-tools/assorted-animation-tools.html)给出默认时长和漂浮规则，[创建蒙版](https://helpx.adobe.com/after-effects/desktop/drawing-painting-and-paths/work-with-masks/create-masks.html)说明反贴操作。坐标、三维深度、闭合、羽化和已有键的处理待 AE 26 实测。
+- **BAE 0.2.18（#3721）** 复制单条蒙版路径或贝塞尔形状路径，选另一层未分离维度的「位置」后粘贴。从播放头起两秒，首尾固定，中间按弧长漂浮，不取整到帧或在图层出点截断。闭合路径回到首点，羽化控制点不生成键。旧键保留并参与漂浮时间计算，重合时沿用普通粘贴规则。
+- **AE 26.2.1 坐标实测** 蒙版顶点加合成与源尺寸差的一半，形状路径顶点加合成中心及组位移。源层锚点、位置、缩放、旋转，组缩放、旋转和目标父级均未改变结果。入出空间切线保留相对值，三维位置及切线的 Z 为零。
+- **反向操作** 复制同一「位置」属性的多个键，选蒙版路径粘贴。按时间顺序取原始 XY 和入出切线，首尾重合也保留两个端点，路径开放，原有羽化点清空。静态蒙版仍为静态。两个方向各一步撤销。
+- **依据** [Adobe 的运动路径说明](https://helpx.adobe.com/after-effects/desktop/animate-in-after-effects/assorted-animation-tools/assorted-animation-tools.html)给出默认时长和漂浮规则，[创建蒙版](https://helpx.adobe.com/after-effects/desktop/drawing-painting-and-paths/work-with-masks/create-masks.html)说明反贴操作。坐标和边界情况用 AE 26.2.1 的 13 组自制合成核对。
 
 ### AE-ANI-077 · Copy keyframes as tab-delimited text (以制表符分隔文本复制关键帧数据)
 

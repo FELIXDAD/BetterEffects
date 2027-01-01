@@ -533,7 +533,7 @@ pub struct KeyClipboard {
     pub props: Vec<CopiedProp>,
     /// Copy-time geometry for conversion between a path and Position.
     #[serde(skip)]
-    pub(crate) spatial: Option<Box<crate::path_paste::Source>>,
+    pub(crate) spatial: Option<crate::path_paste::Source>,
     /// Values (one key at offset 0 each), not keyframes: Paste sets them, or
     /// keys them at the current time on animated properties.
     pub values: bool,
