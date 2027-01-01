@@ -1,0 +1,41 @@
+name: Check the guest driver on an isolated Windows desktop
+on:
+  push:
+    branches: [tmp/connect-private-guest-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  guest:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build the checked Windows application
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' build --locked -p bae
+      - name: Exercise one-use invitation, offline edit, owner restart and revocation
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pillow comtypes
+          python -X utf8 -u tools/windows/share_desktop.py target/debug/bae.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-verified-controls
+          retention-days: 1
+          if-no-files-found: error
+          path: control-shots/*.png
