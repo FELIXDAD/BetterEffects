@@ -1028,3 +1028,47 @@ fn skin_rows_and_bar_hits_change_together_and_restore() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert_eq!(bar_rect(&tl, &h.layer), original);
 }
+
+#[test]
+fn short_bars_trim_both_ways_even_at_the_ends_of_the_comp() {
+    let frame = SEC / 30;
+    for frames in 1..=3 {
+        for start in [150, 0, 300 - frames] {
+            for out in [true, false] {
+                for outside in [false, true] {
+                    let mut h = H::new();
+                    h.width = 1000.;
+                    let layer = h.layer.clone();
+                    let (a, b) = (start * frame, (start + frames) * frame);
+                    h.run(
+                        "layer.trim",
+                        json!({"layers":[layer], "in_point":a,"out_point":b}),
+                    );
+                    let mut tl = h.bars();
+                    let bar = bar_rect(&tl, &layer);
+                    assert!(bar.width() > 0. && bar.width() < 10., "{bar:?}");
+                    let dx = if outside {
+                        bar.width() / 2. + 1.
+                    } else {
+                        bar.width() / 4.
+                    };
+                    let sign = if out { 1. } else { -1. };
+                    let from = bar.center() + vec2(dx * sign, 0.);
+                    h.frame(&mut tl, vec![Event::PointerMoved(from)], Modifiers::NONE);
+                    let cursor = h.cursor_image.as_ref().expect("trim bracket");
+                    assert_eq!(cursor.hotspot[0] * 2 < cursor.size[0], out);
+                    let r = h.drag(&mut tl, from, from + vec2(24. * sign, 0.), Modifiers::NONE);
+                    assert_eq!(r.invocations.len(), 1, "{bar:?} {from:?} out={out}");
+                    assert_eq!(r.invocations[0].id, "layer.trim");
+                    h.apply(&r);
+                    let t = query::layer_timing(&h.stage, &layer);
+                    if out {
+                        assert!(t.out_point.0 > b && t.in_point.0 == a);
+                    } else {
+                        assert!(t.in_point.0 < a && t.out_point.0 == b);
+                    }
+                }
+            }
+        }
+    }
+}

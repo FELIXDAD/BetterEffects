@@ -34,6 +34,10 @@ pub enum Shape {
     Cross {
         mark: Option<Mark>,
     },
+    /// Bracket at a layer's in or out point, arrow pointing away from the bar.
+    Trim {
+        out: bool,
+    },
     /// The I-beam of vertical text.
     VerticalText,
     /// A brush; of no size, its sign alone.
@@ -207,6 +211,15 @@ fn parts(shape: Shape) -> Vec<Part> {
                 out.push(line(2.5 * d, 9.0 * d));
             }
             add(mark, &mut out);
+        }
+        Shape::Trim { out: right } => {
+            let d = if right { 1.0 } else { -1.0 };
+            out.push(line(vec2(0., -7.), vec2(0., 7.)));
+            out.push(line(vec2(3. * d, 0.), vec2(10. * d, 0.)));
+            for y in [-1., 1.] {
+                out.push(line(vec2(0., 7. * y), vec2(-4. * d, 7. * y)));
+                out.push(line(vec2(10. * d, 0.), vec2(7. * d, 3. * y)));
+            }
         }
         Shape::VerticalText => {
             out.push(line(vec2(-7.0, 0.0), vec2(7.0, 0.0)));
@@ -387,7 +400,14 @@ mod tests {
             color: Color32::WHITE,
             sign,
         };
-        let others = [PEN, Shape::VerticalText, ring(None), ring(Some(Sign::Plus))];
+        let others = [
+            PEN,
+            Shape::VerticalText,
+            Shape::Trim { out: false },
+            Shape::Trim { out: true },
+            ring(None),
+            ring(Some(Sign::Plus)),
+        ];
         for shape in crosses.into_iter().chain(others) {
             let p = draw(shape, 1.5);
             let solid = |light: bool| {
