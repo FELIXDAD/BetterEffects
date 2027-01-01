@@ -903,7 +903,7 @@ fn interface_size_is_ready_before_loading_saved_floating_positions() {
     for _ in 0..3 {
         let saved = physical / 1.5;
         let ctx = egui::Context::default();
-        apply_interface_size(&ctx, &prefs, vec2(1024., 720.));
+        assert!(apply_interface_size(&ctx, &prefs, vec2(1024., 720.)).is_none());
         physical = saved * ctx.zoom_factor();
         assert_eq!(physical, vec2(-7., 35.));
     }
