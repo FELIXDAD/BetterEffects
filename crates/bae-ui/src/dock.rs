@@ -4002,6 +4002,42 @@ mod tests {
     use super::*;
     use egui::{Event, Modifiers, PointerButton, RawInput};
 
+    #[test]
+    fn skin_header_tints_tabs_and_both_states_of_a_stack() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let draw = |root| {
+            let mut dock = Dock::new(root);
+            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
+            out.textures_delta.clear();
+            out.shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Rect(r)
+                        if theme::shade(r.fill) == Color32::from_rgb(35, 35, 38) =>
+                    {
+                        Some(r.rect.height())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let single = || Node::tabs(&["one"]);
+        theme::set_skin(Some(
+            crate::skin::Skin::from_toml(
+                "custom-1",
+                "skin_version=2\nbase='adobe'\n[parts]\nheader='tinted'\nheader_fill='#232326'",
+            )
+            .unwrap(),
+        ));
+        {
+            assert_eq!(draw(single()), [28.0]);
+            let stack = Frame::new(&["one", "two"]).stacked(None);
+            assert_eq!(draw(Node::frame(stack)), [28.0, 24.0]);
+        }
+        theme::set_skin(None);
+        assert!(draw(single()).is_empty());
+    }
+
     /// AE 26: ` maximizes the panel under the pointer, not the focused one;
     /// with the pointer outside the panels, the focused one; again restores.
     #[test]
@@ -4020,6 +4056,66 @@ mod tests {
         dock.pointer = None;
         dock.toggle_maximize(None);
         assert_eq!(dock.maximized, Some(a));
+    }
+
+    #[test]
+    fn skin_tabs_share_their_bottom_edge_with_clicks_drops_and_the_active_line() {
+        theme::set_skin(Some(crate::skin::Skin::from_toml("custom-1","skin_version=2\nbase='adobe'\n[parts]\ntabs='accent'\ntab_height=36\ntab_gap=18\ntab_line=2\ntab_ink='#8cbcf2'").unwrap()));
+        {
+            let ctx = crate::testing::ctx_with_fonts();
+            let mut dock = Dock::new(Node::tabs(&["one", "two"]));
+            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
+            out.textures_delta.clear();
+            let target = dock.targets[0];
+            let rects = dock.tab_rects(&ctx, target.frame);
+            let second = rects[1].1;
+            assert_eq!(second.height(), 36.0);
+            assert_eq!(second.left() - rects[0].1.right(), 18.0 - geom::TAB_PAD);
+            let at = second.center_bottom() - vec2(0.0, 1.0);
+            assert_eq!(target.zones.hit(at), Some(Hit::Tabs));
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if theme::shade(r.fill) == Color32::from_rgb(140,188,242) && r.rect.height() == 2.0
+                && r.rect.bottom() == second.bottom()))
+            );
+            for events in [
+                vec![Event::PointerMoved(at)],
+                vec![press(at, true)],
+                vec![press(at, false)],
+            ] {
+                run(&ctx, &mut dock, events);
+            }
+            assert_eq!(dock.focused_panel(), Some(&PanelId::new("two")));
+            dock.cycle_tab(-1);
+            assert_eq!(dock.focused_panel(), Some(&PanelId::new("one")));
+        }
+        theme::set_skin(None);
+    }
+
+    #[test]
+    fn skin_tabs_pill_marks_a_single_document() {
+        let ctx = crate::testing::ctx_with_fonts();
+        theme::set_skin(Some(
+            crate::skin::Skin::from_toml(
+                "custom-1",
+                "skin_version=2\nbase='adobe'\n[parts]\ntabs='pill'",
+            )
+            .unwrap(),
+        ));
+        {
+            let mut dock = Dock::new(Node::tabs(&["one"]));
+            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
+            out.textures_delta.clear();
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.fill == color::BUTTON_ON && r.corner_radius.nw > 0))
+            );
+        }
+        theme::set_skin(None);
     }
 
     /// AE's Select Next / Previous Panel in Frame (Alt+Shift+. / ,): the

@@ -1,0 +1,35 @@
+name: Chrome 018 red
+on:
+  push:
+    branches: [tmp/chrome-018-red]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  red:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Confirm six missing controls
+        run: |
+          rc=0
+          cargo test --locked -p bae-ui --lib -- --test-threads=1 tests::skin_header_ tests::skin_tabs_ tests::skin_button_ tests::skin_dropdown_ tests::skin_slider_ tests::skin_switch_ > result.log 2>&1 || rc=$?
+          tail -100 result.log
+          test "$rc" = 101
+          for part in header tabs button dropdown slider switch; do
+            grep -E "tests::skin_${part}_.* \.\.\. FAILED" result.log
+          done
+          grep -F '7 failed' result.log

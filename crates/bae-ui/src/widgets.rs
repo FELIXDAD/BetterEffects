@@ -1916,6 +1916,53 @@ fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn skin_slider_uses_the_same_radius_for_the_end_stop_and_drag_mapping() {
+        theme::set_skin(Some(
+            crate::skin::Skin::from_toml(
+                "custom-1",
+                "skin_version=2\nbase='adobe'\n[parts]\nslider='filled'\nknob=16",
+            )
+            .unwrap(),
+        ));
+        {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(116.0, 18.0));
+            let at = pos2(rect.left() + 8.0 + 25.0, rect.center().y);
+            let mut value = 100.0;
+            let mut draw = |events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        ae_slider(
+                            ui,
+                            rect,
+                            &mut value,
+                            RangeInclusive::new(100.0, 0.0),
+                            "Amount",
+                        );
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let first = draw(vec![egui::Event::PointerMoved(at)]);
+            assert!(first.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+                if c.radius == 8.0 && c.center.x == rect.left() + 8.0 && c.fill != Color32::TRANSPARENT)));
+            draw(vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert_eq!(value, 75.0);
+        }
+        theme::set_skin(None);
+    }
+
     /// A name gives way to its value from its middle: the number at its end stays longest.
     #[test]
     fn names_are_shortened_before_their_number() {
@@ -1932,6 +1979,52 @@ mod tests {
         ] {
             assert_eq!(shortened(name, at_most(room)), shown, "{name} in {room}");
         }
+    }
+
+    #[test]
+    fn skin_switch_square_knob_and_label_share_the_taller_keyboard_target() {
+        let ctx = crate::testing::ctx_with_fonts();
+        theme::set_skin(Some(
+            crate::skin::Skin::from_toml(
+                "custom-1",
+                "skin_version=2\nbase='adobe'\n[parts]\nswitch='square'\ncontrol_height=32",
+            )
+            .unwrap(),
+        ));
+        {
+            let mut on = false;
+            let mut draw = |events| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let resp = switch(ui, &mut on, "Contrast");
+                        assert_eq!(resp.rect.height(), 32.0);
+                        resp.request_focus();
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let out = draw(vec![]);
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.size() == Vec2::splat(8.0) && r.corner_radius.nw == 0))
+            );
+            draw(vec![egui::Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(on);
+        }
+        theme::set_skin(None);
     }
 
     /// AE counts the dividers of its popups: the choice after one keeps its

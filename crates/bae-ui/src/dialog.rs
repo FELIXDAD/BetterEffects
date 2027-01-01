@@ -1447,6 +1447,47 @@ fn menu_check(p: &egui::Painter, b: Rect) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn skin_button_layout_reserves_the_painted_height_for_forms_and_dialogs() {
+        let ctx = crate::testing::ctx_with_fonts();
+        {
+            theme::set_skin(Some(
+                crate::skin::Skin::from_toml(
+                    "custom-1",
+                    "skin_version=2\nbase='adobe'\n[parts]\nbutton='flat'\ncontrol_height=32",
+                )
+                .unwrap(),
+            ));
+            {
+                let mut rects = Vec::new();
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    rects.clear();
+                    rects.push(pill(ui, "OK", true, true).rect);
+                    rects.push(pill(ui, "Cancel", false, true).rect);
+                    rects.push(button(ui, "Edit", 80.0).rect);
+                    rects.push(crate::form::button(ui, "Apply", 80.0).rect);
+                });
+                out.textures_delta.clear();
+                assert!(
+                    rects
+                        .windows(2)
+                        .all(|pair| pair[0].bottom() <= pair[1].top())
+                );
+                for rect in rects {
+                    assert_eq!(rect.height(), 32.0);
+                    assert!(
+                        out.shapes
+                            .iter()
+                            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                        if r.rect == rect && r.corner_radius.nw == 3 &&
+                        (r.stroke.width == 2.0) == false))
+                    );
+                }
+            }
+            theme::set_skin(None);
+        }
+    }
+
     /// One dialog with a swatch-like button, a dropdown, a number, a
     /// single-line and a multi-line text field.
     struct Form {
@@ -1679,6 +1720,44 @@ mod tests {
             Outcome::Ok,
             "OK at {target:?} did not get the click"
         );
+    }
+
+    #[test]
+    fn skin_dropdown_flat_fields_keep_their_full_hit_rect_without_idle_borders() {
+        let ctx = crate::testing::ctx_with_fonts();
+        theme::set_skin(Some(
+            crate::skin::Skin::from_toml(
+                "custom-1",
+                "skin_version=2\nbase='adobe'\n[parts]\ndropdown='flat'\ncontrol_height=32",
+            )
+            .unwrap(),
+        ));
+        {
+            let mut rects = Vec::new();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                rects.clear();
+                rects.push(dropdown(ui, "dialog", &mut 0, &[Choice::Item("A")], 112.0).rect);
+                rects.push(widgets::dropdown(ui, "field", &mut 0, &["B"], 112.0).rect);
+                rects.push(chevron_button(ui, "More").rect);
+            });
+            out.textures_delta.clear();
+            for rect in rects {
+                assert_eq!(rect.height(), 32.0);
+                assert!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect == rect && r.corner_radius.nw == 6))
+                );
+                assert!(
+                    !out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect == rect && r.stroke.width > 0.0))
+                );
+            }
+        }
+        theme::set_skin(None);
     }
 
     /// A dropdown's menu opens above its dialog, after a click outside too,
