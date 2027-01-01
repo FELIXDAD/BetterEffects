@@ -4029,9 +4029,17 @@ mod tests {
         let mut doc = Document::new(None);
         assert!(effect_save(&mut doc).is_err());
         doc.save_as(&path).unwrap();
-        doc.save_on_worker(Arc::new(|| {}));
+        let (wake, written) = std::sync::mpsc::channel();
+        doc.save_on_worker(Arc::new(move || {
+            let _ = wake.send(());
+        }));
         create(&mut doc, "/Before");
         doc.save().unwrap();
+        // The writer reads live documents. Make the edit after it has written
+        // them, while the original save's reply is still pending in the UI.
+        written
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap();
         create(&mut doc, "/After");
         assert_eq!(
             effect_save(&mut doc).unwrap_err(),
