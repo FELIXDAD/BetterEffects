@@ -54,6 +54,7 @@ mod redraws;
 mod save_guard;
 mod script_bindings;
 mod seen;
+pub(crate) mod skin_files;
 pub(crate) mod system_color;
 mod template;
 mod upkeep;
@@ -753,6 +754,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .resource::<bae_ui::files::ProjectFile>()
         .expect("script project location");
     document.tell(project_file);
+    skin_files::restore(app.resource::<AppDirs>(), &prefs.current());
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
     bae_ui::settings::apply(&prefs.current());
     document.set_undo_limit(prefs.current().levels_of_undo());
@@ -3286,17 +3288,17 @@ impl Shell {
     /// custom skin (selected in the dialog, kept on OK).
     fn import_skin(&mut self) {
         let _away = dialogs::in_a_window();
-        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml"]);
+        let mut dialog = rfd::FileDialog::new().add_filter(tr("BAE Skin"), &["toml", "zip"]);
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        let imported = std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|text| self.workspace.import_skin(&text).map_err(|e| e.to_string()));
-        if let Err(error) = imported {
+        let id = bae_ui::skin::new_custom_id(self.workspace.settings_draft());
+        if let Err(error) =
+            bae_ui::skin::Skin::from_path(&id, &path).map(|skin| self.workspace.import_skin(skin))
+        {
             let text = tr("Could not import the skin: {error}").replace("{error}", &error);
             self.workspace
                 .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
@@ -3306,21 +3308,22 @@ impl Shell {
 
     /// Preferences ▸ Appearance ▸ Skin ▸ Export…: the selected skin as a file.
     fn export_skin(&mut self) {
-        let Some((name, text)) = self.workspace.skin_to_export() else {
+        let Some((name, skin)) = self.workspace.skin_to_export() else {
             return;
         };
         let _away = dialogs::in_a_window();
         let mut dialog = rfd::FileDialog::new()
-            .add_filter(tr("BAE Skin"), &["toml"])
-            .set_file_name(format!("{name}.toml"));
+            .add_filter(tr("BAE Skin"), &[skin.file_extension()])
+            .set_file_name(format!("{name}.{}", skin.file_extension()));
         if let Some(view) = &self.view {
             dialog = dialog.set_parent(&*view.window);
         }
         if let Some(path) = dialog.save_file()
-            && let Err(error) = std::fs::write(&path, text)
+            && let Err(error) = skin.export_bytes().and_then(|data| {
+                bae_platform::settings::write_atomic(&path, &data).map_err(|e| e.to_string())
+            })
         {
-            let text =
-                tr("Could not export the skin: {error}").replace("{error}", &error.to_string());
+            let text = tr("Could not export the skin: {error}").replace("{error}", &error);
             self.workspace
                 .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         }

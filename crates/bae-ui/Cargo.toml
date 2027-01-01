@@ -19,6 +19,9 @@ bae-i18n.workspace = true
 bae-model.workspace = true
 bae-prefs = { workspace = true, features = ["skin"] }
 egui.workspace = true
+# The same archive and content identifier libraries as the project container.
+zip.workspace = true
+blake3.workspace = true
 # Inflates the embedded icon data (icons/vector.rs); already linked through bae-model's zip.
 flate2.workspace = true
 # System UI fonts (theme::system_ui_fonts): the font database bae-text / parley use,

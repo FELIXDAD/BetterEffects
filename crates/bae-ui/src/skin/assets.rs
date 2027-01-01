@@ -8,6 +8,7 @@ use std::path::Path;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resources {
     pub files: BTreeMap<String, Vec<u8>>,
+    pub(super) key: String,
     pub icons: BTreeMap<String, SkinIcon>,
     pub background: Option<Arc<egui::ColorImage>>,
 }
@@ -33,6 +34,12 @@ fn read(path: &Path, max: usize) -> Result<Vec<u8>, String> {
 impl Skin {
     /// Read a local or packaged skin, including every referenced resource.
     pub fn from_path(id: &str, path: &Path) -> Result<Self, String> {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+        {
+            return Self::from_archive(id, &read(path, 17 * 1024 * 1024)?);
+        }
         let bytes = read(path, 256 * 1024)?;
         let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
         let mut skin = Self::from_toml(id, text).map_err(|e| e.to_string())?;
@@ -82,6 +89,16 @@ impl Skin {
                 )));
                 set.files.insert(path.clone(), bytes);
             }
+        }
+        if !set.files.is_empty() {
+            let mut digest = blake3::Hasher::new();
+            for (name, bytes) in &set.files {
+                digest.update(name.as_bytes());
+                digest.update(&(bytes.len() as u64).to_le_bytes());
+                digest.update(bytes);
+            }
+            digest.update(&[self.style().background.blur]);
+            set.key = digest.finalize().to_hex().to_string();
         }
         self.resources = Arc::new(set);
         Ok(())
