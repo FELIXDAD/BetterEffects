@@ -4560,14 +4560,24 @@ fn preset_effects_come_with_their_switch_and_mask() {
         name: "Magnify".into(),
         category: String::new(),
         plugin: None,
-        params: vec![EffectParamDef {
-            id: 3,
-            name: "Angle".into(),
-            match_name: None,
-            kind: ParamKind::Angle,
-            default: Some(Value::Float(0.0)),
-            flags: Default::default(),
-        }],
+        params: vec![
+            EffectParamDef {
+                id: 4,
+                name: "Path".into(),
+                match_name: None,
+                kind: ParamKind::Path,
+                default: None,
+                flags: Default::default(),
+            },
+            EffectParamDef {
+                id: 3,
+                name: "Angle".into(),
+                match_name: None,
+                kind: ParamKind::Angle,
+                default: Some(Value::Float(0.0)),
+                flags: Default::default(),
+            },
+        ],
         thread_safe: true,
         gpu: false,
     };
@@ -4585,26 +4595,52 @@ fn preset_effects_come_with_their_switch_and_mask() {
         "{}/masks/Circle",
         bae_interop_ae::aep::PRESET_LAYER
     ));
-    let angle = param_attr(3);
+    // Only the first layer already has a mask with this name.
     fx.run(
         "effect.apply_preset",
-        json!({
+        json!({"layers": [layers[0]], "contents": [{"container": "masks", "tree": mask}]}),
+    );
+    let old = fx.stage.children(&layers[0].child("masks").unwrap())[0].clone();
+    let angle = param_attr(3);
+    let path = param_attr(4);
+    let preset = json!({
             "layers": layers,
             "contents": [{"container": "masks", "tree": mask}],
             "effects": [
-                {"match_name": "ADBE Magnify", "values": {MASK_ATTR: Value::PrimRef(preset_mask)}},
-                {"match_name": "ADBE Magnify", "disabled": true, "values": {&angle: Value::Float(400.0)}},
+                {"match_name": "ADBE Magnify", "values": {MASK_ATTR: Value::PrimRef(preset_mask.clone())}},
+                {"match_name": "ADBE Magnify", "disabled": true, "values": {&angle: Value::Float(400.0), &path: Value::PrimRef(preset_mask)}},
             ],
-        }),
-    );
-    for layer in &layers {
-        let effects = bae_motion::effect::effects_of(&fx.stage, layer);
-        let mask = fx.stage.children(&layer.child("masks").unwrap())[0].clone();
-        assert_eq!(fx.value(&effects[0], MASK_ATTR), Some(Value::PrimRef(mask)));
-        assert_eq!(fx.value(&effects[1], MASK_ATTR), None);
-        assert_eq!(fx.value(&effects[1], &angle), Some(Value::Float(400.0)));
-        let on = |e: &PrimPath| fx.value(e, "enabled") != Some(Value::Bool(false));
-        assert_eq!([on(&effects[0]), on(&effects[1])], [true, false]);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mapped.bae");
+    for pass in 0..2 {
+        fx.run("effect.apply_preset", preset.clone());
+        if pass == 0 {
+            let mut project = bae_model::Project::from_stage(fx.stage);
+            project.save_as(&file).unwrap();
+            fx.stage = bae_model::Project::open(&file).unwrap().stage;
+        }
+        for layer in &layers {
+            let effects = bae_motion::effect::effects_of(&fx.stage, layer);
+            assert_eq!(effects.len(), (pass + 1) * 2);
+            let effects = &effects[pass * 2..];
+            let mask = fx
+                .stage
+                .children(&layer.child("masks").unwrap())
+                .into_iter()
+                .filter(|m| m != &old)
+                .nth(pass)
+                .unwrap();
+            assert_eq!(
+                fx.value(&effects[1], &path),
+                Some(Value::PrimRef(mask.clone()))
+            );
+            assert_eq!(fx.value(&effects[0], MASK_ATTR), Some(Value::PrimRef(mask)));
+            assert_eq!(fx.value(&effects[1], MASK_ATTR), None);
+            assert_eq!(fx.value(&effects[1], &angle), Some(Value::Float(400.0)));
+            let on = |e: &PrimPath| fx.value(e, "enabled") != Some(Value::Bool(false));
+            assert_eq!([on(&effects[0]), on(&effects[1])], [true, false]);
+        }
     }
 }
 
