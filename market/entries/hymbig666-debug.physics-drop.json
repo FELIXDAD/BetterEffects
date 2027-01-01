@@ -17,6 +17,7 @@
     "name": "hymbig666-debug"
   },
   "license": "MIT",
+  "follow": "hymbig666-debug/bae-physics-drop",
   "repository": "https://github.com/hymbig666-debug/bae-physics-drop",
   "category": "workflow",
   "shelves": [
