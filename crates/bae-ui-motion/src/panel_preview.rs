@@ -389,6 +389,7 @@ impl Picture {
                     params: Default::default(),
                     children: vec![],
                     mask: None,
+                    additional_masks: None,
                     opacity: 1.0,
                 });
             }
@@ -400,6 +401,7 @@ impl Picture {
             scene,
             resolution: self.spec.resolution(comp.width, comp.height),
             comp,
+            draft_mask: None,
             camera: None,
             overrides: key.overrides.clone(),
             display: Default::default(),
