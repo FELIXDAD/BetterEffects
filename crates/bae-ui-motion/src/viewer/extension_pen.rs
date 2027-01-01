@@ -419,8 +419,17 @@ pub(super) fn frame(
                 Ok(path)
                     if g.scope.stage == cx.stage.instance_id()
                         && g.scope.comp == info.path
-                        && g.scope.time == session.lock().time(&info.path)
-                        && cx.stage.prim(&path).is_some() =>
+                        && cx.stage.prim(&path).is_some()
+                        && {
+                            // Another panel may have changed the target since
+                            // the command ran. Never steal the selection back.
+                            let s = session.lock();
+                            g.scope.time == s.time(&info.path)
+                                && match on {
+                                    Some(layer) => g.scope.selection == std::slice::from_ref(layer),
+                                    None => g.scope.selection == s.selected_layers,
+                                }
+                        } =>
                 {
                     select_tool::target_path(cx.stage, &mut session.lock(), &path);
                     g.set_scope(cx.stage, Scope::current(cx.stage, session, info, on, mask));
@@ -431,6 +440,9 @@ pub(super) fn frame(
                     return Ok(Some(g.cursor()));
                 }
                 _ => {
+                    if g.scope.stage == cx.stage.instance_id() && g.scope.comp == info.path {
+                        g.cancel(session);
+                    }
                     *active = None;
                 }
             }

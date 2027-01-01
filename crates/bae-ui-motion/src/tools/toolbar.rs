@@ -306,15 +306,17 @@ impl AeToolbar {
                             .size()
                             .x
                     };
-                    let (pens,chosen) = if group == Group::Pen {
-                        let tools=self.tools.lock();
-                        (tools.pen_choices(),tools.selected_pen().map(str::to_owned))
-                    } else { Default::default() };
+                    let (pens, chosen) = if group == Group::Pen {
+                        let tools = self.tools.lock();
+                        (tools.pen_choices(), tools.selected_pen().map(str::to_owned))
+                    } else {
+                        Default::default()
+                    };
                     let longest = group
                         .members()
                         .iter()
                         .map(|t| measure(tr(t.name())))
-                        .chain(pens.iter().map(|(_,name)|measure(tr(name))))
+                        .chain(pens.iter().map(|(_, name)| measure(tr(name))))
                         .fold(0.0, f32::max);
                     // Icon gutter, label, gap, shortcut, right inset.
                     let width = (36.0 + longest + 20.0 + measure(&key) + 8.0)
@@ -324,14 +326,17 @@ impl AeToolbar {
                     for &tool in group.members() {
                         let builtin = tool != Tool::Pen || chosen.is_none();
                         if flyout_row(ui, tool, tr(tool.name()), tool == shown && builtin, &key) {
-                            if tool == Tool::Pen { self.tools.lock().choose_pen(None); }
+                            if tool == Tool::Pen {
+                                self.tools.lock().choose_pen(None);
+                            }
                             picked = Some(tool);
                         }
                         if tool == Tool::Pen {
-                            for (id,name) in &pens {
-                                if flyout_row(ui, tool, tr(name), tool == shown && chosen.as_ref()==Some(id), "") {
+                            for (id, name) in &pens {
+                                let active = tool == shown && chosen.as_ref() == Some(id);
+                                if flyout_row(ui, tool, tr(name), active, "") {
                                     self.tools.lock().choose_pen(Some(id));
-                                    picked=Some(tool);
+                                    picked = Some(tool);
                                 }
                             }
                         }

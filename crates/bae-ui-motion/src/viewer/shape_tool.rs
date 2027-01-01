@@ -370,12 +370,30 @@ pub(crate) fn run(
     outline: Color32,
 ) -> Option<PrimPath> {
     let (layer, command, params) = prepare(cx, session, info, target, g, bezier, options, outline)?;
+    match target {
+        Target::Mask(_) => crate::masks::select_new(cx.stage, session, &layer),
+        Target::Shape(_) => {
+            let before = crate::session::shape_groups(cx.stage, &layer);
+            session.lock().expect(Pending::NewGroup {
+                layer: layer.clone(),
+                before,
+            });
+        }
+        Target::NewLayer => {
+            let mut s = session.lock();
+            s.expect(Pending::Layer(layer.clone()));
+            s.expect(Pending::NewGroup {
+                layer: layer.clone(),
+                before: Vec::new(),
+            });
+        }
+    }
     cx.invoke_with(command, params);
     Some(layer)
 }
 
-/// Prepare selection and paint exactly as for the built-in tools. A replacement
-/// commits these same parameters and its control points in one transaction.
+/// A replacement commits these parameters with its controls, then selects the
+/// actual path from its receipt. Do not schedule a second selection here.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare(
     cx: &mut PanelContext<'_>,
@@ -399,7 +417,6 @@ pub(crate) fn prepare(
                 "color".into(),
                 json!(outline.to_array().map(|v| f64::from(v) / 255.0)),
             );
-            crate::masks::select_new(stage, session, layer);
             Some((layer.clone(), "mask.create", params))
         }
         Target::Shape(layer) => {
@@ -416,12 +433,6 @@ pub(crate) fn prepare(
                 obj.insert("above".into(), json!(above));
             }
             add_paint(obj, bezier, options);
-            let before = crate::session::shape_groups(stage, layer);
-            // AE selects the new group: its box scales it around its anchor.
-            session.lock().expect(Pending::NewGroup {
-                layer: layer.clone(),
-                before,
-            });
             Some((layer.clone(), "shape.add", params))
         }
         Target::NewLayer => {
@@ -454,13 +465,7 @@ pub(crate) fn prepare(
                 bae_model::LayerKind::Shape,
                 &mut params,
             );
-            let mut s = session.lock();
-            s.expect(Pending::Layer(path.clone()));
-            s.expect(Pending::NewGroup {
-                layer: path.clone(),
-                before: Vec::new(),
-            });
-            s.reserve_name(path.clone(), name);
+            session.lock().reserve_name(path.clone(), name);
             Some((path, "shape.add", params))
         }
     }

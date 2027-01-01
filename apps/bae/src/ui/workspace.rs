@@ -1571,7 +1571,7 @@ impl Workspace {
                 self.prefs.preview_display(None);
                 if let bae_ui::settings::Outcome::Ok(prefs) = outcome {
                     match self.prefs.set(prefs) {
-                        Ok(_) => self.tools.lock().choose_pen(self.settings.chosen_pen()),
+                        Ok(()) => self.tools.lock().choose_pen(self.settings.chosen_pen()),
                         Err(error) => out.push(bae_ui::panel::settings_not_saved(&error)),
                     }
                 }

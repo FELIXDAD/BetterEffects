@@ -308,7 +308,7 @@ fn bspline(h: &mut H) -> (Arc<Pen>, bae_app::Registry<dyn bae_model::DynCommand>
 
     (tool, reg)
 }
-fn place(h: &mut H, x: f64) {
+fn request_point(h: &mut H, x: f64) -> PanelRequests {
     let mut r = h.click(x, 80., Modifiers::NONE);
     for _ in 0..50 {
         if !r.invocations.is_empty() {
@@ -318,6 +318,11 @@ fn place(h: &mut H, x: f64) {
         r = h.frame(Vec::new(), Modifiers::NONE);
     }
     one(&r, h.tools().lock().selected_pen().unwrap());
+    r
+}
+
+fn place(h: &mut H, x: f64) {
+    let r = request_point(h, x);
     h.apply(&r);
 }
 
@@ -395,4 +400,53 @@ fn viewer_tool_changing_time_cancels_the_drag_and_keeps_the_committed_vertex() {
             .iter()
             .all(|id| crate::session::group_prim(id).as_ref() != Some(&path))
     );
+}
+
+#[test]
+fn viewer_tool_queued_selection_never_steals_a_different_layer() {
+    let mut h = H::new();
+    let first = h.layer("solid");
+    let other = h.layer("solid");
+    h.select(&[&first]);
+    bspline(&mut h);
+    let request = request_point(&mut h, 100.);
+    let invocation = &request.invocations[0];
+    h.run(&invocation.id, invocation.params.clone());
+    // Resolve the command receipt after another panel has changed selection.
+    h.select(&[&other]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert_eq!(h.session().lock().selected_layers, [other.clone()]);
+    assert_eq!(h.stage.children(&first.child("masks").unwrap()).len(), 1);
+    place(&mut h, 300.);
+    assert_eq!(h.stage.children(&other.child("masks").unwrap()).len(), 1);
+}
+
+#[test]
+fn viewer_tool_exit_discards_only_the_in_flight_gesture() {
+    for escape in [true, false] {
+        let mut h = H::new();
+        bspline(&mut h);
+        place(&mut h, 100.);
+        let layer = query::comp_layers(&h.stage, &h.comp)[0].clone();
+        let path = h.contents(&h.contents(&layer)[0])[0].clone();
+        let before = h.bezier(&path);
+        let at = h.screen(230., 100.);
+        h.move_to(at, Modifiers::NONE, Vec::new());
+        h.pointer_button(at, true, Modifiers::NONE);
+        assert!(h.viewer.pen.busy());
+        if escape {
+            h.key(Key::Escape);
+        } else {
+            h.tools().lock().set(Tool::Selection);
+            h.frame(Vec::new(), Modifiers::NONE);
+        }
+        assert!(!h.viewer.pen.busy());
+        assert!(
+            h.pointer_button(at, false, Modifiers::NONE)
+                .invocations
+                .is_empty()
+        );
+        assert_eq!(h.bezier(&path), before);
+        assert!(h.session().lock().selected_groups.is_empty());
+    }
 }
