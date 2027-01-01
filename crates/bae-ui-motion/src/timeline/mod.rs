@@ -59,8 +59,8 @@ use crate::reveal::group_ids;
 use crate::session::moves::moved_id;
 use crate::session::{Reveal, Session, SharedSession};
 
-pub(crate) use columns::Column;
 use columns::{Cols, Columns};
+pub(crate) use columns::{Column, PluginColumns};
 pub(crate) use dialogs::{InterpolationDialog, KeyDialog, SequenceDialog, VelocityDialog};
 pub(crate) use keys::{click_conversion, clicked_set};
 pub(crate) use markers::MarkerDialog;
@@ -1824,7 +1824,15 @@ impl Panel for TimelinePanel {
             .resources
             .get::<std::sync::Arc<bae_media::conform::ConformedAudio>>()
             .cloned();
-        let front = std::mem::take(&mut common::session(cx.resources).lock().timeline_front);
+        let front = {
+            let session = common::session(cx.resources);
+            let mut s = session.lock();
+            if let Some(mut pending) = s.plugin_columns.take() {
+                pending.activate(s.active_comp.as_ref(), &mut self.columns);
+                s.plugin_columns = Some(pending);
+            }
+            std::mem::take(&mut s.timeline_front)
+        };
         let before = cx.focused_panel.map(|p| p.kind());
         if front && before.is_some_and(|p| crate::item_keys::WITHOUT_LAYERS.contains(&p)) {
             cx.open_panel("timeline");

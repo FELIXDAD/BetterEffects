@@ -884,6 +884,29 @@ impl bae_ui::DialogHost for MotionDialogs {
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
         if let Some(notices) = bae_aex::windows::notices() {
             apply_swatches(cx, notices.palette);
+            if !notices.columns.is_empty() {
+                let comps = bae_motion::query::comps(cx.stage);
+                let session = crate::common::session(cx.resources);
+                let mut open = false;
+                {
+                    let mut s = session.lock();
+                    for (id, values) in notices.columns {
+                        if let Some(comp) = comps
+                            .iter()
+                            .find(|p| cx.stage.persistent_id(p) == i64::from(id))
+                        {
+                            s.plugin_columns
+                                .get_or_insert_default()
+                                .request(comp, values);
+                            s.open_comp(comp);
+                            open = true;
+                        }
+                    }
+                }
+                if open {
+                    cx.open_panel("timeline");
+                }
+            }
             let session = crate::common::session(cx.resources);
             let mut s = session.lock();
             if let Some(color) = notices.sample {

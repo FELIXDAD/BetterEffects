@@ -245,6 +245,8 @@ pub enum Panel {
     Sample([u8; 4]),
     /// Paint front/back (0,1), Character fill/stroke (2,3) as RGBA.
     Palette(u8, [f64; 4]),
+    /// Composition ID, name column (0) or modes (1), and the new state.
+    Column(u32, u8, bool),
 }
 
 /// Coalesce writes from different callbacks before a panel's next frame.
@@ -258,6 +260,8 @@ pub struct Notices {
     pub sample: Option<[u8; 4]>,
     /// Latest change to each of the four swatches, independently.
     pub palette: [Option<[f64; 4]>; 4],
+    /// Pending changes in composition activation order.
+    pub columns: Vec<(u32, [Option<bool>; 2])>,
 }
 
 impl Notices {
@@ -269,6 +273,19 @@ impl Notices {
             }
             Panel::Append(text) => self.suffix.push_str(&text),
             Panel::Sample(sample) => self.sample = Some(sample),
+            Panel::Column(id, slot, shown) => {
+                if slot > 1 {
+                    return;
+                }
+                let mut values = self
+                    .columns
+                    .iter()
+                    .position(|(key, _)| *key == id)
+                    .map(|index| self.columns.remove(index).1)
+                    .unwrap_or_default();
+                values[usize::from(slot)] = Some(shown);
+                self.columns.push((id, values));
+            }
             Panel::Palette(slot, rgba) => {
                 if let Some(value) = self.palette.get_mut(usize::from(slot))
                     && rgba.iter().all(|n| n.is_finite())

@@ -214,8 +214,7 @@ unsafe extern "C" fn flags(comp: ae::AEGP_CompH, flags: *mut ae::AEGP_CompFlags)
     }
 }
 
-/// What plug-ins set of comps' panels, which BAE does not show: the comp, whether its layers'
-/// names are shown (or their sources'), and its Modes column.
+/// Immediate readback while BAE opens the composition and applies the columns.
 static SHOWN: Mutex<Vec<(u32, [ae::A_Boolean; 2])>> = Mutex::new(Vec::new());
 
 /// Which of `comp`'s [`SHOWN`]: as in AE's new comp until a plug-in sets it.
@@ -235,7 +234,11 @@ unsafe extern "C" fn set_shown<const WHICH: usize>(
     let Some(id) = id_of(comp) else {
         return bad();
     };
-    crate::gaps::not_yet("columns of a comp's panel set");
+    crate::general::panel(bae_aex_host::windows::Panel::Column(
+        id,
+        WHICH as u8,
+        to != 0,
+    ));
     let mut now = shown(id);
     now[WHICH] = ae::A_Boolean::from(to != 0);
     let mut all = SHOWN.lock().unwrap_or_else(|e| e.into_inner());

@@ -925,6 +925,8 @@ pub struct Session {
     /// Modes, Shift+F4 Parent & Link, Select All Visible Keyframes …): the
     /// Timeline runs them on its next frame.
     pub timeline_toggles: Vec<&'static str>,
+    /// Per-composition column choices requested by plug-ins.
+    pub(crate) plugin_columns: Option<Box<crate::timeline::PluginColumns>>,
     /// The frame the Composition viewer shows and its key (Lumetri Scopes).
     pub scope_frame: Option<(bae_gpu::wgpu::Texture, u64)>,
     /// Working pixels before the display conversion, when a scope requests them.
@@ -1126,6 +1128,7 @@ impl Session {
             motion_sketch: _,
             info: _,
             timeline_toggles: _,
+            plugin_columns: _,
             scope_frame: _,
             scope_source: _,
             text_selection: _,
