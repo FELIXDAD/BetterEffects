@@ -136,8 +136,13 @@ impl Device {
         match &self.backend {
             #[cfg(target_os = "macos")]
             Backend::Metal(m) => {
+                // AE 26.2.1, Metal, device zero: CGL context but no
+                // platform, compute context or separate GL device.
+                info.platformPV = std::ptr::null_mut();
                 info.devicePV = m.device_ptr();
                 info.command_queuePV = m.queue_ptr();
+                info.offscreen_opengl_contextPV = crate::opengl::offscreen();
+                info.offscreen_opengl_devicePV = std::ptr::null_mut();
             }
             #[cfg(windows)]
             Backend::Cuda(c) => {
