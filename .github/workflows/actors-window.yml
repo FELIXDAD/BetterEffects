@@ -1,0 +1,44 @@
+name: Real timeline actor targets
+on:
+  push:
+    branches: [tmp/actors-018-window1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: zh-CN
+  BAE_LEVEL: high
+  PYTHONUTF8: '1'
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: cargo build --locked -p bae --bin bae
+      - name: Trace the real window with generated markers
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow
+          python -X utf8 -u tools/windows/actors_check.py target/debug/bae.exe
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actor-targets
+          path: |
+            actor-check/*.png
+            actor-check/evidence.json
+          retention-days: 2
