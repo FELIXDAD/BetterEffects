@@ -61,7 +61,7 @@ use contents::Origin;
 pub use contents::{
     ProjectContents, Saved, SideDocs, SideFolder, Upgrade, WriteJob, files_not_in, write_side_docs,
 };
-pub use tail::{ProjectZip, SavingLock, open_zip, write_at_end_from};
+pub use tail::{ProjectZip, SavingLock, open_zip, write_at_end_from, zip_entry};
 
 /// `format` value of `project.json`.
 pub const PROJECT_FORMAT: &str = "bae.project";
@@ -202,7 +202,7 @@ impl Default for ProjectManifest {
 
 /// Parse `project.json`, running migrations from older versions.
 pub fn parse_manifest(bytes: &[u8]) -> Result<ProjectManifest, ProjectError> {
-    let json: Json = crate::read_json(bytes).map_err(|e| ProjectError::Manifest(e.to_string()))?;
+    let json = crate::read_json_value(bytes).map_err(|e| ProjectError::Manifest(e.to_string()))?;
     let json = migrate(json, MIGRATIONS)?;
     serde_json::from_value(json).map_err(|e| ProjectError::Manifest(e.to_string()))
 }
@@ -1286,7 +1286,7 @@ fn extract_embedded(package: &Path, dir: &Path) -> Result<(), ProjectError> {
     let new_folder = !dir.is_dir();
     let mut folders: BTreeSet<PathBuf> = BTreeSet::new();
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
+        let mut entry = zip_entry(&mut zip, i)?;
         if is_project_data(entry.name_raw()) {
             continue;
         }
@@ -1327,7 +1327,7 @@ pub fn extract_baez(path: impl AsRef<Path>, dir: impl AsRef<Path>) -> Result<(),
     let file = fs::File::open(path).map_err(io_err(path))?;
     let mut zip = project_zip(&file, path)?;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
+        let mut entry = zip_entry(&mut zip, i)?;
         let Some(rel) = entry.enclosed_name() else {
             continue;
         };

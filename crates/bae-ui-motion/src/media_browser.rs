@@ -48,7 +48,7 @@ struct State {
 
 /// Registers the panel and its Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     let worker = Arc::new(Thumbnails::default());
     let _ = app.register_arc::<dyn bae_gpu::WarmUp>("bae.media/browser-thumbnails", worker.clone());
     app.insert_resource(worker);

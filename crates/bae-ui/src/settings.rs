@@ -85,7 +85,7 @@ pub fn register(app: &mut bae_app::AppBuilder) {
         .filter(|(en, _)| !crate::i18n::has_translation(en))
         .collect();
     crate::i18n::register(&new);
-    crate::i18n::register(&[
+    crate::i18n::register_table!(&[
         ("System Default", "系统默认值"),
         ("Output device unavailable", "输出设备不可用"),
         ("Current device buffer", "当前设备缓冲区"),
