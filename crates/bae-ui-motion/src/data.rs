@@ -139,14 +139,16 @@ pub fn publish(
     entries: Vec<Entry>,
     spaces: &bae_app::Registry<bae_ui::WorkspacePreset>,
     maps: &bae_app::Registry<bae_ui::Keymap>,
-    language: &str,
+    prefs: &bae_prefs::PrefsStore,
 ) {
     if entries.is_empty() && !bae_ui::data::has_entries() {
         return;
     }
     crate::effects::dictionary::use_data(&entries);
     bae_ui::data::install(entries.into(), spaces, maps);
-    bae_ui::data::set_language(language);
+    // A live language preview also refreshes the market's localized names.
+    // Keep the draft until OK or Cancel, even on a plug-in refresh.
+    bae_ui::data::set_language(prefs.display().str(bae_prefs::keys::LANGUAGE));
 }
 
 fn check_graphics(path: &Path) -> Result<(), String> {

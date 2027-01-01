@@ -936,7 +936,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         restart_updated: false,
         prefs_generation: prefs.generation(),
         prefs,
-        menu_lang: bae_ui::i18n::lang(),
+        menu_lang: bae_ui::i18n::language_key(),
         menu_registry_generation: 0,
         menu_items: Default::default(),
         menu_made: Default::default(),
@@ -1258,7 +1258,7 @@ struct Shell {
     window_state: WindowState,
     menu: Option<menu::AppMenu>,
     /// The UI language the menu bar was built in.
-    menu_lang: bae_ui::Lang,
+    menu_lang: usize,
     menu_registry_generation: u64,
     /// When the menu bar's items are looked over, and when it is made anew.
     menu_items: upkeep::Upkeep,
@@ -3231,7 +3231,7 @@ impl Shell {
 
     /// Follow both live language previews and changes to registered commands.
     fn sync_menus(&mut self) {
-        let lang = bae_ui::i18n::lang();
+        let lang = bae_ui::i18n::language_key();
         let generation = self
             .app
             .get_registry::<bae_ui::MenuItemSpec>()
@@ -3255,7 +3255,7 @@ impl Shell {
             return;
         }
         self.menu_lang = lang;
-        bae_motion::names::set_chinese(lang == bae_ui::Lang::Zh);
+        bae_motion::names::set_chinese(bae_ui::i18n::lang() == bae_ui::Lang::Zh);
         if self.menu.is_some() {
             self.build_menu(language_changed);
             self.menu_made.done(now);
@@ -6502,7 +6502,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     self.set_notice(tr("Chinese fonts are missing. Install Noto Sans CJK (Ubuntu: fonts-noto-cjk) and restart BAE.").to_owned());
                 }
                 if self.menu.is_none() {
-                    self.menu_lang = bae_ui::i18n::lang();
+                    self.menu_lang = bae_ui::i18n::language_key();
                     self.build_menu(false);
                 }
                 // Finish sizing the native menu bar before the first visible frame.
