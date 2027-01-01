@@ -1028,3 +1028,22 @@ fn skin_rows_and_bar_hits_change_together_and_restore() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert_eq!(bar_rect(&tl, &h.layer), original);
 }
+
+#[test]
+fn custom_in_out_and_work_area_shortcuts() {
+    use bae_ui::skin::{Bar, Key, Playhead, Ruler};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut style = bae_ui::theme::skin_style();
+    style.custom = true;
+    style.timeline.row_height = 25.;
+    style.timeline.bar = Bar::Flat;
+    style.timeline.bar_radius = 2.;
+    style.timeline.bar_mix = 0.78;
+    style.timeline.key = Key::Diamond;
+    style.timeline.key_size = 11.;
+    style.timeline.playhead = Playhead::Triangle;
+    style.timeline.line = 2.;
+    style.timeline.ruler = Ruler::Compact;
+    style.timeline.label_spacing = 64.;
+    bae_ui::theme::with_skin_style(style, in_out_and_work_area_shortcuts);
+}
