@@ -1,10 +1,6 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
-    (
-        "\nTo load it, run bae plugin enable {id}.",
-        "\n需要时运行 bae plugin enable {id} 启用。",
-    ),
     // What goes wrong.
     (
         "This is not a BAE plug-in: there is no bae-plugin.toml in it.",
@@ -256,14 +252,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "它是独立的程序，你能做的它都能做。它自己说会：",
     ),
     ("It carries a script, which could:", "它带有脚本，能够："),
-    (
-        "It is a plug-in made for After Effects, which could:",
-        "它是 AE 插件，能够：",
-    ),
-    (
-        "Run native code with your account’s access to files, programs and the network",
-        "以你的账户权限运行原生代码，能读写文件、启动程序和联网",
-    ),
     ("To install it, approve that:", "同意的话，用这条命令安装："),
     (
         "{name} is removed. Projects that use it keep what they have of it.",

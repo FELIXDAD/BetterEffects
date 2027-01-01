@@ -1,0 +1,49 @@
+name: Market checks check-c
+on:
+  push:
+    branches: [tmp/market018-check-c]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check aex
+        if: always()
+        run: |
+          git checkout -q 35cc688698a4e520b40dfda703625e50498f447f
+          failed=0
+          cargo clippy --locked -p bae-plugin -p bae-market -p bae-ui-market -p bae-aex-host -p bae-aex -p bae --all-targets -- -D warnings || failed=1
+          cargo test -p bae-plugin --lib ae_plugin::tests || failed=1
+          cargo test -p bae-market --lib -- ask::tests startup_reads_only_signed || failed=1
+          cargo test -p bae-market --test market -- an_ae_effect_stays_disabled offline_startup a_fixed_update || failed=1
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tools.market.test_follow.Follow.test_what_the_virus_scanner_says_counts tools.market.test_follow.Follow.test_only_a_matching_clean_native_package_reaches_install_and_draw tools.market.test_follow.Follow.test_no_scanner_or_no_result_never_allows_installation tools.market.test_follow.Follow.test_check_children_receive_only_their_own_environment || failed=1
+          exit $failed
+      - name: Check site
+        if: always()
+        run: |
+          git checkout -q b5147b3e42a9a7995fc7a0a468d2c180f0527719
+          failed=0
+          cargo clippy --locked -p bae-market -p bae-ui-market --all-targets -- -D warnings || failed=1
+          cargo test -p bae-market --lib only_a_valid_website || failed=1
+          cargo test -p bae-market --test ours what_bae_comes_with_was_signed || failed=1
+          cargo test -p bae-ui-market --lib a_website_opens || failed=1
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tools.market.test_follow.Follow.test_a_website_instead_of_a_download || failed=1
+          exit $failed

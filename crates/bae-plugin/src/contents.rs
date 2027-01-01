@@ -57,11 +57,6 @@ pub fn has_a_use(path: &str) -> bool {
     }
 }
 
-/// Files allowed only within a declared bundle.
-pub fn names(manifest: &crate::PluginManifest, path: &str) -> bool {
-    crate::ae_plugin::has(manifest, path)
-}
-
 /// Whether it is the text of the licence.
 pub fn is_license(path: &str) -> bool {
     let name = path.to_lowercase();

@@ -40,7 +40,7 @@ fn way(parts: &[&str]) -> String {
 /// Where what is mainly a `kind` will be.
 pub(crate) fn of_kind(kind: Kind) -> String {
     match kind {
-        Kind::Effect | Kind::AePlugin => way(&["Effect"]),
+        Kind::Effect => way(&["Effect"]),
         Kind::Preset => way(&["Effects & Presets", "Animation Presets"]),
         Kind::Script => way(&["Animation", "Script Tools"]),
         Kind::Template => way(&["File", "New", "From Template"]),
@@ -97,21 +97,6 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 ),
             },
             name,
-        });
-    }
-    for plugin in &manifest.ae_plugins {
-        // (Which effects are in it, and where in the menu, only the plug-in itself says.)
-        let name = name("ae_plugin", &plugin.id, &plugin.name);
-        let search = Invocation::search_in(EFFECTS, &plugin.name);
-        all.push(Place {
-            name,
-            at: of_kind(Kind::AePlugin),
-            shows: Some(search.clone()),
-            button: Button {
-                text: "Show",
-                wants_layers: false,
-                does: search,
-            },
         });
     }
     let commands = manifest.commands.iter().filter(|c| c.menu.is_some());
@@ -174,9 +159,6 @@ pub(crate) fn together(
 
 /// What is said once `plugin` was installed.
 pub(crate) fn said(plugin: &Installed) -> String {
-    if !plugin.enabled && !plugin.manifest.ae_plugins.is_empty() {
-        return tr("Enable it in Installed to use it.").to_owned();
-    }
     let at = together(plugin, &places(plugin)).map(|(at, _)| at);
     let text = match at {
         Some(_) => tr("“{name}” is installed: {place}."),

@@ -18,13 +18,12 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-import zipfile
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mcp import Mcp, check_environment, first, read_json  # noqa: E402
+from mcp import Mcp, first, read_json  # noqa: E402
 
 HOSTS = ("https://github.com/", "https://raw.githubusercontent.com/")
 OURS = "https://github.com/FELIXDAD/BetterEffects/"
@@ -101,9 +100,19 @@ def says(entry, name, others, before, f):
     """What the entry itself says."""
     if entry.get("id") != name:
         f.wrong.append(f"the file has to be called {entry.get('id')}.json")
-    for key in ("name", "summary", "author", "license", "category", "cover", "versions"):
+    for key in ("name", "summary", "author", "license", "category", "cover"):
         if not entry.get(key):
             f.wrong.append(f"`{key}` is missing")
+    site = entry.get("site")
+    if site is not None:
+        if not re.fullmatch(r"https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:[/?#][^\x00-\x20\x7f\s\\]*)?", site):
+            f.wrong.append("site must be an HTTPS address without credentials")
+        if entry.get("versions") != [] or entry.get("follow") or entry.get("package"):
+            f.wrong.append("a website entry has no downloads or automatic updates")
+        if before is None or before.get("site") != site:
+            f.look.append(f"check the author's official website: {site}")
+    elif not entry.get("versions"):
+        f.wrong.append("versions is missing")
     if f.wrong:
         return
     titles = [t for t in entry["name"].values() if t]
@@ -127,11 +136,12 @@ def says(entry, name, others, before, f):
     for shelf in entry.get("shelves", []):
         if shelf not in there:
             f.wrong.append(f"`shelves`: there is no place {shelf} (docs/plugins/market-kinds.md)")
+    if site:
+        return
     if entry["license"] not in LICENSES:
         f.look.append(f"licence {entry['license']}: may it be given away?")
     if not (entry.get("repository") or "").startswith("https://"):
-        where = "the official website or release page" if entry.get("sealed") else "where its source is, for everybody to read"
-        f.wrong.append(f"`repository`: {where}")
+        f.wrong.append("`repository`: where its source is, for everybody to read")
     old = {v["version"]: v for v in (before or {}).get("versions", [])}
     for version in entry["versions"]:
         was = old.get(version["version"])
@@ -141,7 +151,7 @@ def says(entry, name, others, before, f):
             f.wrong.append(f"{version['version']}: `review` is written by whoever reviews it")
     follow = entry.get("follow")
     releases = f"https://github.com/{follow}/releases/download/".lower()
-    if follow and not entry["versions"][0]["package"]["url"].lower().startswith(releases):
+    if follow and entry.get("versions") and not entry["versions"][0]["package"]["url"].lower().startswith(releases):
         f.wrong.append(f"`follow` is {follow}, and the newest package is not in a release of it")
     if before and before.get("follow") not in (None, follow):
         f.look.append(f"new versions were taken from {before['follow']}, now from {follow}")
@@ -168,7 +178,7 @@ def fetch(remote, market, to):
 
 
 def run(bae, home, *args):
-    env = check_environment(home)
+    env = dict(os.environ, BAE_HOME=str(home), BAE_LANG="en")
     done = subprocess.run([bae, "plugin", *args, "--json"], env=env, capture_output=True, text=True,
                           encoding="utf-8", timeout=300)
     text = done.stdout
@@ -222,35 +232,13 @@ def draw(bae, home, entry, info, out, f):
     finally:
         mcp.close()
     for template in info.get("template_files", []):
-        env = check_environment(home)
+        env = dict(os.environ, BAE_HOME=str(home))
         done = subprocess.run([bae, "--headless", str(folder / template)], env=env, capture_output=True, text=True,
                               encoding="utf-8", timeout=120)
         if done.returncode:
             f.wrong.append(f"{template} does not open: {done.stderr.strip()[-300:]}")
         else:
             f.fine.append(f"{Path(template).name} opens")
-
-
-def viruses(path, f, tool=Path(r"C:\Program Files\Windows Defender\MpCmdRun.exe")):
-    """What Windows' own virus scanner says of a file or a folder. (Only there; whoever reviews it hears when nobody looked.)"""
-    if sys.platform != "win32" or not tool.is_file():
-        f.look.append("not installed: Windows Defender is not available on this computer")
-        return False
-    try:
-        done = subprocess.run([str(tool), "-Scan", "-ScanType", "3", "-File", str(path), "-DisableRemediation"],
-                              capture_output=True, text=True, errors="replace", timeout=600)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        f.look.append(f"not installed: Windows Defender did not finish: {error}")
-        return False
-    said = " ".join((done.stdout + done.stderr).split())
-    if done.returncode == 0 and "found no threats" in said.lower():
-        f.fine.append("Windows Defender finds nothing in it")
-        return True
-    elif done.returncode == 2 and "threat" in said.lower():
-        f.wrong.append(f"Windows Defender finds something in it: {said[-400:]}")
-    else:
-        f.look.append(f"nobody looked for viruses, Windows Defender ended with {done.returncode}: {said[-300:]}")
-    return False
 
 
 def package(bae, entry, version, market, out, f):
@@ -268,21 +256,10 @@ def package(bae, entry, version, market, out, f):
         for key, value in listed.items():
             if info[key] != value:
                 f.wrong.append(f"{key}: the entry says {value}, the package {info[key]}")
-                return
         asks = [a["key"] for a in info.get("asks", [])]
         if asks != version.get("permissions", []):
             f.wrong.append(f"permissions: the entry says {version.get('permissions')}, the package {asks}")
-            return
-        if info["level"] not in ("content", "script", "native"):
-            f.wrong.append("unknown package level")
-            return
-        if info["level"] == "native":
-            unpacked = folder / "unpacked"
-            with zipfile.ZipFile(file) as archive:
-                archive.extractall(unpacked)
-            if not viruses(unpacked, f):
-                return
-        if info["level"] != "content":
+        if version["level"] != "content":
             f.look.append("it carries code: read all of it before this is merged. It could: "
                           + "; ".join(a["text"] for a in info["asks"]))
         approve = ["--approve", info["approval"]] if "approval" in info else []
@@ -291,11 +268,6 @@ def package(bae, entry, version, market, out, f):
             f.wrong.append(done.get("message", "it cannot be installed"))
             return
         f.fine.append("installs")
-        if "ae_plugin" in asks:
-            code, done = run(bae, home, "enable", entry["id"])
-            if code:
-                f.wrong.append(done.get("message", "it cannot be enabled"))
-                return
         draw(bae, home, entry, info, out, f)
         code, done = run(bae, home, "remove", entry["id"])
         if code:

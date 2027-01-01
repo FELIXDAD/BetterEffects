@@ -223,10 +223,6 @@ impl Store {
             self.write(&home, &record)?;
             return Ok(Done::AlreadyThere);
         }
-        // Persist opt-in before exposing new executable files to any concurrent scan.
-        if !staged.manifest().ae_plugins.is_empty() {
-            self.set(staged.id(), false)?;
-        }
         fs::create_dir_all(&home)?;
         if place.exists() {
             self.discard(&place)?;
@@ -300,9 +296,6 @@ impl Store {
         let is = files::list(&kept).and_then(|files| Ok(files::fingerprint(&files)?.0));
         if is.as_ref() != Ok(&record.fingerprint) {
             return Err(nothing());
-        }
-        if files::manifest_of(&kept).is_some_and(|m| !m.ae_plugins.is_empty()) {
-            self.set(now.id(), false)?;
         }
         let place = home.join(&name);
         if place.exists() {
