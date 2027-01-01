@@ -45,6 +45,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Animation Presets", "动画预设"),
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
+    ("AE Script", "AE 脚本"),
     ("Font", "字体"),
     ("Font List", "字体列表"),
     ("Open Character Panel", "打开字符面板"),
@@ -124,6 +125,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "BAE lets it do nothing else. Another version that wants more asks again.",
         "别的事 BAE 不让它做。以后的版本想要更多，会再问你。",
+    ),
+    (
+        "Install it only from somebody you trust. Another version asks again.",
+        "只装你信得过的人做的。换一个版本会再问你。",
     ),
     ("Allow and Install", "同意并安装"),
     ("Comes with BAE", "自带"),

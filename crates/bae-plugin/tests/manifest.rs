@@ -451,6 +451,20 @@ fn a_later_manifest_says_where_it_is_listed() {
         &(old.clone() + &preset("category = \"in\"\n")),
         "needs api = \"1.1\"",
     );
+    let script =
+        |more: &str| format!("[[ae_script]]\nid = \"s\"\nname = \"S\"\nfile = \"s.jsx\"\n{more}");
+    assert_eq!(
+        shelves(&(new.clone() + &script("panel = true\ncategory = \"layer\"\n"))),
+        ["ae-script/layer"]
+    );
+    assert_error(
+        &(old.clone() + &script("")),
+        "[[ae_script]] needs api = \"1.1\"",
+    );
+    let unread = script("").replace("s.jsx", "s.jsxbin");
+    assert_error(&(new.clone() + &unread), "must be a .jsx, .js file");
+    let panel = preset("panel = true\n");
+    assert_error(&(new.clone() + &panel), "only an [[ae_script]]");
     let font = |more: &str| {
         let files = "files = [\"a.otf\", \"b.ttf\"]\n";
         format!("[[font]]\nid = \"f\"\nname = \"F\"\n{files}{more}")

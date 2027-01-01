@@ -258,9 +258,59 @@ pub struct ScriptMenus {
     pub(crate) windows: bae_script::ScriptWindows,
     /// One search at a time.
     pub(crate) turn: Arc<parking_lot::Mutex<()>>,
+    /// Those plug-ins bring.
+    pub(crate) plugged: Arc<parking_lot::Mutex<Vec<Plugged>>>,
+}
+
+/// A script made for After Effects that a plug-in brings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plugged {
+    /// `<plug-in>/<script>`.
+    pub id: String,
+    /// What the menu and the panel call it.
+    pub name: String,
+    pub path: PathBuf,
+    /// It draws a panel, which is in the Window menu.
+    pub panel: bool,
 }
 
 impl ScriptMenus {
+    /// Unregister removed scripts and stop their windows before publishing replacements.
+    pub fn set_plugged(&self, scripts: Vec<Plugged>) {
+        let mut there = self.plugged.lock();
+        for old in there.iter().filter(|old| !scripts.contains(old)) {
+            let key = crate::scriptui::plugged_key(&old.id);
+            if !scripts
+                .iter()
+                .any(|new| new.id == old.id && new.path == old.path && new.panel == old.panel)
+            {
+                self.windows.remove_installed_script(&key, &old.path);
+            }
+            match old.panel {
+                true => crate::scriptui::remove_panel(self, &key),
+                false => _ = self.menu.unregister(&format!("{PLUGGED}{}", old.id)),
+            }
+        }
+        for new in scripts.iter().filter(|new| !there.contains(new)) {
+            if new.panel {
+                crate::scriptui::register_plugged(self, new);
+                continue;
+            }
+            // (After BAE's own, in the same group.)
+            let spec = MenuItemSpec::new(&["File", "Scripts"], &new.name, RUN_INSTALLED)
+                .literal()
+                .params(json!({ "path": new.path }))
+                .workspace(crate::menus::WORKSPACE)
+                .at(vec![
+                    MenuPos::new(i32::MAX, i32::MAX),
+                    MenuPos::new(1, i32::MAX),
+                ]);
+            let id = format!("{PLUGGED}{}", new.id);
+            let _ = self.menu.replace(self.owner.clone(), id, Arc::new(spec));
+        }
+        *there = scripts;
+    }
+
     /// Those in `folders` now; how many there are. Reads the disk, off the UI thread: the menus
     /// have what they had until all is read.
     pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
@@ -288,6 +338,8 @@ impl ScriptMenus {
 
 /// How the ids of the scripts' menu items begin.
 const ITEM: &str = "motion.file.script.";
+/// Those of the scripts of plug-ins.
+const PLUGGED: &str = "motion.file.plugged_script.";
 
 /// What of a folder of scripts is not for the Scripts menu: panels are in the Window menu, and
 /// what After Effects runs when it starts and ends is its own business.
@@ -577,10 +629,7 @@ impl ScriptActions {
                 &self.menu,
                 &self.owner,
                 &self.windows,
-                &crate::scriptui::PanelFile {
-                    path: target,
-                    with_ae: false,
-                },
+                &crate::scriptui::PanelFile::new(target, false),
             ),
             Err(e) => {
                 let message = format!(
@@ -853,6 +902,7 @@ mod tests {
             owner: Owner::Core,
             windows: Default::default(),
             turn: Default::default(),
+            plugged: Default::default(),
         };
         let folders = [(Whose::Added, dir.path().to_owned())];
         let before = std::cell::Cell::new(0);
@@ -874,14 +924,46 @@ mod tests {
         put("ScriptUI Panels/q.jsx");
         assert_eq!(search(), (3, "a.jsx p.jsx q.jsx".to_owned()));
         let kept = |name: &str| menus.panels.get(&crate::scriptui::key(Path::new(name)));
-        let before = kept("p.jsx").unwrap();
+        let there = kept("p.jsx").unwrap();
         for gone in ["a.jsx", "ScriptUI Panels/q.jsx"] {
             std::fs::remove_file(dir.path().join(gone)).unwrap();
         }
         put("b.jsx");
         assert_eq!(search(), (2, "b.jsx p.jsx".to_owned()));
-        assert!(Arc::ptr_eq(&before, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
+        assert!(Arc::ptr_eq(&there, &kept("p.jsx").unwrap()) && kept("q.jsx").is_none());
         assert_eq!(count_scripts(dir.path()), 2);
+
+        // Those of plug-ins come and go with them, whatever the folders have.
+        let of_a_plug_in = |id: &str, name: &str, panel: bool| Plugged {
+            id: format!("com.example.t/{id}"),
+            name: name.into(),
+            path: dir.path().join("b.jsx"),
+            panel,
+        };
+        let number = of_a_plug_in("number", "Number Layers", false);
+        let tools = of_a_plug_in("tools", "Tools", true);
+        menus.set_plugged(vec![number.clone(), tools.clone()]);
+        let window = |menus: &ScriptMenus| {
+            let key = crate::scriptui::plugged_key("com.example.t/tools");
+            let item = menus.menu.get(&format!("menu.window.{key}"));
+            let panel = bae_ui::PanelId::new(key);
+            assert_eq!(item.is_some(), menus.panels.contains(panel.kind()));
+            item.map(|item| item.title.clone())
+        };
+        assert_eq!(window(&menus).as_deref(), Some("Tools"));
+        before.set(menus.menu.snapshot().len());
+        assert_eq!(search(), (2, "Number Layers Tools b.jsx p.jsx".to_owned()));
+        menus.set_plugged(vec![number]);
+        assert_eq!(window(&menus), None);
+        assert!(!menus.windows.panel_uses(
+            "scriptui.market.com.example.t/tools",
+            &dir.path().join("b.jsx")
+        ));
+        before.set(menus.menu.snapshot().len());
+        assert_eq!(search(), (2, "Number Layers b.jsx p.jsx".to_owned()));
+        menus.set_plugged(Vec::new());
+        assert_eq!(menus.menu.snapshot().len(), 2);
+
         // Same panel key in another installation: the next open must use its file.
         let other = tempfile::tempdir().unwrap();
         let panel = other.path().join("ScriptUI Panels/p.jsx");
@@ -894,7 +976,7 @@ mod tests {
                 .windows
                 .panel_uses(&crate::scriptui::key(&panel), &panel)
         );
-        assert!(!Arc::ptr_eq(&before, &kept("p.jsx").unwrap()));
+        assert!(!Arc::ptr_eq(&there, &kept("p.jsx").unwrap()));
     }
 
     /// Choosing an installed script runs `script.run` with the session's comp,
