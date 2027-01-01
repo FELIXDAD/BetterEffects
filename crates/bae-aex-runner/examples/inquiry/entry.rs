@@ -21,6 +21,7 @@ fn record(step: &str, err: i32, value: &str) {
     log::note("session", step, "0101", err, &format!("{n} {at:?} {value}"));
 }
 mod edits;
+mod events;
 mod menus;
 mod panel;
 mod pictures;
