@@ -99,7 +99,7 @@ def tested(owner, name, function):
     return "有" if name in words or name in examined or (function in words and not ambiguous) else ""
 
 
-KIND = {"pretends": "假装成功", "nothing": "做了", "part": "一半", "other": "和 AE 不同", "none": "没做"}
+KIND = {"pretends": "假装成功", "nothing": "做了", "part": "一半", "other": "和 AE 不同", "none": "没做", "unused": "不用"}
 GROUP = {
     "command": "命令", "parameter type": "参数类型", "parameter flag": "参数标志", "parameter UI flag": "参数界面标志", "parameter display flag": "参数显示标志",
     "out_flags": "输出标志", "out_flags2": "输出标志", "in_flags": "输入标志", "event": "事件", "event out_flags": "事件", "arbitrary data function": "自定义数据",
@@ -118,7 +118,7 @@ for (owner, name), versions in suites.items():
     asked = [v for v in versions if v in ae.get(owner, [])]
     at = test = ""
     if not asked:
-        state, how = "不用", "AE 26 也不给（Premiere 才有），BAE 照样不给"
+        state, how = "不用", "AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供"
     elif versions[max(asked)] != "yes":
         kind, how = notes.get((owner, name), ("none", ""))
         state = KIND[kind if kind == "none" else "none"]

@@ -110,11 +110,15 @@ OTHERS = {
     ("PF iterateFloat Suite", 1): "PF_iterateFloatSuite1",
     ("PF iterateFloat Suite", 2): "PF_iterateFloatSuite2",
     ("AE Plugin Helper Suite2", 1): "PF_HelperSuite2",
+    ("AE Plugin Helper Suite2", 2): "PF_HelperSuite2",
+    ("PF Effect Custom UI Overlay Theme Suite", 1): "PF_EffectCustomUIOverlayThemeSuite1",
     ("AEGP Mask Suite", 1): "PF_MaskSuite1",
     ("AEGP Sound Data Suite", 1): "AEGP_SoundDataSuite1",
     ("DRAWBOT Draw Suite", 1): "DRAWBOT_DrawbotSuite1",
     ("DRAWBOT Supplier Suite", 1): "DRAWBOT_SupplierSuite1",
     ("DRAWBOT Surface Suite", 1): "DRAWBOT_SurfaceSuite1",
+    # The bindings alias SurfaceSuite2 to SurfaceSuite1.
+    ("DRAWBOT Surface Suite", 2): "DRAWBOT_SurfaceSuite1",
     ("DRAWBOT Path Suite", 1): "DRAWBOT_PathSuite1",
     ("DRAWBOT Pen Suite", 1): "DRAWBOT_PenSuite1",
     ("DRAWBOT Image Suite", 1): "DRAWBOT_ImageSuite1",
@@ -123,7 +127,8 @@ given = set()
 for line in suites.splitlines():
     if line.startswith("suite\t"):
         _, suite, version, function, has = line.split("\t")
-        given.add((suite, int(version)))
+        if has != "no suite":
+            given.add((suite, int(version)))
         # A version the SDK's headers do not have.
         if (suite, int(version)) not in OTHERS:
             rows.append(("suite", suite, version, function, has))

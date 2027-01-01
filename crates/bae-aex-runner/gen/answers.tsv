@@ -45,7 +45,9 @@ PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不�
 AE Plugin Helper Suite	PF_GetCurrentTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	other	永远答“选取工具”
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	pretends	工具不变（日志说一次 BAE 还没有）
-AE Plugin Helper Suite2	PF_ParseClipboard	nothing	
+AE Plugin Helper Suite2	PF_ParseClipboard	pretends	返回成功，没有立即解析剪贴板。待核对 AE 触发时机
+PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
+PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
 PF AE Channel Suite	PF_GetLayerChannelCount	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
 PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	other	永远答“没有附加通道”（EXR、RPF 的深度、法线、物体编号）
@@ -75,10 +77,10 @@ arbitrary data function	PF_Arbitrary_NEW_FUNC	part	缺少默认句柄时询问�
 arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
 arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
-parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	part	保留标志，指向同一纯色源的两种参数均按源返回 solid。含遮罩、效果和其他素材的组合未测
+parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。保留原始位，按普通图层取样
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	none	停用的
-parameter UI flag	PF_PUI_RADIO_BUTTON	part	认，但画成下拉菜单
+parameter UI flag	PF_PUI_RADIO_BUTTON	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。照常显示下拉菜单
 change flag	PF_ChangeFlag_SET_TO_VARY	nothing	手册写明没做
 change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
