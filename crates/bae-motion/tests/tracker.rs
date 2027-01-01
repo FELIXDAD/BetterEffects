@@ -347,3 +347,46 @@ fn new_track_points_start_where_ae_puts_them() {
         [[960., 540.], [1010., 540.], [960., 590.], [1010., 590.]]
     );
 }
+
+#[test]
+fn the_tracker_plugin_is_a_per_track_undoable_option() {
+    let mut registry = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut registry);
+    let author = AuthorId::new("user:tracker").unwrap();
+    let mut stage = Stage::new();
+    let run = |s: &mut Stage, id, p| registry.execute(s, &author, id, p).unwrap().output;
+    let comp = run(
+        &mut stage,
+        "comp.create",
+        json!({"width":64,"height":64,"fps":24}),
+    )["path"]
+        .clone();
+    let layer = run(
+        &mut stage,
+        "layer.create",
+        json!({"comp":comp,"kind":"solid"}),
+    )["path"]
+        .clone();
+    let create = |s: &mut Stage| {
+        PrimPath::new(
+            run(s, "tracker.create", json!({"layer":layer,"center":[32,32]}))
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let first = create(&mut stage);
+    let other = create(&mut stage);
+    let read = |s: &Stage, path: &PrimPath| bae_motion::tracker::setting(s, path, "tracker_plugin");
+    let before = read(&stage, &first);
+    let value = Value::String("BAE Test Tracker".into());
+    run(
+        &mut stage,
+        "tracker.configure",
+        json!({"tracker":first,"values":{"tracker_plugin":value}}),
+    );
+    assert_eq!(read(&stage, &first), Some(value));
+    assert_eq!(read(&stage, &other), before);
+    stage.undo(&author).unwrap();
+    assert_eq!(read(&stage, &first), before);
+}
