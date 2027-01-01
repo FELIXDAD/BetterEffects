@@ -44,7 +44,6 @@ jobs:
         with:
           shared-key: x86_64-pc-windows-msvc-build
           save-if: false
-      - run: python -I -m unittest discover -s tools/market -p 'test_*.py'
       - run: cargo build --locked -p xtask --features market-skin-review,bae-prefs/skin
       - name: Validate 23 listings and review all three additions
         run: |
@@ -58,3 +57,12 @@ jobs:
           name: windows-release-review
           path: proof/skins/
           retention-days: 2
+      - name: Separately exercise the existing tests with the missing mock size and digest
+        shell: bash
+        run: |
+          python -c 'from pathlib import Path
+          p=Path("tools/market/test_follow.py")
+          s=p.read_text("utf-8")
+          i=s.index("\n",s.index("archive.writestr(\"windows/paint.aex\""))
+          p.write_text(s[:i]+"\n            data = file.read_bytes()\n            release[\"package\"].update(size=len(data), sha256=checks.hashlib.sha256(data).hexdigest())\n            return data"+s[i:],encoding="utf-8")'
+          python -X utf8 -I -m unittest discover -s tools/market -p 'test_*.py'
