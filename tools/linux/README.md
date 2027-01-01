@@ -40,4 +40,9 @@ cargo xtask sign "$new"/*.tar.gz "$new"/*.AppImage --from "$old" --key "$test_ke
 python3 -B tools/linux/update_itself.py "$old" "$new"
 ```
 
-脚本使用回环地址的发布页，分别检查 tar.gz 和已改名的 AppImage 通过整包与差分升级、换新后能启动、版本号和文件字节一致、相邻用户文件保留。窗口重启另在有桌面的机器上检查，保持工程打开，点“重启并更新”，确认保存提示、重启和工程恢复。
+脚本使用回环地址的发布页，分别检查 tar.gz 和已改名的 AppImage 通过整包与差分升级、换新后能启动、版本号和文件字节一致、相邻用户文件保留。需要一并验收窗口时，用下面的命令替换上面的最后一行。必须用隔离的虚拟桌面，脚本会点“重启并更新”，检查两种包从后台下载到用新版重新打开原工程，并保留窗口截图。另用未保存的工程确认保存提示。
+
+```sh
+xvfb-run -a -s '-screen 0 1600x1000x24' python3 -B tools/linux/update_itself.py \
+  "$old" "$new" out/Shapes.bae out/updates
+```
