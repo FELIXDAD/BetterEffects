@@ -272,7 +272,7 @@ impl MarketPanel {
             let state = service.state();
             let catalog = state.catalog.as_ref();
             let listed = catalog.iter().flat_map(|k| &k.plugins);
-            let listed: Vec<_> = listed.filter(|p| p.newest().is_some()).collect();
+            let listed: Vec<_> = listed.filter(|p| p.available()).collect();
             let groups = catalog
                 .map(|catalog| shelves::groups(catalog))
                 .unwrap_or_default();

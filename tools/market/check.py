@@ -101,9 +101,19 @@ def says(entry, name, others, before, f):
     """What the entry itself says."""
     if entry.get("id") != name:
         f.wrong.append(f"the file has to be called {entry.get('id')}.json")
-    for key in ("name", "summary", "author", "license", "category", "cover", "versions"):
+    for key in ("name", "summary", "author", "license", "category", "cover"):
         if not entry.get(key):
             f.wrong.append(f"`{key}` is missing")
+    site = entry.get("site")
+    if site is not None:
+        if not re.fullmatch(r"https://(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:[/?#][^\x00-\x20\x7f\s\\]*)?", site):
+            f.wrong.append("site must be an HTTPS address without credentials")
+        if entry.get("versions") != [] or entry.get("follow") or entry.get("package"):
+            f.wrong.append("a website entry has no downloads or automatic updates")
+        if before is None or before.get("site") != site:
+            f.look.append(f"check the author's official website: {site}")
+    elif not entry.get("versions"):
+        f.wrong.append("versions is missing")
     if f.wrong:
         return
     titles = [t for t in entry["name"].values() if t]
@@ -127,6 +137,8 @@ def says(entry, name, others, before, f):
     for shelf in entry.get("shelves", []):
         if shelf not in there:
             f.wrong.append(f"`shelves`: there is no place {shelf} (docs/plugins/market-kinds.md)")
+    if site:
+        return
     if entry["license"] not in LICENSES:
         f.look.append(f"licence {entry['license']}: may it be given away?")
     if not (entry.get("repository") or "").startswith("https://"):
@@ -141,7 +153,7 @@ def says(entry, name, others, before, f):
             f.wrong.append(f"{version['version']}: `review` is written by whoever reviews it")
     follow = entry.get("follow")
     releases = f"https://github.com/{follow}/releases/download/".lower()
-    if follow and not entry["versions"][0]["package"]["url"].lower().startswith(releases):
+    if follow and entry.get("versions") and not entry["versions"][0]["package"]["url"].lower().startswith(releases):
         f.wrong.append(f"`follow` is {follow}, and the newest package is not in a release of it")
     if before and before.get("follow") not in (None, follow):
         f.look.append(f"new versions were taken from {before['follow']}, now from {follow}")
