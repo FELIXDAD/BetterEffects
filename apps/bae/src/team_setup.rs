@@ -28,7 +28,6 @@ pub fn for_join(resources: &Resources, document: &Document) -> Option<Setup> {
     Some(Setup {
         project: project.clone(),
         read_only: document.read_only(),
-        folder: Box::new(|| rfd::FileDialog::new().pick_folder()),
         status: Box::new(move |name| {
             let Some(service) = &status else {
                 return Installation::Unlisted;
