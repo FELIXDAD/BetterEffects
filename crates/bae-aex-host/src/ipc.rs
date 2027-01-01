@@ -448,6 +448,10 @@ pub struct FrameContext {
     /// Parameters that read a solid's source without masks or effects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solid_sources: Vec<u32>,
+    /// An equal-sized time checkout trades places with the input in
+    /// frame memory. One-based, excluding the output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_slot: Option<usize>,
     /// The layer parameters on the effect's own layer whose picture is not its input: the
     /// layer without its masks or the effects before this one. The plug-in that asks for
     /// one gets it as another layer's.
@@ -587,6 +591,7 @@ impl FrameContext {
             masks: self.masks.clone(),
             same: self.same.clone(),
             solid_sources: self.solid_sources.clone(),
+            input_slot: self.input_slot,
             apart: self.apart.clone(),
             kept: self.kept.clone(),
             shutter: self.shutter,

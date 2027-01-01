@@ -953,7 +953,16 @@ impl State {
                     } else {
                         (&mut shm[..], None)
                     };
-                    let mut regions = regions(pixels, &layout).into_iter();
+                    let mut slices = regions(pixels, &layout);
+                    if let Some(slot) = context.input_slot {
+                        if !(1..=others.len()).contains(&slot)
+                            || slices[slot].len() != slices[0].len()
+                        {
+                            return Reply::Failed("invalid input region".into());
+                        }
+                        slices.swap(0, slot);
+                    }
+                    let mut regions = slices.into_iter();
                     let input = regions.next().unwrap();
                     let mut input = World {
                         width: frame.width,
