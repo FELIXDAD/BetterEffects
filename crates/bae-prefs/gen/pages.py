@@ -292,7 +292,7 @@ AFTER = {
 
 # BAE's own controls before an AE control: (page, control id) -> (item,
 # {English: Chinese}). Appearance > Theme > Skin (docs/ui/skins.md): the UI's
-# colors; Color Theme only applies to the Adobe skin. Settings draws the
+# colors; Color Theme only applies to the Classic skin. Settings draws the
 # dropdown and the custom skin controls for it.
 BEFORE = {
     ("appearance", "color_theme"): (

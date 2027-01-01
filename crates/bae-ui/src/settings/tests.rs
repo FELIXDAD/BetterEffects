@@ -385,7 +385,7 @@ fn skins_duplicate_export_import_and_delete() {
     let mut prefs = Preferences::default();
     prefs.set(keys::SKIN, "nord");
     let mut h = harness("appearance", &prefs);
-    // Color Theme is the Adobe skin's.
+    // Color Theme is the Classic skin's.
     assert!(h.get_by_label("Light").accesskit_node().is_disabled());
 
     h.get_by_label("Duplicate as Custom Skin").click();
