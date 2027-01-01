@@ -727,7 +727,7 @@ mod tests {
                         character::style_menu(
                             &resp,
                             id,
-                            &cx,
+                            &mut cx,
                             &faces,
                             "Regular",
                             family,
