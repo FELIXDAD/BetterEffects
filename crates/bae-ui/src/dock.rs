@@ -828,92 +828,6 @@ enum Action {
     CloseWindow(u32),
 }
 
-/// Select the active marker once, including whether it applies to a single tab.
-#[derive(Clone, Copy)]
-struct TabStyle {
-    height: f32,
-    gap: f32,
-    pad: f32,
-    line: f32,
-    ink: Color32,
-    minimum: usize,
-    include_icons: bool,
-    mark: fn(&egui::Painter, Rect, TabStyle),
-    stack: fn(&egui::Painter, Rect, TabStyle),
-}
-
-thread_local! {
-    static TABS: std::cell::Cell<TabStyle> = const { std::cell::Cell::new(TabStyle {
-        height: metrics::TAB_BAR_H,
-        gap: geom::TAB_SPACING,
-        pad: geom::TAB_PAD,
-        line: 1.0,
-        ink: color::TAB_ACTIVE,
-        minimum: 2,
-        include_icons: true,
-        mark: underline,
-        stack: no_mark,
-    }) };
-}
-
-pub(crate) fn bind_tabs(style: crate::skin::SkinStyle) {
-    use crate::skin::Tabs;
-    let parts = style.parts;
-    let mut resolved = TabStyle {
-        height: parts.tab_height,
-        gap: parts.tab_gap,
-        pad: parts.tab_gap.min(geom::TAB_PAD),
-        line: parts.tab_line,
-        ink: if parts.tab_ink.is_some() {
-            color::SKIN_TAB_INK
-        } else {
-            color::TAB_ACTIVE
-        },
-        minimum: 1,
-        include_icons: parts.tabs != Tabs::Pill,
-        mark: underline,
-        stack: no_mark,
-    };
-    match parts.tabs {
-        Tabs::Classic => resolved.minimum = 2,
-        Tabs::Accent => {
-            resolved.mark = accent;
-            resolved.stack = accent;
-        }
-        Tabs::Pill => {
-            resolved.mark = pill;
-            resolved.stack = pill;
-        }
-    }
-    TABS.set(resolved);
-}
-
-fn no_mark(_: &egui::Painter, _: Rect, _: TabStyle) {}
-
-fn underline(p: &egui::Painter, span: Rect, style: TabStyle) {
-    let y = span.bottom() - (metrics::TAB_BAR_H - geom::UNDERLINE_Y);
-    p.rect_filled(
-        span.with_min_y(y).with_max_y(y + style.line),
-        0.5,
-        style.ink,
-    );
-}
-
-fn accent(p: &egui::Painter, span: Rect, style: TabStyle) {
-    p.rect_filled(span.with_min_y(span.bottom() - style.line), 0.0, style.ink);
-}
-
-fn pill(p: &egui::Painter, span: Rect, style: TabStyle) {
-    let rect = span.shrink2(vec2(-4.0, 3.0));
-    p.rect(
-        rect,
-        rect.height() / 2.0,
-        color::BUTTON_ON,
-        Stroke::new(style.line, style.ink),
-        StrokeKind::Inside,
-    );
-}
-
 /// Geometry constants measured from AE 2026.
 mod geom {
     /// Left padding before the first tab element.
@@ -1369,7 +1283,7 @@ impl Dock {
         self.add_window(
             Node::Frame(frame),
             None,
-            [size.x, size.y + TABS.get().height],
+            [size.x, size.y + metrics::TAB_BAR_H],
         );
     }
 
@@ -1804,9 +1718,9 @@ impl Dock {
                 let tab_row = if frame.stacked {
                     0.0
                 } else if frame.small_tabs {
-                    TABS.get().height - 4.0
+                    metrics::TAB_BAR_H - 4.0
                 } else {
-                    TABS.get().height
+                    metrics::TAB_BAR_H
                 };
                 self.targets.push(Target {
                     frame: fid,
@@ -1925,8 +1839,7 @@ impl Dock {
         tabs: &[FrameTab],
         host: &mut impl PanelHost,
     ) -> Rect {
-        let style = TABS.get();
-        let compact = metrics::TAB_BAR_H - style.height + if frame.small_tabs { 4.0 } else { 0.0 };
+        let compact = if frame.small_tabs { 4.0 } else { 0.0 };
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), metrics::TAB_BAR_H - compact));
         theme::bar_fill(ui.painter(), bar, color::PANEL);
         let font = theme::body();
@@ -1984,7 +1897,7 @@ impl Dock {
             .collect();
         // AE shows the » menu only once the tabs come close to the right edge.
         let natural = titles.iter().zip(&extras).map(|(t, e)| t + e).sum::<f32>()
-            + style.gap * tabs.len().saturating_sub(1) as f32;
+            + geom::TAB_SPACING * tabs.len().saturating_sub(1) as f32;
         let multi = tabs.len() > 1 && x + natural > bar.right() - geom::OVERFLOW_ROOM;
         let tabs_right = if multi {
             bar.right() - geom::OVERFLOW_W - 4.0
@@ -2025,8 +1938,8 @@ impl Dock {
             };
             let w = galley.size().x + extras[i];
             let tab_rect = Rect::from_min_max(
-                pos2(x - style.pad / 2.0, bar.top()),
-                pos2((x + w + style.pad / 2.0).min(tabs_right), bar.bottom()),
+                pos2(x - geom::TAB_PAD / 2.0, bar.top()),
+                pos2((x + w + geom::TAB_PAD / 2.0).min(tabs_right), bar.bottom()),
             );
             tab_rects.push((tab.panel_index, tab_rect));
             if tab.document.is_some() {
@@ -2095,7 +2008,11 @@ impl Dock {
             let mut cx = x;
             // Close button: always on viewers, on hover (in the padding) for
             // the rest.
-            let close_x = if close_slot { cx } else { x - style.pad + 3.0 };
+            let close_x = if close_slot {
+                cx
+            } else {
+                x - geom::TAB_PAD + 3.0
+            };
             if close_slot {
                 cx += geom::CLOSE_W + geom::CLOSE_GAP;
             }
@@ -2156,26 +2073,14 @@ impl Dock {
                 cx += geom::LOCK_W + geom::LOCK_GAP;
             }
             let text_x = cx;
-            cx += galley.size().x;
-            let tc = if active {
-                if tabs.len() >= style.minimum {
-                    // A filled pill starts after the close, label and lock glyphs.
-                    let start = if close_slot & style.include_icons {
-                        close_x - 2.0
-                    } else {
-                        text_x - 1.0
-                    };
-                    let end = cx + geom::MENU_GAP + geom::MENU_W - 1.0;
-                    (style.mark)(&painter, bar.with_min_x(start).with_max_x(end), style);
-                }
-                color::TAB_ACTIVE
-            } else if hovered {
+            let tc = if active || hovered {
                 color::TAB_ACTIVE
             } else {
                 color::TAB_INACTIVE
             };
             let text_top = baseline - theme::baseline_offset(&galley);
-            painter.galley_with_override_text_color(pos2(text_x, text_top), galley, tc);
+            painter.galley_with_override_text_color(pos2(text_x, text_top), galley.clone(), tc);
+            cx += galley.size().x;
             if active {
                 cx += geom::MENU_GAP;
                 let mr = Rect::from_min_size(pos2(cx, mid_y - 6.0), vec2(geom::MENU_W, 12.0));
@@ -2197,6 +2102,20 @@ impl Dock {
                 };
                 paint_menu(&painter, pos2(mr.left(), mid_y), mc);
                 self.panel_menu(&menu_resp, frame, tab.panel_index, host, false);
+                cx += geom::MENU_W;
+                if tabs.len() > 1 {
+                    // AE underlines the whole tab, from its × to its ☰.
+                    let from = if close_slot {
+                        close_x - 2.0
+                    } else {
+                        text_x - 1.0
+                    };
+                    let ul = Rect::from_min_max(
+                        pos2(from, bar.top() + geom::UNDERLINE_Y - compact),
+                        pos2(cx - 1.0, bar.top() + geom::UNDERLINE_Y - compact + 1.0),
+                    );
+                    painter.rect_filled(ul, 0.5, color::TAB_ACTIVE);
+                }
             }
             x += w + fit.spacing;
         }
@@ -2269,13 +2188,15 @@ impl Dock {
     ) {
         let p = ui.painter();
         let sep_x = bar.right() - geom::OVERFLOW_W;
-        let y = bar.top() + (TABS.get().height - metrics::TAB_BAR_H) * 0.5;
         p.vline(
             sep_x,
-            (y + 6.0)..=(y + 21.0),
+            (bar.top() + 6.0)..=(bar.top() + 21.0),
             Stroke::new(1.0, color::TAB_SEPARATOR),
         );
-        let r = Rect::from_center_size(pos2(bar.right() - 11.5, y + 12.5), Vec2::splat(14.0));
+        let r = Rect::from_center_size(
+            pos2(bar.right() - 11.5, bar.top() + 12.5),
+            Vec2::splat(14.0),
+        );
         let resp = ui
             .interact(
                 r,
@@ -2422,11 +2343,9 @@ impl Dock {
     fn stack_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
         let n = frame.tabs.len();
         let expanded = (0..n).filter(|i| frame.expanded(*i)).count();
-        let style = TABS.get();
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
-        let offset = style.height - metrics::TAB_BAR_H - compact;
-        let closed_h = metrics::STACK_HEADER_H + offset;
-        let open_h = style.height - compact;
+        let closed_h = metrics::STACK_HEADER_H - compact;
+        let open_h = metrics::TAB_BAR_H - compact;
         let headers_h =
             n as f32 * (closed_h + geom::STACK_SEP) + (open_h - closed_h) * expanded as f32;
         let free = (rect.height() - headers_h).max(0.0);
@@ -2538,9 +2457,7 @@ impl Dock {
         }
         let id = self.id.with(("tab", panel));
         let y = header.top();
-        let style = TABS.get();
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
-        let offset = style.height - metrics::TAB_BAR_H - compact;
         let resp = ui
             .interact(header, id, Sense::click_and_drag())
             .labeled_toggle(egui::WidgetType::CollapsingHeader, info.spoken(), is_open);
@@ -2569,7 +2486,7 @@ impl Dock {
         } else {
             color::TAB_INACTIVE
         };
-        let baseline_off = if is_open { geom::BASELINE } else { 18.0 } + offset * 0.5;
+        let baseline_off = if is_open { geom::BASELINE } else { 18.0 } - compact * 0.5;
         let galley = painter.layout_no_wrap(info.title.clone(), theme::body(), tc);
         let top = y + baseline_off - theme::baseline_offset(&galley);
         let mut title_x = header.left() + 13.0;
@@ -2584,17 +2501,12 @@ impl Dock {
             );
             title_x += geom::SWATCH + geom::SWATCH_GAP;
         }
-        let title_pos = pos2(title_x, top);
+        painter.galley(pos2(title_x, top), galley, tc);
         if is_open {
-            let span = header
-                .with_min_x(title_x - 1.0)
-                .with_max_x(title_x + galley.size().x + 1.0);
-            (style.stack)(&painter, span, style);
-            painter.galley(title_pos, galley, tc);
             let mr = Rect::from_center_size(
                 pos2(
                     header.right() - geom::STACK_SEP_MARGIN - 9.0,
-                    y + 12.5 + offset * 0.5,
+                    y + 12.5 - compact * 0.5,
                 ),
                 Vec2::splat(16.0),
             );
@@ -2614,8 +2526,6 @@ impl Dock {
                 mc,
             );
             self.panel_menu(&menu_resp, frame, i, host, false);
-        } else {
-            painter.galley(title_pos, galley, tc);
         }
     }
 
@@ -3493,10 +3403,9 @@ fn fit_tabs(titles: &[f32], extras: &[f32], active: usize, avail: f32) -> TabFit
     let gaps = n.saturating_sub(1) as f32;
     let fixed: f32 = extras.iter().sum();
     let text: f32 = titles.iter().sum();
-    let gap = TABS.get().gap;
-    let mut spacing = gap;
+    let mut spacing = geom::TAB_SPACING;
     if text + fixed + spacing * gaps > avail && gaps > 0.0 {
-        spacing = ((avail - text - fixed) / gaps).clamp(MIN_SPACING, gap);
+        spacing = ((avail - text - fixed) / gaps).clamp(MIN_SPACING, geom::TAB_SPACING);
     }
     let mut out: Vec<Option<f32>> = titles.iter().copied().map(Some).collect();
     let mut excess = text + fixed + spacing * gaps - avail;
@@ -3769,7 +3678,7 @@ fn frame_mins(root: &Node, host: &mut impl PanelHost) -> Vec<(FrameId, Vec2)> {
                     .map(|p| host.tab(p).min_size)
                     .fold(Vec2::ZERO, Vec2::max);
                 if content != Vec2::ZERO {
-                    out.push((f.id, content + vec2(0.0, TABS.get().height)));
+                    out.push((f.id, content + vec2(0.0, metrics::TAB_BAR_H)));
                 }
             }
             Node::Frame(_) => {}
@@ -4111,64 +4020,6 @@ mod tests {
         dock.pointer = None;
         dock.toggle_maximize(None);
         assert_eq!(dock.maximized, Some(a));
-    }
-
-    #[test]
-    fn skin_tabs_share_their_bottom_edge_with_clicks_drops_and_the_active_line() {
-        let mut style = crate::skin::SkinStyle::default();
-        style.parts.tabs = crate::skin::Tabs::Accent;
-        style.parts.tab_height = 36.0;
-        style.parts.tab_gap = 18.0;
-        style.parts.tab_line = 2.0;
-        style.parts.tab_ink = Some([140, 188, 242]);
-        theme::with_skin_style(style, || {
-            let ctx = crate::testing::ctx_with_fonts();
-            let mut dock = Dock::new(Node::tabs(&["one", "two"]));
-            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
-            out.textures_delta.clear();
-            let target = dock.targets[0];
-            let rects = dock.tab_rects(&ctx, target.frame);
-            let second = rects[1].1;
-            assert_eq!(second.height(), 36.0);
-            assert_eq!(second.left() - rects[0].1.right(), 18.0 - geom::TAB_PAD);
-            let at = second.center_bottom() - vec2(0.0, 1.0);
-            assert_eq!(target.zones.hit(at), Some(Hit::Tabs));
-            assert!(
-                out.shapes
-                    .iter()
-                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-                if r.fill == color::SKIN_TAB_INK && r.rect.height() == 2.0
-                && r.rect.bottom() == second.bottom()))
-            );
-            for events in [
-                vec![Event::PointerMoved(at)],
-                vec![press(at, true)],
-                vec![press(at, false)],
-            ] {
-                run(&ctx, &mut dock, events);
-            }
-            assert_eq!(dock.focused_panel(), Some(&PanelId::new("two")));
-            dock.cycle_tab(-1);
-            assert_eq!(dock.focused_panel(), Some(&PanelId::new("one")));
-        });
-    }
-
-    #[test]
-    fn skin_tabs_pill_marks_a_single_document() {
-        let mut style = crate::skin::SkinStyle::default();
-        style.parts.tabs = crate::skin::Tabs::Pill;
-        let ctx = crate::testing::ctx_with_fonts();
-        theme::with_skin_style(style, || {
-            let mut dock = Dock::new(Node::tabs(&["one"]));
-            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
-            out.textures_delta.clear();
-            assert!(
-                out.shapes
-                    .iter()
-                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-                if r.fill == color::BUTTON_ON && r.corner_radius.nw > 0))
-            );
-        });
     }
 
     /// AE's Select Next / Previous Panel in Frame (Alt+Shift+. / ,): the
