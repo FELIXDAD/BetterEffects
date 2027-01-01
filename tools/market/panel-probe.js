@@ -28,6 +28,7 @@
         const {comp, time} = await bae.query("selection.get");
         const {width, height} = await bae.query("comp.get", {comp});
         check(width === 3840 && height === 2160, "expected 4K viewer");
+        await sleep(6500);
         await save("input");
         await sleep(2000);
         await $("#apply").onclick();
@@ -48,7 +49,7 @@
         await bae.drag("cancel");
         check((await read())[0].value.value === 0.75, "cancel did not restore the value");
         await bae.run(change(1, 1));
-        await sleep(500);
+        await sleep(6500);
         await save("output");
         await sleep(2000);
         evidence.before = await pixel({effect, before: true});
@@ -67,11 +68,12 @@
         for (const enabled of [false, true]) {
             await bae.seek(0);
             await bae.preview(enabled ? picture : null, {comp, maxSide: 512});
-            await sleep(1500);
+            await sleep(6500);
             await save(enabled ? "on" : "off");
+            await sleep(1800);
             const ticks = evidence.events.timeChanged;
             await bae.play();
-            await sleep(12000);
+            await sleep(50000);
             await bae.pause();
             await sleep(500);
             evidence[enabled ? "playingOn" : "playingOff"] = evidence.events.timeChanged - ticks;
