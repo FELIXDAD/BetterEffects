@@ -67,6 +67,7 @@ pub enum Kind {
     Preset,
     Template,
     Script,
+    Skin,
 }
 
 impl Kind {
@@ -77,6 +78,7 @@ impl Kind {
             Kind::Preset => "preset",
             Kind::Template => "template",
             Kind::Script => "script",
+            Kind::Skin => "skin",
         }
     }
 }
