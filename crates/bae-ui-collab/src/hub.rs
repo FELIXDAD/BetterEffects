@@ -272,6 +272,8 @@ impl HubForm {
 
     fn form(&mut self, ui: &mut Ui) -> Outcome {
         ui.set_width(420.);
+        #[cfg(target_os = "macos")]
+        crate::teams::keychain_note(ui);
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let focus = !self.focused;
         self.focused = true;

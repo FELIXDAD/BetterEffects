@@ -21,6 +21,13 @@ pub(crate) const GREEN: Color32 = Color32::from_rgb(0x3c, 0xb4, 0x4b);
 pub(crate) const AMBER: Color32 = Color32::from_rgb(0xe8, 0xa5, 0x2a);
 const WIDTH: f32 = 584.;
 
+#[cfg(target_os = "macos")]
+pub(crate) fn keychain_note(ui: &mut Ui) {
+    ui.small(tr(
+        "After an update, macOS may ask to read your team key from Keychain.",
+    ));
+}
+
 pub(crate) fn message(e: Error) -> &'static str {
     tr(match e {
         Error::Keychain => "Cannot access the system credential store. Reconnect manually.",
@@ -482,6 +489,8 @@ impl List {
                     }
                 });
             ui.separator();
+            #[cfg(target_os = "macos")]
+            keychain_note(ui);
             if self.waiting_for.is_some() {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
@@ -662,6 +671,10 @@ fn row(
 }
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "After an update, macOS may ask to read your team key from Keychain.",
+        "更新后，macOS 可能会询问是否允许 BAE 从钥匙串读取团队密钥。",
+    ),
     ("Teams", "团队"),
     ("Teams...", "团队…"),
     ("Share This Project", "共享这个工程"),
