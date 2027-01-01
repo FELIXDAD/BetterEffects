@@ -512,3 +512,5 @@ mod switches;
 mod system_menus;
 mod toggle_keys;
 mod work_area;
+
+mod peer_motion;

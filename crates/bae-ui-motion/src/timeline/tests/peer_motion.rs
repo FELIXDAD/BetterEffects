@@ -1,0 +1,148 @@
+use super::*;
+use bae_ui::presence::{Collaborator, Collaborators};
+
+fn shared() -> (H, TimelinePanel) {
+    let mut h = H::new();
+    h.run(
+        "layer.trim",
+        json!({"layers":[h.layer],"in_point":SEC,"out_point":5*SEC}),
+    );
+    let peers = Collaborators::default();
+    peers.set(vec![Collaborator {
+        id: "peer".into(),
+        name: "Chris".into(),
+        color: egui::Color32::LIGHT_RED,
+        editing: vec![(h.layer.clone(), "transform:position".into())],
+        ..Default::default()
+    }]);
+    h.resources.insert(peers);
+    h.painted_text = Some(Vec::new());
+    let mut tl = TimelinePanel::default();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    (h, tl)
+}
+
+fn remote(h: &mut H, cmd: &str, params: Json) {
+    let mut peer = h.stage.snapshot_reader()().unwrap();
+    let author = AuthorId::new("user:peer").unwrap();
+    let id = h.stage.layer_stack()[0].clone();
+    let since = h.stage.sublayer(&id).unwrap().version();
+    h.reg.execute(&mut peer, &author, cmd, params).unwrap();
+    let bytes = peer.sublayer(&id).unwrap().export_updates(&since).unwrap();
+    h.stage.import_updates(&id, &bytes).unwrap();
+}
+
+#[test]
+fn remote_bar_slides_but_the_stage_and_hits_are_final() {
+    let (mut h, mut tl) = shared();
+    let old = tl.bars[0].0;
+    let layer = h.layer.clone();
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":[layer],"delta":SEC}),
+    );
+    let revision = h.stage.revision();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let goal = tl.bars[0].0;
+    assert!(goal.left() > old.left() + 10.);
+    let painted = |h: &H| {
+        h.painted_fills
+            .iter()
+            .find(|(r, _)| (r.width() - old.width()).abs() < 1. && (r.top() - old.top()).abs() < 1.)
+            .unwrap()
+            .0
+            .left()
+    };
+    assert!(
+        (painted(&h) - old.left()).abs() < 1.,
+        "remote edit snapped to its end"
+    );
+    h.time += 0.07;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(painted(&h) > old.left() && painted(&h) < goal.left());
+    h.time += 0.23;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!((painted(&h) - goal.left()).abs() < 1.);
+    assert_eq!(h.stage.revision(), revision);
+}
+
+#[test]
+fn local_moves_undo_and_playback_never_interpolate() {
+    let (mut h, mut tl) = shared();
+    let layer = h.layer.clone();
+    let params = json!({"layers":[layer],"delta":SEC});
+    let final_bar =
+        |h: &H, tl: &TimelinePanel| h.painted_fills.iter().any(|(r, _)| *r == tl.bars[0].0);
+    h.run("layer.shift_time", params.clone());
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(final_bar(&h, &tl));
+    h.undo();
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(final_bar(&h, &tl));
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().play(&info);
+    remote(&mut h, "layer.shift_time", params);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(final_bar(&h, &tl));
+}
+
+#[test]
+fn key_halves_follow_the_bar_without_moving_the_hit_target() {
+    let (mut h, _) = shared();
+    h.keys(ROT, &[(2.0, float(5.0)), (4.0, float(9.0))]);
+    let key = h.key(ROT, 2.);
+    let mut tl = h.bars();
+    let at = bar_key(&tl, &key);
+    let layer = h.layer.clone();
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":[layer],"delta":SEC}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(tl.last_keys[0].1.x > at.x + 10.);
+    let halves = h
+        .painted_shapes
+        .iter()
+        .filter(|s| {
+            matches!(&s.shape, egui::Shape::Path(p)
+        if p.points.first().is_some_and(|pt| pt.distance(at - vec2(0.,6.5))<0.1))
+        })
+        .count();
+    assert_eq!(halves, 4);
+}
+
+#[test]
+fn new_bar_expands_and_a_removed_bar_has_no_hit_box() {
+    let (mut h, mut tl) = shared();
+    let comp = h.comp.clone();
+    remote(
+        &mut h,
+        "layer.create",
+        json!({"comp":comp,"kind":"solid","name":"New"}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let (bar, layer) = tl.bars.iter().find(|(_, l)| l != &h.layer).unwrap().clone();
+    assert!(!h.painted_fills.iter().any(|(r, _)| *r == bar));
+    h.time += 0.08;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let short = |h: &H| {
+        h.painted_fills.iter().any(|(r, _)| {
+            r.width() == bar.width()
+                && r.height() > 1.
+                && r.height() < bar.height()
+                && r.center().y == bar.center().y
+        })
+    };
+    assert!(short(&h));
+    h.time += 0.31;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    remote(&mut h, "layer.delete", json!({"layers":[layer]}));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    h.time += 0.08;
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(short(&h));
+    assert!(tl.bars.iter().all(|(_, l)| l != &layer));
+}
