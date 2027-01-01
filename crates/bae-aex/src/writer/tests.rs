@@ -356,7 +356,9 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     writer.finish().unwrap();
     let log = fs::read_to_string(folder.join("answers.tsv")).unwrap();
     assert!(
-        log.contains("aspect=4/3 drop=0 missing=0 pull=0 poster=0/"),
+        log.contains(
+            "aspect=4/3 drop=0 missing=0 pull=0 poster=0/600 fields=(1179206988, 1, 0, 0, 0)"
+        ),
         "{log}"
     );
     assert!(
@@ -368,10 +370,19 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         log.contains("icc=1 rgb=1 cicp=1/13/0/1 valid=1 errors=0,0,0,0,0"),
         "{log}"
     );
-    assert!(log.contains("count=2 index=1 file=confirmed.b3o"), "{log}");
-    for stage in ["changed", "start"] {
+    // AE 26.2.1, Cells: the writer has no corresponding live queue handles.
+    assert!(
+        log.lines()
+            .any(|line| line.contains("\tConfirmedOutput\t") && line.ends_with("\tmissing=1")),
+        "{log}"
+    );
+    for (stage, still, start) in [
+        ("init", 1, "0/0"),
+        ("changed", 1, "0/0"),
+        ("start", 0, "37000/23976"),
+    ] {
         let expected = format!(
-            "stage={stage} still=0 first=37 start=37037/24000 step=1001/24000 errors=[0, 0, 0, 0]"
+            "stage={stage} still={still} first=38 start={start} step=0/0 errors=[0, 0, 0, 0]"
         );
         assert!(log.contains(&expected), "{log}");
     }
@@ -382,7 +393,7 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         "{log}"
     );
     assert!(
-        log.contains("v8 start=37037/24000 step=1001/24000 errors=[0, 0]"),
+        log.contains("v8 start=37000/23976 step=0/0 errors=[0, 0]"),
         "{log}"
     );
     assert!(
