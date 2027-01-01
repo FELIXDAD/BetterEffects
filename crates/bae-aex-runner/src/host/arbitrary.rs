@@ -1,8 +1,95 @@
 //! Ownership and comparison of a plug-in's arbitrary parameters.
 
 use super::*;
+use bae_aex_host::ipc::ArbitraryKeys;
 
 impl Module {
+    /// Convert a column atomically. An unsupported selector must leave the
+    /// binary clipboard available, and must not tear down the loaded effect.
+    pub fn arbitrary_keys(&self, index: u32, keys: ArbitraryKeys) -> Option<ArbitraryKeys> {
+        let index = index as usize;
+        if index == 0 || self.params.get(index)?.param_type != ae::PF_Param_ARBITRARY_DATA {
+            return None;
+        }
+        match keys {
+            ArbitraryKeys::Data(values) => values
+                .iter()
+                .map(|v| self.print_key(index, v))
+                .collect::<Option<_>>()
+                .map(ArbitraryKeys::Text),
+            ArbitraryKeys::Text(rows) => rows
+                .iter()
+                .map(|s| self.scan_key(index, s))
+                .collect::<Option<_>>()
+                .map(ArbitraryKeys::Data),
+        }
+    }
+
+    fn print_key(&self, index: usize, flat: &[u8]) -> Option<String> {
+        let h = self.unflatten(index, flat).ok()?;
+        if h.is_null() {
+            return None;
+        }
+        let result = (|| {
+            let mut size: ae::A_u_long = 0;
+            self.arbitrary(
+                index,
+                ae::PF_Arbitrary_PRINT_SIZE_FUNC as u32,
+                |e, refcon| {
+                    e.u.print_size_func_params.refconPV = refcon;
+                    e.u.print_size_func_params.arbH = h;
+                    e.u.print_size_func_params.print_sizePLu = &mut size;
+                },
+            )
+            .ok()?;
+            // Bound a bad length from the plug-in before allocating a text cell.
+            if size == 0 || size > 16 * 1024 * 1024 {
+                return None;
+            }
+            let mut buf = vec![0u8; size as usize];
+            self.arbitrary(index, ae::PF_Arbitrary_PRINT_FUNC as u32, |e, refcon| {
+                e.u.print_func_params.refconPV = refcon;
+                e.u.print_func_params.arbH = h;
+                e.u.print_func_params.print_flags = ae::PF_ArbPrint_NONE as _;
+                e.u.print_func_params.print_sizeLu = size;
+                e.u.print_func_params.print_bufferPC = buf.as_mut_ptr().cast();
+            })
+            .ok()?;
+            if let Some(end) = buf.iter().position(|b| *b == 0) {
+                buf.truncate(end);
+            }
+            String::from_utf8(buf).ok().filter(|s| !s.is_empty())
+        })();
+        self.release_key(index, h);
+        result
+    }
+
+    fn scan_key(&self, index: usize, text: &str) -> Option<bae_model::Bytes> {
+        let line = std::ffi::CString::new(text).ok()?;
+        let size = line.as_bytes().len().try_into().ok()?;
+        let mut h = std::ptr::null_mut();
+        let scanned = self.arbitrary(index, ae::PF_Arbitrary_SCAN_FUNC as u32, |e, refcon| {
+            e.u.scan_func_params.refconPV = refcon;
+            e.u.scan_func_params.bufPC = line.as_ptr();
+            e.u.scan_func_params.bytes_to_scanLu = size;
+            e.u.scan_func_params.arbPH = &mut h;
+        });
+        if h.is_null() {
+            return None;
+        }
+        let result = scanned.and_then(|()| self.flatten(index, h));
+        self.release_key(index, h);
+        result.ok().map(Into::into)
+    }
+
+    fn release_key(&self, index: usize, h: ae::PF_ArbitraryH) {
+        // SAFETY: arbitrary_keys checked the parameter type. Some plug-ins
+        // return a borrowed default on failure.
+        if h != unsafe { self.params[index].u.arb_d.dephault } {
+            self.dispose_arbitrary([(index, h)]);
+        }
+    }
+
     /// Ask for a new value only when the plug-in did not provide a default.
     fn new_arbitrary(&self, index: usize) -> Option<ae::PF_ArbitraryH> {
         let mut handle = std::ptr::null_mut();
@@ -183,6 +270,35 @@ mod tests {
                                 ae::PF_ArbCompare_NOT_EQUAL as _
                             };
                         }
+                        f if f == ae::PF_Arbitrary_PRINT_SIZE_FUNC as u32 => {
+                            let p = e.u.print_size_func_params;
+                            *p.print_sizePLu = if read(p.arbH) == 255 { 0 } else { 5 };
+                        }
+                        f if f == ae::PF_Arbitrary_PRINT_FUNC as u32 => {
+                            let p = e.u.print_func_params;
+                            if p.print_flags != ae::PF_ArbPrint_NONE as i32 || p.print_sizeLu != 5 {
+                                return 1;
+                            }
+                            let text = format!("#{:03}\0", read(p.arbH));
+                            p.print_bufferPC
+                                .cast::<u8>()
+                                .copy_from_nonoverlapping(text.as_ptr(), 5);
+                        }
+                        f if f == ae::PF_Arbitrary_SCAN_FUNC as u32 => {
+                            let p = e.u.scan_func_params;
+                            *p.arbPH = made(0);
+                            let text = std::ffi::CStr::from_ptr(p.bufPC).to_bytes();
+                            if text.len() != p.bytes_to_scanLu as usize {
+                                return 1;
+                            }
+                            let Some(value) = std::str::from_utf8(text)
+                                .ok()
+                                .and_then(|s| s.strip_prefix('#')?.parse::<u8>().ok())
+                            else {
+                                return 1;
+                            };
+                            *(*p.arbPH).cast::<u8>() = value;
+                        }
                         f if f == ae::PF_Arbitrary_FLAT_SIZE_FUNC as u32 => {
                             if e.u.flat_size_func_params.arbH.is_null() {
                                 return 1;
@@ -273,6 +389,26 @@ mod tests {
         DECLINE.set(true);
         assert_eq!(change(131), [(1, Value::Bytes(vec![131].into()))]);
         DECLINE.set(false);
+        assert_eq!(LIVE.get(), 0);
+    }
+
+    #[test]
+    fn arbitrary_clipboard_converts_whole_columns_and_releases_partial_scans() {
+        let module = set_up("Text", entry::<false>);
+        let data = || ArbitraryKeys::Data(vec![vec![31].into(), vec![9].into()]);
+        let text = || ArbitraryKeys::Text(vec!["#031".into(), "#009".into()]);
+        assert_eq!(module.arbitrary_keys(1, data()), Some(text()));
+        assert_eq!(module.arbitrary_keys(1, text()), Some(data()));
+        assert_eq!(module.arbitrary_keys(0, data()), None);
+        assert_eq!(module.arbitrary_keys(2, text()), None);
+        assert_eq!(
+            module.arbitrary_keys(1, ArbitraryKeys::Data(vec![vec![255].into()])),
+            None
+        );
+        assert_eq!(
+            module.arbitrary_keys(1, ArbitraryKeys::Text(vec!["#001".into(), "x".into()])),
+            None
+        );
         assert_eq!(LIVE.get(), 0);
     }
 }
