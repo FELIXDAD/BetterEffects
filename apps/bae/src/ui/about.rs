@@ -656,6 +656,41 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_group_titles_leave_room_at_the_edge_of_the_card() {
+        let width = 276.0;
+        for scale in [1.0, 1.5] {
+            for (index, group) in links::QQ_GROUPS.iter().enumerate() {
+                let mut about = About::default();
+                let mut h = egui_kittest::Harness::builder()
+                    .with_size(vec2(width, GROUP_HEIGHT))
+                    .with_pixels_per_point(scale)
+                    .build_ui(move |ui| {
+                        if !bae_ui::testing::first_pass_installs_fonts(ui.ctx()) {
+                            about.group(ui, width, index, group);
+                        }
+                    });
+                h.run();
+                let title = h
+                    .output()
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == tr(GROUPS[index]) => Some(t),
+                        _ => None,
+                    })
+                    .expect("group title");
+                assert!(!title.galley.elided);
+                let right = title.pos.x + title.galley.size().x;
+                assert!(
+                    right <= width - 3.0,
+                    "{scale}x: right edge {right} of {width}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn every_button_of_the_page_does_what_it_says() {
         #[derive(Default)]
