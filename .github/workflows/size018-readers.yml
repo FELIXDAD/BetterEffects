@@ -1,0 +1,60 @@
+name: Check reader source layouts and compare every decoded value
+on:
+  push:
+    branches: [tmp/size-018-readers-layout]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 145
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - run: |
+          mkdir -p results "$RUNNER_TEMP/bae"
+          echo "BAE_HOME=$RUNNER_TEMP/bae" >> "$GITHUB_ENV"
+          git rev-parse HEAD^ > results/revision
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null
+          echo '[profile.dev.package."*"]' > "$RUNNER_TEMP/fast.toml"
+          echo 'opt-level = 0' >> "$RUNNER_TEMP/fast.toml"
+      - name: Detect a changed boolean default, then validate the unchanged declarations
+        run: |
+          cfg="$RUNNER_TEMP/fast.toml"
+          path=crates/bae-model/src/commands.rs
+          sed -i 's/enabled = yes,/enabled = default,/' "$path"
+          if cargo --config "$cfg" test --locked -p bae-model --test reader_layout >results/mismatch 2>&1; then exit 1; fi
+          grep -F 'enabled=yes' results/mismatch
+          grep -F 'enabled=default' results/mismatch
+          git restore --worktree "$path"
+          cargo --config "$cfg" test --locked -p bae-model --test reader_layout -- --nocapture | tee results/layout
+          grep -F 'compared 171 command layouts' results/layout
+      - name: Check formatting and lint the test fixtures
+        if: ${{ !cancelled() }}
+        run: |
+          git restore --worktree crates/bae-model/src/commands.rs
+          cargo fmt --check -p bae-model -p bae-motion
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked -p bae-model -p bae-motion --tests --no-deps -- -D warnings
+      - name: Compare all returned fields and exact serde errors
+        if: ${{ !cancelled() }}
+        run: |
+          python3 tools/ci/readers_debug.py
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked --lib -p bae-model -p bae-motion -p bae-agent -p bae-package --no-fail-fast command_readers_match_serde -- --nocapture | tee results/fields
+          test "$(grep -c ' cases=' results/fields)" = 171
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reader-results
+          path: results/
+          retention-days: 7
