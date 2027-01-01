@@ -127,6 +127,11 @@ mod tests {
         assert_eq!(bytes, [3 * gib, gib / 2, 5 * gib / 2]);
         assert_eq!(whole.free.map(|free| free.1), Some(2 * gib));
         assert!(whole.parts[0].2.contains("1.0 GB") && whole.parts[2].2.contains("chrome"));
+        // The configured share and the effective budget are different from
+        // the size and occupancy of the card. Only BAE has this setting.
+        assert!(whole.parts[0].2.contains("80%"));
+        assert!(whole.parts[0].2.contains("4.5 GB"));
+        assert!(!whole.parts[2].2.contains('%'));
         // A Mac's graphics memory is the system's; before the first look nothing is known.
         let mac = bar((Some((4 * gib, 10 * gib)), None), 0, 0);
         assert_eq!((mac.parts.len(), mac.free), (1, None));
