@@ -899,7 +899,11 @@ fn ink_offset(face: &SystemFont) -> Option<f32> {
 
     let sample = match face.name {
         "ui-text" | BOLD_TEXT => 'H',
-        CJK_TEXT | BOLD_CJK => '国',
+        // In light faces the enclosing box of 国 can stop short of the
+        // main strokes. Use the full centre stem for running text and
+        // the heavy enclosure for the heavier face.
+        CJK_TEXT => '中',
+        BOLD_CJK => '国',
         "ui-ja" => 'あ',
         "ui-ko" => '한',
         _ => return None,
