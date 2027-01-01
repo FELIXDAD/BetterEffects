@@ -445,3 +445,31 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod session_media_tests {
+    use super::*;
+    #[test]
+    fn temporary_matches_end_with_the_document_and_ignore_stale_searches() {
+        let original = "local:shared-asset-for-review/shot01.mov";
+        let first = LocalMedia::begin();
+        first.replace(HashMap::from([(
+            original.to_owned(),
+            "root/shot01.mov".into(),
+        )]));
+        assert_eq!(known(original), "root/shot01.mov");
+        let next = LocalMedia::begin();
+        first.replace(HashMap::from([(
+            original.to_owned(),
+            "wrong/shot01.mov".into(),
+        )]));
+        assert_eq!(known(original), original);
+        next.replace(HashMap::from([(
+            original.to_owned(),
+            "new/shot01.mov".into(),
+        )]));
+        assert_eq!(known(original), "new/shot01.mov");
+        drop(next);
+        assert_eq!(known(original), original);
+    }
+}

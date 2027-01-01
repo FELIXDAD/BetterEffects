@@ -9,7 +9,7 @@ use bae_model::{
 use bae_platform::{AppDirs, connections::Place};
 use bae_ui_collab::{
     HubLogin,
-    setup::{Missing, Report, Setup},
+    setup::{Installation, Missing, Report, Setup},
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,11 +23,34 @@ pub fn for_join(resources: &Resources, document: &Document) -> Option<Setup> {
     let login = resources.get::<Arc<HubLogin>>()?.clone();
     let market = resources.get::<Arc<bae_ui_market::Service>>().cloned();
     let catalog = market.clone();
+    let status = market.clone();
     let project = sharing.place.name();
     Some(Setup {
         project: project.clone(),
         read_only: document.read_only(),
         folder: Box::new(|| rfd::FileDialog::new().pick_folder()),
+        status: Box::new(move |name| {
+            let Some(service) = &status else {
+                return Installation::Unlisted;
+            };
+            let state = service.state();
+            let Some(id) = state
+                .catalog
+                .as_deref()
+                .and_then(|cat| unique_match(cat, name))
+            else {
+                return Installation::Unlisted;
+            };
+            if state.jobs.contains_key(&id) {
+                Installation::Installing
+            } else if state.failed.contains_key(&id) {
+                Installation::Failed(id)
+            } else if state.installed(&id).is_some() {
+                Installation::Installed
+            } else {
+                Installation::Available(id)
+            }
+        }),
         install: Box::new(move |id| {
             if let Some(service) = &market {
                 let allowed = {
@@ -67,10 +90,7 @@ pub fn for_join(resources: &Resources, document: &Document) -> Option<Setup> {
                     .is_none()
                 {
                     // The current market has no font package kind.
-                    report.fonts.push(Missing {
-                        name: font.name,
-                        install: None,
-                    });
+                    report.fonts.push(Missing { name: font.name });
                 }
             }
             if let Some(effects) = bae_effects::registries::global() {
@@ -91,11 +111,7 @@ pub fn for_join(resources: &Resources, document: &Document) -> Option<Setup> {
                 {
                     service.shown();
                 }
-                let listings = catalog.as_ref().and_then(|s| s.state().catalog.clone());
-                for name in missing {
-                    let install = listings.as_deref().and_then(|cat| unique_match(cat, &name));
-                    report.plugins.push(Missing { name, install });
-                }
+                report.plugins = missing.into_iter().map(|name| Missing { name }).collect();
             }
             let mut files = inventory
                 .assets
