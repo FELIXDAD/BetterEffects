@@ -50,6 +50,7 @@ fn heard(path: &Path) -> Vec<f32> {
         let at = from as f64 / f64::from(RATE);
         // HE-AAC as macOS's encoder makes it is 48 ms late in AE 26.2.1 as well.
         let want = if name.starts_with("he") { 1.048 } else { 1.0 };
+        eprintln!("{name} {own} Hz at {at:.6} s");
         assert!((at - want).abs() < 0.005, "{name}: louder at {at} s");
         let loud = &samples[from + 2000..from + 6410];
         assert!(
@@ -87,6 +88,22 @@ fn stereo(path: &Path) {
     let mut audio = FileAudio::open(path).unwrap();
     assert_eq!((audio.info().sample_rate, audio.info().channels), (RATE, 2));
     let all = audio.read(0, 10 * u64::from(RATE)).unwrap().samples;
+    #[cfg(target_os = "linux")]
+    for side in 0..2 {
+        let from = all
+            .iter()
+            .skip(side)
+            .step_by(2)
+            .position(|s| s.abs() > 0.15)
+            .unwrap();
+        let at = from as f64 / f64::from(RATE);
+        eprintln!("{} channel {side} at {at:.6} s", path.display());
+        assert!(
+            (at - 1.048).abs() < 0.005,
+            "{}: louder at {at} s",
+            path.display()
+        );
+    }
     let loud = |side: usize| -> Vec<f32> {
         let from = (1.06 * f64::from(RATE)) as usize;
         let side = all.iter().skip(side).step_by(2);
