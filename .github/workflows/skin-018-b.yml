@@ -1,0 +1,55 @@
+name: Skin B / cells-1
+on:
+  push:
+    branches: ['tmp/skin-018-b-cells-1']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  cells:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: System libraries and fonts
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libfontconfig1-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Check both old row layouts before applying the changes
+        run: |
+          test "$(git rev-parse "$GITHUB_SHA~3")" = 584ef40faa6d9df3f442aec731b77a3e7849b510
+          git restore --source="$GITHUB_SHA~3" --worktree -- crates/bae-ui-motion/src/timeline/{mask_row,mod,rows,modes,stroke_row}.rs
+          git diff --stat
+          status=0
+          cargo test --locked -p bae-ui-motion --lib -- skin_parent_dropdown_fits_ skin_navigator_and_values_ --test-threads=1 > old.log 2>&1 || status=$?
+          tail -52 old.log
+          test "$status" = 101
+          grep -F 'skin_parent_dropdown_fits_and_targets_its_own_layer ... FAILED' old.log
+          grep -F 'skin_navigator_and_values_follow_the_row_and_header ... FAILED' old.log
+      - name: Test input, record all painted row geometry and exercise classic popups
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui-motion/src/timeline/{mask_row,mod,rows,modes,stroke_row}.rs
+          git diff --exit-code
+          cargo test --locked -p bae-ui-motion --lib -- skin_parent_dropdown_fits_ skin_navigator_and_values_ measure_timeline_rows batch_matte_parent_menu_uses_unlocked_selection batch_matte_dropdown_preserves_each_type_and_skips_source_and_locked whip_dropdown_leaves_the_arrow_clear_with_long_labels a_paint_strokes_row_switches_mixes_and_drags the_navigator_takes_a_keyframe_beside_the_frame_for_the_frames --test-threads=1 --nocapture | tee candidate.log
+          grep -F 'test result: ok. 8 passed; 0 failed;' candidate.log
+      - name: Lint product and tests, excluding the diagnostic printout
+        if: always() && !cancelled()
+        run: |
+          git restore --source="$GITHUB_SHA~1" --worktree -- crates/bae-ui-motion/src/timeline/tests/frame_cells.rs
+          cargo clippy --locked -p bae-ui-motion --all-targets -- -D warnings

@@ -154,3 +154,118 @@ fn skin_ruler_spacing_and_compact_labels_track_the_same_clock() {
     assert_eq!(axis.label_step(&info), 1);
     assert_eq!(crate::timeline::header::empty_ticks(653.), (15, 6.));
 }
+
+#[test]
+fn measure_timeline_rows() {
+    use crate::timeline::Column;
+    use bae_ui::{
+        skin::{Bar, Dropdown, Key, Playhead, Ruler},
+        theme,
+    };
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.parts.control_height = Some(25.);
+    style.parts.dropdown = Dropdown::Flat;
+    style.timeline.bar = Bar::Flat;
+    style.timeline.key = Key::Diamond;
+    style.timeline.key_size = 11.;
+    style.timeline.bar_radius = 2.;
+    style.timeline.playhead = Playhead::Triangle;
+    style.timeline.ruler = Ruler::Compact;
+    for pitch in [17., 25., 32.] {
+        style.timeline.row_height = pitch;
+        theme::with_skin_style(style, || {
+            let mut h = H::new();
+            h.ctx.all_styles_mut(|s| s.spacing.interact_size.y = 25.);
+            h.painted_text = Some(Vec::new());
+            h.keys(POS, &[(1., vec3(0., 0.)), (3., vec3(20., 40.))]);
+            h.keys(
+                "transform:scale",
+                &[(1., vec3(100., 100.)), (3., vec3(110., 110.))],
+            );
+            h.keys(ROT, &[(1., float(10.)), (3., float(90.))]);
+            let tl = h.bars();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let graph = tl.last_axis.unwrap().left;
+            let classify = |p: egui::Pos2| -> String {
+                if p.x >= graph {
+                    return "graph".to_string();
+                }
+                for col in Column::ALL {
+                    if cols.visible(col)
+                        && p.x >= at.x + cols.x(col)
+                        && p.x <= at.x + cols.right(col)
+                    {
+                        return format!("{col:?}");
+                    }
+                }
+                "gap".to_string()
+            };
+            println!("\nrow_layout,{pitch},{},{}", at.y, graph);
+            for s in &h.painted_shapes {
+                let (kind, rect) = match &s.shape {
+                    egui::Shape::Mesh(m) => ("mesh".to_string(), m.calc_bounds()),
+                    egui::Shape::Rect(r) => (
+                        if r.fill == theme::color::FIELD {
+                            "field"
+                        } else if r.fill == theme::color::SWITCH_BG {
+                            "switch"
+                        } else {
+                            "rect"
+                        }
+                        .to_string(),
+                        r.rect,
+                    ),
+                    egui::Shape::Text(t) => (
+                        format!("text:{}", t.galley.text().replace(',', "|")),
+                        Rect::from_min_size(t.pos, t.galley.size()),
+                    ),
+                    egui::Shape::Path(p) => {
+                        let mut rect = Rect::NOTHING;
+                        for &point in &p.points {
+                            rect.extend_with(point);
+                        }
+                        (if p.closed { "polygon" } else { "path" }.to_string(), rect)
+                    }
+                    egui::Shape::LineSegment { points, .. } => {
+                        ("line".to_string(), Rect::from_two_pos(points[0], points[1]))
+                    }
+                    egui::Shape::Circle(c) => (
+                        "circle".to_string(),
+                        Rect::from_center_size(c.center, vec2(c.radius * 2., c.radius * 2.)),
+                    ),
+                    _ => continue,
+                };
+                let p = rect.center();
+                let idx = ((p.y - at.y) / pitch).floor();
+                if idx < 0. && p.x < 150. && kind.starts_with("text:") {
+                    println!(
+                        "row_head,{pitch},{kind},{},{},{}",
+                        p.x,
+                        rect.top(),
+                        rect.bottom()
+                    );
+                }
+                if idx < 0.
+                    || idx > tl.last_swept.len() as f32
+                    || rect.height() > pitch
+                    || rect.height() < 1.
+                    || !s.clip_rect.intersects(rect)
+                {
+                    continue;
+                }
+                let cy = at.y + pitch * (idx + 0.5);
+                println!(
+                    "row_measure,{pitch},{idx},{},{kind},{},{},{cy},{},{},{}",
+                    classify(p),
+                    p.x,
+                    p.y,
+                    p.y - cy,
+                    rect.width(),
+                    rect.height()
+                );
+            }
+        });
+    }
+}
