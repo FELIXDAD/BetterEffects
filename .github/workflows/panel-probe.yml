@@ -1,0 +1,19 @@
+name: 0.2.17 simulated Windows metrics
+on: { push: { branches: ['tmp/feedback018-metric-fix-017'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 19
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Check only the fallback metrics on the update title and buttons
+        run: |
+          test_name=bold_title_and_buttons_ignore_fallback_line_metrics
+          cargo test --locked -p bae-ui --lib "$test_name" -- --nocapture
