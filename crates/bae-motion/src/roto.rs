@@ -132,7 +132,7 @@ impl Command for Stroke {
             ranges.cold_sort_by_key(|s| s.start);
             set(tx, &path, &param_attr(SPAN), span_value(&ranges))?;
         }
-        if !p.refine && (p.manual || p.quick || !modes.is_empty()) {
+        if !p.refine {
             let n = data.len() / bae_vision::SEGMENT_LEN;
             modes.resize(n, 0.);
             modes.resize(
@@ -142,7 +142,7 @@ impl Command for Stroke {
                 } else if p.quick {
                     2.
                 } else {
-                    0.
+                    bae_vision::KEEPS_NEAR
                 },
             );
             set(

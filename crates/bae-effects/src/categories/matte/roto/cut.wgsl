@@ -15,8 +15,9 @@ struct Cut {
     gain: vec4f,
     // Histogram floor, stroke weight, how far a stroke reaches (render px). In
     // `favor` the box around the strokes (render px), and `gain` is smoothness,
-    // contrast falloff, nothing and how far outside the box
-    // it takes for the subject to be less likely (render px). In `prefer` the second is the pull of the outline that
+    // contrast falloff, how far the strokes reach (as a part of the longer side)
+    // and how far outside the box it takes for the subject to be less likely
+    // (render px). In `prefer` the second is the pull of the outline that
     // arrives, the third how far from it (cells) the new one may be; in `vote`
     // and `judge` the last is how far (cells) the outline may be off; in
     // `enlarge` the last is the sharpness.
@@ -79,6 +80,9 @@ const ERASED: u32 = 4u;
 const REFINED: u32 = 5u;
 const SMOOTHED: u32 = 6u;
 const KIND: u32 = 7u;
+// How far the next foreground stroke is, in the last eight bits: this for the longer side
+// of the picture.
+const FAR_OFF: f32 = 1000.0;
 const NEAR: u32 = 8u;
 // Not in the middle of its stroke: the part of the radius that is.
 const RIM: u32 = 16u;
@@ -140,6 +144,8 @@ fn seed_coverage(s: Seed, d: f32, step: f32) -> f32 {
     return 1.0 - smoothstep(-step, step, d - s.radius);
 }
 
+fn longer() -> f32 { return u.step * f32(max(u.size.x, u.size.y)); }
+
 // What the strokes say about each cell; later strokes win. The refine-edge
 // brush bounds the coverage carried from the frame before: a byte each for
 // the lower and the upper bound.
@@ -165,7 +171,8 @@ fn classify(@builtin(global_invocation_id) id: vec3u) {
     }
     let bounds = vec2u(round(cover * 255.0));
     marks_out[at(vec2i(id.xy))] = kind | select(0u, NEAR, near <= u.votes.z) | select(0u, RIM, rim)
-        | (bounds.x << 8u) | (bounds.y << 16u);
+        | (bounds.x << 8u) | (bounds.y << 16u)
+        | (u32(clamp(near / longer() * FAR_OFF, 0.0, 255.0)) << 24u);
 }
 
 // The first guess: what is close to the foreground strokes; on top of the
@@ -440,6 +447,9 @@ fn divide(@builtin(global_invocation_id) id: vec3u) {
     parts_out[first + u.axis].parent = vec4f(f32(widest), 0.0, 0.0, 0.0);
 }
 
+// How much less likely the subject is for every reach of the strokes further from them.
+const AWAY: f32 = 4.0;
+
 fn log_mixture(first: u32, c: vec3f) -> f32 {
     var each: array<f32, PARTS>;
     var most = 2.0 * NOTHING;
@@ -475,6 +485,7 @@ fn favor(@builtin(global_invocation_id) id: vec3u) {
     let off = max(u.votes.xy - q, q - u.votes.zw);
     let far = max(off.x, off.y) / u.gain.w;
     if far > 0.0 { f += 1.0 + 2.0 * far; }
+    f += AWAY * max(0.0, f32(marks[i] >> 24u) / FAR_OFF / u.gain.z - 1.0);
     f = clamp(f / u.gain.x, -3.0, 3.0);
     if kind == FOREGROUND { f = -3.0; }
     if kind == BACKGROUND { f = 3.0; }
