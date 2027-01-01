@@ -25,7 +25,7 @@ impl Progress {
         self.have.load(Relaxed)
     }
 
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     pub fn speed(&self) -> (u64, bool) {
         (self.speed.load(Relaxed), self.switched.load(Relaxed))
     }
@@ -40,7 +40,7 @@ impl Progress {
     }
 
     /// Waits a moment for somebody else's download of `path`.
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
     pub(super) fn follow(&self, path: &Path) -> io::Result<()> {
         self.have.store(size(path), Relaxed);
         std::thread::sleep(Duration::from_millis(200));

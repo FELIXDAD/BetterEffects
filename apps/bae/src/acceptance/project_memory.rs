@@ -279,7 +279,7 @@ fn measure(phase: &str, work: impl FnOnce()) -> u64 {
 fn profile_case() {
     let path = path();
     let case = path.file_stem().unwrap().to_str().unwrap();
-    let mut app = Gui::new();
+    bae_media::memory::watch(); let mut app = Gui::new();
     assert!(app.with_gpu());
     let registry = Arc::new(bae_gpu::viewport::ViewportTextureRegistry::new());
     app.app.insert_resource(registry.clone());
@@ -292,6 +292,7 @@ fn profile_case() {
             serde_json::json!({"path": path}),
         ));
     });
+    if case=="state" {heap_probe::COUNT.store(1,std::sync::atomic::Ordering::Relaxed);}
     let opened_at = Instant::now();
     let stage = h.state().stage();
     let comp = bae_motion::query::comps(stage).into_iter().next().unwrap();
@@ -308,6 +309,10 @@ fn profile_case() {
         }
     });
     let stage = h.state().stage();
+    if case=="state" {
+        println!("heap_events={}",heap_probe::COUNT.swap(0,std::sync::atomic::Ordering::Relaxed));
+        return;
+    }
     let (mut keys, mut strokes, mut layers) = (0usize, 0usize, 0usize);
     for path in stage.traverse() {
         let p = stage.prim(&path).unwrap();
@@ -359,6 +364,10 @@ fn profile_case() {
             let drawing = Instant::now();
             frame(&mut h);
             costs.push(drawing.elapsed().as_micros());
+            if std::env::var_os("BAE_MEMORY_SIM").is_some() {
+                assert_eq!(bae_media::memory::preview_limit(), bae_media::memory::PreviewLimit::Normal);
+            }
+
             changes += usize::from(h.state().now() != before);
             let seen = super::project_playback::picture(&h, &registry);
             if seen.is_some() && seen != last {
@@ -385,3 +394,32 @@ fn profile_case() {
         );
     }
 }
+// Diagnostic test binary only. Record large allocations during first preview.
+#[cfg(target_os = "linux")]
+mod heap_probe {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    pub static COUNT: AtomicUsize = AtomicUsize::new(0);
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    struct Count;
+    #[global_allocator]
+    static ALLOCATOR: Count = Count;
+    fn record(n: usize) {
+        if n < (8<<20) || COUNT.load(Relaxed)==0 || BUSY.swap(true,Relaxed) { return; }
+        let count=COUNT.fetch_add(1,Relaxed);
+        if count<=192 {
+            let t=std::thread::current();
+            let bt=std::backtrace::Backtrace::force_capture().to_string();
+            let bt=bt.lines().skip(2).take(16).collect::<Vec<_>>().join(" | ");
+            eprintln!("HEAP {count} {n} {:?} {bt}",t.name());
+        }
+        BUSY.store(false,Relaxed);
+    }
+    unsafe impl GlobalAlloc for Count {
+        unsafe fn alloc(&self,l:Layout)->*mut u8 { record(l.size()); unsafe {System.alloc(l)} }
+        unsafe fn dealloc(&self,p:*mut u8,l:Layout) { unsafe {System.dealloc(p,l)} }
+        unsafe fn realloc(&self,p:*mut u8,l:Layout,n:usize)->*mut u8 {record(n);unsafe {System.realloc(p,l,n)} }
+        unsafe fn alloc_zeroed(&self,l:Layout)->*mut u8 {record(l.size());unsafe {System.alloc_zeroed(l)} }
+    }
+}
+

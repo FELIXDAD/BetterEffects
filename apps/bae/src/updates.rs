@@ -741,7 +741,7 @@ mod tests {
 
     use super::*;
 
-    const NEW: Version = Version(0, 2, 7);
+    const NEW: Version = Version::new(0, 2, 7);
 
     struct Shown {
         updates: Updates,

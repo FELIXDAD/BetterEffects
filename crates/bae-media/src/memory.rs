@@ -1070,6 +1070,10 @@ impl RamWatch {
                 .unwrap_or_default()
                 .saturating_sub(cached_preview_bytes());
         }
+        let (free, total, outside_cache) = match std::env::var("BAE_MEMORY_SIM").ok().and_then(|v| v.parse::<u64>().ok()) {
+            Some(n) => (3<<30, Some(n<<30), 1<<30),
+            None => (free,total,outside_cache),
+        };
         let before = self.limit;
         self.sample(free, total, outside_cache, Instant::now());
         if self.limit == before {

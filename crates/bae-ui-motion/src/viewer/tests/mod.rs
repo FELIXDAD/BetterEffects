@@ -25,6 +25,8 @@ struct H {
     /// Modifiers egui last heard of.
     mods: Modifiers,
     shapes: Vec<egui::epaint::ClippedShape>,
+    #[cfg(target_os = "linux")]
+    ime_cursor: Option<Rect>,
     /// The accessibility tree of the last frame (menus are found by label).
     access: Option<egui::accesskit::TreeUpdate>,
     /// Another panel drawn right of the viewer in the same frames (the
@@ -59,6 +61,8 @@ impl H {
             time: 0.0,
             mods: Modifiers::NONE,
             access: None,
+            #[cfg(target_os = "linux")]
+            ime_cursor: None,
             shapes: Vec::new(),
             side: None,
             side_first: false,
@@ -148,6 +152,10 @@ impl H {
         });
         out.textures_delta.clear();
         self.access = out.platform_output.accesskit_update.take();
+        #[cfg(target_os = "linux")]
+        {
+            self.ime_cursor = out.platform_output.ime.map(|ime| ime.cursor_rect);
+        }
         self.shapes = out.shapes;
         requests
     }
