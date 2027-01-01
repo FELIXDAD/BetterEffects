@@ -1,0 +1,65 @@
+name: Check timeline, viewer and queue changes
+on:
+  push:
+    branches: [tmp/feedback-late-019-4]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: 0
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            cache: aarch64-apple-darwin-build
+            py: python3
+          - os: windows-latest
+            cache: x86_64-pc-windows-msvc-build
+            py: python
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 139
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 12 }
+      - run: |
+          cp tools/ci/feedback019size.py "$RUNNER_TEMP/"
+          echo "BASE=$(git rev-parse HEAD~10)" >> "$GITHUB_ENV"
+          echo "PRODUCT=$(git rev-parse HEAD~1)" >> "$GITHUB_ENV"
+          git switch --detach HEAD~1
+          rustup show
+          printf '[profile.dev.package."*"]\nopt-level=0\n[profile.dev.package.bae-track]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: '${{ matrix.cache }}', save-if: false }
+      - name: Check independent outlines and freshly opened panels
+        if: runner.os == 'macOS'
+        run: |
+          set -o pipefail
+          cargo --config "$RUNNER_TEMP/fast.toml" test --locked -p bae-ui-motion --lib -- timeline::tests::reveal_keys:: an_expression_that_is_added_opens_the_way_to_it zoom_twirl_and_paste_at_time_shortcuts --skip feedback019_properties_stopwatch_keeps_the_filtered_rows --test-threads=1 2>&1 | tee "$RUNNER_TEMP/outline.log"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && always()
+        with:
+          name: checks-mac
+          path: ${{ runner.temp }}/outline.log
+          retention-days: 3
+      - name: Measure both production builds on the same runner
+        run: |
+          set -euo pipefail
+          git diff --exit-code --stat HEAD
+          git switch --detach "$BASE"
+          ${{ matrix.py }} -u "$RUNNER_TEMP/feedback019size.py" base "$BASE"
+          git switch --detach "$PRODUCT"
+          ${{ matrix.py }} -u "$RUNNER_TEMP/feedback019size.py" product "$PRODUCT"
+          ${{ matrix.py }} -c 'import json,os,pathlib; a,b=[json.loads((pathlib.Path(os.environ["RUNNER_TEMP"])/"reports"/n/"xtask.json").read_text())["bytes"] for n in ("base","product")];print("MAIN_BYTES",a,b,b-a)'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bytes-${{ runner.os }}
+          path: ${{ runner.temp }}/reports/
+          retention-days: 4
+          if-no-files-found: error
