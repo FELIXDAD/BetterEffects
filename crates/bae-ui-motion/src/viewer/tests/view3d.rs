@@ -22,7 +22,10 @@ fn a_camera_drag_reaches_effect_layer_queries_before_release() {
         layers.iter().find(|l| l.path == path).unwrap().world
     };
     let before = matrix(&rc);
-    let shown = crate::live_preview::with_camera(rc, preview);
+    let panel = crate::live_preview::PreviewCamera::view(preview.as_ref().unwrap().camera);
+    let other = crate::live_preview::with_camera(rc.clone(), Some(&panel));
+    assert_eq!(matrix(&other), before);
+    let shown = crate::live_preview::with_camera(rc, preview.as_ref());
     assert_ne!(shown.view_camera().world, before);
     assert_eq!(matrix(&shown), shown.view_camera().world);
     assert_eq!(h.stage.revision(), revision);
