@@ -2443,8 +2443,10 @@ impl Dock {
                 }
                 let content_h = own_h;
                 y += content_h;
-                // Drag the line under an expanded panel to change its height.
-                let handle = sep_stroke_rect(y).expand2(vec2(0.0, 2.0));
+                // The grip is inside the bottom of the content, above the separator.
+                let mut handle = sep_stroke_rect(y);
+                handle.min.y = y - 6.0;
+                handle.max.y = y;
                 let hr = ui
                     .interact(handle, id.with("stack-resize"), Sense::drag())
                     .labeled(
