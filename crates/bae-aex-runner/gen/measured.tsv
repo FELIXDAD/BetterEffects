@@ -30,6 +30,7 @@ callback	in_data->utils	subpixel_sample	20-aex-compat: samples and iterate origi
 callback	in_data->utils	subpixel_sample16	20-aex-compat: samples and iterate origins
 callback	in_data->utils	transfer_rect	aex-runner host/transfer_test.rs: AE's answers
 callback	in_data->utils->colorCB	*	aex-runner color.rs: AE's answers
+command	PF_Cmd	PF_Cmd_COMPLETELY_GENERAL	aex-compat 3.16: the target layer clock
 command	PF_Cmd	PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_FLATTEN	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_RESETUP	20-aex-compat: sequence data for rendering
@@ -38,6 +39,11 @@ field	PF_CheckoutResult	max_result_rect	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_height	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_width	20-aex-compat: the part asked for
 field	PF_CheckoutResult	result_rect	20-aex-compat: the part asked for
+field	PF_FixedSliderDef	value_desc	aex-compat 3.16: slider fields and FPU
+field	PF_FixedSliderDef	value_str	aex-compat 3.16: slider fields and FPU
+field	PF_FloatSliderDef	exponent	aex-compat 3.16: slider fields and FPU
+field	PF_FloatSliderDef	useExponent	aex-compat 3.16: slider fields and FPU
+field	PF_FloatSliderDef	value_desc	aex-compat 3.16: slider fields and FPU
 field	PF_InData	current_time	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	downsample_x	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	downsample_y	20-aex-compat: a frame's clock, resolution and rows
@@ -50,6 +56,7 @@ field	PF_InData	sequence_data	20-aex-compat: what the comp, its layers and saved
 field	PF_InData	time_scale	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	time_step	20-aex-compat: a frame's clock, resolution and rows
 field	PF_InData	total_time	20-aex-compat: a frame's clock, resolution and rows
+field	PF_InData	what_fpu	aex-compat 3.16: slider fields and FPU
 field	PF_InData	width	20-aex-compat: a frame's clock, resolution and rows
 field	PF_LayerDef	data	20-aex-compat: a frame's clock, resolution and rows
 field	PF_LayerDef	extent_hint	20-aex-compat: a frame's clock, resolution and rows
@@ -65,11 +72,60 @@ field	PF_OutData	sequence_data	20-aex-compat: global data in out_data
 field	PF_ParamDef	uu	aex-compat 3.5: a repeated id
 field	PF_PreRenderInput	device_index	20-aex-compat: params and output in SMART_RENDER
 field	PF_PreRenderInput	output_request	20-aex-compat: how much is asked for (not in 3D, not with motion blur)
+field	PF_SliderDef	value_desc	aex-compat 3.16: slider fields and FPU
+field	PF_SliderDef	value_str	aex-compat 3.16: slider fields and FPU
 field	PF_SmartRenderInput	device_index	20-aex-compat: params and output in SMART_RENDER
 in_flags	PF_InFlag	PF_InFlag_PROJECT_IS_RENDER_ONLY	20-aex-compat: sequence data for rendering
+parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.16: two parameters set to the same solid
+suite	AE Plugin Helper Suite	PF_GetCurrentTool	aex-compat 3.16: live tools
+suite	AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	aex-compat 3.16: live tools
+suite	AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	aex-compat 3.16: live tools
+suite	AEGP Artisan Util Suite	AEGP_GetGlobalContextFromInstanceContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetGlobalData	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetInstanceContextFromQueryContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetInstanceContextFromRenderContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetInstanceData	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Artisan Util Suite	AEGP_GetRenderData	aex-compat 3.16: scene contexts and a 65 by 33 frame
 suite	AEGP Camera Suite	AEGP_GetCameraFilmSize	20-aex-compat: which streams a layer has
 suite	AEGP Camera Suite	AEGP_GetCameraType	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Camera Suite	AEGP_GetDefaultCameraDistanceToImagePlane	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Camera Suite	AEGP_SetCameraFilmSize	aex-compat 3.16: setting the film size
+suite	AEGP Canvas Suite	AEGP_ArtisanMustRenderAsLayer	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_CheckRenderReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_DisposeRenderReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_DisposeTexture	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GenerateRenderReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetBinType	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompDestinationBuffer	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompRenderTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompShutterTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetCompToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetFieldRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetLayerAndSubLayerFromLayerContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetLayerFromLayerContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNthLayerContextToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNumBinsToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNumLayersToRender	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetNumberOfSoftwareEffects	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetROI	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderDownsampleFactor	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderLayerBounds	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform2D3D	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetRenderOpacity	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetTopLayerFromLayerContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_GetTrackMatteContext	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_IsBlankCanvas	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_IsRenderLayerActive	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_MapCompToLayerTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderLayerPlus	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderLayerPlusWithReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderTexture	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_RenderTextureWithReceipt	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_ReportArtisanProgress	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_SetArtisanLayerProgress	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_SetNthBin	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP Canvas Suite	AEGP_SetRenderDownsampleFactor	aex-compat 3.16: scene contexts and a 65 by 33 frame
 suite	AEGP Comp Suite	AEGP_GetCompBGColor	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetCompDisplayDropFrame	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Comp Suite	AEGP_GetCompDisplayStartTime	20-aex-compat: what the comp, its layers and saved values answer
@@ -92,6 +148,7 @@ suite	AEGP Dynamic Stream Suite	AEGP_GetNewStreamRefByIndex	20-aex-compat: what 
 suite	AEGP Dynamic Stream Suite	AEGP_GetNewStreamRefForLayer	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Dynamic Stream Suite	AEGP_GetStreamDepth	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Effect Suite	AEGP_DisposeEffect	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Effect Suite	AEGP_EffectCallGeneric	aex-compat 3.16: the target layer clock
 suite	AEGP Effect Suite	AEGP_GetEffectFlags	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Effect Suite	AEGP_GetEffectMatchName	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Effect Suite	AEGP_GetInstalledKeyFromLayerEffect	20-aex-compat: what plug-ins got no answer to
@@ -113,6 +170,14 @@ suite	AEGP IO In Suite	AEGP_SetInSpecSoundChannels	tests/aeio_sound.rs: BAE Puls
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundEncoding	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundRate	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 48000
 suite	AEGP IO In Suite	AEGP_SetInSpecSoundSampleSize	tests/aeio_sound.rs: BAE Pulse, AE 26.2.1 / IO In v8 returned 0 for 2
+suite	AEGP IO Out Suite	AEGP_GetOutSpecDuration	aex-compat 3.16: the writer clock and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecFrameTime	aex-compat 3.16: the writer clock and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecInterlaceLabel	aex-compat 3.16: the writer clock and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecIsStill	aex-compat 3.16: the writer clock and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecOutputModule	aex-compat 3.16: the writer clock and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecPosterTime	aex-compat 3.16: the writer clock and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecStartFrame	aex-compat 3.16: the writer clock and module
+suite	AEGP IO Out Suite	AEGP_GetOutSpecStartTime	aex-compat 3.16: the writer clock and module
 suite	AEGP Item Suite	AEGP_GetItemComment	20-aex-compat: what plug-ins got no answer to
 suite	AEGP Item Suite	AEGP_GetItemDimensions	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Item Suite	AEGP_GetItemFlags	20-aex-compat: what the comp, its layers and saved values answer
@@ -159,6 +224,7 @@ suite	AEGP Layer Suite	AEGP_IsLayerAudioReallyOn	20-aex-compat: what plug-ins go
 suite	AEGP Layer Suite	AEGP_IsLayerUsedAsTrackMatte	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Layer Suite	AEGP_IsLayerVideoReallyOn	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Layer Suite	AEGP_IsVideoActive	20-aex-compat: what the comp, its layers and saved values answer
+suite	AEGP Layer Suite	AEGP_SetLayerFlag	aex-compat 3.16: camera and shape flags
 suite	AEGP Mask Suite	PF_MaskWorldWithPath	aex-runner masking.rs: AE's answers
 suite	AEGP PF Interface Suite	AEGP_ConvertEffectToCompTime	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP PF Interface Suite	AEGP_GetEffectCamera	20-aex-compat: AE's default camera, and the layer the user is at
@@ -182,8 +248,26 @@ suite	AEGP Proj Suite	AEGP_GetNumProjects	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectName	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_GetProjectPath	20-aex-compat: where the project is
 suite	AEGP Proj Suite	AEGP_ProjectIsDirty	20-aex-compat: where the project is
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetCamera	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetComp	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetDstType	aex-compat 3.16: transform query
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetLayer	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetSrcType	aex-compat 3.16: transform query
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetTransformTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetViewTime	aex-compat 3.16: scene contexts and a 65 by 33 frame
+suite	AEGP QueryXform Suite	AEGP_QueryXformGetXform	aex-compat 3.16: transform query
+suite	AEGP QueryXform Suite	AEGP_QueryXformSetXform	aex-compat 3.16: transform query
+suite	AEGP Register Suite	AEGP_RegisterArtisan	aex-compat 3.16: renderer registration
 suite	AEGP Register Suite	AEGP_RegisterIO	tests/aeio.rs: v6 registration result only, not file dispatch
+suite	AEGP Register Suite	AEGP_RegisterInteractiveArtisan	aex-compat 3.16: renderer registration
+suite	AEGP Render Options Suite	AEGP_SetFieldRender	aex-compat 3.16: progressive source
+suite	AEGP Render Queue Suite	AEGP_GetRenderQueueState	aex-compat 3.16: requesting queue state from SmartFX
+suite	AEGP Render Suite	AEGP_CancelAsyncRequest	aex-compat 3.16: two outstanding frames
 suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	20-aex-compat: layers rendered for plug-ins
+suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	aex-compat 3.16: two outstanding frames
+suite	AEGP Render Suite	AEGP_RenderNewItemSoundData	aex-compat 3.16: 480 audio samples
+suite	AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	aex-compat 3.16: queue registration
+suite	AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	aex-compat 3.16: queue registration
 suite	AEGP Stream Suite	AEGP_CanVaryOverTime	20-aex-compat: which streams a layer has
 suite	AEGP Stream Suite	AEGP_DisposeStream	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Stream Suite	AEGP_DisposeStreamValue	20-aex-compat: what the comp, its layers and saved values answer
@@ -194,6 +278,21 @@ suite	AEGP Stream Suite	AEGP_GetNewLayerStream	20-aex-compat: which streams a la
 suite	AEGP Stream Suite	AEGP_IsStreamLegal	20-aex-compat: which streams a layer has
 suite	AEGP Stream Suite	AEGP_IsStreamTimevarying	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Text Layer Suite	AEGP_GetNewTextOutlines	20-aex-compat: layers rendered for plug-ins
+suite	AEGP Tracker Suite	AEGP_GetFeatureRegionByIndex	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_GetFeatureWorldByIndex	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_GetFrameWorld	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_GetNumFeatures	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_GetSearchRegionByIndex	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_GetTrackerSourceDimensions	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_SetAccuracyByIndex	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_SetFeatureRegionByIndex	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Suite	AEGP_ShouldTrackFeature	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Utility Suite	AEGP_GetGlobalData	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Utility Suite	AEGP_GetInstanceData	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Utility Suite	AEGP_GetTrackData	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Utility Suite	AEGP_GetTrackerFromTrackerInstance	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Utility Suite	AEGP_GetTrackerInstanceFromTrackingContext	aex-compat 3.16: one enabled tracking point
+suite	AEGP Tracker Utility Suite	AEGP_HasUserCancelled	aex-compat 3.16: one enabled tracking point
 suite	AEGP Utility Suite	AEGP_GetDriverImplementationVersion	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Utility Suite	AEGP_GetDriverPluginInitFuncVersion	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Utility Suite	AEGP_RegisterWithAEGP	20-aex-compat: what the comp, its layers and saved values answer
@@ -201,6 +300,10 @@ suite	DRAWBOT Supplier Suite	GetDefaultFontSize	aex-runner drawbot.rs: AE's answ
 suite	DRAWBOT Supplier Suite	NewDefaultFont	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Surface Suite	GetClipBounds	aex-runner drawbot.rs: AE's answers
 suite	DRAWBOT Surface Suite	GetTransformToScreenScale	aex-runner drawbot.rs: AE's answers
+suite	PF AE Adv App Suite	PF_ForceForeground	aex-compat 3.16: foreground restoration
+suite	PF AE Adv App Suite	PF_RestoreBackgroundState	aex-compat 3.16: foreground restoration
+suite	PF AE Adv App Suite	PF_SaveBackgroundState	aex-compat 3.16: foreground restoration
+suite	PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	aex-compat 3.16: two open panels
 suite	PF AE App Suite	PF_AppGetBgColor	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetColor	aex-runner drawbot.rs: AE's answers
 suite	PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma	aex-runner aegp.rs, param_utils.rs: AE's answers
@@ -249,4 +352,3 @@ suite	PF iterateFloat Suite	iterate_origin_non_clip_src	20-aex-compat: samples a
 suite	Premiere Memory Manager Suite	AddBlock	aex-runner host/premiere.rs: AE declined without writing output
 suite	Premiere Memory Manager Suite	GetMemoryManagerSize	aex-runner host/premiere.rs: AE declined without writing output
 suite	Premiere Memory Manager Suite	ReserveMemory	aex-runner host/premiere.rs: AE declined without writing output
-parameter flag	PF_ParamFlag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	aex-compat 3.16: two parameters set to the same solid

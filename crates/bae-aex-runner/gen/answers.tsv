@@ -2,8 +2,8 @@
 # pretends: says that it is done, and is not. nothing: the same, and nothing is lost by it. part: some of it. other: not what AE says. none: not there.
 AEGP Register Suite	AEGP_RegisterCommandHook	part	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态
 AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件注册菜单更新回调后可在首次命令前更新，效果插件首次选中命令后更新
-AEGP Register Suite	AEGP_RegisterArtisan	part	可在合成设置和脚本选择，分组绘制三维层，错误会中止导出。登记顺序和同名版本待 AE 对照。
-AEGP Register Suite	AEGP_RegisterInteractiveArtisan	part	查看器可选同插件的交互入口或独立交互渲染器。配对规则和平台窗口待 AE 对照。
+AEGP Register Suite	AEGP_RegisterArtisan	part	可在合成设置和脚本选择，分组绘制三维层，错误会中止导出。AE 对同名重复登记会提示多个副本，未确认可用版本。
+AEGP Register Suite	AEGP_RegisterInteractiveArtisan	part	查看器可选同插件的交互入口或独立交互渲染器。AE 仅观察到登记和全局生命周期，配对规则和平台窗口待对照。
 AEGP Register Suite	AEGP_RegisterIO	part	登记第 6 版的输入与输出格式。新版只在独立文件进程协商第 6 版入口，不按旧布局解析未知记录
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	part	记录通用插件的导入格式，由独立进程核验插件和格式
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	part	按登记的文件类型和扩展名筛选可用格式
@@ -141,52 +141,52 @@ Premiere Memory Manager Suite	AddBlock		AE 也返回未实现，不登记回调�
 Premiere Memory Manager Suite	TouchBlock	none	没有登记的缓存块，返回未实现
 Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回未实现
 Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现
-AEGP Artisan Util Suite	*	part	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。待 AE 对照。
-AEGP Canvas Suite	AEGP_ReportArtisanProgress	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_SetArtisanLayerProgress	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetNumBinsToRender	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_SetNthBin	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetBinType	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetCompToRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetNumLayersToRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetCompRenderTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetROI	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetFieldRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_IsBlankCanvas	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_SetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetCompShutterTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetNthLayerContextToRender	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetRenderLayerBounds	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetRenderOpacity	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_IsRenderLayerActive	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetTopLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetTrackMatteContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform2D3D	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_ArtisanMustRenderAsLayer	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetNumberOfSoftwareEffects	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetLayerAndSubLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_MapCompToLayerTime	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补，待 AE 对照。
-AEGP Canvas Suite	AEGP_GetCompDestinationBuffer	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。
-AEGP Canvas Suite	AEGP_RenderTexture	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。
-AEGP Canvas Suite	AEGP_DisposeTexture	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。
-AEGP Canvas Suite	AEGP_RenderLayerPlus	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接，待 AE 对照。
-AEGP Canvas Suite	AEGP_RenderTextureWithReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
-AEGP Canvas Suite	AEGP_RenderLayerPlusWithReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
-AEGP Canvas Suite	AEGP_DisposeRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
-AEGP Canvas Suite	AEGP_CheckRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
-AEGP Canvas Suite	AEGP_GenerateRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果及 AE 对照待补。
-AEGP QueryXform Suite	AEGP_QueryXformGetSrcType	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformGetDstType	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformGetLayer	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformGetComp	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformGetTransformTime	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformGetViewTime	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformGetCamera	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformGetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
-AEGP QueryXform Suite	AEGP_QueryXformSetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP Artisan Util Suite	*	part	可在渲染器回调内查父级上下文和插件私有数据。帧、查询结束后拒绝旧上下文。
+AEGP Canvas Suite	AEGP_ReportArtisanProgress	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制。
+AEGP Canvas Suite	AEGP_SetArtisanLayerProgress	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制。
+AEGP Canvas Suite	AEGP_GetNumBinsToRender	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制。
+AEGP Canvas Suite	AEGP_SetNthBin	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制。
+AEGP Canvas Suite	AEGP_GetBinType	part	按合成器分组查数量、类型和切组，层与工作进度通知宿主并可取消。已接绘制。
+AEGP Canvas Suite	AEGP_GetCompToRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_GetNumLayersToRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_GetCompRenderTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_GetROI	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_GetFieldRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_GetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_IsBlankCanvas	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_SetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_GetCompShutterTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_GetNthLayerContextToRender	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetRenderLayerBounds	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetRenderOpacity	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_IsRenderLayerActive	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetTopLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetTrackMatteContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetRenderLayerToWorldXform2D3D	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_ArtisanMustRenderAsLayer	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetNumberOfSoftwareEffects	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetLayerAndSubLayerFromLayerContext	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_MapCompToLayerTime	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
+AEGP Canvas Suite	AEGP_GetCompDestinationBuffer	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接。
+AEGP Canvas Suite	AEGP_RenderTexture	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接。
+AEGP Canvas Suite	AEGP_DisposeTexture	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接。
+AEGP Canvas Suite	AEGP_RenderLayerPlus	part	目标、分层纹理和整层图像在插件进程内按帧借还，使用公共帧内存。变换建议和自定义提示未接。
+AEGP Canvas Suite	AEGP_RenderTextureWithReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果和跨帧对照待补。
+AEGP Canvas Suite	AEGP_RenderLayerPlusWithReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果和跨帧对照待补。
+AEGP Canvas Suite	AEGP_DisposeRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果和跨帧对照待补。
+AEGP Canvas Suite	AEGP_CheckRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果和跨帧对照待补。
+AEGP Canvas Suite	AEGP_GenerateRenderReceipt	part	回执绑定合成、图层、内容、区域和取样，按要求核几何，归还纹理后仍可查。本次仅能输出完整效果链，部分效果和跨帧对照待补。
+AEGP QueryXform Suite	AEGP_QueryXformGetSrcType	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetDstType	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetLayer	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetComp	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetTransformTime	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetViewTime	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetCamera	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformSetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
 AEGP Canvas Suite	AEGP_GetPlatformWindowRef	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
 AEGP Canvas Suite	AEGP_GetViewportScale	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
 AEGP Canvas Suite	AEGP_GetViewportOrigin	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。

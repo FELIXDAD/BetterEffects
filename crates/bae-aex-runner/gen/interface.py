@@ -106,6 +106,10 @@ for struct in STRUCTS:
         rows.append(("field", struct.lstrip("_"), "", name, "yes" if present else "no"))
 # The suites suite_table.rs has no functions of: their structs by name.
 OTHERS = {
+    # The probe found the entire v1 prefix in the same order in v2
+    # (tests/examiner/ae-26.2.1.tsv). Do not infer slots beyond it.
+    ("AEGP Artisan Util Suite", 2): "AEGP_ArtisanUtilSuite1",
+    ("AEGP Text Layer Suite", 2): "AEGP_TextLayerSuite1",
     ("PF AE Channel Suite", 1): "PF_ChannelSuite1",
     ("PF ANSI Suite", 1): "PF_ANSICallbacksSuite1",
     ("PF Color16 Suite", 1): "PF_ColorCallbacks16Suite1",
