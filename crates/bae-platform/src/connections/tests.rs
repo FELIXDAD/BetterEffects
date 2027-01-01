@@ -154,7 +154,7 @@ fn system_credential_round_trip() {
     let read = SystemKeys.read(&account);
     SystemKeys.delete(&account).unwrap();
     assert!(read.is_ok_and(|bytes| bytes == value.as_bytes()));
-    assert_eq!(SystemKeys.read(&account), Err(Error::Keychain));
+    assert_eq!(SystemKeys.read(&account), Err(Error::Missing));
 }
 
 #[test]
