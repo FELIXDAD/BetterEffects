@@ -1300,3 +1300,184 @@ fn anchor_path_drag_in_layer_view_only_changes_the_second_anchor_key() {
     h.stage.undo(&h.author).unwrap();
     assert_eq!(at(&h, end), Value::Vec3([235.0, 165.0, 0.0]));
 }
+
+#[test]
+fn paint_preview_at_4k_changes_while_held_and_commits_once() {
+    use crate::tools::{SharedTools, Tool};
+    use serde_json::json;
+    use std::time::Instant;
+
+    let mut h = Harness::new();
+    let comp = h.run("comp.create", json!({"width":3840,"height":2160}))["path"].clone();
+    let solid = h.run("layer.create", json!({"comp":comp,"kind":"solid"}))["path"].clone();
+    let solid = PrimPath::new(solid.as_str().unwrap()).unwrap();
+    let tools = SharedTools::default();
+    h.resources.insert(tools.clone());
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.open_comp(&PrimPath::new(comp.as_str().unwrap()).unwrap());
+        s.layer_panel = Some(solid.clone());
+    }
+    for (tool, expected) in [
+        (Tool::Brush, "brush"),
+        (Tool::CloneStamp, "clone"),
+        (Tool::Eraser, "eraser"),
+    ] {
+        tools.lock().set(tool);
+        tools.lock().options.paint.clone_offset = [45., -8.];
+        let mut panel = LayerPanel::new(None);
+        h.frame("layer", &mut panel, vec![]);
+        let start = Instant::now();
+        for n in 0..=32 {
+            let mut events = vec![];
+            super::pointer(
+                &mut events,
+                pos2(410. + n as f32 * 10., 320.),
+                match n {
+                    1 => Some(true),
+                    32 => Some(false),
+                    _ => None,
+                },
+            );
+            let r = h.frame("layer", &mut panel, events);
+            let edits = r
+                .invocations
+                .iter()
+                .filter(|i| i.id == "paint.add_stroke")
+                .count();
+            assert_eq!(edits, usize::from(n == 32));
+            if (3..32).contains(&n) {
+                let fx = panel.draft().expect("visible before mouse-up");
+                let strokes = bae_render::paint::strokes(&fx.children, Time::ZERO);
+                assert_eq!(fx.children[0].get("tool").unwrap().as_str(), Some(expected));
+                assert_eq!(strokes.len(), 1);
+                assert!(strokes[0].path.vertices.len() >= n - 1);
+                if tool == Tool::CloneStamp {
+                    assert_eq!(strokes[0].clone_offset.to_array(), [45., -8.]);
+                }
+                assert!(bae_motion::effect::effects_of(&h.stage, &solid).is_empty());
+            }
+        }
+        assert!(panel.draft().is_none());
+        eprintln!(
+            "{expected}: 33 input frames on a 4K layer in {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+/// Check the texture presented to the Layer panel, not just the input path.
+/// The original is blue, the brush red and the Clone Stamp source green.
+#[test]
+fn paint_preview_at_4k_reaches_the_texture_before_release() {
+    use crate::tools::{SharedTools, Tool};
+    use serde_json::json;
+    use std::{sync::Arc, time::Instant};
+
+    let Some(gpu) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut h = Harness::new();
+    let registry = Arc::new(bae_gpu::ViewportTextureRegistry::new());
+    h.resources.insert(gpu);
+    h.resources.insert(registry.clone());
+    let mut builder = bae_app::AppBuilder::new();
+    builder.add_module(bae_effects::EffectsModule);
+    let mut app = builder.build();
+    h.resources
+        .insert(crate::gpu_preview::PreviewEffects(app.registry()));
+    h.resources
+        .insert(crate::gpu_preview::PreviewSources(app.registry()));
+    let comp = h.run("comp.create", json!({"width":3840,"height":2160}))["path"].clone();
+    let [blue, green] = [[0., 0., 1., 1.], [0., 1., 0., 1.]].map(|color| {
+        let v = h.run(
+            "layer.create",
+            json!({"comp":comp,"kind":"solid","color":color}),
+        );
+        PrimPath::new(v["path"].as_str().unwrap()).unwrap()
+    });
+    let tools = SharedTools::default();
+    h.resources.insert(tools.clone());
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.open_comp(&PrimPath::new(comp.as_str().unwrap()).unwrap());
+        s.layer_panel = Some(blue.clone());
+    }
+    for tool in [Tool::Brush, Tool::CloneStamp, Tool::Eraser] {
+        {
+            let mut t = tools.lock();
+            t.set(tool);
+            t.options.paint.foreground = [1., 0., 0.];
+            t.options.paint.diameter = 128.;
+            t.options.paint.clone_source = Some(green.clone());
+        }
+        let mut panel = LayerPanel::new(None);
+        let mut draw = |x: f32, pressed| {
+            for e in registry.snapshot() {
+                if e.texture.is_some() && e.display_handle.is_none() {
+                    registry.set_display_handle(e.id, Some(e.id.raw()));
+                }
+            }
+            let mut events = Vec::new();
+            super::pointer(&mut events, pos2(x, 320.), pressed);
+            h.frame("layer", &mut panel, events)
+        };
+        draw(480., None);
+        draw(480., Some(true));
+        draw(600., None);
+        draw(740., None);
+        let started = Instant::now();
+        let deadline = super::hang_deadline();
+        let mut last = None;
+        loop {
+            let requests = h.frame("layer", &mut panel, vec![]);
+            assert!(
+                requests
+                    .invocations
+                    .iter()
+                    .all(|i| i.id != "paint.add_stroke")
+            );
+            let Some(Value::Bezier(path)) = panel.draft().unwrap().children[0].get("path") else {
+                panic!()
+            };
+            let at = path.vertices[1];
+            let g = panel.gpu.as_mut().unwrap();
+            assert!(
+                Instant::now() < deadline,
+                "no preview for {tool:?}, {} frames, {last:?}",
+                g.live_frames()
+            );
+            if g.live_frames() > 0
+                && let Some(pixel) = g.sample(at, 1, &h.ctx)
+            {
+                last = Some(pixel);
+                let [r, g, b, a] = pixel;
+                let visible = match tool {
+                    Tool::Brush => r > 200 && b < 40 && a > 200,
+                    Tool::CloneStamp => g > 200 && b < 40 && a > 200,
+                    _ => a < 40,
+                };
+                if visible {
+                    eprintln!(
+                        "4K {tool:?}, before release {pixel:?} in {:?}",
+                        started.elapsed()
+                    );
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut events = Vec::new();
+        super::pointer(&mut events, pos2(740., 320.), Some(false));
+        let r = h.frame("layer", &mut panel, events);
+        assert_eq!(
+            r.invocations
+                .iter()
+                .filter(|i| i.id == "paint.add_stroke")
+                .count(),
+            1
+        );
+    }
+}
