@@ -28,6 +28,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("New Project from It", "用它新建工程"),
     ("Install from File...", "从文件安装..."),
     ("Install Plug-in", "安装插件"),
+    ("Visit Website", "去官网"),
+    ("Source Not Public", "源码不公开"),
     ("BAE plug-in", "BAE 插件"),
     ("Effect", "效果"),
     ("Animation Presets", "动画预设"),
