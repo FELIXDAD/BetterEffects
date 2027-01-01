@@ -6,7 +6,7 @@
 use bae_prefs::keys;
 use egui::{Color32, RichText, Ui, vec2};
 
-use super::{SettingsDialog, button_enabled, field_label, tall, tr};
+use super::{SettingsDialog, button_enabled, tall, tr};
 use crate::dialog;
 use crate::skin::{self, KeyColor, Skin};
 use crate::theme::color;
@@ -56,6 +56,7 @@ impl SettingsDialog {
         });
         let selected = skins[index].clone();
         ui.horizontal(|ui| {
+            ui.add_space(self.column + ui.spacing().item_spacing.x);
             if dialog::button(ui, tr("Duplicate as Custom Skin"), 0.0).clicked() {
                 self.duplicate_skin(&selected);
             }
@@ -116,7 +117,7 @@ impl SettingsDialog {
     /// Name, key colors and the contrast of body text.
     fn custom_skin_editor(&mut self, ui: &mut Ui, mut skin: Skin) {
         ui.horizontal(|ui| {
-            field_label(ui, tr("Skin Name:"));
+            self.label(ui, tr("Skin Name:"));
             let mut name = skin.name.clone();
             if ui
                 .add(egui::TextEdit::singleline(&mut name).desired_width(200.0))
