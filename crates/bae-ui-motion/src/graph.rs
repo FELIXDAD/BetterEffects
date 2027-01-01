@@ -47,8 +47,10 @@ const PICK: f32 = 6.0;
 const SNAP_PX: f32 = 8.0;
 /// Vertical padding of the plot inside the graph area.
 const VPAD: f32 = 14.0;
-/// Gap between the selected keys and the transform box.
-pub(crate) const BOX_MARGIN: f32 = PICK + 2.0;
+/// The transform box goes through the key centers. Its grips straddle the line.
+pub(crate) const BOX_GRIP_HALF: f32 = 4.0;
+const KEY_HALF: f32 = 3.0;
+const MIN_ARM: f32 = 6.0;
 
 /// Graph Type and Options ▸ the graph type radio group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -548,26 +550,44 @@ fn value_at(curve: &Curve, t: Time, dims: usize) -> Vec<f64> {
 
 /// Speeds (graph units per comp second) at keyframe time `t` inside the segment
 /// `[ta, tb]`: one per drawn curve.
-fn speed_at(p: &Prop, curve: &Curve, t: Time, ta: Time, tb: Time) -> Vec<f64> {
+fn speed_at(
+    p: &Prop,
+    curve: &Curve,
+    t: Time,
+    ta: Time,
+    tb: Time,
+    key: Option<&Keyframe>,
+) -> Vec<f64> {
+    // At 0.1% influence even a tiny finite difference can miss a zero
+    // tangent entirely. Use the same endpoint ease as the displayed arm.
+    if !p.one_ease()
+        && ta < tb
+        && let Some(key) = key
+    {
+        let side = if t == ta && key.interp_out == Interpolation::Bezier {
+            Some(Side::Out)
+        } else if t == tb && key.interp_in == Interpolation::Bezier {
+            Some(Side::In)
+        } else {
+            None
+        };
+        if let Some(side) = side {
+            return (0..p.dims)
+                .map(|d| ease_of(key, side, d).speed * p.rate())
+                .collect();
+        }
+    }
     // Differencing rounded source times can turn a constant playback rate
     // into a jagged line when the graph auto-fits the rounding error.
     if p.attr == "time_remap"
         && ta < tb
         && let Some(a) = p.spec.keyframes.get(&ta)
         && let Some(b) = p.spec.keyframes.get(&tb)
+        && a.interp_out == Interpolation::Linear
+        && b.interp_in == Interpolation::Linear
+        && let (Value::Time(from), Value::Time(to)) = (&a.value, &b.value)
     {
-        if a.interp_out == Interpolation::Linear
-            && b.interp_in == Interpolation::Linear
-            && let (Value::Time(from), Value::Time(to)) = (&a.value, &b.value)
-        {
-            return vec![(*to - *from).as_seconds() / (tb - ta).as_seconds() * p.rate()];
-        }
-        if t == ta && a.interp_out == Interpolation::Bezier {
-            return vec![ease_of(a, Side::Out, 0).speed * p.rate()];
-        }
-        if t == tb && b.interp_in == Interpolation::Bezier {
-            return vec![ease_of(b, Side::In, 0).speed * p.rate()];
-        }
+        return vec![(*to - *from).as_seconds() / (tb - ta).as_seconds() * p.rate()];
     }
     let span = (tb - ta).0.max(1);
     let h = Time((Time::FLICKS_PER_SECOND / 10_000).min(span / 1000).max(1));
@@ -680,7 +700,14 @@ pub(crate) fn sample(
                 p.key_time(axis.t(x)).clamp(lo, hi)
             };
             let v = if speed {
-                speed_at(p, curve, t, lo, hi)
+                let key = if t == ta {
+                    Some(a)
+                } else if t == tb {
+                    Some(b)
+                } else {
+                    None
+                };
+                speed_at(p, curve, t, lo, hi, key)
             } else {
                 value_at(curve, t, p.dims)
             };
@@ -814,7 +841,7 @@ fn key_values(p: &Prop, curve: &Curve, speed: bool) -> Vec<(Time, Vec<f64>)> {
             match seg {
                 Some((a, b, o, inn)) if o != Interpolation::Hold && inn != Interpolation::Hold => {
                     let (lo, hi) = sorted(a, b);
-                    speed_at(p, curve, *t, lo, hi)
+                    speed_at(p, curve, *t, lo, hi, Some(k))
                 }
                 _ => vec![0.0; n],
             }
@@ -840,7 +867,7 @@ fn arriving_speeds(p: &Prop, curve: &Curve) -> Vec<(Time, Vec<f64>)> {
         let (lo, hi) = sorted(*before, *t);
         let ys = match held {
             true => vec![0.0; n],
-            false => speed_at(p, curve, *t, lo, hi),
+            false => speed_at(p, curve, *t, lo, hi, Some(k)),
         };
         (*t, ys)
     });
@@ -1026,8 +1053,8 @@ fn handle_points(
                 let inf = (e.influence / 100.0).clamp(0.0, 1.0);
                 let dx = span * inf as f32;
                 // Keep a near-zero influence easy to pick separately from its key.
-                let arm = if show_tangent && dx.abs() < 10.0 {
-                    10.0_f32.copysign(span)
+                let arm = if show_tangent && dx.abs() < MIN_ARM {
+                    MIN_ARM.copysign(span)
                 } else {
                     dx
                 };
@@ -1370,8 +1397,7 @@ struct Frame {
     reference: Vec<Option<std::rc::Rc<Sampled>>>,
     keys: Vec<KeyPt>,
     handles: Vec<HandlePt>,
-    /// Tight bounds of the selected keys (screen); the transform box is drawn
-    /// [`BOX_MARGIN`] outside.
+    /// Screen bounds of the selected key centers.
     selection_box: Option<Rect>,
     /// The transform box's anchor point (screen).
     box_anchor: Pos2,
@@ -1811,32 +1837,35 @@ impl GraphEditor {
         if let Some(h) = f
             .handles
             .iter()
-            .filter(|h| h.pos.distance(pos) <= PICK)
+            // Reserve the key end of a short arm for the key itself.
+            .filter(|h| h.pos.distance(pos) <= PICK.min(h.pos.distance(h.anchor) * 0.5))
             .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
         {
             return Hit::Handle(h.clone());
         }
+        let grip = f.selection_box.and_then(|r| {
+            box_handles(r)
+                .into_iter()
+                .find(|(hp, _)| (*hp - pos).abs().max_elem() <= BOX_GRIP_HALF)
+        });
         if let Some(k) = f
             .keys
             .iter()
-            .filter(|k| k.pos.distance(pos) <= PICK)
+            // On a shared corner the visible yellow square wins. The
+            // exposed rim of the white grip still scales the selection.
+            .filter(|k| k.pos.distance(pos) <= PICK
+                && (grip.is_none() || (k.pos - pos).abs().max_elem() <= KEY_HALF))
             .min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)))
         {
             return Hit::Key(k.clone());
         }
-        if let Some(r) = f.selection_box.map(|r| r.expand(BOX_MARGIN)) {
-            for (hp, which) in box_handles(r) {
-                if (hp - pos).abs().max_elem() <= 4.0 {
-                    return Hit::BoxHandle(which);
-                }
-            }
-            if f.box_anchor.distance(pos) <= 5.0 {
-                return Hit::BoxAnchor;
-            }
+        if let Some((_, which)) = grip {
+            return Hit::BoxHandle(which);
         }
-        if f.selection_box
-            .is_some_and(|r| r.expand(BOX_MARGIN).contains(pos))
-        {
+        if f.selection_box.is_some() && f.box_anchor.distance(pos) <= 5.0 {
+            return Hit::BoxAnchor;
+        }
+        if f.selection_box.is_some_and(|r| r.contains(pos)) {
             return Hit::InBox;
         }
         if mods.alt {
@@ -2253,7 +2282,7 @@ impl GraphEditor {
                         dim: h.dim,
                         side: h.side,
                         split: mods.alt,
-                        offset_x: h.offset_x,
+                        offset_x: h.offset_x + (origin.x - h.pos.x),
                         keys: shown_selected.clone(),
                     })
                 }
@@ -2721,7 +2750,7 @@ impl GraphEditor {
             }
         }
         // Transform box.
-        if let Some(r) = f.selection_box.map(|r| r.expand(BOX_MARGIN)) {
+        if let Some(r) = f.selection_box {
             p.rect_stroke(
                 r,
                 0.0,
@@ -2730,7 +2759,7 @@ impl GraphEditor {
             );
             for (hp, _) in box_handles(r) {
                 p.rect_filled(
-                    Rect::from_center_size(hp, vec2(5.0, 5.0)),
+                    Rect::from_center_size(hp, egui::Vec2::splat(2.0 * BOX_GRIP_HALF)),
                     0.0,
                     color::TEXT_STRONG,
                 );
@@ -2750,7 +2779,7 @@ impl GraphEditor {
         // Keys: selected = solid yellow, semi-selected = hollow yellow, others the
         // curve colour.
         for k in &f.keys {
-            let r = Rect::from_center_size(k.pos, vec2(6.0, 6.0));
+            let r = Rect::from_center_size(k.pos, egui::Vec2::splat(2.0 * KEY_HALF));
             let sel = selected.contains(&k.key);
             if sel && self.picked(&f.props[k.prop], &k.key, k.dim) {
                 p.rect_filled(r, 0.0, KEY_SELECTED);
@@ -3730,7 +3759,7 @@ mod tests {
             false,
             true,
         );
-        let speed = speed_at(&p, &p.curve().unwrap(), one, Time::ZERO, one);
+        let speed = speed_at(&p, &p.curve().unwrap(), one, Time::ZERO, one, None);
         assert!((speed[0] - 1.).abs() < 0.001);
         let axis = TimeAxis {
             left: 0.,
