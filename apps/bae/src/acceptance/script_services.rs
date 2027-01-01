@@ -603,10 +603,30 @@ fn menu_commands_by_script_do_what_they_do_in_after_effects() {
     let report = h.state_mut().run_script(params, true).1;
     assert_eq!(report["error"], serde_json::Value::Null, "{report}");
     let said = report["result"].as_str().unwrap_or_default();
+    // The fixture uses ArialMT. A substitute changes the outlines and text bounds.
+    // Keep checking layer creation, order, selection and the rest of both commands.
+    let arial = bae_text::FontSystem::new().font_file("ArialMT").is_some();
+    fn without_geometry(line: &str) -> Option<(&str, &str)> {
+        let marker = if line.starts_with("2933 Create Masks from Text @text:") {
+            ", masks Mask "
+        } else if line.starts_with("10312 Center Anchor Point @text:") {
+            "anchorPoint 0,0,0 > "
+        } else {
+            return None;
+        };
+        let (before, rest) = line.split_once(marker)?;
+        let (_, after) = rest.split_once('}')?;
+        Some((before, after))
+    }
     let other: Vec<String> = expected
         .lines()
         .zip(said.lines())
-        .filter(|(ae, ours)| ae != ours)
+        .filter(|(ae, ours)| {
+            ae != ours
+                && (arial
+                    || !matches!((without_geometry(ae), without_geometry(ours)),
+                        (Some(a), Some(b)) if a == b))
+        })
         .map(|(ae, ours)| format!("AE  {ae}\nBAE {ours}\n"))
         .collect();
     assert!(

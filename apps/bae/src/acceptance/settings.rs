@@ -78,9 +78,22 @@ fn shortcut_opens_startup_repair_ok_applies_levels_of_undo() {
     assert_eq!(undos, 2);
 }
 
+/// Linux registers projects with the desktop at install time.
+#[cfg(target_os = "linux")]
+#[test]
+fn file_association_waits_for_the_default_app() {
+    let mut h = gui();
+    open_general(&mut h);
+    h.get_by_label("Show Preferences in Folder");
+    for label in ["File Association", "Set to BAE", "Restore to After Effects"] {
+        assert!(h.query_by_label(label).is_none(), "{label}");
+    }
+}
+
 /// Startup & Repair ends with BAE's File Association group: opening
 /// Preferences asks the shell for the default app of After Effects projects,
 /// the buttons wait greyed for the answer, then show it (#866).
+#[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn file_association_waits_for_the_default_app() {
     use crate::file_association::{AepDefault, SET_BAE};
