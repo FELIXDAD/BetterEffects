@@ -5,7 +5,7 @@ use crate::skin::{Extension, Resources, Skin};
 use bae_prefs::skin::{Actor, actor_for};
 use egui::{Color32, Context, Mesh, Painter, Pos2, Rect, TextureHandle, Vec2, pos2, vec2};
 use std::cell::{Cell, RefCell};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use super::{Pointer, PointerKind};
@@ -14,7 +14,16 @@ use super::{Pointer, PointerKind};
 pub(crate) struct Atlas {
     image: Arc<egui::ColorImage>,
     tile: usize,
-    textures: Arc<Mutex<Vec<(Context, TextureHandle)>>>,
+    sizes: Arc<[u8]>,
+}
+
+// The window owns these handles. A closed window never stays reachable
+// through the skin, and replacing an atlas invalidates its textures.
+#[derive(Clone)]
+struct WindowTexture {
+    owner: Weak<egui::ColorImage>,
+    name: String,
+    handle: TextureHandle,
 }
 
 impl std::fmt::Debug for Atlas {
@@ -26,27 +35,50 @@ impl std::fmt::Debug for Atlas {
 }
 
 impl Atlas {
-    pub(crate) fn new(image: egui::ColorImage, tile: usize) -> Self {
+    pub(crate) fn new(image: egui::ColorImage, tile: usize, sizes: Vec<u8>) -> Self {
         Self {
             image: Arc::new(image),
             tile,
-            textures: Arc::default(),
+            sizes: sizes.into(),
         }
     }
 
-    fn mesh(&self, ctx: &Context) -> Mesh {
-        let mut textures = self.textures.lock().unwrap();
-        if let Some((_, t)) = textures.iter().find(|(owner, _)| owner == ctx) {
-            return Mesh::with_texture(t.id());
+    fn texture(
+        &self,
+        ctx: &Context,
+        name: &str,
+        load: impl FnOnce() -> Option<Arc<egui::ColorImage>>,
+    ) -> Option<TextureHandle> {
+        let id = egui::Id::new("bae.actors.textures");
+        let owner = Arc::downgrade(&self.image);
+        let cached = ctx.data_mut(|d| {
+            let cache = d.get_temp_mut_or_insert_with::<Vec<WindowTexture>>(id, Vec::new);
+            cache.retain(|entry| entry.owner.strong_count() > 0);
+            cache
+                .iter()
+                .find(|t| t.owner.ptr_eq(&owner) && t.name == name)
+                .map(|t| t.handle.clone())
+        });
+        if cached.is_some() {
+            return cached;
         }
-        let texture = ctx.load_texture(
-            "skin.actors",
-            self.image.clone(),
-            egui::TextureOptions::LINEAR,
-        );
-        let mesh = Mesh::with_texture(texture.id());
-        textures.push((ctx.clone(), texture));
-        mesh
+        let handle = ctx.load_texture("skin.actors", load()?, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|d| {
+            d.get_temp_mut_or_insert_with::<Vec<WindowTexture>>(id, Vec::new)
+                .push(WindowTexture {
+                    owner,
+                    name: name.into(),
+                    handle: handle.clone(),
+                })
+        });
+        Some(handle)
+    }
+
+    fn mesh(&self, ctx: &Context) -> Mesh {
+        let texture = self
+            .texture(ctx, "", || Some(self.image.clone()))
+            .expect("atlas is resident");
+        Mesh::with_texture(texture.id())
     }
 
     fn quad(&self, mesh: &mut Mesh, slot: u16, rect: Rect, flip: bool, alpha: f32) {
@@ -56,11 +88,13 @@ impl Atlas {
         let uv = |x: usize, y: usize| pos2(x as f32 / w as f32, y as f32 / h as f32);
         let left = index % cols * self.tile;
         let top = index / cols * self.tile;
-        if top + self.tile > h {
+        if index >= self.sizes.len() || top + self.tile > h {
             return;
         }
-        let mut a = uv(left, top);
-        let mut b = uv(left + self.tile, top + self.tile);
+        let side = usize::from(self.sizes[index]);
+        let pad = (self.tile - side) / 2;
+        let mut a = uv(left + pad, top + pad);
+        let mut b = uv(left + pad + side, top + pad + side);
         let offset = vec2(0.5 / w as f32, 0.5 / h as f32);
         a += offset;
         b -= offset;
@@ -104,7 +138,7 @@ pub(crate) fn apply_profile(skin: Option<&Skin>) {
         })
     });
     ACTIVE.with_borrow_mut(|current| {
-        if let (Some(a), Some(b)) = (&current, &next)
+        if let (Some(a), Some(b)) = (current.as_ref(), next.as_ref())
             && a.resources == b.resources
             && a.extension == b.extension
         {
@@ -156,17 +190,36 @@ pub(crate) fn thumbnail(p: &Painter, skin: &Skin, rect: Rect) -> bool {
     true
 }
 
+fn draw_portrait(p: &Painter, profile: &Profile, actor: &Actor, rect: Rect) {
+    let Some(atlas) = &profile.resources.atlas else {
+        return;
+    };
+    let seq = actor.portrait.as_ref().unwrap_or(&actor.actions["idle"]);
+    let name = &seq.frames[0];
+    let Some(t) = atlas.texture(p.ctx(), name, || {
+        profile.resources.portrait(name).map(Arc::new)
+    }) else {
+        return;
+    };
+    let size = t.size_vec2();
+    let bounds = Rect::from_center_size(
+        rect.center(),
+        size * (rect.width() / size.x).min(rect.height() / size.y),
+    );
+    p.image(
+        t.id(),
+        bounds,
+        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+        Color32::WHITE,
+    );
+}
+
 pub(crate) fn portrait(ui: &mut egui::Ui, name: &str, size: f32) {
     ACTIVE.with_borrow(|active| {
         let profile = active.as_ref()?;
         let i = actor_for(&profile.extension.actors, true, name)?;
-        let actor = &profile.extension.actors[i];
-        let seq = actor.portrait.as_ref().unwrap_or(&actor.actions["idle"]);
-        let atlas = profile.resources.atlas.as_ref()?;
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
-        let mut mesh = atlas.mesh(ui.ctx());
-        atlas.quad(&mut mesh, seq.slots[0], rect, false, 1.);
-        ui.painter().add(mesh);
+        draw_portrait(ui.painter(), profile, &profile.extension.actors[i], rect);
         Some(())
     });
 }
@@ -183,6 +236,7 @@ pub(super) struct State {
     slot: u16,
     before: Option<(u16, Instant)>,
     action: &'static str,
+    last_clip: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -306,6 +360,10 @@ impl State {
             };
             let clip = actor.actions.get(intent).unwrap_or(&actor.actions["idle"]);
             let first = self.started.is_none();
+            if self.last_clip != intent {
+                self.started = Some(now);
+                self.last_clip = intent;
+            }
             let elapsed = now
                 .saturating_duration_since(*self.started.get_or_insert(now))
                 .as_secs_f32();
@@ -424,6 +482,24 @@ pub(super) fn paint(
             }
         }
         p.add(mesh);
+        if let Some(hover) = p.ctx().pointer_hover_pos()
+            && rect.contains(hover)
+            && p.clip_rect().contains(hover)
+        {
+            let layer =
+                egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("bae.actor.portrait"));
+            let overlay = p.ctx().layer_painter(layer);
+            let area = p.ctx().content_rect().shrink(4.);
+            let mut slot = Rect::from_min_size(rect.right_top() + vec2(8., 0.), Vec2::splat(192.));
+            if slot.right() > area.right() {
+                slot = slot.translate(vec2(-208. - rect.width(), 0.));
+            }
+            if slot.bottom() > area.bottom() {
+                slot = slot.translate(vec2(0., area.bottom() - slot.bottom()));
+            }
+            overlay.rect_filled(slot, 6., p.ctx().global_style().visuals.window_fill());
+            draw_portrait(&overlay, profile, actor, slot.shrink(5.));
+        }
         if let Some(wait) = pose.wait {
             p.ctx().request_repaint_after(wait);
         }
