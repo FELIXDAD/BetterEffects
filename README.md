@@ -14,7 +14,7 @@
 
 <p align="center"><sub>中文 · <a href="README.en.md">English</a></sub></p>
 
-<h2 align="center">开源、免费的 AE 替代品。</h2>
+<h2 align="center">开源、免费的动画和合成软件。</h2>
 
 <p align="center">
   直接打开你的 .aep，AE 的插件和脚本接着用。<br>
@@ -30,16 +30,7 @@
   <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/bae-hero.jpg" alt="BAE 的主界面：蓝色动效工程的合成、时间轴和属性面板；右下是 Claude 通过 MCP 搭这个工程时的真实调用记录" width="960">
 </p>
 
-## 跑分是 AE 的 11 倍
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-zh-dark.svg">
-  <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-zh-light.svg" alt="总分：BAE 0.2.4 是 302976，After Effects 26.2.1 是 28090。2D：3408 对 409；3D：4172 对 404；跟踪：1956 对 134" width="960">
-</picture>
-
-<sub>按 PugetBench 公开的公式计算，场景是我们自己的，同一台 Mac mini M6，越高越好。[每一项和怎么算的](docs/performance.md#跑分)</sub>
-
-## 同一个工程，AE 渲染用时是 BAE 的 4 到 14 倍
+## 渲染有多快
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/speed-zh-dark.svg">
