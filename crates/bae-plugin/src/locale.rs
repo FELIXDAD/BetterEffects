@@ -129,6 +129,7 @@ impl Locale {
         for (table, files) in [
             ("preset", &manifest.presets),
             ("template", &manifest.templates),
+            ("skin", &manifest.skins),
         ] {
             for f in files {
                 say(&f.name, &[table, &f.id, "name"]);
