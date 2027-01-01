@@ -361,6 +361,11 @@ fn ui_source_lines() -> Vec<(String, String)> {
 fn ui_source_literals() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (at, line) in ui_source_lines() {
+        // Like tests.rs, split test modules contain document text that the
+        // editor must handle, not labels drawn in the UI fonts.
+        if at.contains("/tests/") {
+            continue;
+        }
         let mut rest = line.as_str();
         while let Some(start) = rest.find('"') {
             let after = &rest[start + 1..];
