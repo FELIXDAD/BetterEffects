@@ -1,0 +1,84 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Confirm the old host skipped the two selected keys
+        run: |
+          git restore --source=3161a61636c -- crates/bae-script/src/host.rs crates/bae-script/src/prelude.js
+          code=0
+          cargo test --release --locked -p bae-script --test scripts a_curve_panel_reads_and_eases > before.log 2>&1 || code=$?
+          tail -32 before.log
+          git restore --source=HEAD -- crates/bae-script/src/host.rs crates/bae-script/src/prelude.js
+          test "$code" = 101 && grep -q 'assertion' before.log
+      - name: Test the script panel and related script entry points
+        if: always()
+        run: |
+          cargo test --release --locked -p bae-script --test scripts -- a_curve_panel_reads_and_eases what_is_selected_in_a_layer selected_groups_are_selected selected_key_times_follow temporal_ease_of_keys_without a_curve_on_every_selected dropdown_menu_items_are_set hidden_properties_selection
+      - name: Check formatting and lints
+        if: always()
+        run: |
+          cargo fmt -p bae-script -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-script -p bae-ui-motion --all-targets --no-deps -- -D warnings
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo xtask size --json size.json
+      - name: SendInput and readback
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/selected_curves.py (Get-Content size.json | ConvertFrom-Json).binary shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: script-release
+          path: target/release/bae.exe
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-window
+          path: |
+            shots/*.png
+            shots/bae.txt
+            size.json
+          retention-days: 7
