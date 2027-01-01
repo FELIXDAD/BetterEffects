@@ -1,0 +1,121 @@
+name: Roto precision, movement and real mouse
+on:
+  push:
+    branches: [tmp/roto-018-window]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_REQUIRE_GPU: '1'
+  RUST_BACKTRACE: '1'
+jobs:
+  roto:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - name: Set up software Vulkan and Rust
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libvulkan1 >/dev/null
+          rustup show
+          mkdir -p "$RUNNER_TEMP/roto/home" "$RUNNER_TEMP/roto/bae" "$RUNNER_TEMP/roto/runtime"
+          chmod 700 "$RUNNER_TEMP/roto/runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/roto/runtime" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/roto/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/roto/bae" >> "$GITHUB_ENV"
+      - name: Lint native edge and manual stroke changes
+        run: |
+          cargo fmt -p bae-effects -- --check
+          cargo clippy --locked -p bae-vision -p bae-motion -p bae-effects -p bae-ui-motion --features bae-gpu/vulkan --all-targets --keep-going -- -D warnings
+      - name: Check both affected tests on software Vulkan
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p bae-effects --features bae-gpu/vulkan --test matte -- roto_uses_the_source_colour roto_views_show_the_whole_layer --test-threads=1
+  windows:
+    needs: roto
+    runs-on: windows-latest
+    timeout-minutes: 115
+    env:
+      PYTHONUTF8: '1'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER: python ${{ github.workspace }}/tools/ci/rerun_warp_crash.py
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - name: Set up the runner's display and isolated home
+        run: |
+          rustup show
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet comtypes pillow
+          New-Item -Type Directory -Force results, work/home, work/bae
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+      - name: Build the previous reader
+        shell: bash
+        run: |
+          dirs=(crates/bae-effects/src/categories/matte/roto{,.rs} crates/bae-motion/src/roto.rs crates/bae-vision/src crates/bae-ui-motion/src/effects/{controls,zh}.rs)
+          git restore --source=HEAD~7 -- "${dirs[@]}"
+          trap 'git restore --source=HEAD -- "${dirs[@]}"' EXIT
+          cargo build --locked -p bae --bin bae
+          cp target/debug/bae.exe target/debug/bae017.exe
+      - name: Build the updated application
+        if: ${{ !cancelled() }}
+        run: cargo build --locked -p bae --bin bae
+      - name: Roto tests on WARP
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cargo test --locked -p bae-vision --lib
+          cargo test --locked --no-fail-fast -p bae-motion -p bae-effects -p bae-ui-motion --lib -- roto object_matte selection_brush quick_stroke --test-threads=1
+          cargo test --locked --no-fail-fast -p bae-effects --test matte -- roto refine_edge object_matte --test-threads=1
+      - name: Draw and subtract at N, play to N plus 30, capture three frames
+        if: ${{ !cancelled() }}
+        env:
+          BAE_LANG: en-US
+        run: python -u tools/windows/r18_mouse.py target/debug/bae.exe results/en 2>&1 | Tee-Object -FilePath results/en.log
+      - name: Repeat the window flow in Chinese at both scales
+        if: ${{ !cancelled() }}
+        env:
+          BAE_LANG: zh-CN
+          R18_CLOSEUP: '1'
+        run: python -u tools/windows/r18_mouse.py target/debug/bae.exe results/zh 2>&1 | Tee-Object -FilePath results/zh.log
+      - name: Reopen the drawn file in the old version and save back
+        if: ${{ !cancelled() }}
+        run: |
+          $folder = if (Test-Path results/en/drawn.bae) { "results/en" } else { "results/zh" }
+          python -u tools/windows/r18_reopen.py target/debug/bae017.exe target/debug/bae.exe $folder
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: roto-018-mouse
+          path: |
+            results/*.log
+            results/*/*.png
+            results/*/*.txt
+            results/*/*.json
+            results/*/*/effect.txt
+            results/*/*/*.png
+          retention-days: 5
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: roto-window-binaries
+          path: |
+            target/debug/bae.exe
+            target/debug/bae017.exe
+          retention-days: 1
