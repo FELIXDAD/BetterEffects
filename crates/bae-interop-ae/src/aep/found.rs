@@ -17,6 +17,11 @@ pub struct FoundFootage(HashMap<u32, (String, String)>);
 impl FoundFootage {
     /// Of a project that was read: `file` as its `.aep` has it, `open` as it is open.
     pub fn of(file: &Interchange, open: &Interchange) -> Self {
+        Self::record(file)(open)
+    }
+
+    /// Keep just the original paths until the normalized project is available.
+    pub fn record(file: &Interchange) -> impl FnOnce(&Interchange) -> Self + use<> {
         let files = |doc: &Interchange| -> HashMap<u32, String> {
             let assets = children(&doc.prims, "assets").iter();
             assets
@@ -27,11 +32,13 @@ impl FoundFootage {
                 .collect()
         };
         let recorded = files(file);
-        let found = files(open).into_iter().filter_map(|(id, now)| {
-            let was = recorded.get(&id)?;
-            (place(was) != place(&now)).then(|| (id, (was.clone(), now)))
-        });
-        FoundFootage(found.collect())
+        move |open| {
+            let found = files(open).into_iter().filter_map(|(id, now)| {
+                let was = recorded.get(&id)?;
+                (place(was) != place(&now)).then(|| (id, (was.clone(), now)))
+            });
+            FoundFootage(found.collect())
+        }
     }
 
     /// `aep` with these files where they are, to be saved as `project`; `None` when there

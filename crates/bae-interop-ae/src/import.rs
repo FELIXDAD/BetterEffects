@@ -404,13 +404,14 @@ pub fn open_project_into(
     effects: EffectLookup<'_>,
 ) -> Result<ImportReport, crate::Error> {
     let doc = crate::read_project(file)?;
-    open_document_into(&doc, file, stage, effects)
+    open_document_into(doc, file, stage, effects)
 }
 
 /// Open an already decoded project so the caller can retain the same source
 /// bytes for incremental saves without a second read of a changing file.
+/// Pass it by value to release the decoded trees before populating the stage.
 pub fn open_document_into(
-    doc: &Interchange,
+    doc: impl std::borrow::Borrow<Interchange>,
     file: &Path,
     stage: &mut Stage,
     effects: EffectLookup<'_>,
@@ -425,7 +426,8 @@ pub fn open_document_into(
         settings,
         definitions,
         ..
-    } = plan_import(doc, file, stage, effects, &options)?;
+    } = plan_import(doc.borrow(), file, stage, effects, &options)?;
+    drop(doc);
     let root = PrimPath::root();
     stage.transact(
         &bae_model::AuthorId::system(),
