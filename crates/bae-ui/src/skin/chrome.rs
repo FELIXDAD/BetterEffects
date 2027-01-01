@@ -4,7 +4,7 @@ use super::SkinStyle;
 pub(crate) fn apply(style: SkinStyle) {
     crate::titlebar::bind_header(style);
 
-    // Tabs
+    crate::dock::bind_tabs(style);
 
     // Button
 
