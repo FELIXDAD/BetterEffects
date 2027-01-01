@@ -1687,3 +1687,30 @@ fn post_expression_graph_shows_scale_and_speed_without_moving_the_keys() {
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert_eq!(at(&h, pos2(x, vaxis(&mut tl, SCALE).y(50.))), Some(255));
 }
+
+#[test]
+fn post_expression_graph_can_animate_a_constant_without_inventing_keys() {
+    use crate::graph::GraphType;
+    let mut h = H::new();
+    h.run(
+        "attr.set_expression",
+        json!({"path":h.layer,"attr":ROT,"source":"time*10"}),
+    );
+    let mut tl = h.graph();
+    let pair = (h.layer.clone(), ROT.to_owned());
+    h.session().lock().selected_props = vec![pair.clone()];
+    tl.graph.settings.post_expressions.insert(pair);
+    for (kind, expected) in [(GraphType::Value, 10.), (GraphType::Speed, 10.)] {
+        tl.graph.settings.graph_type = kind;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let va = vaxis(&mut tl, ROT);
+        assert!(
+            va.lo <= 0. && va.hi >= expected,
+            "{kind:?}: {} .. {}",
+            va.lo,
+            va.hi
+        );
+        assert!(tl.graph.last.keys.is_empty());
+        assert!(tl.graph.last.handles.is_empty());
+    }
+}

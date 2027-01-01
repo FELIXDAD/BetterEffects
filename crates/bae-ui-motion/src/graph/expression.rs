@@ -34,15 +34,6 @@ impl Input<'_> {
     /// Use comp times, including for a stretched layer. Difference on one
     /// side of a key so a held neighbor cannot halve an endpoint's speed.
     pub fn sample(&self, p: &Prop, axis: &TimeAxis, area: Rect) -> Option<Vec<Piece>> {
-        let mut eval = Evaluator::new();
-        eval.set_overrides(self.overrides.clone());
-        let mut read = |t| {
-            let value = eval
-                .evaluate_attribute(self.stage, &p.path, &p.attr, t)
-                .ok()?;
-            let values = comps(&value)?;
-            (values.len() >= p.dims && values.iter().all(|v| v.is_finite())).then_some(values)
-        };
         let (left, right) = (axis.t(area.left()), axis.t(area.right()));
         if left >= right {
             return None;
@@ -57,16 +48,12 @@ impl Input<'_> {
         );
         boundaries.sort_unstable();
         boundaries.dedup();
-        let mut result = Vec::new();
+        let mut times = Vec::new();
+        let mut segments = Vec::new();
         for pair in boundaries.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             let steps = (((axis.x(b) - axis.x(a)) / 5.).ceil() as i64).clamp(1, 256);
-            let mut pieces: Vec<_> = (0..p.curves())
-                .map(|dim| Piece {
-                    dim,
-                    pts: Vec::with_capacity(steps as usize + 1),
-                })
-                .collect();
+            let mut points = Vec::with_capacity(steps as usize + 1);
             let step = Time(
                 (Time::FLICKS_PER_SECOND / 10_000)
                     .min((b - a).0 / 1000)
@@ -78,15 +65,45 @@ impl Input<'_> {
                 } else {
                     a + Time(((b - a).0 as f64 * i as f64 / steps as f64).round() as i64)
                 };
-                let values = if p.speed {
+                if p.speed {
                     let lo = (t - step).max(a);
                     let hi = (t + step).min(b);
-                    speed_between(p, &read(lo)?, &read(hi)?, (hi - lo).as_seconds())
+                    times.extend([lo, hi]);
+                    points.push((axis.x(t), (hi - lo).as_seconds()));
                 } else {
-                    read(t)?
+                    times.push(t);
+                    points.push((axis.x(t), 0.));
+                }
+            }
+            segments.push(points);
+        }
+        let mut eval = Evaluator::new();
+        eval.set_overrides(self.overrides.clone());
+        let samples = eval
+            .evaluate_attribute_samples(self.stage, &p.path, &p.attr, &times)
+            .ok()?;
+        let mut samples = samples.iter();
+        let mut read = || {
+            let values = comps(samples.next()?)?;
+            (values.len() >= p.dims && values.iter().all(|v| v.is_finite())).then_some(values)
+        };
+        let mut result = Vec::new();
+        for points in segments {
+            let mut pieces: Vec<_> = (0..p.curves())
+                .map(|dim| Piece {
+                    dim,
+                    pts: Vec::with_capacity(points.len()),
+                })
+                .collect();
+            for (x, dt) in points {
+                let first = read()?;
+                let values = if p.speed {
+                    speed_between(p, &first, &read()?, dt)
+                } else {
+                    first
                 };
                 for line in &mut pieces {
-                    line.pts.push((axis.x(t), *values.get(line.dim)?));
+                    line.pts.push((x, *values.get(line.dim)?));
                 }
             }
             result.extend(pieces);

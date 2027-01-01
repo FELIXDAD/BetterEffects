@@ -1970,14 +1970,26 @@ impl GraphEditor {
             e.used = false;
         }
         let fit = self.settings.auto_zoom && self.drag.is_none();
-        let enabled = !self.settings.post_expressions.is_empty();
+        let enabled = !self.settings.post_expressions.is_empty()
+            && props
+                .iter()
+                .any(|p| self.settings.post_expressions.contains(&p.id()));
         let expressions = || {
             enabled.then(|| expression::Input {
                 stage,
                 overrides: session.lock().live_overrides(stage),
             })
         };
-        let mut frame = self.geometry(props, axis, area, &selected, fit, expressions().as_ref());
+        // A key drag uses the stored geometry to compute edits. Evaluate the
+        // overlay only for the preview that will actually be painted.
+        let preview = enabled
+            && pointer.is_some()
+            && matches!(
+                self.drag,
+                Some(GDrag::Keys { .. } | GDrag::Handle { .. } | GDrag::Scale { .. })
+            );
+        let original = if preview { None } else { expressions() };
+        let mut frame = self.geometry(props, axis, area, &selected, fit, original.as_ref());
 
         // The transform box's anchor point follows the pointer (no edit).
         if let (Some(GDrag::Anchor { bounds, keys }), Some(ptr)) = (&self.drag, pointer) {
@@ -2001,7 +2013,7 @@ impl GraphEditor {
                 &snap_times,
             );
             (edits, vline, hline) = (e, v, h);
-            if !edits.is_empty() {
+            if !edits.is_empty() || preview {
                 let mut specs = Vec::new();
                 for p in &mut frame.props {
                     let mine: Vec<&KeyEdit> = edits
@@ -2010,7 +2022,7 @@ impl GraphEditor {
                         .collect();
                     if !mine.is_empty() {
                         p.spec = bae_motion::apply_key_edits(&p.attr, &p.spec, &mine).0;
-                        if live {
+                        if live || enabled {
                             specs.push(bae_anim::AttrOverride {
                                 prim: p.path.clone(),
                                 attr: p.attr.clone(),
@@ -2020,13 +2032,26 @@ impl GraphEditor {
                     }
                 }
                 // The comp follows the drag (#593).
-                if live {
+                let input = if live && !specs.is_empty() {
                     session.lock().key_preview = Some(crate::session::KeyPreview {
                         owner: "graph",
                         specs,
                         committed: None,
                     });
-                }
+                    expressions()
+                } else {
+                    // With Live Update off, only the graph follows the drag.
+                    let mut input = expressions();
+                    if let Some(local) = &mut input {
+                        for spec in specs {
+                            local
+                                .overrides
+                                .retain(|o| o.prim != spec.prim || o.attr != spec.attr);
+                            local.overrides.push(spec);
+                        }
+                    }
+                    input
+                };
                 let moved: Vec<KeyRef> = selected
                     .iter()
                     .map(|k| {
@@ -2039,14 +2064,7 @@ impl GraphEditor {
                             })
                     })
                     .collect();
-                frame = self.geometry(
-                    frame.props,
-                    axis,
-                    area,
-                    &moved,
-                    false,
-                    expressions().as_ref(),
-                );
+                frame = self.geometry(frame.props, axis, area, &moved, false, input.as_ref());
             }
         }
         // Remember the ranges (frozen while dragging and with Auto-Zoom off).
