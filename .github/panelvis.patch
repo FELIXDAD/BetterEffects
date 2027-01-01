@@ -1,0 +1,153 @@
+diff --git a/crates/bae-aex-host/src/stay.rs b/crates/bae-aex-host/src/stay.rs
+index d75337ea8d9..ebd77ed76f3 100644
+--- a/crates/bae-aex-host/src/stay.rs
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -23,6 +23,9 @@ pub mod keys;
+ pub struct Now {
+     /// BAE is the program in front.
+     pub front: bool,
++    /// Floating panels are temporarily hidden, not closed.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub hidden_palettes: bool,
+     /// The active comp, if a comp is active.
+     pub active_comp: Option<CompInfo>,
+     /// Changes whenever the project changes.
+diff --git a/crates/bae-aex-runner/src/aegp.rs b/crates/bae-aex-runner/src/aegp.rs
+index 9e93fcab36f..f6143113d7e 100644
+--- a/crates/bae-aex-runner/src/aegp.rs
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1089,7 +1089,7 @@ pub(crate) use comp::step;
+ pub(crate) use idle_effects::answers_for_several;
+ pub use menus::commands;
+ pub(crate) use menus::{asked, changed, chosen};
+-pub(crate) use panels::float;
++pub(crate) use panels::{float, has_hidden_panels, hide_palettes};
+ pub use register::over;
+ pub(crate) use scene::scene_at;
+ pub use script::{Script, has_idle_hooks, idle, set_idle_stamp, with_scripts};
+diff --git a/crates/bae-aex-runner/src/aegp/panels.rs b/crates/bae-aex-runner/src/aegp/panels.rs
+index 6ff6bb18820..78e8fc38ff7 100644
+--- a/crates/bae-aex-runner/src/aegp/panels.rs
++++ b/crates/bae-aex-runner/src/aegp/panels.rs
+@@ -63,6 +63,7 @@ struct Panel {
+     create: usize,
+     refcon: usize,
+     window: Option<Window>,
++    resume: bool,
+ }
+ 
+ static PANELS: Mutex<Vec<Panel>> = Mutex::new(Vec::new());
+@@ -103,6 +104,7 @@ unsafe extern "C" fn register(
+         create: create as usize,
+         refcon: refcon as usize,
+         window: None,
++        resume: false,
+     });
+     ok()
+ }
+@@ -150,6 +152,12 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+     let Some((plugin, name, create, refcon, window)) = found else {
+         return bad();
+     };
++    if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) && window.is_some() {
++        if let Some(panel) = all().iter_mut().find(|p| p.name == name) {
++            panel.resume ^= true;
++        }
++        return ok();
++    }
+     if let Some(window) = window {
+         window.show(!window.is_shown());
+         return ok();
+@@ -181,6 +189,11 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+         })
+     };
+     match e == ok() {
++        true if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) => {
++            if let Some(panel) = all().iter_mut().find(|p| p.name == name) {
++                panel.resume = true;
++            }
++        }
+         true => window.show(true),
+         // (Asked for again it is tried again.)
+         false => {
+@@ -215,6 +228,59 @@ unsafe extern "C" fn is_shown(
+     ok()
+ }
+ 
++/// A closed window must not be reopened by a later restore.
++fn change_visibility(hidden: bool, shown: bool, resume: &mut bool) -> Option<bool> {
++    if hidden && shown {
++        *resume = true;
++        Some(false)
++    } else if !hidden && std::mem::take(resume) {
++        Some(true)
++    } else {
++        None
++    }
++}
++
++static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++/// Called on the plug-in event thread. Do not call into native window code
++/// while holding the registry lock: a window can itself ask about a panel.
++pub(crate) fn hide_palettes(hidden: bool) {
++    if HIDDEN.swap(hidden, std::sync::atomic::Ordering::Relaxed) == hidden {
++        return;
++    }
++    let windows = all()
++        .iter()
++        .filter_map(|p| Some((p.name.clone(), p.window?)))
++        .collect::<Vec<_>>();
++    for (name, window) in windows {
++        let shown = window.is_shown();
++        let change = all()
++            .iter_mut()
++            .find(|p| p.name == name)
++            .and_then(|p| change_visibility(hidden, shown, &mut p.resume));
++        if let Some(show) = change {
++            window.show(show);
++        }
++    }
++}
++
++/// A temporarily invisible window still keeps its effect's process alive.
++pub(crate) fn has_hidden_panels() -> bool {
++    HIDDEN.load(std::sync::atomic::Ordering::Relaxed) && all().iter().any(|p| p.resume)
++}
++
++#[test]
++fn restoring_palettes_keeps_closed_plugin_panels_closed() {
++    let mut resume = false;
++    assert_eq!(change_visibility(true, false, &mut resume), None);
++    assert_eq!(change_visibility(false, false, &mut resume), None);
++    assert_eq!(change_visibility(true, true, &mut resume), Some(false));
++    assert!(resume);
++    assert_eq!(change_visibility(false, false, &mut resume), Some(true));
++    assert!(!resume);
++    assert_eq!(change_visibility(false, true, &mut resume), None);
++}
++
+ /// Whether the panels stay above other windows: as long as BAE or the plug-in is in front.
+ pub(crate) fn float(on: bool) {
+     let windows: Vec<Window> = all().iter().filter_map(|p| p.window).collect();
+diff --git a/crates/bae-aex-runner/src/stay.rs b/crates/bae-aex-runner/src/stay.rs
+index 48760ce5db0..d1f4d017d82 100644
+--- a/crates/bae-aex-runner/src/stay.rs
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -298,6 +298,7 @@ fn tick() -> Next {
+         let now = NOW.lock().unwrap_or_else(PoisonError::into_inner).clone();
+         if let Some(now) = now {
+             aegp::in_chinese(now.chinese);
++            aegp::hide_palettes(now.hidden_palettes);
+             aegp::now(now.active_comp, now.stamp);
+         }
+         aegp::by_itself(aegp::asked);
+@@ -321,7 +322,7 @@ fn tick() -> Next {
+         let open = app::has_window(true);
+         #[cfg(not(any(windows, target_os = "macos")))]
+         let open = true;
+-        general::turn().say(&Reply::MenuWindow(open));
++        general::turn().say(&Reply::MenuWindow(open || aegp::has_hidden_panels()));
+     }
+     let front = bae_in_front() || app::in_front();
+     if FRONT.swap(front, Ordering::Relaxed) != front {

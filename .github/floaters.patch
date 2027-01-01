@@ -1,0 +1,72 @@
+diff --git a/crates/bae-aex-host/src/windows.rs b/crates/bae-aex-host/src/windows.rs
+index 0fee745be5a..6839d16f41e 100644
+--- a/crates/bae-aex-host/src/windows.rs
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -237,6 +237,8 @@ fn changed() {
+ /// Host UI changes. Runners send only the part that changed.
+ #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+ pub enum Panel {
++    /// Toggle floating palettes. The flag includes the Tools palette.
++    ToggleFloaters(bool),
+     /// Redraw the open effect controls and picture overlays after rendering.
+     Refresh,
+     /// Replace the lines in Info.
+@@ -254,6 +256,8 @@ pub enum Panel {
+ /// Coalesce writes from different callbacks before a panel's next frame.
+ #[derive(Default)]
+ pub struct Notices {
++    /// Toggle ordinary palettes and Tools independently, modulo two.
++    pub floaters: [bool; 2],
+     /// One or more renderers requested a redraw.
+     pub refresh: bool,
+     /// Replacement text, if any.
+@@ -271,6 +275,10 @@ pub struct Notices {
+ impl Notices {
+     fn record(&mut self, update: Panel) {
+         match update {
++            Panel::ToggleFloaters(tools) => {
++                self.floaters[0] ^= true;
++                self.floaters[1] ^= tools;
++            }
+             Panel::Refresh => self.refresh = true,
+             Panel::Lines(lines) => {
+                 self.lines = Some(lines);
+@@ -323,6 +331,18 @@ pub fn notices() -> Option<Notices> {
+     pending.take()
+ }
+ 
++#[test]
++fn palette_toggles_preserve_tools_parity() {
++    let mut pending = Notices::default();
++    pending.record(Panel::ToggleFloaters(false));
++    assert_eq!(pending.floaters, [true, false]);
++    pending.record(Panel::ToggleFloaters(true));
++    assert_eq!(pending.floaters, [false, true]);
++    pending.record(Panel::ToggleFloaters(true));
++    pending.record(Panel::ToggleFloaters(false));
++    assert_eq!(pending.floaters, [false, false]);
++}
++
+ #[test]
+ fn refresh_coalesces_without_clearing_an_info_message() {
+     let mut pending = Notices::default();
+diff --git a/crates/bae-aex-runner/src/aegp/application.rs b/crates/bae-aex-runner/src/aegp/application.rs
+index 753c2b1bb41..a1e087fdd54 100644
+--- a/crates/bae-aex-runner/src/aegp/application.rs
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -247,10 +247,11 @@ unsafe extern "C" fn write_log(
+     ok()
+ }
+ 
+-/// AEGP_ShowHideAllFloaters, AEGP_UpdateFontList: BAE's panels stay, and it sees new fonts
+-/// by itself.
+-unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
+-    crate::gaps::not_yet("AEGP_ShowHideAllFloaters");
++/// AEGP_ShowHideAllFloaters toggles palettes. The flag includes Tools.
++unsafe extern "C" fn floaters(tools: ae::A_Boolean) -> ae::A_Err {
++    if !crate::general::panel(bae_aex_host::windows::Panel::ToggleFloaters(tools != 0)) {
++        crate::gaps::not_yet("AEGP_ShowHideAllFloaters without a window host");
++    }
+     ok()
+ }
+ 

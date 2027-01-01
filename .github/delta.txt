@@ -1,0 +1,51 @@
++++ b/crates/bae-aex-host/src/stay.rs
+@@ -25,0 +26,3 @@ pub struct Now {
++++ b/crates/bae-aex-host/src/windows.rs
+@@ -239,0 +240,2 @@ pub enum Panel {
+@@ -256,0 +259,2 @@ pub struct Notices {
+@@ -273,0 +278,4 @@ impl Notices {
+@@ -325,0 +334,12 @@ pub fn notices() -> Option<Notices> {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -26 +26 @@ AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	非渲染命令把颜色传
+@@ -154 +154 @@ field	horiz_offset	part	新建上下文为零，布局后给出控件相对标
++++ b/crates/bae-aex-runner/src/aegp.rs
+@@ -1092 +1092 @@ pub(crate) use menus::{asked, changed, chosen};
++++ b/crates/bae-aex-runner/src/aegp/application.rs
+@@ -250,4 +250,5 @@ unsafe extern "C" fn write_log(
++++ b/crates/bae-aex-runner/src/aegp/panels.rs
+@@ -65,0 +66 @@ struct Panel {
+@@ -105,0 +107 @@ unsafe extern "C" fn register(
+@@ -152,0 +155,6 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+@@ -183,0 +192,5 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
+@@ -217,0 +231,53 @@ unsafe extern "C" fn is_shown(
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -300,0 +301 @@ fn tick() -> Next {
+@@ -324 +325 @@ fn tick() -> Next {
++++ b/crates/bae-aex-runner/tests/stays.rs
+@@ -108,0 +109 @@ impl Trial {
++++ b/crates/bae-aex/src/catalog.rs
+@@ -1319,0 +1320,17 @@ pub(crate) fn drawn_by_bae(
+@@ -1330,3 +1347 @@ fn register(
+@@ -2058,0 +2074,23 @@ mod tests {
++++ b/crates/bae-aex/src/stay.rs
+@@ -314,0 +315 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
+@@ -422,0 +424 @@ pub fn tell(
+@@ -434,0 +437,9 @@ pub fn tell(
++++ b/crates/bae-render/src/input.rs
+@@ -1446,0 +1447,49 @@ mod tests {
++++ b/crates/bae-ui-motion/src/dialogs/mod.rs
+@@ -885,0 +886,6 @@ impl bae_ui::DialogHost for MotionDialogs {
++++ b/crates/bae-ui/src/dock.rs
+@@ -996,0 +997 @@ pub struct Dock {
+@@ -1063,0 +1065 @@ impl Dock {
+@@ -2917,0 +2920,16 @@ impl Dock {
+@@ -2920 +2938,7 @@ impl Dock {
+@@ -4431,0 +4456,24 @@ mod tests {
++++ b/crates/bae-ui/src/panel.rs
+@@ -294,0 +295,2 @@ pub struct PanelRequests {
+@@ -307,0 +310 @@ impl PanelRequests {
+@@ -440,0 +444,8 @@ impl<'a> PanelContext<'a> {
++++ b/crates/bae-ui/src/workbench.rs
+@@ -1233,0 +1234,4 @@ impl Workbench {
++++ b/docs/reference/ae/plugin-interface.tsv
+@@ -1404 +1404 @@
