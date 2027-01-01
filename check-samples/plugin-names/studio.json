@@ -1,0 +1,15 @@
+{
+  "kind": "bae-personal-effect-labels",
+  "schemaVersion": 1,
+  "locale": "zh-CN",
+  "entries": [
+    {
+      "matchName": "CC Light Sweep",
+      "id": 4,
+      "source": "Width",
+      "kind": 10,
+      "value": "扫光宽度",
+      "note": "调节光带的宽窄。"
+    }
+  ]
+}

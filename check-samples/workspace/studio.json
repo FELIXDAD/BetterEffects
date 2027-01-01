@@ -1,0 +1,32 @@
+{
+  "root": {
+    "split": {
+      "axis": "Column",
+      "sizes": [
+        2,
+        1
+      ],
+      "children": [
+        {
+          "frame": {
+            "id": 1,
+            "tabs": [
+              "composition",
+              "project"
+            ],
+            "active": 0
+          }
+        },
+        {
+          "frame": {
+            "id": 2,
+            "tabs": [
+              "timeline"
+            ],
+            "active": 0
+          }
+        }
+      ]
+    }
+  }
+}

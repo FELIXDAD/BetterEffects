@@ -1,0 +1,50 @@
+name: Market checks grants2
+on:
+  push:
+    branches: [tmp/market018-grants2]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_LANG: en
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libvulkan1 >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Previous tool classification must fail the new test
+        run: |
+          git restore --source=HEAD~2 -- crates/bae-market/src/{ask,staged}.rs
+          if cargo test --locked -p bae-market --test installing staged_bspline_pen_needs_approval_before_installation > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          tail -30 "$RUNNER_TEMP/red"
+          grep -q 'staged_bspline_pen_needs_approval_before_installation ... FAILED' "$RUNNER_TEMP/red"
+      - name: Verify the new permission and staging checks
+        if: always() && !cancelled()
+        run: |
+          git restore -- crates/bae-market/src/{ask,staged}.rs
+          cargo test --locked -p bae-market --no-fail-fast --lib --test installing -- ask:: staged:: staged_ --nocapture
+          cargo test --locked -p bae-market --test installing -- --skip staged_
+      - name: Verify the signed catalog, every sample and our own sources
+        if: always() && !cancelled()
+        run: |
+          curl -fsSL --retry 2 -o "$RUNNER_TEMP/physics.baeplugin" 'https://github.com/hymbig666-debug/bae-physics-drop/releases/download/v2.0.0/hymbig666-debug.physics-drop-2.0.0.baeplugin' || echo 'Missing external package'
+          cargo test --locked -p bae-market --test catalog_audit -- --nocapture --test-threads=1
+      - name: Clippy on the release sources
+        if: always() && !cancelled()
+        run: |
+          rm crates/bae-market/tests/catalog_audit.rs
+          cargo clippy --locked -p bae-market --all-targets --no-deps --message-format short -- -D warnings

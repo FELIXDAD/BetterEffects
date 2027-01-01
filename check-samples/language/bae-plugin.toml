@@ -1,0 +1,16 @@
+schema_version = 1
+
+[plugin]
+id = "org.example.data-language"
+version = "1.0.0"
+name = "Studio language"
+api = "1.2"
+host = ">=0.2.18"
+license = "Apache-2.0"
+
+[[data]]
+id = "studio"
+name = "Italiano"
+kind = "language"
+file = "studio.json"
+category = "it"

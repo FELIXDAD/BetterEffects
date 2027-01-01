@@ -1,0 +1,15 @@
+schema_version = 1
+
+[plugin]
+id = "org.example.footage-model"
+version = "1.0.0"
+name = "Triangle"
+api = "1.2"
+host = ">=0.2.18"
+license = "Apache-2.0"
+
+[[data]]
+id = "sample"
+kind = "model"
+name = "Triangle"
+file = "triangle.glb"

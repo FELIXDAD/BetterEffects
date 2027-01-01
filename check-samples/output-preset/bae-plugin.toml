@@ -1,0 +1,15 @@
+schema_version = 1
+
+[plugin]
+id = "org.example.data-output-preset"
+version = "1.0.0"
+name = "Studio output-preset"
+api = "1.2"
+host = ">=0.2.18"
+license = "Apache-2.0"
+
+[[data]]
+id = "studio"
+name = "PNG with alpha"
+kind = "output-preset"
+file = "studio.json"

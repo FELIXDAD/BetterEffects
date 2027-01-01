@@ -1,0 +1,15 @@
+schema_version = 1
+
+[plugin]
+id = "org.example.footage-music"
+version = "1.0.0"
+name = "Four-count cue"
+api = "1.2"
+host = ">=0.2.18"
+license = "Apache-2.0"
+
+[[data]]
+id = "sample"
+kind = "music"
+name = "Four-count cue"
+file = "cue.wav"

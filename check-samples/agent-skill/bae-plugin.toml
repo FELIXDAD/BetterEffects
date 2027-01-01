@@ -1,0 +1,31 @@
+schema_version = 1
+
+[plugin]
+id = "org.example.data-agent-skill"
+version = "1.0.0"
+name = "Studio agent-skill"
+api = "1.2"
+host = ">=0.2.18"
+license = "Apache-2.0"
+
+[permissions]
+project = "write"
+
+[script]
+entry = "main.js"
+
+[[command]]
+id = "count"
+name = "Count"
+implementation = "script"
+entry = "count"
+schema = "input.json"
+agent = "read"
+
+[[command]]
+id = "square"
+name = "Square"
+implementation = "script"
+entry = "square"
+schema = "input.json"
+agent = "write"

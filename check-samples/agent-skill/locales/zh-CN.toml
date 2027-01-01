@@ -1,0 +1,5 @@
+[command.count]
+name = "统计条目数"
+
+[command.square]
+name = "新建方形合成"
