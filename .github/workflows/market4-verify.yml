@@ -1,0 +1,60 @@
+name: Check market PR 4025 with the Windows release
+on:
+  push:
+    branches: [tmp/market4-verify-018]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    env:
+      PYTHONUTF8: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 453224c3f451e5027c884cbdfeec20a0ae3d0317
+      - uses: actions/checkout@v4
+        with:
+          ref: 7c50c587b7e7f6306db91fb7248fecbd3ef4fb89
+          path: incoming
+          sparse-checkout: /market/
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch the full release archive and check its digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "BAE-0.2.18-x86_64-windows.zip"
+          gh release download v0.2.18 -R $env:GITHUB_REPOSITORY -p $zip
+          if ((Get-FileHash $zip).Hash -ne '9405679e0f619a45929f652c21e1f4b72b08591a9c852aaa7bcc24945692a7a8') { throw 'Unexpected release' }
+          python -m zipfile -e $zip official
+          $app = @(Get-ChildItem official -Recurse -Filter bae.exe)
+          if ($app.Length -ne 1) { throw 'No unique executable' }
+          & $app[0].FullName --version
+          "BAE=$($app[0].FullName)" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: python -I -m unittest discover -s tools/market -p 'test_*.py'
+      - run: cargo build --locked -p xtask --features market-skin-review,bae-prefs/skin
+      - name: Validate 23 listings and review all three additions
+        run: |
+          $env:BAE_SKIN_REVIEW = (Resolve-Path target/debug/xtask.exe).Path
+          & $env:BAE_SKIN_REVIEW market --check --dir incoming/market
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I tools/market/check.py --bae "$env:BAE" --market incoming/market --out proof incoming/market/entries/com.loyoi.xfxc.json incoming/market/entries/com.leafchina.yz-depth-pro-2.json incoming/market/entries/org.bae.agent-companions.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-release-review
+          path: proof/skins/
+          retention-days: 2
