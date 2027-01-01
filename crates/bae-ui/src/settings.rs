@@ -778,7 +778,17 @@ impl SettingsDialog {
             child.set_clip_rect(rect.expand(1.0).intersect(ui.clip_rect()));
             child
         };
-        let list = egui::Rect::from_min_size(all.min, vec2(LIST_W, height));
+        let list_w = LIST_W;
+        #[cfg(target_os = "linux")]
+        let list_w = PAGES.iter().fold(list_w, |width, page| {
+            let title = ui.painter().layout_no_wrap(
+                tr(page.title).to_owned(),
+                crate::theme::body(),
+                color::TEXT,
+            );
+            width.max(title.size().x.ceil() + 22.0)
+        });
+        let list = egui::Rect::from_min_size(all.min, vec2(list_w, height));
         ui.painter().rect(
             list,
             4.0,
@@ -786,15 +796,16 @@ impl SettingsDialog {
             egui::Stroke::new(1.0, color::FIELD_BORDER),
             egui::StrokeKind::Inside,
         );
-        let mut pages = part(ui, 1.0, LIST_W - 2.0);
+        let mut pages = part(ui, 1.0, list_w - 2.0);
         pages.spacing_mut().item_spacing.y = 0.0;
         pages.add_space(2.0);
         egui::ScrollArea::vertical()
             .id_salt("pages")
             .auto_shrink([false, false])
             .show(&mut pages, |ui| self.page_list(ui));
-        let content_w = SIZE.x - CONTENT_X - CONTENT_GAP - button_w;
-        let mut page = part(ui, CONTENT_X, content_w);
+        let content_x = CONTENT_X + (list_w - LIST_W);
+        let content_w = SIZE.x - content_x - CONTENT_GAP - button_w;
+        let mut page = part(ui, content_x, content_w);
         egui::ScrollArea::vertical()
             .id_salt(PAGES[self.page].id)
             .auto_shrink([false, false])
@@ -1387,9 +1398,12 @@ impl SettingsDialog {
             Kind::GraphicsCard => {
                 self.label(ui, shown);
                 let current = draft.str(p.key);
-                let automatic = match current.is_empty() {
-                    true => format!("{} - {}", tr("Automatic"), self.graphics_card),
-                    false => tr("Automatic").to_owned(),
+                let automatic = if current.is_empty()
+                    && (!cfg!(target_os = "linux") || !self.graphics_card.is_empty())
+                {
+                    format!("{} - {}", tr("Automatic"), self.graphics_card)
+                } else {
+                    tr("Automatic").to_owned()
                 };
                 let mut names = vec![""];
                 names.extend(self.graphics_cards.iter().map(String::as_str));

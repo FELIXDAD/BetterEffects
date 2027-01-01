@@ -45,8 +45,15 @@ pub(crate) fn name(product: &crate::Product) -> String {
 impl Place {
     /// What is not as BAE's makers packed it, for the log; `None`: it is as they did.
     pub fn changed(&self) -> Option<String> {
-        match Packed::read(&self.root) {
-            Ok(packed) if packed.official => packed.changed(&self.root),
+        let root = &self.root;
+        #[cfg(target_os = "linux")]
+        let mounted = (self.kind == Kind::AppImage)
+            .then(crate::appimage::mounted)
+            .flatten();
+        #[cfg(target_os = "linux")]
+        let root = mounted.as_ref().unwrap_or(root);
+        match Packed::read(root) {
+            Ok(packed) if packed.official => packed.changed(root),
             Ok(_) => Some("packed by somebody else".into()),
             Err(error) => Some(format!("{PACKED}: {error}")),
         }
@@ -56,8 +63,8 @@ impl Place {
     /// BAE may change for certain, and which may be all there is on a disk.
     pub(crate) fn free(&self, name: &str) -> PathBuf {
         let at = match self.kind {
-            Kind::Bundle => self.root.parent().unwrap_or(&self.root),
             Kind::Folder => &self.root,
+            _ => self.root.parent().unwrap_or(&self.root),
         };
         let mut names = std::iter::once(name.to_owned())
             .chain((2..).map(|number: u32| format!("{name} {number}")))
@@ -76,6 +83,14 @@ impl Place {
         }
         fs::create_dir_all(&half)?;
         let note = match self.kind {
+            #[cfg(target_os = "linux")]
+            Kind::AppImage => {
+                fs::copy(
+                    &self.root,
+                    half.join(self.root.file_name().unwrap_or_default()),
+                )?;
+                OF_A_FOLDER
+            }
             Kind::Bundle => {
                 copy_bundle(
                     &self.root,

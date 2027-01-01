@@ -89,6 +89,11 @@ pub const ZH: &[(&str, &str)] = &[
         "Open your .aep directly and keep your AE plug-ins and scripts.",
         "直接打开你的 .aep，AE 的插件和脚本接着用。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Open .aep projects. Native AE plug-ins cannot run on Linux.",
+        "可打开 .aep 工程，Linux 暂不能运行 AE 原生插件。",
+    ),
     ("Version", "版本"),
     ("License", "许可证"),
     ("Runs on", "系统"),
@@ -380,7 +385,11 @@ impl About {
             "Free, open-source software for motion graphics and compositing.",
         ));
         ui.label(what.font(bold(ui, 13.0)).color(color::TEXT_STRONG));
-        let more = tr("Open your .aep directly and keep your AE plug-ins and scripts.");
+        let more = tr(if cfg!(target_os = "linux") {
+            "Open .aep projects. Native AE plug-ins cannot run on Linux."
+        } else {
+            "Open your .aep directly and keep your AE plug-ins and scripts."
+        });
         ui.add(egui::Label::new(more).wrap());
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -401,7 +410,11 @@ impl About {
             if license.on_hover_text(links::LICENSE).clicked() {
                 open(links::LICENSE);
             }
-            let systems = "macOS · Windows";
+            let systems = if cfg!(target_os = "linux") {
+                "Linux · macOS · Windows"
+            } else {
+                "macOS · Windows"
+            };
             badge(ui, tr("Runs on"), systems, systems, Sense::hover());
             self.say_copied(ui, "version");
         });

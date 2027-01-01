@@ -889,7 +889,7 @@ fn what_is_changed_while_a_version_waits_is_not_replaced() {
     let before = contents(&folder);
     let product = Product {
         name: "BAE".into(),
-        version: Version(0, 2, 6),
+        version: Version::new(0, 2, 6),
         releases: vec![releases.url.clone()],
         package: "BAE-{version}.zip".into(),
         inside: None,
@@ -911,7 +911,7 @@ fn what_is_changed_while_a_version_waits_is_not_replaced() {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    let new = Version(0, 2, 7);
+    let new = Version::new(0, 2, 7);
     updater.look(false, true);
     until(Status::OwnCopy(new));
     updater.skip(new);
@@ -931,10 +931,10 @@ fn it_makes_room_while_bae_is_busy() {
     let (computer, releases) = (Computer::new(), Releases::new("v0.2.7"));
     releases.publish(&computer.package("0.2.7", ""), "0.2.7");
     let exe = program(&computer.install("0.2.6"));
-    let new = Version(0, 2, 7);
+    let new = Version::new(0, 2, 7);
     let product = Product {
         name: "BAE".into(),
-        version: Version(0, 2, 6),
+        version: Version::new(0, 2, 6),
         releases: vec![releases.url.clone()],
         package: "BAE-{version}.zip".into(),
         inside: None,
@@ -1003,7 +1003,7 @@ fn another_program_is_never_updated_to_bae() {
             }
             let before = contents(&folder);
             let product = Product {
-                version: Version(0, 1, 0),
+                version: Version::new(0, 1, 0),
                 releases: vec![releases.url.clone()],
                 package: "BAE-{version}.zip".into(),
                 keys: vec![public_key(SEED)],

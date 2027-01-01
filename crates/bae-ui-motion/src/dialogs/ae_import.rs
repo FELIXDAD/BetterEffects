@@ -274,6 +274,9 @@ fn open_warnings(report: &ImportReport) -> Option<String> {
         lines.push(format!("{} ({names})", tr(DISABLED)));
     }
     if !effects.is_empty() {
+        #[cfg(target_os = "linux")]
+        let key = "Linux cannot run AE plug-ins, so {n} effects are skipped with settings preserved ({names}).";
+        #[cfg(not(target_os = "linux"))]
         let key = match (effects.len(), effects.len() > NAMED_EFFECTS) {
             (1, _) => {
                 "This project contains {n} reference to a missing effect. Please install the following effect to restore this reference. ({names})"
@@ -455,6 +458,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "{comps} comps, {layers} layers, {keys} keyframes, {expressions} expressions and {effects} effects opened.",
         "已打开 {comps} 个合成、{layers} 个图层、{keys} 个关键帧、{expressions} 个表达式和 {effects} 个效果。",
     ),
+    #[cfg(target_os = "linux")]
+    (
+        "Linux cannot run AE plug-ins, so {n} effects are skipped with settings preserved ({names}).",
+        "有 {n} 处效果不可用（{names}），Linux 无法运行 AE 插件，已保留插件和参数。",
+    ),
     (
         "This project contains {n} reference to a missing effect. Please install the following effect to restore this reference. ({names})",
         "此项目包含 {n} 个丢失效果的参考。请安装以下效果以恢复此参考。({names})",
@@ -635,4 +643,25 @@ fn disabled_effects_are_not_reported_as_uninstalled() {
     assert!(message.contains("BAE Mint") && message.contains(tr(DISABLED)));
     assert!(!message.contains("Please install"));
     assert!(text(&report).contains(tr(DISABLED)));
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn unavailable_effect_is_named_without_asking_to_install_it() {
+    let report = ImportReport {
+        folder: bae_model::PrimPath::root(),
+        comps: vec![],
+        assets: vec![],
+        counts: Default::default(),
+        changed_footage: vec![],
+        entries: vec![bae_interop_ae::ReportEntry {
+            kind: EntryKind::Effect,
+            location: String::new(),
+            what: "Example Filter".into(),
+            detail: String::new(),
+        }],
+    };
+    let message = open_warnings(&report).unwrap();
+    assert!(message.contains("Linux") && message.contains("Example Filter"));
+    assert!(!message.contains("Please install"));
 }
