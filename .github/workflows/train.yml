@@ -1,0 +1,33 @@
+name: Check About and README on Windows with repository line endings
+'on':
+  push:
+    branches: [tmp/train-qq017-win-buttons]
+permissions: {contents: read}
+defaults:
+  run: {shell: bash}
+env:
+  CARGO_INCREMENTAL: '0'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+    - run: git config --global core.autocrlf false
+    - uses: actions/checkout@v4
+      with: {ref: '33ef84e912621984ff6c93688f624b4f3b45d1c6', persist-credentials: false}
+    - run: |
+        test "$(git rev-parse HEAD)" = "33ef84e912621984ff6c93688f624b4f3b45d1c6"
+        git ls-files --eol apps/bae/src/ui/about.rs crates/bae-platform/src/links.rs
+        rustup toolchain install || rustup show
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-test, save-if: false}
+    - run: |
+        set -eo pipefail
+        cargo fmt -p bae-shell -p bae-platform -- --check
+        cargo test --locked -p bae-platform --lib the_front_page_has_the_same_links 2>&1 | tee readme.log
+        grep 'the_front_page_has_the_same_links ... ok' readme.log
+        cargo test --locked -p bae-shell --lib -- ui::about::tests:: version_line_and_about --test-threads=1 2>&1 | tee buttons.log
+        grep 'test result: ok. 4 passed' buttons.log
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with: {name: qq017-win-buttons, path: '*.log', retention-days: 7}
