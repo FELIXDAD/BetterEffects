@@ -2060,6 +2060,8 @@ pub enum Request {
         /// Supplied only when the mapping changes.
         shm: Option<ShmSpec>,
     },
+    /// Toggle a panel registered by this effect, on its own UI thread.
+    TogglePanel(String),
     /// Parameter index and all its copied keyframes.
     Arbitrary(u32, ArbitraryKeys),
     /// Start a general plug-in in a dedicated file I/O process.
@@ -2255,6 +2257,8 @@ pub enum ItemView {
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    /// Open workspace panels and which has keyboard focus.
+    OpenPanels(Vec<(String, bool)>),
     /// All values converted. A declined conversion is local to the clipboard.
     Arbitrary(Option<ArbitraryKeys>),
     /// The formats in this process, in registration order.
@@ -2776,6 +2780,8 @@ pub struct Runner {
     /// The plug-in file it was started for, if BAE looks for windows of its.
     #[cfg_attr(not(windows), allow(dead_code))]
     plugin: Option<PathBuf>,
+    /// The effect selected by the host. A workspace question supplies no path or index.
+    panel_effect: Option<u32>,
     /// Nobody sees its windows.
     unseen: bool,
     /// [`Self::wants_idle_again`].
@@ -2835,6 +2841,7 @@ impl Runner {
             ("BAE_AEX_ITEM_VIEW", "1"),
             ("BAE_AEX_CHANNEL_TIME", "1"),
             ("BAE_AEX_ITEM_MIX", "1"),
+            ("BAE_AEX_WORKSPACE", "1"),
             ("BAE_AEX_TOOLS", "1"),
         ];
         if plugin.is_some() && cuda.is_none() {
@@ -2942,6 +2949,7 @@ impl Runner {
             cuda_crashed: cuda.map(|plugin| (plugin.to_owned(), cuda_crashed)),
             starting: None,
             plugin: plugin.map(Path::to_owned),
+            panel_effect: None,
             unseen,
             idle_again: false,
             for_user: false,
@@ -3160,6 +3168,7 @@ impl Runner {
         let _turn = within.map(|_| self.turn());
         let instance = dialog.instance;
         self.serves = serves(&plugin, effect);
+        self.panel_effect = (self.plugin.as_ref() == Some(&plugin)).then_some(effect);
         let left_out = self.leaves_out(&dialog.context.kept);
         dialog.context = self.told(instance, &dialog.context);
         dialog.comp = self.told_layers(&dialog.comp);
@@ -3464,6 +3473,15 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Workspace(name, toggle) = question {
+            let state = self
+                .plugin
+                .as_deref()
+                .zip(self.panel_effect)
+                .and_then(|(file, index)| crate::windows::workspace(file, index, name, toggle));
+            self.send(&Request::Answer(Answer::Workspace(state)))?;
+            return Ok(None);
+        }
         if let Asked::Panel(update) = question {
             crate::windows::post(update);
             self.send(&Request::Answer(Answer::Noted))?;
@@ -4020,6 +4038,7 @@ impl Runner {
     /// Loads effect `effect` of `plugin` to render with.
     pub fn load(&mut self, plugin: &Path, effect: u32) -> Result<EffectInfo, RunnerError> {
         self.serves = serves(plugin, effect);
+        self.panel_effect = (self.plugin.as_deref() == Some(plugin)).then_some(effect);
         let request = Request::Load {
             plugin: plugin.to_owned(),
             effect,

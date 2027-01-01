@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 pub enum Question {
     /// A frame command has requested a panel redraw.
     Refresh,
+    /// Ask about or toggle a panel belonging to this runner's effect.
+    Workspace(String, bool),
     /// Read the toolbar or choose an extended suite tool.
     Tool(Option<u8>),
     /// A change to a host panel outside a custom control's event.
@@ -56,6 +58,7 @@ impl Question {
     /// The answer where nothing is known of other plug-ins.
     pub fn unknown(&self) -> Answer {
         match self {
+            Question::Workspace(..) => Answer::Workspace(None),
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::Rendering(_)
             | Question::Refresh
@@ -77,6 +80,8 @@ pub struct Channel(pub String, pub i32, pub i32, pub i32, pub [u32; 2]);
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
+    /// Last visibility and focus reported by the effect's resident process.
+    Workspace(Option<[bool; 2]>),
     /// Active extended tool, if the toolbar was available.
     Tool(Option<u8>),
     /// Channel descriptions or one interleaved plane in a separate mapping.
@@ -169,6 +174,7 @@ impl General {
     /// Answers `question`.
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
+            Question::Workspace(..) => Answer::Workspace(None),
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::Rendering(_)
             | Question::Refresh

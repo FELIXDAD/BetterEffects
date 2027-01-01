@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
 pub use bae_aex_host::stay::{Artisan, Keys, MenuCommand};
-use bae_aex_host::stay::{FileFormat, Now, Resident, Serves, Stays};
+use bae_aex_host::stay::{Choice, FileFormat, Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
 pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
@@ -266,11 +266,37 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
     if effect.is_some() && !command_state(plugin, effect, id).0 {
         return;
     }
+    act(plugin, effect, Choice::Command(id));
+}
+
+type OpenPanels = BTreeMap<u64, Vec<(String, bool)>>;
+static OPEN: Mutex<OpenPanels> = Mutex::new(BTreeMap::new());
+
+fn workspace(plugin: &Path, effect: u32, name: String, toggle: bool) -> Option<[bool; 2]> {
+    if name.is_empty() || name.contains('\0') {
+        return None;
+    }
+    if toggle {
+        return act(plugin, Some(effect), Choice::Panel(name)).then_some([false; 2]);
+    }
+    let bae = BAE.lock();
+    let open = OPEN.lock();
+    let focus = bae
+        .residents
+        .iter()
+        .find(|(_, path, which, _)| path == plugin && *which == Some(effect))
+        .and_then(|(id, ..)| open.get(id))
+        .and_then(|panels| panels.iter().find(|(n, _)| n == &name))
+        .map(|(_, focus)| *focus);
+    Some([focus.is_some(), focus.unwrap_or(false)])
+}
+
+fn act(plugin: &Path, effect: Option<u32>, choice: Choice) -> bool {
     crate::effect::scripts::hurry();
     let mut bae = BAE.lock();
-    if let Some(i) = effect
-        && let Some((_, since)) = bae.usage.get_mut(&(plugin.to_owned(), i))
-    {
+    if let Some(i) = effect {
+        // Panel-only effects have no command to publish at discovery.
+        let (_, since) = bae.usage.entry((plugin.to_owned(), i)).or_default();
         *since = None;
     }
     if let Some((.., resident)) = bae
@@ -278,23 +304,23 @@ pub fn choose_command(plugin: &Path, effect: Option<u32>, id: i32) {
         .iter()
         .find(|(_, path, which, _)| path == plugin && *which == effect)
     {
-        return resident.choose(id);
+        resident.act(choice);
+        return true;
     }
     drop(bae);
     let Some(starts) = STARTS.get().cloned() else {
-        tracing::warn!(
-            id,
-            "AE plug-in command unavailable: plug-in discovery has not started"
-        );
-        return;
+        tracing::warn!("AE plug-in command unavailable: plug-in discovery has not started");
+        return false;
     };
     let path = plugin.to_owned();
     let started = std::thread::Builder::new()
         .name("bae-aex-command".into())
-        .spawn(move || starts.start(path, effect, Some(id)));
+        .spawn(move || starts.start(path, effect, Some(choice)));
     if let Err(e) = started {
         tracing::warn!("an AE plug-in cannot start: {e}");
+        return false;
     }
+    true
 }
 
 /// BAE as the plug-ins see it.
@@ -354,8 +380,7 @@ pub fn menu_usage(used: impl FnOnce() -> std::collections::HashSet<String>) {
             .iter()
             .find(|r| &r.1 == path && r.2 == Some(*index));
         if let Some((.., resident)) = live
-            && !id.is_empty()
-            && !used.contains(id)
+            && (id.is_empty() || !used.contains(id))
         {
             resident.check_menu_window();
         } else {
@@ -757,6 +782,7 @@ pub(crate) fn start(
     notices: &Notices,
     startup: &crate::startup::Startup,
 ) {
+    bae_aex_host::windows::install_workspace(workspace);
     let runner = stamp(runner_exe);
     files.extend(FX_CONSOLE.lock().clone());
     let known = known_files(&files, kept);
@@ -858,7 +884,7 @@ impl Starts {
 
     /// Starts the plug-in file `path`, for its `command` if there is one: it stays if it asks
     /// for idle time, or for its command.
-    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<i32>) {
+    fn start(&self, path: PathBuf, effect: Option<u32>, command: Option<Choice>) {
         /// One at a time: chosen twice, a command starts its plug-in once.
         static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock();
@@ -878,8 +904,8 @@ impl Starts {
                 .iter()
                 .find(|(_, p, which, _)| *p == path && *which == effect);
             if let Some((.., resident)) = there {
-                if let Some(id) = command {
-                    resident.choose(id);
+                if let Some(action) = command {
+                    resident.act(action);
                 }
                 return;
             }
@@ -914,7 +940,8 @@ impl Starts {
         if let Ok(stays) = &stays {
             show(&path, effect, stays.commands.clone());
             if effect.is_some()
-                && command.is_some_and(|id| !stays.commands.iter().any(|c| c.id == id))
+                && let Some(Choice::Command(id)) = &command
+                && !stays.commands.iter().any(|c| c.id == *id)
             {
                 tracing::warn!("AE effect {name} no longer offers the chosen command");
                 return;
@@ -995,8 +1022,8 @@ impl Starts {
         match Resident::new(left, host) {
             Ok(resident) => {
                 resident.tell(bae.now.clone());
-                if let Some(id) = command {
-                    resident.choose(id);
+                if let Some(action) = command {
+                    resident.act(action);
                 }
                 bae.residents.push((number, path, effect, resident));
                 if effect.is_some() {
@@ -1058,6 +1085,14 @@ struct Host {
 }
 
 impl Serves for Host {
+    fn open_panels(&mut self, panels: Vec<(String, bool)>) {
+        if panels.is_empty() {
+            OPEN.lock().remove(&self.number);
+        } else {
+            OPEN.lock().insert(self.number, panels);
+        }
+    }
+
     fn menu_window(&mut self, open: bool) {
         let Some(index) = self.effect else { return };
         let mut bae = BAE.lock();
@@ -1065,6 +1100,7 @@ impl Serves for Host {
             && expired(since, open, Instant::now())
         {
             *since = None;
+            OPEN.lock().remove(&self.number);
             bae.residents.retain(|(n, ..)| *n != self.number);
             tracing::info!("AE effect menu {} unused for 30 s, closing", self.name);
             count_menus(&bae);
@@ -1084,6 +1120,7 @@ impl Serves for Host {
     }
 
     fn ended(self, why: RunnerError) {
+        OPEN.lock().remove(&self.number);
         let owner = {
             let mut bae = BAE.lock();
             bae.residents.retain(|(n, ..)| *n != self.number);

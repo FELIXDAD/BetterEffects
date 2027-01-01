@@ -1094,7 +1094,7 @@ fn progressive() -> ae::FIEL_Label {
         reserved: 0,
     }
 }
-mod panels;
+pub(crate) mod panels;
 mod pictures;
 mod places;
 mod preferences;
