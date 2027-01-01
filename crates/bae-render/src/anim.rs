@@ -1024,7 +1024,12 @@ impl AnimEvaluator {
             // A mask an effect is limited to (Compositing Options > Masks) does not mask,
             // even with the effect switched off (AE 26.2.1).
             let limits = |m: &bae_anim::EvaluatedMask| {
-                l.effects.iter().any(|e| e.mask.as_ref() == Some(&m.path))
+                l.effects.iter().any(|e| {
+                    e.mask.as_ref() == Some(&m.path)
+                        || e.additional_masks
+                            .as_deref()
+                            .is_some_and(|more| more.contains(&m.path))
+                })
             };
             let render_mask = |m: &bae_anim::EvaluatedMask| RenderMask {
                 path: m.path.clone(),
@@ -1050,18 +1055,28 @@ impl AnimEvaluator {
                     mask
                 })
                 .collect();
-            out.effect_limits = l
-                .effects
-                .iter()
-                .filter_map(|e| {
-                    let mask = l.masks.iter().find(|m| Some(&m.path) == e.mask.as_ref());
-                    (mask.is_some() || e.opacity < 1.0).then(|| EffectLimit {
-                        effect: e.path.clone(),
-                        mask: mask.map(render_mask),
-                        opacity: e.opacity as f32,
-                    })
-                })
-                .collect();
+            // Keep each effect's references contiguous, in the order chosen
+            // by the user. Apply its opacity once, after combining coverage.
+            for e in &l.effects {
+                let limit = |mask| EffectLimit {
+                    effect: e.path.clone(),
+                    mask,
+                    opacity: e.opacity as f32,
+                };
+                let before = out.effect_limits.len();
+                for path in e
+                    .mask
+                    .iter()
+                    .chain(e.additional_masks.as_deref().unwrap_or_default())
+                {
+                    if let Some(mask) = l.masks.iter().find(|m| m.path == *path) {
+                        out.effect_limits.push(limit(Some(render_mask(mask))));
+                    }
+                }
+                if before == out.effect_limits.len() && e.opacity < 1.0 {
+                    out.effect_limits.push(limit(None));
+                }
+            }
             out.layer_styles =
                 l.layer_styles
                     .as_ref()
