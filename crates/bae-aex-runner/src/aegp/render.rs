@@ -508,10 +508,12 @@ impl Options {
         wait: bool,
     ) -> Result<Option<ae::AEGP_FrameReceiptH>, ae::A_Err> {
         let format = format_of(self.world).ok_or_else(bad)?;
-        let every = self.downsample[0].max(self.downsample[1]).max(1);
         let straight = self.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
         let frame = super::pictures::collect(format, id, wait)?;
-        Ok(frame.map(|f| f.receipt(format, every, straight, false)))
+        Ok(frame.map(|f| {
+            f.grid(self.downsample)
+                .receipt(format, self.downsample, straight, false)
+        }))
     }
 }
 
@@ -552,9 +554,16 @@ pub(super) unsafe extern "C" fn render_layer(
             scale: o.time.scale,
         };
         let frames = call.dialog.as_ref()?;
-        frames.pixels(time, o.downsample[0].max(1) as u32)
+        frames.pixels(time, super::pictures::factor(o.downsample) as u32)
     });
     if let Some(([width, height], mut pixels)) = before {
+        if o.downsample[0] != o.downsample[1] {
+            let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
+            *out = super::pictures::Drawn::editor([width, height], pixels)
+                .grid(o.downsample)
+                .receipt(format, o.downsample, straight, false);
+            return ok();
+        }
         let mut world = crate::host::World {
             width,
             height,
@@ -581,12 +590,14 @@ pub(super) unsafe extern "C" fn render_layer(
         }
         let of = format!("app.project.layerByID({})", o.layer);
         let time = f64::from(o.time.value) / f64::from(o.time.scale.max(1));
-        let every = o.downsample[0].max(o.downsample[1]);
+        let every = super::pictures::factor(o.downsample);
         let effects = (o.effects != ALL).then_some(o.effects);
         return match super::pictures::drawn(&of, time, every, format, effects) {
             Ok(picture) => {
                 let straight = o.matte == ae::AEGP_MatteMode_STRAIGHT as ae::AEGP_MatteMode;
-                *out = picture.receipt(format, every, straight, false);
+                *out = picture
+                    .grid(o.downsample)
+                    .receipt(format, o.downsample, straight, false);
                 ok()
             }
             Err(e) => e,
