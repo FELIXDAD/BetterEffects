@@ -142,32 +142,8 @@ impl MarketPanel {
         name: &str,
     ) {
         let (id, enabled) = (plugin.id(), plugin.enabled);
-        if self.removing.as_deref() == Some(id) {
-            // (One more click, in the same place: nothing is lost that cannot be had again.)
-            let sure = dialog::pill(ui, tr("Remove"), true, true);
-            let sure = sure.labeled(
-                egui::WidgetType::Button,
-                &format!("{} {name}?", tr("Remove")),
-            );
-            if sure.clicked() {
-                self.removing = None;
-                service.remove(id);
-            }
-            if dialog::pill(ui, tr("Keep"), false, true).clicked() {
-                self.removing = None;
-            }
+        if !plugin.built_in && self.remove_ui(ui, service, id, name, "?") {
             return;
-        }
-        // (What came with BAE is only switched off.)
-        if !plugin.built_in {
-            let remove = dialog::pill(ui, tr("Remove..."), false, true);
-            let remove = remove.labeled(
-                egui::WidgetType::Button,
-                &format!("{} {name}", tr("Remove...")),
-            );
-            if remove.clicked() {
-                self.removing = Some(id.to_owned());
-            }
         }
         let text = if enabled { "Disable" } else { "Enable" };
         let toggle = dialog::pill(ui, tr(text), false, true);
@@ -178,12 +154,17 @@ impl MarketPanel {
     }
 
     /// The button of a plug-in with a template: a new project begins from it.
-    pub(crate) fn begin_ui(&mut self, ui: &mut Ui, plugin: &bae_market::Installed) {
+    pub(crate) fn begin_ui(
+        &mut self,
+        ui: &mut Ui,
+        plugin: &bae_market::Installed,
+        places: &[place::Place],
+    ) {
         if !plugin.enabled || plugin.manifest.templates.is_empty() {
             return;
         }
         let new = |place: &&place::Place| place.button.does.id == bae_ui::action::ids::NEW_PROJECT;
-        if let Some(place) = place::places(plugin).iter().find(new) {
+        if let Some(place) = places.iter().find(new) {
             self.place_button(ui, place);
         }
     }
@@ -295,16 +276,8 @@ fn place_row(ui: &mut Ui, of: &str) -> Ui {
 
 /// What a version may do, in words.
 fn may_ui(ui: &mut Ui, release: &Release) {
-    let line = |ui: &mut Ui, icon: Icon, ink, text: &str| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-            icons::paint(ui.painter(), rect, icon, ink);
-            ui.add(egui::Label::new(text).wrap());
-        });
-    };
     if !has_code(release.level) {
-        line(
+        crate::ask::line(
             ui,
             Icon::Checkmark,
             color::CACHE_GREEN,
@@ -315,18 +288,10 @@ fn may_ui(ui: &mut Ui, release: &Release) {
         return;
     }
     for grant in bae_market::Grant::of_keys(&release.permissions) {
-        let (icon, ink) = match grant.serious {
-            true => (Icon::Alert, dialog_warning()),
-            false => (Icon::Info, color::ICON),
-        };
-        line(ui, icon, ink, &grant.sentence());
+        crate::ask::permission(ui, grant.serious, &grant.sentence());
     }
     let asked = tr("It carries a script. You are asked before it is installed.");
     ui.label(RichText::new(asked).color(color::TEXT_DIM));
-}
-
-fn dialog_warning() -> egui::Color32 {
-    egui::Color32::from_rgb(0xf2, 0x8c, 0x1a)
 }
 
 fn heading(ui: &mut Ui, text: &str) {
