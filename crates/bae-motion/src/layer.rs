@@ -1865,6 +1865,7 @@ pub(crate) fn delete_prims(
 /// Attributes [`SetLayerAttr`] writes: the layer switches, quality,
 /// sampling, label and blending mode.
 pub const LAYER_SWITCH_ATTRS: &[&str] = &[
+    "null_layer",
     "shy",
     "locked",
     "enabled",
@@ -1891,7 +1892,7 @@ pub struct SetLayerAttr;
 pub struct SetLayerAttrParams {
     /// Layers (or project items, for `label`).
     pub layers: Vec<PrimPath>,
-    /// One of the layer switches (`shy`, `locked`, `enabled` = Video,
+    /// One of the layer switches (`null_layer`, `shy`, `locked`, `enabled` = Video,
     /// `effects_enabled` = Effect (fx), `audio_enabled`, `solo`, `collapse_transformation`, `motion_blur`,
     /// `adjustment_layer`, `three_d`, `preserve_transparency`, `guide`,
     /// `environment_layer`), `frame_blending` (`off` / `frame_mix` /
@@ -1940,6 +1941,14 @@ impl Command for SetLayerAttr {
         let mut layers = p.layers;
         for l in &layers {
             tx.stage().require_prim(l)?;
+        }
+        if p.attr == "null_layer" {
+            let on = on.ok_or_else(|| fail("null_layer requires a boolean"))?;
+            ensure_unlocked(tx.stage(), &layers)?;
+            for layer in &layers {
+                set_null(tx, layer, on)?;
+            }
+            return Ok(());
         }
         if p.attr == "solo" && on == Some(true) {
             layers.retain(|l| query::is_on(tx.stage(), l));
@@ -2012,6 +2021,37 @@ impl Command for SetLayerAttr {
         }
         Ok(())
     }
+}
+
+/// Preserve the source and all authored properties while an AV layer is a
+/// null. A newly created null is itself backed by a solid.
+fn set_null(tx: &mut Transaction<'_>, layer: &PrimPath, on: bool) -> Result<(), CommandError> {
+    const ORIGINAL: &str = "null:previous_kind";
+    if !query::is_layer(tx.stage(), layer) {
+        return Err(fail("null_layer requires a layer"));
+    }
+    let kind = query::layer_kind(tx.stage(), layer).ok_or_else(|| fail("missing layer kind"))?;
+    if (kind == "null") == on {
+        return Ok(());
+    }
+    let next = if on {
+        if matches!(kind.as_str(), "light" | "camera") {
+            return Err(fail("a light or camera cannot become a null object"));
+        }
+        set(tx, layer, ORIGINAL, Value::String(kind))?;
+        "null".to_owned()
+    } else {
+        let saved = tx
+            .stage()
+            .prim(layer)
+            .and_then(|v| v.value(ORIGINAL))
+            .and_then(Value::as_str)
+            .unwrap_or("solid")
+            .to_owned();
+        tx.clear_attr(layer, ORIGINAL)?;
+        saved
+    };
+    set(tx, layer, "kind", Value::Enum(next))
 }
 
 /// Whether the switch `attr` of `layer` is on.

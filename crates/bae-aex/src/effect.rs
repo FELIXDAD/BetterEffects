@@ -4642,6 +4642,7 @@ fn layer_facts(
         hide_locked_masks: f.hide_locked_masks,
         time_remap: f.time_remap,
         null: f.null,
+        per_char_3d: f.per_char_3d,
         frame_blending: f.frame_blending.clone(),
         auto_orient: f.auto_orient.clone(),
         quality: f.quality.clone(),

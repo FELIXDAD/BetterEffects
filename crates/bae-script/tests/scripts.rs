@@ -6904,3 +6904,19 @@ fn scriptui_custom_controls_work() {
         ]))
     );
 }
+
+#[test]
+fn an_av_layer_can_be_a_null_and_recover_its_source() {
+    let mut fx = Fx::new();
+    let out = fx.ok(r#"
+        var c=app.project.items.addComp("Layer",64,64,1,1,24);
+        var l=c.layers.addSolid([1,0,0],"A",64,64,1);
+        var id=l.source.id;
+        l.opacity.setValue(67);
+        l.__switch("null_layer",true);
+        var out=[l.nullLayer];
+        l.__switch("null_layer",false);
+        out.push(l.nullLayer,l.source.id===id,l.opacity.value); out
+    "#);
+    assert_eq!(out, norm(json!([true, false, true, 67])));
+}

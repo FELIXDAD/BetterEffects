@@ -261,7 +261,8 @@ const FACTS: &str = "function (l) { if (!l) return ''; var c = l.containingComp;
     return j([l.id, c.id, l.index, l.startTime, l.inPoint, l.outPoint, \
     l.stretch, !!l.adjustmentLayer, !!l.threeDLayer, l.width || 0, l.height || 0, kind, \
     c.time, c.frameRate, c.bgColor, l.enabled, l.solo, l.shy, l.locked, !!l.motionBlur, \
-    l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : []]); }";
+    l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : [], \
+    !!(l instanceof TextLayer && l.threeDPerChar)]); }";
 
 /// A handle to the layer the ExtendScript expression `layer` gives (`c`
 /// is comp `comp` in it, `None` for none); null if it gives no layer. One of the frame that is
@@ -388,6 +389,7 @@ fn read(f: &[Json]) -> Option<IdleLayer> {
         locked: on(18),
         motion_blur: on(19),
         null: on(20),
+        per_char_3d: on(24),
         // AutoOrientType.ALONG_PATH, CAMERA_OR_POINT_OF_INTEREST.
         auto_orient: match num(21).map(|v| v as i64) {
             Some(4213) => "along_path",
