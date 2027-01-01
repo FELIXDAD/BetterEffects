@@ -1,0 +1,48 @@
+name: Skin actorsred2
+on:
+  push:
+    branches: [tmp/skin-018-actorsred2]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          save-if: false
+      - name: Install Linux build dependencies
+        run: |
+          echo "BAE_HOME=$RUNNER_TEMP/BAE" >> "$GITHUB_ENV"
+          echo "BAE_LANG=en" >> "$GITHUB_ENV"
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core libvulkan1 mesa-vulkan-drivers >/dev/null
+      - name: Verify the original failures
+        run: |
+          set -eo pipefail
+          check_red() {
+            local commit=$1 count=$2
+            shift 2
+            git checkout --detach "$commit"
+            if cargo test --locked --config 'profile.dev.package."*".opt-level=0' "$@" --test-threads=1 2>&1 | tee "$RUNNER_TEMP/$commit.txt"; then exit 1; fi
+            grep -F "0 passed; $count failed" "$RUNNER_TEMP/$commit.txt"
+          }
+          check_red bb67072f5b4 1 -p bae-prefs --features skin --lib -- accepts_named_actors
+          check_red c1a3e913b16 1 -p bae-prefs --features skin --lib -- actor_atlas_deduplicates
+          check_red d5619e8c885 2 -p bae-ui --lib -- actor_archive_keeps motion_import_leaves
+          check_red 4f20b3da421 1 -p bae-ui-motion --features bae-gpu/vulkan --lib -- actors_point_at_bar_edges
