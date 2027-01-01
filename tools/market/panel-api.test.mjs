@@ -107,6 +107,38 @@ test("alignment preserves depth and uses each layer's key time", async () => {
         [[10,42,17,-100],[5,42,17,-100]]);
 });
 
+test("sample controls follow the panel language and Stagger still works on API 1.1", async () => {
+    for (const [file, selector, en, zh] of [
+        ["panel-align/align", "x", "Align X", "对齐 X"],
+        ["node-graph/graph", "#apply", "Apply graph", "应用节点图"],
+        ["stagger/stagger", "#move", "Stagger by 0.1 s", "依次错开 0.1 秒"]
+    ]) {
+        const {element, context, load, fire} = page();
+        context.navigator = {language: "en"};
+        load("plugins/examples/" + file + ".js");
+        for (const [language, label] of [["zh-CN", zh], ["en", en]]) {
+            fire("appearanceChanged", {language, colors: {}});
+            assert.equal(element(selector).textContent, label);
+        }
+    }
+
+    const {element, context} = page();
+    const source = readFileSync(new URL("../../plugins/examples/stagger/stagger.js", import.meta.url), "utf8");
+    let edits;
+    vm.runInNewContext(source, {
+        document: context.document,
+        navigator: {language: "zh-CN"},
+        bae: {
+            on(name) { assert.equal(name, "projectChanged"); },
+            query: async () => ({layers: ["/a", "/b", "/c"]}),
+            run(steps) { edits = steps; }
+        }
+    });
+    assert.equal(element("#move").textContent, "依次错开 0.1 秒");
+    await element("#move").onclick();
+    assert.deepEqual(Array.from(edits, s => s.params.delta), [context.bae.SECOND / 10, context.bae.SECOND / 5]);
+});
+
 test("node graph saves a relative connection, restores it, and selects input ports", async () => {
     const {element, context, load, calls, fire} = page();
     let graph;

@@ -1,7 +1,16 @@
 const move = document.querySelector("#move");
 const statusLine = document.querySelector("output");
-const zh = navigator.language.startsWith("zh");
-move.textContent = zh ? "依次错开 0.1 秒" : "Stagger by 0.1 s";
+let zh;
+function setLanguage(language) {
+    zh = language.startsWith("zh");
+    move.textContent = zh ? "依次错开 0.1 秒" : "Stagger by 0.1 s";
+    statusLine.textContent = "";
+}
+setLanguage(navigator.language);
+// API 1.1 hosts only have the browser language and projectChanged.
+if (typeof bae.appearance === "function") {
+    bae.on("appearanceChanged", ({language}) => setLanguage(language));
+}
 bae.on("projectChanged", () => statusLine.textContent = zh ? "工程已更改" : "Project changed");
 move.onclick = async () => {
     try {
