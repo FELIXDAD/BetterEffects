@@ -37,10 +37,14 @@ def summary(tag):
         cols=line.split(",")
         if cols[0]=="FXC":pending.append(float(cols[1]))
         if cols[0]=="COMPILE":
-            assert len(pending)==1,(cols,pending)
+            if not rows and len(pending)>1:
+                print("Device initialization",pending[:-1]);pending=pending[-1:]
+            assert len(pending)<=1,(cols,pending)
             module,pipeline=map(float,cols[3:])
-            rows.append([*cols[1:3],module,pending.pop(),pipeline,module+pipeline])
-    assert len(rows)==170 and not pending
+            fxc=pending.pop() if pending else 0.
+            assert fxc<=pipeline
+            rows.append([*cols[1:3],module,fxc,pipeline,module+pipeline])
+    assert len(rows)==(93 if tag=="reused" else 170) and not pending
     totals=[sum(col) for col in list(zip(*rows))[2:]]
     with (root/(tag+".csv")).open("w",newline="") as file:
         w=csv.writer(file)
@@ -52,7 +56,7 @@ def summary(tag):
     import numpy as np
     y,x=np.indices((1080,1920))
     for f in (0,1):
-        m=np.unpackbits(np.fromfile(root/tag/f"f{f}.bin",dtype="u1"),bitorder="little").reshape(x.shape)
+        m=np.unpackbits(np.fromfile(root/tag/f"f{f}.bin",dtype="u1"),bitorder="big").reshape(x.shape)
         xx=(x+.5)*512/1920-.5-202-f*10
         yy=(y+.5)*512/1080-.5-264
         ideal=(xx**2*4+yy**2*2<39000) | ((xx-65)**2+(yy+104)**2<2700)
