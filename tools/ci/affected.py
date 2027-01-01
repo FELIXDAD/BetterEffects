@@ -15,8 +15,9 @@ string literal (`include_str!("../../../docs/ui/ae-commands.md")`, a test readin
 Reverse dependencies come from `cargo metadata --no-deps` (normal, dev and build
 dependencies between workspace members).
 
-It also says which jobs do the testing: one, or three when the effects' tests are among
-them, which take one machine about an hour with the rest. See docs/spec/ci.md.
+It also says which jobs do the testing. Effect unit tests have a job of
+their own so a long shader warm-up cannot hold up the integration tests.
+See docs/spec/ci.md.
 """
 
 from __future__ import annotations
@@ -153,11 +154,13 @@ def parts(mode: str, packages: list[str], effect_tests: list[str]) -> list[dict]
     slow = [t for t in effect_tests if t in SLOW_EFFECT_TESTS]
     others = [t for t in effect_tests if t not in SLOW_EFFECT_TESTS]
     effects = [
-        f"-p {EFFECTS} " + " ".join(f"--test {t}" for t in slow),
-        f"-p {EFFECTS} --lib " + " ".join(f"--test {t}" for t in others) + f"\n-p {EFFECTS} --doc",
+        f"-p {EFFECTS} " + " ".join(f"--test {t}" for t in group)
+        for group in (slow, others)
+        if group
     ]
+    effects.append(f"-p {EFFECTS} --lib\n-p {EFFECTS} --doc")
     done = [
-        {"name": f"{PART}, effects {i + 1} of 2", "tests": tests, "clippy": False}
+        {"name": f"{PART}, effects {i + 1} of {len(effects)}", "tests": tests, "clippy": False}
         for i, tests in enumerate(effects)
     ]
     rest = f"--workspace --exclude {EFFECTS}" if full else " ".join(f"-p {p}" for p in packages if p != EFFECTS)

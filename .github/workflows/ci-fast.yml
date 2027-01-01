@@ -5,7 +5,7 @@
 # on them (tools/ci/affected.py, from `cargo metadata`), without bae's acceptance suite.
 # Root manifests, the lockfile, the
 # toolchain, CI, xtask and vendored crates fall back to the whole workspace. With the
-# effects' tests it is three jobs at once (one took about an hour); a PR that
+# effects' tests it is four jobs at once (the shader warm-up has its own job); a PR that
 # touches no crate (docs) builds nothing and still reports success. Target: about five
 # minutes. The full tier (ci.yml) runs the rest once the PR carries `merge-ready`.
 #
@@ -68,7 +68,7 @@ jobs:
         run: python3 tools/ci/affected.py --github ${{ github.event_name != 'pull_request' && '--full' || '' }}
 
   fast:
-    # One part, "Windows x64", or three (tools/ci/affected.py).
+    # One part, "Windows x64", or four (tools/ci/affected.py).
     name: fast / ${{ matrix.part.name }}
     needs: changes
     # macOS runs only in the full tier (ci.yml): hosted macOS runners are scarce and

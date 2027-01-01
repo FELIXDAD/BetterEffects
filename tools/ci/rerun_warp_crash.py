@@ -31,6 +31,14 @@ def name(program):
 
 def run(command, call=subprocess.call):
     """The exit code of `command`."""
+    # On WARP the full effect warm-up can stall when unit tests draw on the
+    # same device at the same time. Leave its own two compiler threads alone.
+    if (
+        re.fullmatch(r"bae_effects(?:-[0-9a-f]{16})?", PureWindowsPath(command[0]).stem)
+        and "RUST_TEST_THREADS" not in os.environ
+        and not any(arg.split("=", 1)[0] == "--test-threads" for arg in command[1:])
+    ):
+        command = [*command, "--test-threads=1"]
     code = call(command)
     if code & 0xFFFFFFFF == ACCESS_VIOLATION:
         # GitHub only reads an annotation at the start of a line, and the crash
