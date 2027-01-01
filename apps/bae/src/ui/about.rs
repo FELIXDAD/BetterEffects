@@ -664,13 +664,18 @@ mod tests {
             for (index, group) in links::QQ_GROUPS.iter().enumerate() {
                 let mut about = About::default();
                 let mut h = egui_kittest::Harness::builder()
-                    .with_size(vec2(width, GROUP_HEIGHT))
+                    .with_size(vec2(width + 32.0, GROUP_HEIGHT + 32.0))
                     .with_pixels_per_point(scale)
-                    .build_ui(move |ui| {
-                        if !bae_ui::testing::first_pass_installs_fonts(ui.ctx()) {
-                            about.group(ui, width, index, group);
-                        }
-                    });
+                    .build_ui_state(
+                        move |ui, edge: &mut f32| {
+                            if !bae_ui::testing::first_pass_installs_fonts(ui.ctx()) {
+                                // The test panel itself has an outer margin.
+                                *edge = ui.next_widget_position().x + width;
+                                about.group(ui, width, index, group);
+                            }
+                        },
+                        0.0,
+                    );
                 h.run();
                 let title = h
                     .output()
@@ -683,9 +688,10 @@ mod tests {
                     .expect("group title");
                 assert!(!title.galley.elided);
                 let right = title.pos.x + title.galley.size().x;
+                let edge = *h.state();
                 assert!(
-                    right <= width - 3.0,
-                    "{scale}x: right edge {right} of {width}"
+                    right <= edge - 3.0,
+                    "{scale}x: right edge {right} of {edge}"
                 );
             }
         }

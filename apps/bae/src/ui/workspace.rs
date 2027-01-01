@@ -1952,7 +1952,7 @@ fn home_keeps_the_native_window_rect_and_clears_the_linux_menu() {
             )),
             ..Default::default()
         };
-        let _ = ctx.run_ui(raw, |ui| {
+        let mut out = ctx.run_ui(raw, |ui| {
             let screen = ui.ctx().content_rect();
             assert_eq!(screen.top(), ui.max_rect().top());
             let height = bae_ui::titlebar::height();
@@ -1970,6 +1970,7 @@ fn home_keeps_the_native_window_rect_and_clears_the_linux_menu() {
                 assert_eq!(home_area(&below), expected);
             }
         });
+        out.textures_delta.clear();
     }
 }
 
