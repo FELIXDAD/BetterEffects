@@ -1961,7 +1961,7 @@ impl TimelinePanel {
         let pinch = cfg!(target_os = "macos") && ui.rect_contains_pointer(graph_area);
         let smart = pinch && crate::viewer::smart_zoom(ui.ctx());
         let factor = if pinch {
-            ui.input(|i| i.zoom_delta())
+            ui.input(crate::zoom_input::pinch)
         } else {
             1.0
         } * ALT_WHEEL_ZOOM.powf(notches);

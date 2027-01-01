@@ -298,26 +298,33 @@ pub(crate) fn middle_drag(ui: &Ui, id: egui::Id, area: Rect) -> Vec2 {
     }
 }
 
-/// Points of pixel-precise scrolling that make one wheel notch (Windows and
-/// Linux high-resolution wheels report pixels).
-const POINTS_PER_NOTCH: f32 = 50.0;
-
 /// Read this frame's wheel input. A mouse wheel zooms, twice as fast with
 /// Shift and half as fast with Cmd/Ctrl (AE 26.2); pixel-precise scrolling
 /// pans on macOS (AE 25.3+ trackpads; it zooms with Trackpad Scroll: Zoom;
 /// Shift scrolls sideways) and zooms elsewhere, where it comes from
 /// high-resolution wheels (#571).
 pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
-    ui.input(|i| {
+    let id = ui.make_persistent_id("zoom scroll");
+    let precise = cfg!(target_os = "macos")
+        && ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        ..
+                    }
+                )
+            })
+        });
+    let mut scroll: bae_ui::wheel::ScrollGesture = if precise {
+        ui.data(|d| d.get_temp(id)).unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    let w = ui.input(|i| {
         let mut w = Wheel {
-            pinch: i
-                .events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::Zoom(f) => Some(*f),
-                    _ => None,
-                })
-                .product(),
+            pinch: crate::zoom_input::pinch(i),
             rate: 1.0,
             alt: i.modifiers.alt,
             ..Wheel::default()
@@ -327,11 +334,17 @@ pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
                 unit,
                 delta,
                 modifiers,
-                ..
+                phase,
             } = e
             {
                 // A notch: with Shift macOS turns the wheel sideways.
                 let notch = if delta.y != 0.0 { delta.y } else { delta.x };
+                let amount = if modifiers.command || modifiers.shift {
+                    notch
+                } else {
+                    delta.y
+                };
+                let steps = scroll.notches(*unit, amount, *phase, i.time);
                 match unit {
                     egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page
                         if modifiers.shift || modifiers.command =>
@@ -342,9 +355,9 @@ pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
                         } else {
                             1.0
                         };
-                        w.notches += notch * page;
+                        w.notches += steps * page;
                     }
-                    _ if modifiers.command => w.notches += notch / POINTS_PER_NOTCH,
+                    _ if modifiers.command => w.notches += steps,
                     _ if modifiers.shift => {
                         let lines = if *unit == egui::MouseWheelUnit::Point {
                             1.0
@@ -353,21 +366,24 @@ pub(crate) fn wheel(ui: &Ui, m: Magnification) -> Wheel {
                         };
                         w.pan.x += (delta.x + delta.y) * lines;
                     }
-                    egui::MouseWheelUnit::Point if cfg!(target_os = "macos") => {
-                        if m.trackpad_zooms {
-                            w.notches += delta.y / POINTS_PER_NOTCH;
-                        } else {
-                            w.pan += *delta;
-                        }
+                    egui::MouseWheelUnit::Point
+                        if cfg!(target_os = "macos") && !m.trackpad_zooms =>
+                    {
+                        w.pan += *delta;
                     }
-                    egui::MouseWheelUnit::Point => w.notches += delta.y / POINTS_PER_NOTCH,
-                    egui::MouseWheelUnit::Line => w.notches += delta.y,
+                    egui::MouseWheelUnit::Point | egui::MouseWheelUnit::Line => {
+                        w.notches += steps;
+                    }
                     egui::MouseWheelUnit::Page => w.notches += delta.y * 4.0,
                 }
             }
         }
         w
-    })
+    });
+    if precise {
+        ui.data_mut(|d| d.insert_temp(id, scroll));
+    }
+    w
 }
 /// Magnification change per mouse-wheel notch, in and out (AE 26 Smooth Zoom:
 /// ×9/8 and ×7/8, R1; Shift doubles it, Cmd/Ctrl halves it).
