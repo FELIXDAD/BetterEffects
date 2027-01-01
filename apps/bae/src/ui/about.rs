@@ -53,11 +53,17 @@ pub const PAGE: &str = "about";
 pub const REPORT: &str = "about.report";
 pub const LOGS: &str = "about.logs";
 
-/// The picture of the QQ group, a code to scan: as QQ makes it, in fewer colours. It says
-/// [`links::JOIN_QQ_GROUP`].
-const GROUP: &[u8] = include_bytes!("../../../../assets/about/qq-group-1.png");
-/// Its name where the program does not speak Chinese.
-const GROUP_NAME: &str = "BAE Users Group 1 (in Chinese)";
+/// QQ's original codes in fewer colours, in the order of [`links::QQ_GROUPS`].
+const GROUPS: [(&str, &[u8]); links::QQ_GROUPS.len()] = [
+    (
+        "BAE Users Group 2 (in Chinese)",
+        include_bytes!("../../../../assets/about/qq-group-2.png"),
+    ),
+    (
+        "BAE Users Group 1 (in Chinese)",
+        include_bytes!("../../../../assets/about/qq-group-1.png"),
+    ),
+];
 /// How large it is shown, in points: its own pixels where a point has two.
 const GROUP_SIZE: f32 = 180.0;
 const ICON_SIZE: f32 = 84.0;
@@ -108,14 +114,15 @@ pub const ZH: &[(&str, &str)] = &[
     ),
     ("Video Introduction (in Chinese)", "视频介绍"),
     ("QQ Group", "QQ 群"),
-    (GROUP_NAME, links::QQ_GROUP_NAME),
+    (GROUPS[0].0, links::QQ_GROUPS[0].name),
+    (GROUPS[1].0, links::QQ_GROUPS[1].name),
+    ("Join", "加入"),
     (
         "Scan the code with QQ, or click it.",
         "用 QQ 扫这个码，或者点它。",
     ),
     ("Group number: {number}", "群号：{number}"),
     ("Copy Number", "复制群号"),
-    ("Join the QQ Group", "加入 QQ 群"),
 ];
 
 pub fn page() -> HostPage {
@@ -125,7 +132,7 @@ pub fn page() -> HostPage {
 
 #[derive(Default)]
 struct About {
-    group: Option<TextureHandle>,
+    pictures: [Option<TextureHandle>; GROUPS.len()],
     face: Option<TextureHandle>,
     /// What was copied last, and when.
     copied: Option<(&'static str, f64)>,
@@ -363,18 +370,22 @@ impl About {
             .fill(fill)
             .stroke(line)
             .corner_radius(6.0);
-        frame.inner_margin(12.0).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                self.picture(ui);
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.add_space(34.0);
-                    self.group(ui);
+        for (index, group) in links::QQ_GROUPS.iter().enumerate() {
+            let (name, code) = GROUPS[index];
+            let name = tr(name);
+            frame.inner_margin(12.0).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    Self::picture(ui, &mut self.pictures[index], group, name, code);
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add_space(34.0);
+                        self.group(ui, group, name);
+                    });
                 });
             });
-        });
-        ui.add_space(8.0);
+            ui.add_space(GAP);
+        }
         pressed
     }
 
@@ -453,22 +464,22 @@ impl About {
     }
 
     /// The group's name and number, beside its picture.
-    fn group(&mut self, ui: &mut Ui) {
-        let name = egui::RichText::new(tr(GROUP_NAME)).font(bold(ui, 12.5));
+    fn group(&mut self, ui: &mut Ui, group: &links::QqGroup, name: &str) {
+        let name = egui::RichText::new(name).font(bold(ui, 12.5));
         ui.label(name.color(color::TEXT_STRONG));
         let scan = dim(tr("Scan the code with QQ, or click it."));
         ui.add(egui::Label::new(scan).wrap());
         ui.add_space(4.0);
-        ui.label(tr("Group number: {number}").replace("{number}", links::QQ_GROUP));
+        ui.label(tr("Group number: {number}").replace("{number}", group.number));
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            if dialog::button(ui, tr("Join the QQ Group"), 0.0).clicked() {
-                open(links::JOIN_QQ_GROUP);
+            if dialog::button(ui, tr("Join"), 0.0).clicked() {
+                open(group.join);
             }
             if dialog::button(ui, tr("Copy Number"), 0.0).clicked() {
-                self.copy(ui, "group", links::QQ_GROUP.to_owned());
+                self.copy(ui, group.number, group.number.to_owned());
             }
-            self.say_copied(ui, "group");
+            self.say_copied(ui, group.number);
         });
     }
 
@@ -489,11 +500,17 @@ impl About {
     }
 
     /// The group's picture; a click opens the group in QQ.
-    fn picture(&mut self, ui: &mut Ui) {
-        if self.group.is_none() {
-            let image = decoded(GROUP);
+    fn picture(
+        ui: &mut Ui,
+        texture: &mut Option<TextureHandle>,
+        group: &links::QqGroup,
+        name: &str,
+        code: &[u8],
+    ) {
+        if texture.is_none() {
+            let image = decoded(code);
             let how = egui::TextureOptions::LINEAR;
-            self.group = image.map(|i| ui.ctx().load_texture("bae.about.qq-group", i, how));
+            *texture = image.map(|i| ui.ctx().load_texture(group.number, i, how));
         }
         let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(GROUP_SIZE), Sense::click());
         // (Whole pixels of the screen: a camera reads the dots better.)
@@ -503,8 +520,8 @@ impl About {
             (rect.min.y * ppp).round() / ppp,
         );
         let rect = Rect::from_min_size(corner, rect.size());
-        let resp = resp.labeled(egui::WidgetType::Link, tr(GROUP_NAME));
-        if let Some(texture) = &self.group {
+        let resp = resp.labeled(egui::WidgetType::Link, name);
+        if let Some(texture) = texture {
             let all = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
             ui.painter().image(texture.id(), rect, all, Color32::WHITE);
         }
@@ -512,7 +529,7 @@ impl About {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.clicked() {
-            open(links::JOIN_QQ_GROUP);
+            open(group.join);
         }
     }
 }
@@ -575,7 +592,7 @@ mod tests {
         }
         let mut page = page();
         let mut h = egui_kittest::Harness::builder()
-            .with_size(vec2(600.0, 760.0))
+            .with_size(vec2(600.0, 1050.0))
             .build_ui_state(
                 move |ui, state: &mut State| state.pressed.extend(page(ui)),
                 State::default(),
@@ -594,7 +611,6 @@ mod tests {
                 tr("What's New"),
                 links::github_downloads(Some(bae_platform::VERSION)),
             ),
-            (tr("Join the QQ Group"), links::JOIN_QQ_GROUP.to_owned()),
         ]
         .into_iter()
         .chain(
@@ -623,8 +639,33 @@ mod tests {
         assert!(h.query_by_label(FULL_NAME).is_some());
         assert!(h.query_by_label(tr(INDEPENDENT)).is_some());
         assert!(h.query_by_label(tr("Copied")).is_none());
-        click(&mut h, tr("Copy Number"));
-        assert!(h.query_by_label(tr("Copied")).is_some());
+        for (index, group) in links::QQ_GROUPS.iter().enumerate() {
+            let number = tr("Group number: {number}").replace("{number}", group.number);
+            h.get_by_label(&number);
+            for (label, position) in [(tr(GROUPS[index].0), 0), (tr("Join"), index)] {
+                h.query_all_by_label(label).nth(position).unwrap().click();
+                h.run_steps(3);
+                assert_eq!(
+                    bae_platform::take_launches(),
+                    [Launch::Open(group.join.into())]
+                );
+            }
+            h.query_all_by_label(tr("Copy Number"))
+                .nth(index)
+                .unwrap()
+                .click();
+            let mut copied = Vec::new();
+            for _ in 0..3 {
+                h.step();
+                for command in &h.output().platform_output.commands {
+                    if let egui::OutputCommand::CopyText(text) = command {
+                        copied.push(text.clone());
+                    }
+                }
+            }
+            assert_eq!(copied, [group.number]);
+            h.get_by_label(tr("Copied"));
+        }
     }
 
     /// A picture instead of the ball: it is read once, and small enough.
@@ -632,7 +673,7 @@ mod tests {
     fn there_is_a_place_for_a_face() {
         let mut texture = None;
         let mut h = egui_kittest::Harness::new_ui(move |ui| {
-            face(ui, &mut texture, GROUP);
+            face(ui, &mut texture, GROUPS[0].1);
             assert_eq!(texture.as_ref().map(TextureHandle::size), Some([360, 360]));
         });
         h.run();
@@ -642,11 +683,13 @@ mod tests {
     /// It is there, with its corners cut and its dots light on dark.
     #[test]
     fn the_picture_is_read() {
-        let image = decoded(GROUP).unwrap();
-        assert_eq!(image.size, [360, 360]);
-        assert_eq!(image.pixels[0].a(), 0);
-        let (dark, light) = (image[(180, 20)], image[(62, 25)]);
-        assert!(light.g() > 150 && dark.g() < 60, "{dark:?} {light:?}");
-        assert!(GROUP.len() < 30_000);
+        assert!(GROUPS.iter().map(|(_, code)| code.len()).sum::<usize>() <= 30_000);
+        for (_, code) in GROUPS {
+            let image = decoded(code).unwrap();
+            assert_eq!(image.size, [360, 360]);
+            assert_eq!(image.pixels[0].a(), 0);
+            let (dark, light) = (image[(180, 20)], image[(62, 25)]);
+            assert!(light.g() > 150 && dark.g() < 60, "{dark:?} {light:?}");
+        }
     }
 }
