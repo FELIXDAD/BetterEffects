@@ -219,6 +219,11 @@ impl DecoderDialog {
                 ui.strong(tr(
                     "That did not work. Try again: a download goes on where it stopped.",
                 ));
+                if let Some(page) = bae_platform::links::DOWNLOADS
+                    && bae_ui::widgets::link(ui, tr("rimlight.studio Downloads")).clicked()
+                {
+                    bae_platform::open(std::path::Path::new(page));
+                }
             }
             if !busy {
                 let message = format!(
@@ -238,6 +243,12 @@ impl DecoderDialog {
                 ));
             }
             if let Some(path) = component::directory() {
+                #[cfg(all(windows, target_arch = "x86_64"))]
+                if bae_ui::widgets::link(ui, tr("Download the decoder ZIP from rimlight.studio"))
+                    .clicked()
+                {
+                    bae_platform::open(std::path::Path::new(component::ARCHIVE));
+                }
                 let (folder, files) = match cfg!(windows) {
                     true => (
                         "bin",
@@ -307,6 +318,7 @@ impl DecoderDialog {
             return;
         };
         let have = installing.progress.have() as f64;
+        let (rate, switched) = installing.progress.speed();
         ui.add(egui::ProgressBar::new((have / total) as f32));
         ui.horizontal(|ui| {
             let text = match have >= total {
@@ -316,10 +328,16 @@ impl DecoderDialog {
                     .replace("{total}", &format!("{:.1}", total / MB)),
             };
             ui.label(text);
+            if have < total {
+                ui.label(bae_ui::widgets::download_speed(rate, false));
+            }
             if dialog::pill(ui, tr("Stop the Download"), false, have < total).clicked() {
                 self.cancel();
             }
         });
+        if switched && have < total {
+            ui.label(tr("Switched to the backup server"));
+        }
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]

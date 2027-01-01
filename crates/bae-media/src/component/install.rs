@@ -18,6 +18,10 @@ const URL: &str = concat!(
     "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/",
     "autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",
 );
+pub const ARCHIVE: &str = concat!(
+    "https://rimlight.studio/bae/decoders/",
+    "ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip",
+);
 const LENGTH: u64 = 81_589_449;
 const DIGEST: &str = "ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e";
 const FILES: &[&str] = &[
@@ -54,7 +58,7 @@ fn verify(path: &Path) -> io::Result<()> {
 }
 
 fn unpack(path: &Path, output: &Path) -> io::Result<()> {
-    verify(path)?;
+    // The complete archive passed verify in download::fetch, before any parsing.
     let archive = bae_model::project::open_zip(fs::File::open(path)?);
     let mut archive = archive.map_err(io::Error::other)?;
     fs::create_dir_all(output.join("bin"))?;
@@ -105,6 +109,8 @@ pub fn install(progress: &Progress) -> io::Result<()> {
     let curl = bae_platform::curl::program();
     let source = download::Source {
         url: URL,
+        backup: Some(ARCHIVE),
+        verify,
         protocol: "https",
         length: LENGTH,
     };
@@ -136,7 +142,7 @@ mod tests {
         let file = temp.path().join("invalid.zip");
         fs::write(&file, b"PK").unwrap();
         let output = temp.path().join("ffmpeg");
-        assert!(unpack(&file, &output).is_err());
+        assert!(verify(&file).and_then(|_| unpack(&file, &output)).is_err());
         assert!(!output.exists());
     }
 }
