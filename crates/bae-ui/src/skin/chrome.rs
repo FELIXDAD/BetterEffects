@@ -13,5 +13,5 @@ pub(crate) fn apply(style: SkinStyle) {
 
     // Slider
 
-    // Switch
+    crate::widgets::bind_switch(style);
 }
