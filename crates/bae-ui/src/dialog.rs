@@ -307,12 +307,16 @@ fn show_window_dyn(
             let scrolling = visible != size;
             let row = (scrolling && buttons).then(|| {
                 let mut row = Rect::from_min_size(ui.cursor().min, visible);
-                row.min.y = row.max.y - CONTROL_H;
+                row.min.y = row.max.y - BUTTONS.get().height;
                 row
             });
             ctx.data_mut(|d| d.insert_temp(footer, row));
             let measured = if scrolling {
-                let bottom = if buttons { CONTROL_H + 6. } else { 0. };
+                let bottom = if buttons {
+                    BUTTONS.get().height + 6.
+                } else {
+                    0.
+                };
                 ui.set_min_size(visible);
                 ui.set_max_size(visible);
                 let body = egui::ScrollArea::both()
@@ -320,7 +324,7 @@ fn show_window_dyn(
                     .min_scrolled_height(0.)
                     .min_scrolled_width(0.)
                     .show(ui, add_contents);
-                body.content_size + vec2(0., if buttons { CONTROL_H } else { 0. })
+                body.content_size + vec2(0., if buttons { BUTTONS.get().height } else { 0. })
             } else {
                 add_contents(ui);
                 ui.min_size()
@@ -506,7 +510,7 @@ pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outc
     let mut out = Outcome::None;
     // One row high: a right-to-left layout straight in a vertical one would
     // take all the height the window offers and leave a gap above the row.
-    let row = vec2(ui.available_width(), CONTROL_H);
+    let row = vec2(ui.available_width(), BUTTONS.get().height);
     ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         // Right to left: the first button drawn is the rightmost.
@@ -526,6 +530,108 @@ pub fn button_row(ui: &mut Ui, ok_enabled: bool, ok: &str, cancel: &str) -> Outc
         out = keys(ui.ctx(), ok_enabled);
     }
     out
+}
+
+type PaintButton = fn(&egui::Painter, Rect, &egui::Response, bool, bool) -> Color32;
+
+#[derive(Clone, Copy)]
+pub(crate) struct ButtonStyle {
+    pub height: f32,
+    pub form_height: f32,
+    pub form: PaintButton,
+    pill: PaintButton,
+    square: PaintButton,
+    radius: f32,
+    border: f32,
+}
+
+thread_local! {
+    pub(crate) static BUTTONS: std::cell::Cell<ButtonStyle> = const { std::cell::Cell::new(ButtonStyle {
+        height: CONTROL_H,
+        form_height: crate::form::ROW_H,
+        form: crate::form::classic_button::<false>,
+        pill: classic_pill,
+        square: classic_square,
+        radius: CONTROL_H / 2.0,
+        border: 1.0,
+    }) };
+}
+
+pub(crate) fn bind_buttons(style: crate::skin::SkinStyle) {
+    use crate::skin::Button;
+    let requested = style.parts.control_height.unwrap_or(0.0);
+    // Keep each context's original target as its minimum.
+    let height = requested.max(CONTROL_H);
+    let form_height = requested.max(crate::form::ROW_H);
+    let mut buttons = ButtonStyle {
+        height,
+        form_height,
+        form: if style.custom || style.shape.radius.is_some() {
+            crate::form::classic_button::<true>
+        } else {
+            crate::form::classic_button::<false>
+        },
+        pill: classic_pill,
+        square: classic_square,
+        radius: style.shape.radius.map_or(height / 2.0, f32::from),
+        border: style.shape.border,
+    };
+    if style.parts.button != Button::Classic {
+        let paint: PaintButton = match style.parts.button {
+            Button::Outline => skin_button::<true>,
+            _ => skin_button::<false>,
+        };
+        buttons.form = paint;
+        buttons.pill = paint;
+        buttons.square = paint;
+        buttons.radius = f32::from(style.shape.radius.unwrap_or(3));
+    }
+    BUTTONS.set(buttons);
+}
+
+fn skin_button<const OUTLINE: bool>(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &egui::Response,
+    enabled: bool,
+    primary: bool,
+) -> Color32 {
+    let style = BUTTONS.get();
+    let hot = resp.hovered() || resp.is_pointer_button_down_on();
+    let (fill, ink) = match (enabled, primary, hot) {
+        (false, _, _) => (WELL_DISABLED, TEXT_DISABLED),
+        (true, true, true) => (OK_HOVER, color::ON_ACCENT),
+        (true, true, false) => (OK_FILL, color::ON_ACCENT),
+        (true, false, true) => (color::ROW_SELECTED, color::TEXT_STRONG),
+        (true, false, false) => (color::BUTTON_ON, color::TEXT),
+    };
+    if OUTLINE {
+        let line = if primary && enabled {
+            color::ACCENT
+        } else {
+            ink
+        };
+        let bg = if enabled && hot {
+            color::HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+        p.rect(
+            rect,
+            style.radius,
+            bg,
+            Stroke::new(style.border, line),
+            egui::StrokeKind::Inside,
+        );
+        if enabled {
+            color::TEXT_STRONG
+        } else {
+            TEXT_DISABLED
+        }
+    } else {
+        p.rect_filled(rect, style.radius, fill);
+        ink
+    }
 }
 
 /// AE 26's round dialog button: the default one (OK) solid blue with white
@@ -552,20 +658,32 @@ pub fn pill_width(
     } else {
         Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, CONTROL_H), sense);
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, BUTTONS.get().height), sense);
     let resp = resp.labeled(egui::WidgetType::Button, label);
     if !ui.is_rect_visible(rect) {
         return resp;
     }
     let p = widgets::unfaded(ui);
+    let ink = (BUTTONS.get().pill)(&p, rect, &resp, enabled, default);
+    p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
+    resp
+}
+
+fn classic_pill(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &egui::Response,
+    enabled: bool,
+    default: bool,
+) -> Color32 {
     let hovered = enabled && resp.hovered();
-    let ink = if default {
+    if default {
         let fill = match (enabled, hovered) {
             (false, _) => WELL_DISABLED,
             (true, true) => OK_HOVER,
             (true, false) => OK_FILL,
         };
-        p.rect_filled(rect, CONTROL_H / 2.0, fill);
+        p.rect_filled(rect, BUTTONS.get().radius, fill);
         if enabled {
             color::ON_ACCENT
         } else {
@@ -579,7 +697,7 @@ pub fn pill_width(
         };
         p.rect_stroke(
             rect,
-            CONTROL_H / 2.0,
+            BUTTONS.get().radius,
             Stroke::new(2.0, border),
             egui::StrokeKind::Inside,
         );
@@ -588,9 +706,7 @@ pub fn pill_width(
             (true, true) => color::TEXT_STRONG,
             (true, false) => color::TEXT,
         }
-    };
-    p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
-    resp
+    }
 }
 
 /// AE 26's square-cornered dialog button ("Format Options...", "Edit..."):
@@ -604,21 +720,35 @@ pub fn button(ui: &mut Ui, label: &str, width: f32) -> egui::Response {
     } else {
         (galley.size().x + 24.0).round()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, CONTROL_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, BUTTONS.get().height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, label);
     if ui.is_rect_visible(rect) {
         let p = widgets::unfaded(ui);
-        let ink = if ui.is_enabled() {
-            well(&p, rect, true, resp.hovered(), false)
-        } else {
-            // AE: only its outline.
-            let line = Stroke::new(1.0, WELL_BORDER);
-            p.rect_stroke(rect, WELL_RADIUS, line, egui::StrokeKind::Inside);
-            TEXT_DISABLED
-        };
+        let ink = (BUTTONS.get().square)(&p, rect, &resp, ui.is_enabled(), false);
         p.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, ink);
     }
     resp
+}
+
+fn classic_square(
+    p: &egui::Painter,
+    rect: Rect,
+    resp: &egui::Response,
+    enabled: bool,
+    _: bool,
+) -> Color32 {
+    if enabled {
+        well(p, rect, true, resp.hovered(), false)
+    } else {
+        // AE: only its outline.
+        p.rect_stroke(
+            rect,
+            WELL_RADIUS,
+            Stroke::new(1.0, WELL_BORDER),
+            egui::StrokeKind::Inside,
+        );
+        TEXT_DISABLED
+    }
 }
 
 /// Paints AE's dark well (dropdowns, square buttons) in `rect`; returns the
@@ -777,7 +907,7 @@ fn with_contents<R>(
 /// From here on the `ui`'s rows, dropdowns, numbers and [`name_field`]s are
 /// [`CONTROL_H`] high, as in AE's dialogs (a panel's are lower).
 pub fn tall(ui: &mut Ui) {
-    ui.spacing_mut().interact_size.y = CONTROL_H;
+    ui.spacing_mut().interact_size.y = BUTTONS.get().height;
 }
 
 /// A text field [`CONTROL_H`] high and `width` wide.
@@ -1446,6 +1576,44 @@ fn menu_check(p: &egui::Painter, b: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_button_layout_reserves_the_painted_height_for_forms_and_dialogs() {
+        let ctx = crate::testing::ctx_with_fonts();
+        for kind in [crate::skin::Button::Flat, crate::skin::Button::Outline] {
+            let mut style = crate::skin::SkinStyle::default();
+            style.parts.button = kind;
+            style.parts.control_height = Some(32.0);
+            style.shape.radius = Some(3);
+            style.shape.border = 2.0;
+            theme::with_skin_style(style, || {
+                let mut rects = Vec::new();
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    rects.clear();
+                    rects.push(pill(ui, "OK", true, true).rect);
+                    rects.push(pill(ui, "Cancel", false, true).rect);
+                    rects.push(button(ui, "Edit", 80.0).rect);
+                    rects.push(crate::form::button(ui, "Apply", 80.0).rect);
+                });
+                out.textures_delta.clear();
+                assert!(
+                    rects
+                        .windows(2)
+                        .all(|pair| pair[0].bottom() <= pair[1].top())
+                );
+                for rect in rects {
+                    assert_eq!(rect.height(), 32.0);
+                    assert!(
+                        out.shapes
+                            .iter()
+                            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                        if r.rect == rect && r.corner_radius.nw == 3 &&
+                        (r.stroke.width == 2.0) == (kind == crate::skin::Button::Outline)))
+                    );
+                }
+            });
+        }
+    }
 
     /// One dialog with a swatch-like button, a dropdown, a number, a
     /// single-line and a multi-line text field.
@@ -2124,7 +2292,7 @@ pub fn alert_with_details(
             ui.painter().rect_filled(rule, 0.0, ALERT_RULE);
             ui.add_space(14.0);
             // Keep the title, rule and buttons outside long alert messages.
-            let height = (room.y - 26. - 10. - 1. - 14. - 22. - CONTROL_H).max(0.);
+            let height = (room.y - 26. - 10. - 1. - 14. - 22. - BUTTONS.get().height).max(0.);
             egui::ScrollArea::vertical()
                 .min_scrolled_height(height)
                 .max_height(height)
@@ -2140,7 +2308,7 @@ pub fn alert_with_details(
                 });
             ui.add_space(22.0);
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), CONTROL_H),
+                vec2(ui.available_width(), BUTTONS.get().height),
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing = vec2(ALERT_BUTTON_GAP, 0.0);
@@ -2172,7 +2340,7 @@ pub fn alert_with_details(
 /// ring around it.
 fn alert_button(ui: &mut Ui, label: &str, default: bool) -> egui::Response {
     let (galley, width) = alert_button_galley(ui, label);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, CONTROL_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, BUTTONS.get().height), Sense::click());
     let resp = resp.labeled(egui::WidgetType::Button, label);
     let p = ui.painter();
     let hovered = resp.hovered();
@@ -2182,23 +2350,27 @@ fn alert_button(ui: &mut Ui, label: &str, default: bool) -> egui::Response {
         BUTTON_BORDER
     };
     if default {
-        p.rect_filled(rect, CONTROL_H / 2.0, Color32::from_rgb(0x3a, 0x3a, 0x3a));
+        p.rect_filled(
+            rect,
+            BUTTONS.get().radius,
+            Color32::from_rgb(0x3a, 0x3a, 0x3a),
+        );
         p.rect_stroke(
             rect.expand(2.0),
-            CONTROL_H / 2.0 + 2.0,
+            BUTTONS.get().radius + 2.0,
             Stroke::new(2.0, ALERT_RING),
             egui::StrokeKind::Inside,
         );
         p.rect_stroke(
             rect,
-            CONTROL_H / 2.0,
+            BUTTONS.get().radius,
             Stroke::new(1.5, Color32::WHITE),
             egui::StrokeKind::Inside,
         );
     } else {
         p.rect_stroke(
             rect,
-            CONTROL_H / 2.0,
+            BUTTONS.get().radius,
             Stroke::new(2.0, border),
             egui::StrokeKind::Inside,
         );
