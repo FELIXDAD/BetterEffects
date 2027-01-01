@@ -254,7 +254,7 @@ fn a_drawn_custom_button_paints_and_acts_once() {
         b.onDraw = function (state) {
             var g = this.graphics, path = g.newPath();
             g.ellipsePath(2, 2, 36, 36);
-            var color = state.leftButtonPressed ? [1,0,0] : clicks ? [0,1,0] : [0,0,1];
+            var color = state.leftButtonPressed ? [1,0,0] : (clicks ? [0,1,0] : [0,0,1]);
             g.fillPath(g.newBrush(g.BrushType.SOLID_COLOR, color), path);
             var pen = g.newPen(g.PenType.SOLID_COLOR, [1,1,1], 1);
             g.drawString(clicks + ":" + events.join(","), pen, 40, 8);
