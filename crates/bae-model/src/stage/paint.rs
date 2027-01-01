@@ -69,10 +69,10 @@ fn ops(path: &PrimPath, attr: &str, [data, modes]: Arrays) -> impl Iterator<Item
 
 impl Stroke {
     fn find(&self, data: &[f64]) -> Option<usize> {
-        (0..data.len())
+        (0..data.len().saturating_sub(N - 1))
             .step_by(N)
             .rev()
-            .find(|&at| data[at..].starts_with(&self.tail[0]))
+            .find(|&at| data[at + 3] == self.tail[0][3] && data[at..].starts_with(&self.tail[0]))
     }
 }
 

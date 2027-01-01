@@ -155,8 +155,10 @@ fn check(stage: &Stage, expected: &[i32], edge: bool) {
         let r = (4. + x) * if n == 2 && !edge { -1. } else { 1. };
         let brush = [0., r, x, 25., x, 25., 0., r, x, 25., x + 1., 26.];
         let pos = values[6..]
-            .chunks_exact(12)
-            .position(|v| v == brush)
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .position(|v| *v == brush)
             .expect("missing stroke");
         if !edge {
             let mode = if n == 1 || n == 2 { x } else { 0. };
@@ -324,10 +326,10 @@ fn offline_pressure() {
     assert_eq!(data.len(), 6 * (1 + 300 * 256));
     assert_eq!(modes.len(), 1 + 300 * 256);
     let mut rows = std::collections::BTreeSet::new();
-    for (i, stroke) in data[6..].chunks_exact(256 * 6).enumerate() {
+    for (i, stroke) in data[6..].as_chunks::<{ 256 * 6 }>().0.iter().enumerate() {
         let y = stroke[3] as i32;
         assert!(rows.insert(y));
-        for (j, seg) in stroke.chunks_exact(6).enumerate() {
+        for (j, seg) in stroke.as_chunks::<6>().0.iter().enumerate() {
             assert_eq!(seg[3], f64::from(y));
             assert_eq!(seg[4], (j + 30) as f64);
             assert_eq!(modes[1 + i * 256 + j], if y < 170 { 2. } else { 1. });
