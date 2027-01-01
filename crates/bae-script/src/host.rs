@@ -1194,6 +1194,7 @@ impl RunState<'_, '_, '_> {
             _ if self.is_layer_param(path, attr) => ("LAYER_INDEX", false),
             _ if self.is_path_param(path, attr) => ("MASK_INDEX", false),
             None => ("NO_VALUE", false),
+            Some(Value::Time(_)) if attr == "time_remap" => ("OneD", true),
             Some(Value::Float(_) | Value::FloatList(_)) => ("OneD", true),
             Some(Value::Int(_) | Value::Bool(_) | Value::Enum(_)) => ("OneD", false),
             Some(Value::Vec2(_)) => (if spatial { "TwoD_SPATIAL" } else { "TwoD" }, true),
