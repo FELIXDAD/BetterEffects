@@ -4470,6 +4470,55 @@ mod tests {
     }
 
     #[test]
+    fn stacked_panel_handles_resize_only_their_panel_and_survive_layout_restore() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let frame = Frame::new(&["short", "long", "closed"])
+            .stacked(Some(180.0))
+            .multi(&["short", "long"]);
+        let mut dock = Dock::new(Node::frame(frame));
+        let rect = |name| {
+            panel_areas(&ctx)
+                .into_iter()
+                .find(|a| a.panel.as_str() == name)
+                .unwrap()
+                .rect
+        };
+        let resize = |dock: &mut Dock, name, delta| {
+            let from = rect(name).center_bottom();
+            let to = from + vec2(0.0, delta);
+            run(&ctx, dock, vec![Event::PointerMoved(from)]);
+            run(&ctx, dock, vec![press(from, true)]);
+            run(&ctx, dock, vec![Event::PointerMoved(to)]);
+            run(&ctx, dock, vec![press(to, false)]);
+            run(&ctx, dock, Vec::new());
+        };
+        let heights = || [rect("short").height(), rect("long").height()];
+        run(&ctx, &mut dock, Vec::new());
+        // Older layouts have a single default for the whole stack.
+        assert_eq!(heights(), [180.0, 180.0]);
+        resize(&mut dock, "short", -120.0);
+        assert_eq!(heights(), [60.0, 180.0]);
+        resize(&mut dock, "long", 80.0);
+        assert_eq!(heights(), [60.0, 260.0]);
+
+        let id = dock.frame_of(&"short".into()).unwrap();
+        dock.frame_mut(id).unwrap().collapse(0);
+        run(&ctx, &mut dock, Vec::new());
+        assert_eq!(rect("long").height(), 260.0);
+        dock.frame_mut(id).unwrap().activate(0);
+        run(&ctx, &mut dock, Vec::new());
+        assert_eq!(heights(), [60.0, 260.0]);
+        let mut restored = Dock::from_layout(Layout::from_json(&dock.layout.to_json()).unwrap());
+        run(&ctx, &mut restored, Vec::new());
+        assert_eq!(heights(), [60.0, 260.0]);
+        // A tab's saved height belongs to its id, not its index in the stack.
+        let id = restored.frame_of(&"short".into()).unwrap();
+        restored.frame_mut(id).unwrap().tabs.swap(0, 1);
+        run(&ctx, &mut restored, Vec::new());
+        assert_eq!(heights(), [60.0, 260.0]);
+    }
+
+    #[test]
     fn dragging_a_splitter_resizes() {
         let ctx = crate::testing::ctx_with_fonts();
         let mut dock = Dock::new(ae_default());
