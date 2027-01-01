@@ -430,9 +430,15 @@ pub(super) unsafe extern "C" fn remove_mask(
     id: ae::AEGP_MaskIDVal,
 ) -> ae::A_Err {
     let body = format!(
-        "var r = {REFS}; for (var i=1;i<=r.numProperties;i++) {{ var m=r.property(i); if(m.property(1).value === {id}) {{ m.remove(); break; }} }}"
+        "var r = {REFS}; for (var i=1;i<=r.numProperties;i++) {{ var m=r.property(i); if(m.property(1).value === {id}) {{ m.remove(); return String(i); }} }} return '0';"
     );
-    done(changed_effect(effect).and_then(|n| on_effect(n, &body).map(drop)))
+    done(changed_effect(effect).and_then(|number| {
+        let removed = count(on_effect(number, &body))?;
+        if removed > 0 {
+            super::streams::invalidate_mask_streams(number, MASK_SLOT | (removed - 1));
+        }
+        Ok(())
+    }))
 }
 
 /// AEGP_SetEffectMask.
@@ -588,6 +594,89 @@ mod tests {
     use crate::aegp::script::{item_handle, with_idle};
 
     #[test]
+    fn removing_an_earlier_mask_rejects_stale_streams_even_after_slot_reuse() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut count = 0;
+        let mut script = |source: &str| {
+            if source.contains("r.addProperty(") {
+                count += 1;
+                return Ok((count - 1).to_string());
+            }
+            if source.contains("m.remove()") {
+                if source.contains("=== 99)") {
+                    return Ok("0".into());
+                }
+                count -= 1;
+                return Ok("1".into());
+            }
+            if source.contains("p.propertyValueType") {
+                return Ok("10".into());
+            }
+            if source.contains("p.valueAtTime") {
+                return Ok("[1]".into());
+            }
+            bae(source)
+        };
+        with_idle(Some(comp()), 1, &mut script, || {
+            let fx = handle(7, 1, "Mask Probe");
+            let mut first = std::ptr::null_mut();
+            let mut next = std::ptr::null_mut();
+            let mut copy = std::ptr::null_mut();
+            let mut new = std::ptr::null_mut();
+            let slot = |name| {
+                function(
+                    ae::kAEGPStreamSuite,
+                    ae::kAEGPStreamSuiteVersion5 as i32,
+                    name,
+                )
+            };
+            type S = ae::AEGP_StreamRefH;
+            // SAFETY: the suite signatures and local outputs match. Stale
+            // stream handles still belong to the caller until disposal.
+            unsafe {
+                let kind: unsafe extern "C" fn(S, *mut ae::AEGP_StreamType) -> ae::A_Err =
+                    std::mem::transmute(slot("AEGP_GetStreamType"));
+                let duplicate: unsafe extern "C" fn(ae::AEGP_PluginID, S, *mut S) -> ae::A_Err =
+                    std::mem::transmute(slot("AEGP_DuplicateStreamRef"));
+                let read: unsafe extern "C" fn(
+                    ae::AEGP_PluginID,
+                    S,
+                    ae::AEGP_LTimeMode,
+                    *const ae::A_Time,
+                    ae::A_Boolean,
+                    *mut ae::AEGP_StreamValue2,
+                ) -> ae::A_Err = std::mem::transmute(slot("AEGP_GetNewStreamValue"));
+                let dispose: unsafe extern "C" fn(S) -> ae::A_Err =
+                    std::mem::transmute(slot("AEGP_DisposeStream"));
+                let time = ae::A_Time { value: 0, scale: 1 };
+                let mode = ae::AEGP_LTimeMode_CompTime as ae::AEGP_LTimeMode;
+                let mut value = std::mem::zeroed();
+                let mut ty = 0;
+                assert_eq!(add_mask(fx, 2, &mut first), ok());
+                assert_eq!(add_mask(fx, 1, &mut next), ok());
+                assert_eq!(duplicate(0, next, &mut copy), ok());
+                assert_eq!(remove_mask(fx, 99), ok());
+                assert_eq!(kind(next, &mut ty), ok());
+                assert_eq!(ty, ae::AEGP_StreamType_MASK_ID as ae::AEGP_StreamType);
+                assert_eq!(remove_mask(fx, 2), ok());
+                assert_eq!(
+                    read(0, next, mode, &time, 0, &mut value),
+                    ae::A_Err_PARAMETER as ae::A_Err
+                );
+                assert_eq!(add_mask(fx, 2, &mut new), ok());
+                for old in [first, next, copy] {
+                    assert_eq!(kind(old, &mut ty), ae::A_Err_PARAMETER as ae::A_Err);
+                    assert_eq!(dispose(old), ok());
+                }
+                assert_eq!(kind(new, &mut ty), ok());
+                assert_eq!(dispose(new), ok());
+            }
+        });
+    }
+
+    #[test]
     fn effect_mask_streams_address_the_second_reference_after_replacement() {
         let _one = crate::host::ONE_CALL
             .lock()
@@ -601,10 +690,11 @@ mod tests {
                 "10"
             } else if source.contains("r.property(2).property(1)") && source.contains("p.valueAtTime") {
                 "[2]"
-            } else if source.contains("r.numProperties > 1") || source.contains("return String(e.property('ADBE Effect Built In Params').property(1).numProperties)") {
+            } else if source.contains("r.numProperties > 1")
+                || source.contains("return String(e.property('ADBE Effect Built In Params').property(1).numProperties)")
+                || source.contains("m.remove()")
+            {
                 "2"
-            } else if source.contains("m.remove()") {
-                ""
             } else {
                 return bae(source);
             };

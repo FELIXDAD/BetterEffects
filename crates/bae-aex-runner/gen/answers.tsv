@@ -96,8 +96,8 @@ callback	end_sampling	part	校验参数块，透明边缘同步返回，待核�
 callback	checkin_layer_pixels	nothing	
 AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。人工切换后的插件读回待核
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。人工切换后的插件读回待核
-AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回可读写的引用流。删除后旧流的身份待核
-AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后旧流的身份待核
+AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
+AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
 AEGP Render Options Suite	AEGP_SetFieldRender	part	按缩采样后整图行号选择上下场，再裁区域，另一场透明。等待 AE 各行实测
 AEGP Render Options Suite	AEGP_GetFieldRender	part	按缩采样后整图行号选择上下场，再裁区域，另一场透明。等待 AE 各行实测
 AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
