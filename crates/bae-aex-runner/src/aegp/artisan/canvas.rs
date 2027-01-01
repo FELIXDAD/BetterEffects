@@ -27,6 +27,7 @@ use receipts::*;
 
 struct Canvas {
     window: ae::AEGP_PlatformWindowRef,
+    private: Option<query::Private>,
     keys: Vec<ae::AEGP_RenderLayerContextH>,
     pictures: Option<Pictures>,
     query: Option<Box<bae_aex_host::canvas::Transform>>,
@@ -46,6 +47,7 @@ impl Scope {
     pub(super) fn install(scene: Scene, pictures: Option<Pictures>) -> Self {
         Self(CURRENT.replace(Some(Canvas {
             window: std::ptr::null_mut(),
+            private: None,
             keys: (0..scene.layers.len()).map(|_| super::token()).collect(),
             pictures,
             query: None,

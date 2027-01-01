@@ -400,6 +400,65 @@ unsafe extern "C" fn end(
     0
 }
 
+unsafe fn inspect_window(
+    io: &ae::AEGP_QueryXformSuite2,
+    q: ae::PR_QueryContextH,
+    kind: u32,
+) -> i32 {
+    // SAFETY: all outputs are writable and the private marker outlives the session.
+    unsafe {
+        let marker = (&raw const VIEW).cast_mut().cast();
+        let mut window = null_mut();
+        let code = slot!(io.AEGP_QueryWindowRef)(q, &mut window);
+        event("view", "Window", code, number(window));
+        if code != 0 || window.is_null() {
+            return BAD;
+        }
+        let mut previous = null_mut();
+        let get = slot!(io.AEGP_QueryGetData)(q, 0, &mut previous);
+        event("view", "GetData", get, number(previous));
+        let set = slot!(io.AEGP_QuerySetData)(q, 0, marker);
+        event("view", "SetData", set, number(marker));
+        if get != 0 || set != 0 {
+            return BAD;
+        }
+        let mut same = null_mut();
+        if slot!(io.AEGP_QueryGetData)(q, 0, &mut same) != 0 || same != marker {
+            return BAD;
+        }
+        if kind == ae::PR_QueryType_INTERACTIVE_WINDOW_CLEAR as u32 {
+            let mut bounds = std::mem::zeroed();
+            let code = slot!(io.AEGP_QueryWindowClear)(q, &mut same, &mut bounds);
+            event(
+                "view",
+                "Clear",
+                code,
+                format!("{} {bounds:?}", number(same)),
+            );
+            if same != window {
+                return BAD;
+            }
+            return code;
+        }
+        if kind == ae::PR_QueryType_INTERACTIVE_WINDOW_FROZEN_PROXY as u32 {
+            let mut on = 0;
+            let code = slot!(io.AEGP_QueryFrozenProxy)(q, &mut on);
+            event("view", "Frozen", code, on);
+            return code;
+        }
+        if kind == ae::PR_QueryType_INTERACTIVE_SWAP_BUFFER as u32 {
+            let mut dst = null_mut();
+            let code = slot!(io.AEGP_QuerySwapBuffer)(q, &mut same, &mut dst);
+            event("view", "Swap", code, number(dst));
+            if same != window || dst.is_null() {
+                return BAD;
+            }
+            return code;
+        }
+        0
+    }
+}
+
 unsafe extern "C" fn query(
     p: In,
     g: Global,
@@ -420,6 +479,14 @@ unsafe extern "C" fn query(
         );
         inspect(p, g, i, null_mut(), q);
         if kind != ae::PR_QueryType_TRANSFORM as ae::PR_QueryType {
+            if role == "view" {
+                return suite::<ae::AEGP_QueryXformSuite2>(
+                    (*p).pica_basicP,
+                    ae::kAEGPQueryXformSuite,
+                    4,
+                    |io| inspect_window(io, q, kind),
+                );
+            }
             return 0;
         }
         suite::<ae::AEGP_QueryXformSuite2>((*p).pica_basicP, ae::kAEGPQueryXformSuite, 4, |io| {

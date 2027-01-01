@@ -2338,6 +2338,7 @@ impl Panel for CompositionViewer {
                     size: [area.width(), area.height()].map(|v| (v * px).round().max(1.) as u32),
                     fallow: pasteboard.to_array(),
                     checker: self.checker,
+                    frozen: interacting && self.display.fast == display::Fast::Adaptive,
                     cell: (prefs.checker_size * px).round().max(1.) as u32,
                     colors: prefs.checker_colors.map(|color| color.to_array()),
                     channel,

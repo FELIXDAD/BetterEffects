@@ -46,6 +46,8 @@ pub struct Viewport {
     pub fallow: [u8; 4],
     /// Transparency grid and its two RGBA colors.
     pub checker: bool,
+    /// Keep the previous textures while navigating in adaptive mode.
+    pub frozen: bool,
     /// Square size in viewer pixels.
     pub cell: u32,
     /// Alternating colors.

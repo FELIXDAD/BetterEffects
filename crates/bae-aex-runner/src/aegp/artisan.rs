@@ -32,6 +32,7 @@ struct Context {
     i: Instance,
     r: Render,
     q: Query,
+    kind: ae::PR_QueryType,
     global: Data,
     instance: Data,
     render: Data,
@@ -127,6 +128,7 @@ pub struct Session {
     context: Context,
     window: Option<crate::stay::Window>,
     previous: Option<canvas::Previous>,
+    private: canvas::query::Private,
 }
 
 impl Session {
@@ -161,6 +163,7 @@ impl Session {
             context: c,
             window: None,
             previous: None,
+            private: Default::default(),
         };
         c.i = token();
         let setup = session.renderer.calls.setup_instance_func0;
@@ -250,12 +253,14 @@ impl Session {
     }
 
     /// Issue only the query requested by the caller.
-    pub fn query(&mut self, kind: ae::PR_QueryType) -> i32 {
+    pub fn query(&self, kind: ae::PR_QueryType) -> i32 {
         let Some(ask) = self.renderer.calls.query_func0 else {
             return ae::PF_Err_INVALID_CALLBACK as i32;
         };
+        canvas::query::lend(&self.private);
         let c = Context {
             q: token(),
+            kind,
             ..self.context
         };
         // SAFETY: the query context is published only for this invocation.
@@ -334,10 +339,15 @@ impl Session {
                 return code;
             }
         }
-        let result = visit(&Frame {
+        let frame = Frame {
             session: self,
             context: c,
-        });
+        };
+        let result = if self.window.is_some() && self.renderer.description.query {
+            self.interactive(|| visit(&frame))
+        } else {
+            visit(&frame)
+        };
         if let Some(end) = self.renderer.calls.frame_setdown_func0 {
             // SAFETY: set down this frame's data while both parents live.
             let code = c.enter(|| unsafe {
@@ -384,6 +394,12 @@ impl Drop for Session {
     fn drop(&mut self) {
         let _doing = crate::crash::doing("renderer teardown");
         let mut c = self.context;
+        if let Some(window) = self.window
+            && self.renderer.description.query
+        {
+            let _scope = canvas::query::disposing(window.view());
+            self.query(ae::PR_QueryType_INTERACTIVE_WINDOW_DISPOSE as _);
+        }
         if !c.i.is_null()
             && let Some(stop) = self.renderer.calls.setdown_instance_func0
         {

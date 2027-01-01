@@ -207,3 +207,9 @@ AEGP Canvas Suite	AEGP_GetInteractiveCachedBuffer	part	交互时提供目标和�
 AEGP Canvas Suite	AEGP_GetInteractiveDisplayChannel	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
 AEGP Canvas Suite	AEGP_GetInteractiveExposure	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
 AEGP Canvas Suite	AEGP_GetColorTransform	part	交互时提供目标和上次成功的图、棋盘、通道、曝光及显示变换开关和键。GPU 统一变色，原生变换对象待核对。
+AEGP QueryXform Suite	AEGP_QueryWindowRef	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
+AEGP QueryXform Suite	AEGP_QueryWindowClear	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
+AEGP QueryXform Suite	AEGP_QueryFrozenProxy	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
+AEGP QueryXform Suite	AEGP_QuerySwapBuffer	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
+AEGP QueryXform Suite	AEGP_QueryGetData	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。
+AEGP QueryXform Suite	AEGP_QuerySetData	part	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。

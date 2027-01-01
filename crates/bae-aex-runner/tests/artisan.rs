@@ -99,6 +99,7 @@ fn interactive_scene() -> bae_aex_host::canvas::Draw {
             scale: [1.5f32.to_bits(), 1f32.to_bits()],
             fallow: [11, 22, 33, 255],
             checker: true,
+            frozen: false,
             colors: [[0; 4], [255; 4]],
             cell: 8,
             channel: 4,
