@@ -930,7 +930,10 @@ fn handle_points(
                 Side::In => k.interp_in,
                 Side::Out => k.interp_out,
             };
-            let linear = interp == Interpolation::Linear && p.speed && p.dims == 1;
+            // Time Remap starts with two linear keys. Make both graphs
+            // editable immediately, without changing how either key samples.
+            let show_tangent = p.speed || matches!(k.value, Value::Time(_));
+            let linear = interp == Interpolation::Linear && show_tangent && p.dims == 1;
             if interp != Interpolation::Bezier && !linear {
                 continue;
             }
@@ -957,7 +960,7 @@ fn handle_points(
                 let inf = (e.influence / 100.0).clamp(0.0, 1.0);
                 let dx = span * inf as f32;
                 // Keep a near-zero influence easy to pick separately from its key.
-                let arm = if p.speed && dx.abs() < 10.0 {
+                let arm = if show_tangent && dx.abs() < 10.0 {
                     10.0_f32.copysign(span)
                 } else {
                     dx
