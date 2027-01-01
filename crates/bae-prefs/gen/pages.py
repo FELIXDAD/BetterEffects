@@ -1,6 +1,6 @@
 """Generates crates/bae-prefs/src/pages.rs from R1's AE 26 Preferences data.
 
-    python3 -I crates/bae-prefs/gen/pages.py [docs/reference/ae/ui/preferences-dialog.json]
+    python3 -I crates/bae-prefs/gen/pages.py [--check] [docs/reference/ae/ui/preferences-dialog.json]
 
 Every control becomes an item of `PAGES` (keys are `<page>.<control id>`), and
 every English label with its Chinese text goes into `ZH`. Hand-made adaptations
@@ -8,12 +8,13 @@ every English label with its Chinese text goes into `ZH`. Hand-made adaptations
 dynamic defaults) are listed below.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/reference/ae/ui/preferences-dialog.json"
+SRC = ROOT / "docs/reference/ae/ui/preferences-dialog.json"
 OUT = ROOT / "crates/bae-prefs/src/pages.rs"
 
 # Read-only path displays become path values; their Choose button asks the host.
@@ -537,7 +538,11 @@ def group_items(page, g):
 
 
 def main():
-    data = json.loads(SRC.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="compare without writing")
+    parser.add_argument("source", nargs="?", type=Path, default=SRC)
+    args = parser.parse_args()
+    data = json.loads(args.source.read_text(encoding="utf-8"))
     tr(data["dialog"]["titleEn"], data["dialog"]["titleZh"])
     for b in data["dialog"]["buttons"]:
         tr(b["labelEn"], b["labelZh"])
@@ -607,7 +612,12 @@ def main():
         "];",
         "",
     ]
-    OUT.write_text("\n".join(rs), encoding="utf-8", newline="\n")
+    text = "\n".join(rs)
+    if args.check:
+        if OUT.read_text(encoding="utf-8") != text:
+            sys.exit("Stale pages.rs. Run python3 -I crates/bae-prefs/gen/pages.py")
+        return
+    OUT.write_bytes(text.encode("utf-8"))
     for en, a, b in conflicts:
         print(f"note: {en!r} is {a!r} and also {b!r}; kept the first", file=sys.stderr)
     print(f"wrote {OUT.relative_to(ROOT)}: {len(pages)} pages, {len(zh)} strings")
