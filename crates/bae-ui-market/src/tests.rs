@@ -825,8 +825,8 @@ fn discovered_products_are_virtualized_searchable_and_reversible() {
         reason: str::to_owned,
         change: Box::new(move |request| match request {
             crate::Request::Remove(ids) => products.set_removed(&ids, true),
-            crate::Request::Restore(id) => {
-                let restored = products.set_removed(&[id].into(), false);
+            crate::Request::Restore(ids) => {
+                let restored = products.set_removed(&ids, false);
                 products.publish(&[NATIVE], rows());
                 restored
             }
@@ -867,6 +867,32 @@ fn discovered_products_are_virtualized_searchable_and_reversible() {
     click(&mut h, "Restore Example 990");
     until(&mut h, "restored", |_| list.get().active.len() == 1000);
     assert!(list.get().removed.is_empty());
+
+    // Restore two in one action, then the remaining search results.
+    let ids = (990..1000)
+        .chain([800])
+        .map(|i| format!("effect:{i}"))
+        .collect();
+    assert!(list.set_removed(&ids, true));
+    h.state_mut().panel.search = "Example 99".into();
+    h.step();
+    click(&mut h, "Select Example 990");
+    click(&mut h, "Select Example 991");
+    click(&mut h, "Restore Selected");
+    until(&mut h, "restored selection", |_| {
+        list.get().active.len() == 991
+    });
+    assert!(
+        list.get()
+            .removed
+            .iter()
+            .all(|p| !matches!(p.id.as_str(), "effect:990" | "effect:991"))
+    );
+    click(&mut h, "Restore All");
+    until(&mut h, "restored matching rows", |_| {
+        list.get().active.len() == 999
+    });
+    assert_eq!(list.get().removed[0].id, "effect:800");
 }
 
 #[cfg(target_os = "linux")]
