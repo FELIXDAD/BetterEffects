@@ -248,13 +248,12 @@ impl Frame {
             for panel in plugin.panels() {
                 let key = format!("{prefix}{}", panel.id);
                 let (frame, panel_key) = (self.clone(), key.clone());
-                let kind = PanelKind::new(panel.name.clone(), move |_| {
-                    let trust = Trust::default();
-                    let _ = trust.set(Ok(()));
+                let kind = PanelKind::new(panel.name.clone(), move |spawn| {
                     Box::new(CepPanel {
                         key: panel_key.clone(),
                         frame: frame.clone(),
-                        trust,
+                        restored: spawn.state.is_some(),
+                        source: PanelSource::Web(None),
                         min_size: None,
                         max_size: None,
                     })
@@ -565,10 +564,9 @@ impl Finder {
             let kind = PanelKind::new(title, move |spawn| {
                 Box::new(CepPanel {
                     restored: installed && spawn.state.is_some(),
-                    instance: None,
+                    source: PanelSource::Cep(extensions.clone(), None),
                     key: panel.clone(),
                     frame: frame.clone(),
-                    extensions: extensions.clone(),
                     min_size,
                     max_size,
                 })
@@ -711,14 +709,29 @@ fn check_signatures(bundles: Vec<(Arc<Bundle>, Trust)>) {
     }
 }
 
+/// Keep only a weak identity so unregistering a page can release its resources.
+enum PanelSource {
+    Cep(Arc<Extensions>, Option<std::sync::Weak<Loaded>>),
+    Web(Option<std::sync::Weak<WebPage>>),
+}
+
+fn replaced<T>(last: &mut Option<std::sync::Weak<T>>, current: &Arc<T>) -> bool {
+    if last
+        .as_ref()
+        .is_some_and(|p| std::ptr::eq(p.as_ptr(), Arc::as_ptr(current)))
+    {
+        return false;
+    }
+    last.replace(Arc::downgrade(current)).is_some()
+}
+
 /// A CEP panel: its area, for the WebView the shell puts over it, and its
 /// page's flyout menu at the end of its ☰ menu.
 struct CepPanel {
     restored: bool,
-    instance: Option<std::sync::Weak<Loaded>>,
+    source: PanelSource,
     key: String,
     frame: Arc<Frame>,
-    extensions: Arc<Extensions>,
     /// The manifest's MinSize and MaxSize.
     min_size: Option<egui::Vec2>,
     max_size: Option<egui::Vec2>,
@@ -739,34 +752,42 @@ impl Panel for CepPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
-        let Some(loaded) = self.extensions.by_key(&self.key) else {
-            ui.add(egui::Label::new(tr(GONE)).wrap());
-            return;
+        let trust = match &mut self.source {
+            PanelSource::Web(last) => {
+                let pages = self.frame.pages.lock().unwrap();
+                let Some(page) = pages.get(&self.key) else {
+                    ui.add(egui::Label::new(tr(GONE)).wrap());
+                    return;
+                };
+                self.restored |= replaced(last, page);
+                None
+            }
+            PanelSource::Cep(extensions, last) => {
+                let Some(page) = extensions.by_key(&self.key) else {
+                    ui.add(egui::Label::new(tr(GONE)).wrap());
+                    return;
+                };
+                self.restored |= replaced(last, &page) && page.installed;
+                Some(page.trust.clone())
+            }
         };
-        let current = Arc::downgrade(&loaded);
-        let replaced = self
-            .instance
-            .as_ref()
-            .is_some_and(|old| !old.ptr_eq(&current));
-        if loaded.installed
-            && (self.restored || replaced)
-            && !ui.button(tr("Open Extension")).clicked()
-        {
+        if self.restored && !ui.button(tr("Open Extension")).clicked() {
             return;
         }
         self.restored = false;
-        self.instance = Some(current);
-        match loaded.trust.get() {
-            Some(Ok(())) => {}
-            Some(Err(why)) => {
-                ui.add(egui::Label::new(why.as_str()).wrap());
-                return;
-            }
-            None => {
-                ui.label(tr("Checking the extension’s signature…"));
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(100));
-                return;
+        if let Some(trust) = trust {
+            match trust.get() {
+                Some(Ok(())) => {}
+                Some(Err(why)) => {
+                    ui.add(egui::Label::new(why.as_str()).wrap());
+                    return;
+                }
+                None => {
+                    ui.label(tr("Checking the extension’s signature…"));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(100));
+                    return;
+                }
             }
         }
         if self.frame.ended.lock().unwrap().contains(cx.panel) {

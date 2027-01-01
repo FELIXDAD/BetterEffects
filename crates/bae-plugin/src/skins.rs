@@ -68,9 +68,12 @@ const READ: &[(&str, &[&str])] = &[
         "text",
         &["panel", "surface", "field", "row", "hover", "selected"],
     ),
-    ("text_dim", &["panel", "surface", "field"]),
+    (
+        "text_dim",
+        &["panel", "surface", "field", "row", "hover", "selected"],
+    ),
     ("name_text", &["name_field"]),
-    ("on_accent", &["accent_fill"]),
+    ("on_accent", &["accent_fill", "accent_fill_hover"]),
     ("title_text", &["title_bar"]),
 ];
 
@@ -189,6 +192,17 @@ mod tests {
         assert_eq!(night("[labels]\nred = \"#cc3344\"\n"), "");
         assert!(problems("name = \"Night\"\n").contains("a skin needs [colors]"));
         assert!(problems("[colors").contains("night.toml"));
+    }
+
+    #[test]
+    fn secondary_text_on_a_selected_row_must_be_readable() {
+        let night = include_str!("../../../plugins/market/night-harbor/skins/night-harbor.toml");
+        assert!(hard_to_read(night).is_empty());
+        let dim = "[colors]\ntext_dim = \"#8b9bb8\"\nselected = \"#2d4468\"\n";
+        assert!(matches!(
+            hard_to_read(dim)[..],
+            [("text_dim", "selected", _)]
+        ));
     }
 
     #[test]

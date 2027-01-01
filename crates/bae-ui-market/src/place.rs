@@ -42,7 +42,7 @@ pub(crate) fn of_kind(kind: Kind) -> String {
     match kind {
         Kind::Effect | Kind::AePlugin => way(&["Effect"]),
         Kind::Preset => way(&["Effects & Presets", "Animation Presets"]),
-        Kind::Script => way(&["Animation", "Script Tools"]),
+        Kind::Script => tr("Animation > Script Tools").to_owned(),
         Kind::Template => way(&["File", "New", "From Template"]),
         Kind::AeScript => way(&["File", "Scripts"]),
         Kind::AeExtension => way(&["Window", "Extensions"]),

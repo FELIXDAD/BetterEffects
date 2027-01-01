@@ -33,6 +33,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Effects", "效果"),
     ("Script Tools", "脚本工具"),
+    ("Animation > Script Tools", "动画 ▸ 脚本工具"),
     ("Motion", "动画"),
     ("Project Templates", "工程模板"),
     ("Install", "安装"),
