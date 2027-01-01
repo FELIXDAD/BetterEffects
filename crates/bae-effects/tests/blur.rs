@@ -109,6 +109,40 @@ fn sharp_image(rect: IRect) -> Pixels {
     })
 }
 
+#[test]
+fn neutral_gaussian_tiles_preserve_alpha_and_each_colour_sum() {
+    let Some(gpu) = context() else { return };
+    let fx = builtin("ADBE Gaussian Blur 2");
+    let r = IRect::new(-7, -13, 268, 132);
+    let image = |tint: bool| {
+        Pixels::new(r, |x, y| {
+            let a = (x + y).rem_euclid(17) as f32 / 16.;
+            let v = a * (7 * x - y).rem_euclid(23) as f32 / 22.;
+            [v, if tint { 0.25 * a } else { v }, v, a]
+        })
+    };
+    // Changing only green forces the full-colour loop, even along tile edges.
+    for (radius, repeat) in [(3.5, true), (14., false)] {
+        let render = |p: &Pixels| {
+            run(
+                &gpu,
+                F16,
+                fx,
+                vec![(1, Value::Float(radius)), (3, Value::Bool(repeat))],
+                p,
+                r,
+                1.,
+            )
+        };
+        let neutral = render(&image(false));
+        let tinted = render(&image(true));
+        for (i, (a, b)) in neutral.data.iter().zip(&tinted.data).enumerate() {
+            let expected = [b[0], b[0], b[2], b[3]];
+            assert_eq!(a.map(f32::to_bits), expected.map(f32::to_bits), "pixel {i}");
+        }
+    }
+}
+
 fn gauss_case(blurriness: f64, dims: i64, repeat: bool, scale: f64, tol: f32) {
     let Some(gpu) = context() else { return };
     let fx = builtin("ADBE Gaussian Blur 2");
