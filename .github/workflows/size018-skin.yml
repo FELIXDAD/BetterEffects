@@ -38,18 +38,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         if: runner.os == 'Windows'
         with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
-      - name: Reference executable
-        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" base dd08d4f30dd9107a19979772707c2ea0714648c1"
-      - name: Approved skin head
-        if: ${{ !cancelled() }}
-        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" skin 7cc65e5f1e88fa7c8c4f8becf8e3928a4c25b9a6"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: skin-symbols-${{ runner.os }}
-          path: ${{ runner.temp }}/sizes/
-          retention-days: 7
-          if-no-files-found: error
       - name: Stroke reference
         if: ${{ !cancelled() }}
         run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" stroke-base ddb41aa5c63fb27274900f215d94f821eb348d2d"
@@ -61,5 +49,20 @@ jobs:
         with:
           name: stroke-${{ runner.os }}
           path: ${{ runner.temp }}/sizes/stroke*/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Reference executable
+        if: ${{ !cancelled() }}
+        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" base dd08d4f30dd9107a19979772707c2ea0714648c1"
+      - name: Approved skin head
+        if: ${{ !cancelled() }}
+        run: "$PY -u \"$RUNNER_TEMP/kit/skin018.py\" skin 7cc65e5f1e88fa7c8c4f8becf8e3928a4c25b9a6"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skin-symbols-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/sizes/base/
+            ${{ runner.temp }}/sizes/skin/
           retention-days: 7
           if-no-files-found: error
