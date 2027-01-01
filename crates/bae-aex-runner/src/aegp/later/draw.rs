@@ -45,9 +45,55 @@ impl Drop for Request {
     }
 }
 
+/// Owned by one editor, including across redraws. Nothing here refers to a
+/// client address, a parameter list or the previous interactive session.
+pub(crate) struct Cache {
+    revision: u64,
+    when: crate::host::When,
+    entries: Vec<Request>,
+    remaining: usize,
+}
+
+impl Cache {
+    pub(crate) fn for_draw(
+        previous: Option<Box<Self>>,
+        revision: u64,
+        when: crate::host::When,
+    ) -> Option<Box<Self>> {
+        if revision == 0 {
+            return None;
+        }
+        if let Some(old) = previous.filter(|c| c.revision == revision && c.when == when) {
+            return Some(old);
+        }
+        Some(Box::new(Self {
+            revision,
+            when,
+            entries: Vec::new(),
+            remaining: 8 * 1024 * 1024,
+        }))
+    }
+
+    fn keep(&mut self, q: &Request) {
+        if self.entries.len() >= 4 || q.error != ok() {
+            return;
+        }
+        // SAFETY: the pending request still owns the render's receipt.
+        if let Some(receipt) = unsafe { render::Receipt::share(q.receipt, &mut self.remaining) } {
+            self.entries.push(Request {
+                purpose: q.purpose,
+                frame: q.frame,
+                receipt,
+                error: ok(),
+            });
+        }
+    }
+}
+
 struct Batch {
     context: ae::PF_ContextH,
     requests: Vec<Request>,
+    cache: Option<Box<Cache>>,
     redraw: bool,
 }
 
@@ -59,12 +105,17 @@ thread_local! {
 pub(crate) struct Draw(Option<Batch>);
 
 impl Draw {
-    pub(crate) fn begin(context: ae::PF_ContextH) -> Self {
+    pub(crate) fn begin(context: ae::PF_ContextH, cache: Option<Box<Cache>>) -> Self {
         Self(DRAW.replace(Some(Batch {
             context,
+            cache,
             requests: Vec::new(),
             redraw: false,
         })))
+    }
+
+    pub(crate) fn completed(self) -> Option<Box<Cache>> {
+        DRAW.with_borrow_mut(|slot| slot.as_mut()?.cache.take())
     }
 
     pub(crate) fn redraw(&self) -> bool {
@@ -104,9 +155,20 @@ pub(super) fn ask(
             return Some(bad());
         }
         let same = |q: &Request| q.purpose == purpose && q.frame == frame;
+        if let Some(cache) = &batch.cache
+            && let Some(hit) = cache.entries.iter().find(|q| same(q))
+        {
+            // SAFETY: a completed cache entry owns its receipt until eviction.
+            let mut unlimited = usize::MAX;
+            *out = unsafe { render::Receipt::share(hit.receipt, &mut unlimited) }?;
+            return Some(ok());
+        }
         if batch.redraw {
             let at = batch.requests.iter().position(same)?;
             let mut answer = batch.requests.swap_remove(at);
+            if let Some(cache) = &mut batch.cache {
+                cache.keep(&answer);
+            }
             *out = std::mem::replace(&mut answer.receipt, null_mut());
             return Some(answer.error);
         }
