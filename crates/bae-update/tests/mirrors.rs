@@ -337,7 +337,7 @@ fn latest(replies: [Reply; 2], expected: &[usize]) {
     let start = Instant::now();
     assert_eq!(
         bae_update::newest(&product, Path::new("bae")),
-        Ok(Some(Version(0, 2, 17)))
+        Ok(Some(Version::new(0, 2, 17)))
     );
     let log = log.lock().unwrap();
     assert_eq!(log.iter().map(|r| r.server).collect::<Vec<_>>(), expected);

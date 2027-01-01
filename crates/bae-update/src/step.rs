@@ -67,6 +67,14 @@ pub(crate) fn begin(product: &Product, place: &Place, back: bool, then: &Then) -
                 program_for(place, product)?
             }
         }
+        #[cfg(target_os = "linux")]
+        Kind::AppImage => {
+            if back {
+                place.kept().join(crate::appimage::FILE)
+            } else {
+                place.new_root()
+            }
+        }
         // (After the exchange the old one is where the new one waited.)
         Kind::Bundle => program_in(place.kind, &place.new_root(), &product.program),
     };
@@ -149,7 +157,14 @@ pub fn run(product: &Product, arguments: Vec<OsString>, log: &dyn Fn(&str)) -> E
     };
     let bundle = root.extension().is_some_and(|e| e == "app");
     let kind = if bundle { Kind::Bundle } else { Kind::Folder };
-    let place = match Place::of(product, &program_in(kind, &root, &product.program)) {
+    let locate = || {
+        #[cfg(target_os = "linux")]
+        if root.is_file() && product.package.ends_with(".AppImage") {
+            return crate::appimage::place(&root);
+        }
+        Place::of(product, &program_in(kind, &root, &product.program))
+    };
+    let place = match locate() {
         Ok(place) => place,
         Err(problem) => {
             log(&format!("{}: {problem:?}", root.display()));
@@ -368,6 +383,12 @@ impl Step<'_> {
 
 /// Puts the files of the waiting version in place of the old ones.
 fn exchange(product: &Product, place: &Place, state: &mut State) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if place.kind == Kind::AppImage {
+        state.phase = Phase::Swapping;
+        place.set_state(state)?;
+        return crate::appimage::replace(place);
+    }
     if place.kind == Kind::Bundle {
         state.phase = Phase::Swapping;
         place.set_state(state)?;
@@ -429,6 +450,10 @@ pub(crate) fn sweep(place: &Place, state: &State) {
 
 /// What [`exchange`] did is undone, also when it, or this, was interrupted anywhere.
 fn restore(product: &Product, place: &Place, state: &State) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if place.kind == Kind::AppImage {
+        return crate::appimage::restore(place);
+    }
     if place.kind == Kind::Bundle {
         return match bundle_version(&place.root) {
             // It never got there, or is back already.
