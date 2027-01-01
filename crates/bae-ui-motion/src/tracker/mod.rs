@@ -188,10 +188,58 @@ pub(crate) fn analyze_for_test(
     move |frame| found.send(worker::Update::Frame(frame)).unwrap()
 }
 
-/// The panel and the width its form took last (the dock keeps it that wide).
+/// Measured once per language and scale. Selections only choose a field width.
+struct Columns {
+    key: (bae_ui::Lang, f32),
+    minimum: Form,
+    track: f32,
+    mask: f32,
+}
+
+impl Columns {
+    fn measure(ui: &Ui, key: (bae_ui::Lang, f32)) -> Self {
+        let spec = Spec {
+            labels: &[
+                "Motion Source:",
+                "Current Track:",
+                "Track Type:",
+                "Motion Target:",
+                "Analyze:",
+                "Method:",
+            ]
+            .map(tr),
+            label_width: 76.0,
+            // Keep the four 16 pt analysis icons separate.
+            control_width: 16.0 * ANALYZE.len() as f32,
+            buttons: &[
+                "Track Camera",
+                "Warp Stabilizer",
+                "Track Motion",
+                "Stabilize Motion",
+                "Edit Target...",
+                "Options...",
+                "Reset",
+                "Apply",
+            ]
+            .map(tr),
+        };
+        let checks = ["Position", "Rotation", "Scale"].map(tr);
+        let minimum = Form::compact(ui, spec, &checks);
+        let track = TRACK_TYPES.map(|(_, name)| tr(name));
+        let mask = worker::mask::MaskMethod::ALL.map(|(_, name)| tr(name));
+        // AE 26's standard field is 113 pt. Grow it for longer translations.
+        Self {
+            key,
+            minimum,
+            track: form::dropdown_width(ui, &track).max(113.0),
+            mask: form::dropdown_width(ui, &mask).max(113.0),
+        }
+    }
+}
+
 #[derive(Default)]
 struct TrackerPanel {
-    width: f32,
+    columns: Option<Columns>,
 }
 pub(crate) fn register(app: &mut AppBuilder) {
     app.insert_resource(stabilizer::Shared::default());
@@ -484,47 +532,30 @@ fn analyze_row(
 
 impl Panel for TrackerPanel {
     fn tab(&self, _: &PanelContext<'_>) -> TabInfo {
-        TabInfo::new(tr("Tracker")).min_size(egui::vec2(self.width, 0.0))
+        TabInfo::new(tr("Tracker")).min_size(egui::vec2(
+            self.columns
+                .as_ref()
+                .map_or(0.0, |c| c.minimum.minimum_panel_width()),
+            0.0,
+        ))
     }
     fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         menu::show(ui, cx);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
-        let labels = [
-            tr("Motion Source:"),
-            tr("Current Track:"),
-            tr("Track Type:"),
-            tr("Motion Target:"),
-            tr("Analyze:"),
-            tr("Method:"),
-        ];
-        let buttons = [
-            tr("Track Camera"),
-            tr("Warp Stabilizer"),
-            tr("Track Motion"),
-            tr("Stabilize Motion"),
-            tr("Edit Target..."),
-            tr("Options..."),
-            tr("Reset"),
-            tr("Apply"),
-        ];
-        // AE 26's 113 pt field fits the Chinese choices. Allow for longer
-        // translations without moving the column when the selection changes.
+        let key = (bae_ui::i18n::lang(), ui.pixels_per_point());
+        let columns = match &self.columns {
+            Some(columns) if columns.key == key => columns,
+            _ => self.columns.insert(Columns::measure(ui, key)),
+        };
         let session = common::session(cx.resources);
         let masks = selected_masks(cx.stage, &session.lock());
-        let choices = if masks.is_empty() {
-            form::dropdown_width(ui, &TRACK_TYPES.map(|(_, name)| tr(name)))
+        let preferred = if masks.is_empty() {
+            columns.track
         } else {
-            let names = worker::mask::MaskMethod::ALL.map(|(_, name)| tr(name));
-            form::dropdown_width(ui, &names)
+            columns.mask
         };
-        let spec = Spec {
-            labels: &labels,
-            label_width: 76.0,
-            control_width: choices.max(113.0),
-            buttons: &buttons,
-        };
-        self.width = Form::show_full(ui, spec, |ui, form| {
+        columns.minimum.show_fitting(ui, preferred, |ui, form| {
             controls(ui, cx, form, &session, &masks)
         });
     }
@@ -775,7 +806,10 @@ fn mask_method(ui: &mut Ui, method: &mut worker::mask::MaskMethod, width: f32) {
         .position(|(m, _)| m == method)
         .unwrap_or(0);
     let size = egui::vec2(width, form::ROW_H);
-    bae_ui::dialog::dropdown_sized(ui, "mask_method", &mut index, &items, size);
+    let current = tr(worker::mask::MaskMethod::ALL[index].1);
+    bae_ui::dialog::dropdown_sized(ui, "mask_method", &mut index, &items, size)
+        .on_hover_text(current)
+        .on_disabled_hover_text(current);
     if let Some((m, _)) = worker::mask::MaskMethod::ALL.get(index) {
         *method = *m;
     }
