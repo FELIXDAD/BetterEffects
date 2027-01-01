@@ -1259,12 +1259,12 @@ impl Connection {
             .connecting_since()
             .is_some_and(|t| now.saturating_duration_since(t) >= self.unresponsive_after());
         let unsynced = self.session.unsynced(docs);
-        // Branch documents a remote too old for them never gets: no pump
-        // sends them, so they are not held back (an alarm for them would
-        // wake the app every `min_send_interval` for nothing), but their
-        // edits are unsynced.
+        // Withheld branches and rejected updates stay unsynced. Neither
+        // can make progress on a timer alone, but other documents still can.
         let withheld = self.session.withholds_branches();
-        self.held_back = unsynced.iter().any(|d| !(withheld && d.is_branch()));
+        self.held_back = unsynced
+            .iter()
+            .any(|d| !(withheld && d.is_branch() || self.session.update_blocked(docs, d)));
         self.branches_withheld = withheld && held.iter().any(DocKey::is_branch);
         self.unsynced = stuck || !unsynced.is_empty() || !self.not_written(docs).is_empty();
         let (changed, presence) = self.refresh(out.presence_changed);
