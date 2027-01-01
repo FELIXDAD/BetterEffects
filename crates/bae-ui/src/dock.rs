@@ -2443,10 +2443,9 @@ impl Dock {
                 }
                 let content_h = own_h;
                 y += content_h;
-                // The grip is inside the bottom of the content, above the separator.
+                // Drag the separator or the bottom six points of the content.
                 let mut handle = sep_stroke_rect(y);
                 handle.min.y = y - 6.0;
-                handle.max.y = y;
                 let hr = ui
                     .interact(handle, id.with("stack-resize"), Sense::drag())
                     .labeled(
