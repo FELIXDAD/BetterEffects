@@ -285,20 +285,9 @@ unsafe extern "C" fn dispose(options: ae::AEGP_LayerRenderOptionsH) -> ae::A_Err
     ok()
 }
 
-/// A copy of the options at `handle`, a handle of its own.
-///
 /// # Safety
-/// As [`options_mut`].
-pub(super) unsafe fn copied(
-    handle: ae::AEGP_LayerRenderOptionsH,
-) -> Option<ae::AEGP_LayerRenderOptionsH> {
-    // SAFETY: as the caller accepts.
-    let copy = *unsafe { options_mut(handle) }?;
-    Some(Box::into_raw(Box::new(copy)).cast())
-}
-
-/// # Safety
-/// `options` is from [`copied`] or [`some_options`], disposed of once.
+/// `options` is from [`some_options`], disposed of once.
+#[cfg(test)]
 pub(super) unsafe fn dispose_options(options: ae::AEGP_LayerRenderOptionsH) {
     // SAFETY: as the caller says.
     unsafe { dispose(options) };
