@@ -1,0 +1,76 @@
+name: Measure control strips in physical pixels
+on:
+  push:
+    branches: [tmp/skin-019-centers1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Compare original and corrected controls
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD^)
+          echo "CANDIDATE=$candidate" >> "$GITHUB_ENV"
+          test_name=acceptance::control_centers::control_strips_share_one_center_line
+          mkdir -p "$RUNNER_TEMP/strips"
+          export BAE_ACC_CHILD=1
+          git switch --detach "$candidate^"
+          git restore --source="$candidate" -- apps/bae/src/acceptance/{mod,control_centers}.rs
+          for lang in en zh; do
+            log="$RUNNER_TEMP/strips/before-$lang"
+            if BAE_LANG=$lang cargo test --locked -p bae-shell --lib -- "$test_name" --exact --nocapture > "$log" 2>&1; then
+              echo "Baseline unexpectedly passed"
+              exit 1
+            fi
+            tail -35 "$log"
+            grep -q 'max error' "$log"
+          done
+          git restore --source="$candidate" --staged --worktree -- apps/bae/src/acceptance/{mod,control_centers}.rs
+          git switch --detach "$candidate"
+          git diff --exit-code HEAD
+          failed=0
+          for lang in en zh; do
+            log="$RUNNER_TEMP/strips/after-$lang"
+            BAE_LANG=$lang cargo test --locked -p bae-shell --lib -- "$test_name" --exact --nocapture > "$log" 2>&1 || failed=1
+            tail -47 "$log"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: strip-centers
+          path: ${{ runner.temp }}/strips
+          retention-days: 14
+      - name: Lint the changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --source="$CANDIDATE" --staged --worktree -- apps/bae/src/acceptance/{mod,control_centers}.rs
+          git switch --detach "$CANDIDATE"
+          cargo clippy --locked -p bae-shell -p bae-ui -p bae-ui-motion --all-targets --no-deps -- -D warnings
