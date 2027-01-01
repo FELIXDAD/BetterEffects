@@ -991,6 +991,7 @@ pub struct DataDecl {
 /// Limit for the complete package when it contains portable project assets.
 pub const ASSET_LIMIT: u64 = 30_000_000;
 const SETTINGS: u64 = 256 << 10;
+const LUT_LIMIT: u64 = 16 << 20;
 const JSON: &[&str] = &["json"];
 const DATA: &[(&str, &[&str], u64)] = &[
     ("workspace", JSON, SETTINGS),
@@ -998,7 +999,7 @@ const DATA: &[(&str, &[&str], u64)] = &[
     ("composition-preset", JSON, SETTINGS),
     ("output-preset", JSON, SETTINGS),
     ("brush", JSON, SETTINGS),
-    ("lut", &["cube", "spi1d", "spi3d"], 16 << 20),
+    ("lut", &["cube", "spi1d", "spi3d"], LUT_LIMIT),
     ("essential-graphics", &["mogrt"], ASSET_LIMIT),
     ("language", JSON, 1 << 20),
     ("plugin-names", JSON, 1 << 20),
@@ -1016,6 +1017,11 @@ const DATA: &[(&str, &[&str], u64)] = &[
 ];
 
 impl DataDecl {
+    /// The file is selected by path and does not provide in-memory settings.
+    pub fn path_only(&self) -> bool {
+        matches!(self.file_limit(), LUT_LIMIT | ASSET_LIMIT)
+    }
+
     pub fn file_limit(&self) -> u64 {
         DATA.iter().find(|r| r.0 == self.kind).map_or(0, |r| r.2)
     }
@@ -1751,6 +1757,7 @@ impl Validator {
         self.since_1_1(m);
         self.context.clear();
         let any = m.effects.len()
+            + m.data.len()
             + m.commands.len()
             + m.automations.len()
             + m.panels.len()

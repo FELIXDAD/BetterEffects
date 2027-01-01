@@ -119,7 +119,9 @@ impl ScriptPackage {
                 || (c.agent.is_some()
                     && (text.len() > 256 << 10
                         || schema["type"] != "object"
-                        || !schema["properties"].is_object()
+                        || schema["properties"].as_object().is_none_or(|fields| {
+                            fields.values().any(|v| !v.is_object() && !v.is_boolean())
+                        })
                         || schema.get("required").is_some_and(|r| {
                             r.as_array().is_none_or(|a| {
                                 a.iter().any(|name| {
@@ -195,6 +197,42 @@ struct ScriptCommand {
     services: Arc<Services>,
 }
 
+/// Check the JSON object and simple parameter types even for local commands and batches.
+fn accepts(schema: &Value, params: &Value) -> bool {
+    let Some(fields) = params.as_object() else {
+        return false;
+    };
+    if schema["required"].as_array().is_some_and(|required| {
+        required
+            .iter()
+            .any(|k| k.as_str().is_none_or(|k| !fields.contains_key(k)))
+    }) {
+        return false;
+    }
+    fields.iter().all(|(key, value)| {
+        let Some(rule) = schema["properties"].get(key) else {
+            return schema["additionalProperties"] != false;
+        };
+        if rule.as_bool() == Some(false)
+            || rule["enum"]
+                .as_array()
+                .is_some_and(|choices| !choices.contains(value))
+        {
+            return false;
+        }
+        match rule["type"].as_str() {
+            Some("string") => value.is_string(),
+            Some("integer") => value.as_f64().is_some_and(|x| x.fract() == 0.),
+            Some("number") => value.is_number(),
+            Some("boolean") => value.is_boolean(),
+            Some("object") => value.is_object(),
+            Some("array") => value.is_array(),
+            Some("null") => value.is_null(),
+            _ => true,
+        }
+    })
+}
+
 impl DynCommand for ScriptCommand {
     fn info(&self) -> &CommandInfo {
         &self.info
@@ -206,17 +244,10 @@ impl DynCommand for ScriptCommand {
 
     fn run_json(&self, tx: &mut Transaction<'_>, params: Value) -> Result<Value, CommandError> {
         if self.agent.is_some() {
-            if !params.is_object()
-                || self.info.params_schema["required"]
-                    .as_array()
-                    .is_some_and(|a| {
-                        a.iter()
-                            .any(|k| k.as_str().is_none_or(|k| params.get(k).is_none()))
-                    })
-            {
+            if !accepts(&self.info.params_schema, &params) {
                 return Err(CommandError::InvalidParams {
                     command: self.info.id.clone(),
-                    message: "expected the required command arguments".into(),
+                    message: "arguments do not match the command schema".into(),
                 });
             }
             if self.agent == Some(ProjectAccess::Write) && self.access != ProjectAccess::Write {

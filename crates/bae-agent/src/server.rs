@@ -589,6 +589,10 @@ impl BaeMcpServer {
         if ws.project.location().is_some() {
             for t in &mut entries {
                 if t.kind == ToolKind::Command
+                    && ws
+                        .registry
+                        .get(&t.id)
+                        .is_some_and(|cmd| cmd.agent_read_only().is_none())
                     && tools::takes_project(&Json::Object((*t.input_schema).clone()))
                 {
                     let mut schema = (*t.input_schema).clone();

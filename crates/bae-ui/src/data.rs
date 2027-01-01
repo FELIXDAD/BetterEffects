@@ -35,9 +35,13 @@ pub fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
 }
 
 pub fn workspace(bytes: &[u8]) -> Result<Payload, String> {
-    fn valid(node: &Node) -> bool {
+    fn valid(node: &Node, seen: &mut Vec<crate::dock::FrameId>) -> bool {
         match node {
             Node::Frame(f) => {
+                if f.id.0 > u32::MAX / 2 || f.id.0 != 0 && seen.contains(&f.id) {
+                    return false;
+                }
+                seen.push(f.id);
                 !f.tabs.is_empty()
                     && f.active < f.tabs.len()
                     && f.tabs.iter().all(|p| !p.0.is_empty())
@@ -48,13 +52,13 @@ pub fn workspace(bytes: &[u8]) -> Result<Payload, String> {
                 (2..=64).contains(&children.len())
                     && children.len() == sizes.len()
                     && sizes.iter().all(|s| s.is_finite() && *s > 0.)
-                    && children.iter().all(valid)
+                    && children.iter().all(|node| valid(node, seen))
             }
         }
     }
     let layout: Layout = json(bytes)?;
     let panels = layout.panel_ids();
-    if !valid(&layout.root)
+    if !valid(&layout.root, &mut Vec::new())
         || panels.len() > 128
         || !layout.floating.is_empty()
         || !layout.closed.is_empty()
@@ -145,7 +149,14 @@ pub fn language(bytes: &[u8]) -> Result<Payload, String> {
         return Err("invalid language pack size".into());
     }
     for (en, value) in &words {
-        if en.trim().is_empty() || value.trim().is_empty() || value.chars().any(|c|matches!(c,'\u{0590}'..='\u{08ff}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'|'\u{fb1d}'..='\u{fdff}'|'\u{fe70}'..='\u{fefc}')) {
+        let rtl = |c: char| {
+            matches!(
+                c, '\u{0590}'..='\u{08ff}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+                 | '\u{2066}'..='\u{2069}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}'
+                 | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1eeff}'
+            )
+        };
+        if en.trim().is_empty() || value.trim().is_empty() || value.chars().any(rtl) {
             return Err("expected non-empty left-to-right text".into());
         }
         if slots(en) != slots(value)
@@ -188,4 +199,43 @@ pub fn palette(bytes: &[u8]) -> Result<Payload, String> {
         return Err("expected 2 to 32 ordered RGB stops in 0..1".into());
     }
     Ok(Arc::new(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_input_rules_for_layout_shortcuts_and_translations() {
+        let split = r#"{"root":{"split":{"axis":"Column","sizes":[1,2],"children":[{"frame":{"id":1,"tabs":["project"],"active":0}},{"frame":{"id":2,"tabs":["timeline"],"active":0}}]}}}"#;
+        assert!(workspace(split.as_bytes()).is_ok());
+        for invalid in [
+            split.replace("timeline", "project"),
+            split.replace("\"id\":2", "\"id\":1"),
+            split.replace("\"id\":2", "\"id\":4294967295"),
+            split.replace("[1,2]", "[0,2]"),
+            split.replace("\"active\":0", "\"active\":1"),
+        ] {
+            assert!(workspace(invalid.as_bytes()).is_err());
+        }
+        let map = r#"{"kind":"bae-keyboard-shortcuts","version":1,"keymap":"ae","add":[{"chord":"F6","action":"file.save"}]}"#;
+        assert!(keymap(map.as_bytes()).is_ok());
+        for invalid in [
+            map.replace("\"ae\"", "\"other\""),
+            map.replace("F6", "InvalidChord"),
+            map.replace("\"action\"", "\"params\":{\"path\":\"file\"},\"action\""),
+        ] {
+            assert!(keymap(invalid.as_bytes()).is_err());
+        }
+        assert!(language(br#"{"{from} to {to}":"{to} da {from}"}"#).is_ok());
+        for invalid in [
+            r#"{"Count {n}":"Conteggio {m}"}"#,
+            r#"{"Count {n}":"Conteggio {n}{n}"}"#,
+            r#"{"Count {n}":"Conteggio {n"}"#,
+            r#"{"Count":"\u202e"}"#,
+            r#"{"Count":"\u0627"}"#,
+        ] {
+            assert!(language(invalid.as_bytes()).is_err());
+        }
+    }
 }

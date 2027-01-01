@@ -175,19 +175,20 @@ impl Package {
     /// Loads and checks a package. On failure every diagnostic found is returned
     /// (manifest problems first, then shader problems).
     pub fn load(source: &dyn PackageSource) -> Result<Package, Vec<Diagnostic>> {
-        Self::load_with(source, true)
+        Self::load_with(source, true, true)
     }
 
     /// [`Self::load`] of a package that is part of BAE, in the program or beside it: a release does not compile its
     /// shaders only to see whether they can be. That took most of the time every start
     /// spent before the window; debug builds, and with them the tests, still do it.
     pub fn load_builtin(source: &dyn PackageSource) -> Result<Package, Vec<Diagnostic>> {
-        Self::load_with(source, cfg!(debug_assertions))
+        Self::load_with(source, cfg!(debug_assertions), true)
     }
 
-    fn load_with(
+    pub(crate) fn load_with(
         source: &dyn PackageSource,
         check_shaders: bool,
+        inspect_files: bool,
     ) -> Result<Package, Vec<Diagnostic>> {
         let text = source.read_text(MANIFEST_FILE).map_err(|e| {
             vec![Diagnostic::error(
@@ -259,7 +260,7 @@ impl Package {
         }
         let mut data = Vec::new();
         for item in &manifest.data {
-            match crate::data::check(item, source) {
+            match crate::data::check(item, source, inspect_files) {
                 Ok(value) => data.push(value),
                 Err(problem) => diags.push(problem),
             }

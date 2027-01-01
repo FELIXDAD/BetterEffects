@@ -12,7 +12,11 @@ pub fn set_reader(reader: Reader) {
     let _ = READER.set(reader);
 }
 
-pub(crate) fn check(item: &DataDecl, source: &dyn PackageSource) -> Result<Payload, Diagnostic> {
+pub(crate) fn check(
+    item: &DataDecl,
+    source: &dyn PackageSource,
+    inspect_files: bool,
+) -> Result<Payload, Diagnostic> {
     let fail = |reason: &str| Diagnostic::error(&item.file, reason);
     let path = source
         .root()
@@ -22,8 +26,22 @@ pub(crate) fn check(item: &DataDecl, source: &dyn PackageSource) -> Result<Paylo
         let local = path
             .canonicalize()
             .and_then(|p| root.canonicalize().map(|dir| p.starts_with(dir)));
-        if !local.unwrap_or(false) || !path.is_file() {
+        let meta = path.metadata().map_err(|e| fail(&e.to_string()))?;
+        if !local.unwrap_or(false) || !meta.is_file() {
             return Err(fail("expected a file inside this package"));
+        }
+        if meta.len() == 0 || meta.len() > item.file_limit() {
+            return Err(fail("empty or oversized data file"));
+        }
+        // The installer and CLI check the content. While activating an installed package,
+        // keep only paths for large assets. The importer opens them when selected.
+        if !inspect_files
+            && item.path_only()
+            && root
+                .parent()
+                .is_some_and(|p| p.join("installed.json").is_file())
+        {
+            return Ok(std::sync::Arc::new(()));
         }
     }
     let read = || -> std::io::Result<Vec<u8>> {

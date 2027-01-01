@@ -27,6 +27,7 @@ fn data_files_are_indexed_and_removed_with_their_owner() {
             r#"{"width":720,"height":480,"fps":30,"pixel_aspect":1}"#,
         );
     let p = Package::load(&source).expect("a data contribution must be installable");
+    assert!(p.warnings.is_empty(), "{:?}", p.warnings);
     assert_eq!(p.manifest.referenced_files(), ["p.json"]);
     assert_eq!(p.manifest.kinds(), ["composition-preset"]);
     assert_eq!(p.manifest.shelves(), [("composition-preset", None)]);
@@ -104,7 +105,7 @@ fn skills_clamp_queries_inside_write_packages_and_unload_together() {
     }
     let pkg = MemorySource::new("tools")
         .with_file("bae-plugin.toml", manifest)
-        .with_file("input.json", r#"{"type":"object","properties":{}}"#)
+        .with_file("input.json", r#"{"type":"object","properties":{"size":{"type":"number"}},"additionalProperties":false}"#)
         .with_file(
             "main.js",
             r#"
@@ -127,6 +128,14 @@ fn skills_clamp_queries_inside_write_packages_and_unload_together() {
             .map(|(out, _)| out)
     };
     let before = run(&mut stage, "count").unwrap();
+    let command = registry.get("plugin.org.example.studio.create").unwrap();
+    for args in [json!({"size":"large"}), json!({"unexpected":1}), json!([])] {
+        assert!(
+            stage
+                .transact(&author, "bad input", |tx| command.run_json(tx, args))
+                .is_err()
+        );
+    }
     assert!(run(&mut stage, "wrong").is_err());
     assert_eq!(run(&mut stage, "count").unwrap(), before);
     run(&mut stage, "create").unwrap();

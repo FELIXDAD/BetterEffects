@@ -804,12 +804,11 @@ pub(super) fn output_name<'a>(
     module: &'a QueueOutput,
     library: Option<&Library>,
 ) -> Option<&'a str> {
-    let entries = bae_ui::data::installed();
     let saved = module.template.as_deref().filter(|n| {
-        library
-            .and_then(|l| l.outputs.get(*n))
-            .or_else(|| external(&entries, n))
-            .is_some_and(|p| p.matches(module))
+        if let Some(user) = library.and_then(|l| l.outputs.get(*n)) {
+            return user.matches(module);
+        }
+        external(&bae_ui::data::installed(), n).is_some_and(|p| p.matches(module))
     });
     saved.or_else(|| om_template(module).map(tr))
 }
