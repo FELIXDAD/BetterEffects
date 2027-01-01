@@ -951,6 +951,11 @@ impl Panel for EffectsPanel {
         }
         scroll
             .show(ui, |ui| {
+                // The default hover frame extends beyond the allocated row.
+                // Keep all feedback inside the row, including while dragging.
+                let widgets = &mut ui.visuals_mut().widgets;
+                widgets.hovered.expansion = 0.;
+                widgets.active.expansion = 0.;
                 // * Animation Presets first, as in AE.
                 if self.options.show_presets
                     && presets_found
@@ -990,17 +995,10 @@ impl Panel for EffectsPanel {
                     self.footage(ui, cx, &query, &mut list);
                 }
                 for (shown, (category, mut effects)) in by_category {
-                    if self.options.grouping != Grouping::Alphabetical {
-                        let mut open = self.expanded(&category);
-                        ui.horizontal(|ui| {
-                            if widgets::disclosure(ui, &mut open).clicked() {
-                                self.set_expanded(&category, open);
-                            }
-                            ui.label(&shown);
-                        });
-                        if !open {
-                            continue;
-                        }
+                    if self.options.grouping != Grouping::Alphabetical
+                        && !self.preset_folder(ui, &category, &shown)
+                    {
+                        continue;
                     }
                     effects.cold_sort_by(|a, b| a.name.cmp(&b.name));
                     for e in effects {

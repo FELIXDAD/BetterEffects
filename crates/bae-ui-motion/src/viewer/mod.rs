@@ -412,6 +412,7 @@ struct SpaceHold {
 
 #[derive(Default)]
 pub struct CompositionViewer {
+    showing: Option<(PrimPath, u64)>,
     eval: EvalCache,
     /// Whether expressions follow what is dragged here.
     followers: follow::Followers,
@@ -1427,8 +1428,26 @@ impl Panel for CompositionViewer {
             return;
         };
         crate::import::drop_on_panel(ui, cx);
-        // The shell ticks the clock; this keeps the audio mix current.
-        session.lock().update_preview(cx, &info);
+        // A locked viewer has its own magnification, independent of the tabs.
+        {
+            let mut s = session.lock();
+            if !self.locked
+                && self
+                    .showing
+                    .as_ref()
+                    .is_none_or(|(p, e)| p != &info.path || *e != s.project)
+            {
+                let saved = s.tabs.get(&info.path).and_then(|v| v.viewer);
+                if self.showing.is_some() || saved.is_some() {
+                    let (zoom, pan, fit) = saved.unwrap_or_default();
+                    self.zoom = zoom.filter(|z| *z > 0.);
+                    self.pan = vec2(pan[0], pan[1]);
+                    self.fit_all = fit;
+                }
+                self.showing = Some((info.path.clone(), s.project));
+            }
+            s.update_preview(cx, &info);
+        }
         let time = {
             let mut s = session.lock();
             if !ui.input(|i| i.pointer.primary_down()) {
@@ -1834,6 +1853,14 @@ impl Panel for CompositionViewer {
         {
             session.lock().stop();
         }
+        if !self.locked {
+            session
+                .lock()
+                .tabs
+                .entry(info.path.clone())
+                .or_default()
+                .viewer = Some((self.zoom, [self.pan.x, self.pan.y], self.fit_all));
+        }
         // A value drag that ended without a commit (e.g. cancelled) must not leave
         // its preview behind (a committed one stays until its command has run;
         // text being typed stays while its field has focus; an open color picker
@@ -1905,6 +1932,7 @@ impl Panel for CompositionViewer {
             || self.nudge.is_some()
             || self.select.drag.is_some()
             || self.select.path_dragging()
+            || self.camera_drag.is_some()
             || self.pen.path_preview().is_some()
             || self.feather.path_preview().is_some()
             || self.type_tool.edited_layer().is_some();
@@ -2280,24 +2308,26 @@ impl Panel for CompositionViewer {
         }
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
-        if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
-            camera_tool::frame(
-                &mut self.camera_drag,
-                &resp,
-                ui,
-                cx,
-                &session,
-                &info.path,
-                &comp,
-                size,
-                &view,
-                camera_tool,
-                time,
-                dolly_notches,
-                self.prefs.reverse_dolly_drag,
-            );
-        }
-        let dragged = (self.camera_drag.as_ref()).and_then(|d| d.project_camera());
+        let dragged =
+            if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
+                camera_tool::frame(
+                    &mut self.camera_drag,
+                    &resp,
+                    ui,
+                    cx,
+                    &session,
+                    &info.path,
+                    &comp,
+                    size,
+                    &view,
+                    camera_tool,
+                    time,
+                    dolly_notches,
+                    self.prefs.reverse_dolly_drag,
+                )
+            } else {
+                None
+            };
         let preview_camera = dragged.or_else(|| {
             session.lock().views3d.get(&info.path).and_then(|v| {
                 let kept = comp.default_camera.as_ref();
@@ -2339,6 +2369,9 @@ impl Panel for CompositionViewer {
             // Footage that is not decoded yet: the picture stays until the live
             // thread has made the next one.
             g.never_waits = true;
+            // A live texture can remain on screen after button-up while the
+            // committed frame is pending. Never render over that texture.
+            g.keep_shown = true;
             // Edits render on the live thread, never on this one.
             g.draft_mask = self
                 .shape

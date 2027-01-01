@@ -128,6 +128,13 @@ pub(super) struct PlaybackGraph {
     pub(super) key: Option<u64>,
 }
 
+impl PlaybackGraph {
+    pub(super) fn retimed_key(&self) -> Option<u64> {
+        self.key
+            .filter(|_| !self.temporal && self.frame.can_retime())
+    }
+}
+
 pub(super) struct RenderEngine {
     files: Option<u64>,
     pub(super) channels: Option<Arc<ChannelFrame>>,
@@ -1704,7 +1711,7 @@ impl GpuPreview {
             resolution,
             display: self.display,
             roi: self.roi,
-            keep_shown: false,
+            keep_shown: self.keep_shown,
             plays: false,
             measure: false,
             samples: None,

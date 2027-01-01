@@ -129,6 +129,8 @@ fn check<const N: usize>(h: &mut H, layers: &[PrimPath; N], cases: &[(&str, [&st
             let session = h.session();
             let mut s = session.lock();
             s.selected_layers = vec![layers[0].clone()];
+            // Each independent case starts with a fresh outline.
+            s.tabs.remove(&h.comp);
             s.reveal.clear();
             s.hidden_rows.clear();
             s.besides.clear();
@@ -610,6 +612,8 @@ fn the_keys_leave_the_selection() {
             let session = h.session();
             let mut s = session.lock();
             s.selected_layers = vec![layer.clone()];
+            // Each independent case starts with a fresh outline.
+            s.tabs.remove(&h.comp);
             s.reveal.clear();
             s.selected_props = selected.clone();
             s.selected_keys = keys.clone();
@@ -687,6 +691,8 @@ fn an_expression_that_is_added_opens_the_way_to_it() {
         {
             let mut s = session.lock();
             s.selected_layers = vec![layer.clone()];
+            // Each independent case starts with a fresh outline.
+            s.tabs.remove(&h.comp);
             s.reveal.clear();
             s.open_expressions.clear();
         }
@@ -802,4 +808,29 @@ fn reveal_keys_cost() {
     press(&mut h, &mut tl, "P", "transform:position");
     press(&mut h, &mut tl, "E", "effects");
     press(&mut h, &mut tl, "U", "animated");
+}
+
+#[test]
+fn feedback019_properties_stopwatch_keeps_the_filtered_rows() {
+    for (keys, retained) in [
+        ("", "Transform/"),
+        ("P", "Position"),
+        ("S", "Scale"),
+        ("E", "Fill"),
+    ] {
+        let (mut h, layer) = solid();
+        let session = h.session();
+        session.lock().selected_layers = vec![layer.clone()];
+        let mut tl = TimelinePanel::default();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        if !keys.is_empty() {
+            press_keys(&mut h, &mut tl, &[], keys);
+        }
+        crate::reveal::stopwatch(&h.stage, &mut session.lock(), &layer, "transform:opacity");
+        h.animate(&layer, "transform:opacity");
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let rows = listed(&h, &mut tl, &layer);
+        assert!(rows.contains(retained), "{keys}: {rows}");
+        assert_eq!(rows.matches("Opacity").count(), 1, "{keys}: {rows}");
+    }
 }

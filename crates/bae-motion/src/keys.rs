@@ -137,6 +137,19 @@ pub(crate) fn new_key(attr: &str, spec: &AttrSpec, value: Value) -> Keyframe {
     k
 }
 
+fn inserted_key(attr: &str, spec: &AttrSpec, time: Time, value: Value) -> Keyframe {
+    let mut key = new_key(attr, spec, value);
+    if spec.keyframes.len() >= 2 {
+        bae_anim::edit::inherit_easy_ease(
+            &spec.keyframes,
+            bae_anim::schema::curve_kind(attr, spec),
+            time,
+            &mut key,
+        );
+    }
+    key
+}
+
 pub(crate) fn refresh_auto(attr: &str, spec: &mut AttrSpec) {
     if spec.keyframes.len() < 2 {
         return;
@@ -337,7 +350,7 @@ fn changed_keys(
             value: value.clone(),
             ..k.clone()
         },
-        None => new_key(attr, spec, value.clone()),
+        None => inserted_key(attr, spec, time, value.clone()),
     };
     near.insert(time, key);
     let auto = |k: &Keyframe| k.flags.temporal_auto_bezier || k.flags.spatial_auto_bezier;
@@ -508,7 +521,7 @@ fn set_value_at(
         match spec.keyframes.get_mut(&time) {
             Some(k) => k.value = value,
             None => {
-                let k = new_key(attr, spec, value);
+                let k = inserted_key(attr, spec, time, value);
                 spec.keyframes.insert(time, k);
             }
         }

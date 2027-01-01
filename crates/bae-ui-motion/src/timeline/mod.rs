@@ -61,6 +61,7 @@ use crate::project::{DropPlacement, ItemDrag};
 use crate::props::{self, Node};
 use crate::reveal::group_ids;
 use crate::session::moves::moved_id;
+use crate::session::tabs::Disclosure;
 use crate::session::{Reveal, Session, SharedSession};
 
 use columns::{Cols, Columns};
@@ -199,10 +200,10 @@ struct RowsCache {
     revision: u64,
     comp: PrimPath,
     reveal: HashMap<PrimPath, Reveal>,
-    expanded: HashSet<String>,
-    closed: HashMap<String, Reveal>,
+    expanded: Disclosure<HashSet<String>>,
+    closed: Disclosure<HashMap<String, Reveal>>,
     texts: HashSet<(PrimPath, String)>,
-    folded: HashMap<PrimPath, Reveal>,
+    folded: Disclosure<HashMap<PrimPath, Reveal>>,
     /// [`Session::seen_shy`].
     seen_shy: Option<PrimPath>,
     search: String,
@@ -571,16 +572,17 @@ impl MarqueeBase {
 
 #[derive(Default)]
 pub struct TimelinePanel {
+    showing: Option<(PrimPath, u64)>,
     eval: EvalCache,
-    pub(crate) expanded: HashSet<String>,
+    pub(crate) expanded: Disclosure<HashSet<String>>,
     /// The items that moved up to here ([`crate::session::Session::items_moved`]).
     moves_seen: Option<usize>,
     /// The groups closed by their arrow in what a reveal shows (all of them
     /// open at first), and that reveal: another one shows them open again.
-    closed: HashMap<String, Reveal>,
+    closed: Disclosure<HashMap<String, Reveal>>,
     /// Layers Shift+` twirled closed with their revealed properties kept:
     /// the reveal they keep (a new P, S … shows the layer again).
-    folded: HashMap<PrimPath, Reveal>,
+    folded: Disclosure<HashMap<PrimPath, Reveal>>,
     waveforms: waveform::Waveforms,
     /// Only the visible sound rows of the current layer in a bar drag.
     bar_audio: Option<waveform::Preview>,
@@ -940,12 +942,58 @@ impl TimelinePanel {
         }
     }
 
+    fn switch_tab(&mut self, s: &Session) {
+        let Some(comp) = &s.active_comp else { return };
+        if self
+            .showing
+            .as_ref()
+            .is_some_and(|(path, epoch)| path == comp && *epoch == s.project)
+        {
+            return;
+        }
+        let tab = s.tabs.get(comp);
+        if self.showing.is_some() || tab.is_some_and(|v| v.timeline.is_some()) {
+            let (zoom, start, y) = tab.and_then(|v| v.timeline).unwrap_or_default();
+            self.zoom = zoom.clamp(0., 1.);
+            self.scroll = start.max(Time::ZERO);
+            self.zoom_back = None;
+            self.rows_offset = y.max(0.);
+            self.pan_rows = Some(self.rows_offset);
+            self.expanded = tab.map(|t| t.expanded.clone()).unwrap_or_default();
+            self.closed = tab.map(|t| t.closed.clone()).unwrap_or_default();
+            self.folded = tab.map(|t| t.folded.clone()).unwrap_or_default();
+            self.scroll_to_selected = false;
+            self.drag = None;
+            self.pressed_key = None;
+            self.empty_press = None;
+        }
+        if self.showing.as_ref().is_some_and(|(_, e)| *e != s.project) {
+            self.rows = None;
+        }
+        self.showing = Some((comp.clone(), s.project));
+    }
+
+    fn remember_tab(&self, s: &mut Session) {
+        let Some((path, epoch)) = &self.showing else {
+            return;
+        };
+        if *epoch != s.project {
+            return;
+        }
+        let tab = s.tabs.entry(path.clone()).or_default();
+        tab.timeline = Some((self.zoom, self.scroll, self.rows_offset));
+        tab.expanded.clone_from(&self.expanded);
+        tab.closed.clone_from(&self.closed);
+        tab.folded.clone_from(&self.folded);
+    }
+
     /// The view and outline actions the Timeline runs itself (queued when
     /// another panel has focus).
     fn run_queued(&mut self, id: &str, stage: &Stage, session: &SharedSession) {
         let Some(info) = common::active_comp(stage, session) else {
             return;
         };
+        self.switch_tab(&session.lock());
         let now = session.lock().indicator(&info.path);
         match id {
             actions::ids::SELECT_VISIBLE_KEYS | VISIBLE_SELECTED | VISIBLE_ALL => {
@@ -1237,7 +1285,7 @@ impl TimelinePanel {
             if !goes_on {
                 continue;
             }
-            for (id, reveal) in &mut self.closed {
+            for (id, reveal) in self.closed.iter_mut() {
                 let of = id.split_once('#').map(|(of, _)| of);
                 if reveal == was && of == Some(layer.as_str()) {
                     reveal.clone_from(now);
@@ -1399,11 +1447,13 @@ impl TimelinePanel {
 
     /// The layer of an error that was asked for is seen, and what it lists.
     fn unfold_error(&mut self, stage: &Stage, s: &Session) {
-        let sought = s
-            .focus_expression
-            .as_ref()
-            .filter(|_| s.error_line.is_some());
-        let Some(layer) = sought.and_then(|(path, ..)| query::owning_layer(stage, path)) else {
+        let sought = s.stopwatch_row.as_ref().map(|(p, _)| p).or_else(|| {
+            s.focus_expression
+                .as_ref()
+                .filter(|_| s.error_line.is_some())
+                .map(|(p, ..)| p)
+        });
+        let Some(layer) = sought.and_then(|path| query::owning_layer(stage, path)) else {
             return;
         };
         self.search.clear();
@@ -1966,6 +2016,7 @@ impl TimelinePanel {
         let session = common::session(cx.resources);
         let (front, track_columns) = {
             let mut s = session.lock();
+            self.switch_tab(&s);
             if let Some(mut pending) = s.plugin_columns.take() {
                 pending.activate(s.active_comp.as_ref(), &mut self.columns);
                 s.plugin_columns = Some(pending);
@@ -2003,6 +2054,7 @@ impl TimelinePanel {
             let cols = self.columns.layout(ui, full, cx.stage);
             self.contents(ui, cx, &cols);
         }
+        self.remember_tab(&mut session.lock());
         if track_columns && let Some(pending) = session.lock().plugin_columns.as_mut() {
             pending.remember(&self.columns);
         }
@@ -2055,14 +2107,23 @@ impl TimelinePanel {
         for id in session.lock().close_groups.drain(..) {
             self.expanded.remove(&id);
         }
-        self.expanded.extend(session.lock().open_groups.drain(..));
+        {
+            let mut s = session.lock();
+            if !s.open_groups.is_empty() {
+                self.expanded.extend(s.open_groups.drain(..));
+            }
+        }
         self.unfold_error(cx.stage, &session.lock());
         common::sync_session(cx, &session);
         crate::expr_menu::check_committed(ui.ctx(), cx.stage, &session);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if !moves.is_empty() {
-            let rows = std::mem::take(&mut self.expanded).into_iter();
-            self.expanded = rows.map(|id| moved_id(&moves, &id).unwrap_or(id)).collect();
+            let rows = Arc::unwrap_or_clone(std::mem::take(&mut self.expanded.0));
+            self.expanded.0 = Arc::new(
+                rows.into_iter()
+                    .map(|id| moved_id(&moves, &id).unwrap_or(id))
+                    .collect(),
+            );
         }
         let stage = cx.stage;
         if let Some(track) = session.lock().reveal_tracker.take()
@@ -2418,6 +2479,18 @@ impl TimelinePanel {
             }) {
                 area = area.vertical_scroll_offset(i as f32 * row_h);
             }
+        }
+        if let Some((path, attr)) = session.lock().stopwatch_row.take()
+            && let Some(i) = rows.iter().position(|row| {
+                matches!(&row.kind,
+                RowKind::Prop { path: p, attr: a, .. } if p == &path && a == &attr)
+            })
+        {
+            let top = i as f32 * row_h;
+            let y = self
+                .rows_offset
+                .clamp((top + row_h - body.height()).min(top), top);
+            area = area.vertical_scroll_offset(y);
         }
         if let Some(y) = self.to_new_expression(&rows, &session.lock(), body.height()) {
             area = area.vertical_scroll_offset(y);

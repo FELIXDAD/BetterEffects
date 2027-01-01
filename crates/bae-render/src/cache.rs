@@ -335,6 +335,23 @@ impl<T> FrameCache<T> {
         self.entries.get(key).map(|e| e.content_hash)
     }
 
+    /// Index candidates without pinning their images. An entry pending
+    /// revalidation may still be the right picture at a different time.
+    pub fn pictures(&self) -> impl Iterator<Item = (u64, Time)> + '_ {
+        self.entries.iter().filter_map(|(key, entry)| {
+            (entry.content_hash != 0).then_some((entry.content_hash, key.time))
+        })
+    }
+
+    /// Check the full output key again after an edit or eviction. This does
+    /// not confirm a suspect frame for its original time.
+    pub fn matching_picture(&self, key: &FrameKey, hash: u64) -> Option<&T> {
+        self.entries
+            .get(key)
+            .filter(|e| hash != 0 && e.content_hash == hash)
+            .map(|e| &e.value)
+    }
+
     /// Stores the frame's content hash again (the content changed but not
     /// the picture).
     pub fn set_content_hash(&mut self, key: &FrameKey, hash: u64) {
@@ -909,6 +926,22 @@ mod tests {
 
     fn p(s: &str) -> PrimPath {
         PrimPath::new(s).unwrap()
+    }
+
+    #[test]
+    fn feedback019_a_retimed_picture_never_confirms_the_source() {
+        let mut frames = FrameCache::new(100);
+        frames.insert(key(1), "A", 20, vec![], 123);
+        frames.insert(key(2), "B", 20, vec![], 0);
+        frames.suspect_all();
+        assert_eq!(frames.pictures().collect::<Vec<_>>(), [(123, Time(1))]);
+        assert_eq!(frames.matching_picture(&key(1), 123), Some(&"A"));
+        assert_eq!(frames.matching_picture(&key(1), 0), None);
+        assert!(frames.get(&key(1)).is_none());
+        frames.insert(key(1), "C", 20, vec![], 321);
+        assert_eq!(frames.matching_picture(&key(1), 123), None);
+        frames.remove(&key(1));
+        assert_eq!(frames.matching_picture(&key(1), 321), None);
     }
 
     fn key(t: i64) -> FrameKey {

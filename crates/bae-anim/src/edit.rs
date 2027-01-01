@@ -59,6 +59,64 @@ fn comps(v: &Value) -> Option<Vec<f64>> {
     })
 }
 
+/// Split an F9 segment at a new key. AE takes the tangent of the original
+/// segment before assigning the new value. The time handles are at thirds,
+/// so progress is 3x² - 2x³. A custom handle, Hold or Linear is not F9.
+pub fn inherit_easy_ease(
+    keys: &BTreeMap<Time, Keyframe>,
+    kind: CurveKind,
+    t: Time,
+    key: &mut Keyframe,
+) {
+    let (Some((&start, a)), Some((&end, b))) =
+        (keys.range(..t).next_back(), keys.range(t..).next())
+    else {
+        return;
+    };
+    let easy = |eases: &[Ease]| {
+        !eases.is_empty()
+            && eases
+                .iter()
+                .all(|e| e.speed == 0. && (e.influence - Ease::DEFAULT_INFLUENCE).abs() < 0.01)
+    };
+    if end == t
+        || key.interp_in == Interpolation::Hold
+        || a.interp_out != Interpolation::Bezier
+        || b.interp_in != Interpolation::Bezier
+        || !easy(&a.ease_out)
+        || !easy(&b.ease_in)
+    {
+        return;
+    }
+    let duration = (end - start).as_seconds();
+    let x = (t - start).as_seconds() / duration;
+    let rate = 6. * x * (1. - x);
+    let ease = |speed| Ease {
+        speed,
+        influence: Ease::DEFAULT_INFLUENCE,
+    };
+    let handles = if kind == CurveKind::Spatial || matches!(a.value, Value::Color(_)) {
+        let Some(curve) = Curve::around(keys, kind, t) else {
+            return;
+        };
+        vec![ease(rate * curve.ways().iter().sum::<f64>() / duration)]
+    } else if kind == CurveKind::Turn || matches!(a.value, Value::Bezier(_)) {
+        vec![ease(rate)]
+    } else if let (Some(from), Some(to)) = (comps(&a.value), comps(&b.value)) {
+        from.into_iter()
+            .zip(to)
+            .map(|(a, b)| ease(rate * (b - a) / duration))
+            .collect()
+    } else {
+        return;
+    };
+    key.interp_in = Interpolation::Bezier;
+    key.interp_out = Interpolation::Bezier;
+    key.flags.temporal_continuous = true;
+    key.ease_in = handles.clone();
+    key.ease_out = handles;
+}
+
 /// Temporal auto-Bezier eases of non-spatial curves (see the module docs).
 pub fn auto_bezier_temporal(keys: &mut BTreeMap<Time, Keyframe>) {
     if keys.values().all(|k| matches!(k.value, Value::Bezier(_))) {

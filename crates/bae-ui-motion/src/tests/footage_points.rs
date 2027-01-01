@@ -238,3 +238,34 @@ fn only_what_is_between_the_points_plays() {
     let (at, playing) = f.panel.plays();
     assert_eq!((at.as_seconds(), playing), (1.96, None));
 }
+
+#[test]
+fn feedback019_footage_keys_and_the_first_handle_trim_the_source_only() {
+    use crate::actions::ids;
+    let mut f = Film::new();
+    let before = f.layers();
+    // At open the indicator is on top of the In bracket.
+    assert_eq!(f.drag(0., 0.4, button(on_ruler(0.4), false)), 1);
+    assert_eq!(f.marks(), [0.4, 3.]);
+    let key = |f: &mut Film, id, params| {
+        let r =
+            f.h.action(&mut f.panel, bae_ui::Invocation::with_params(id, params));
+        f.h.apply(r);
+    };
+    f.click(on_ruler(0.8));
+    key(&mut f, ids::TRIM_IN, json!({}));
+    f.click(on_ruler(1.6));
+    key(&mut f, ids::TRIM_OUT, json!({}));
+    assert_eq!(f.marks(), [0.8, 1.64]);
+    key(&mut f, ids::GO_IN, json!({}));
+    assert_eq!(f.panel.plays().0, Time::from_seconds(0.8));
+    key(&mut f, ids::STEP, json!({"frames":1}));
+    assert_eq!(f.panel.plays().0, Time::from_seconds(0.84));
+    key(&mut f, ids::GO_OUT, json!({}));
+    assert_eq!(f.panel.plays().0, Time::from_seconds(1.6));
+    key(&mut f, ids::STEP, json!({"frames":-1}));
+    assert_eq!(f.panel.plays().0, Time::from_seconds(1.56));
+    assert_eq!(f.layers(), before);
+    assert_eq!(f.panel.buttons.len(), 4);
+    assert!(f.panel.buttons.iter().all(|slot| slot.width() > 20.));
+}

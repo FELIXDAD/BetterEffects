@@ -390,7 +390,7 @@ pub(super) fn frame(
     time: Time,
     wheel_notches: f32,
     reverse_drag: bool,
-) {
+) -> Option<PreviewCamera> {
     let read_only = bae_ui::ProjectReadOnly::of(cx.resources);
     if wheel_notches != 0.0
         && let Some(pos) = resp.hover_pos()
@@ -457,10 +457,9 @@ pub(super) fn frame(
             }
         }
     }
-    let Some(d) = drag.as_mut() else {
-        return;
-    };
+    let d = drag.as_mut()?;
     if let Some(w) = d.wheel {
+        let preview = d.project_camera();
         if w.last.elapsed() >= WHEEL_REST {
             let edits = d.commit(cx.stage, time);
             if !edits.is_empty() {
@@ -470,7 +469,7 @@ pub(super) fn frame(
         } else {
             ui.ctx().request_repaint_after(WHEEL_REST);
         }
-        return;
+        return preview;
     }
     if let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) {
         d.update(pos, view, size, reverse_drag);
@@ -483,6 +482,9 @@ pub(super) fn frame(
             .or_default()
             .set_camera(v, d.now);
     }
+    // The command runs after the viewer has painted this pass. Keep the final
+    // camera until then, including any movement in the release event.
+    let preview = d.project_camera();
     if !ui.input(|i| i.pointer.any_down()) {
         let edits = d.commit(cx.stage, time);
         if !edits.is_empty() {
@@ -490,4 +492,5 @@ pub(super) fn frame(
         }
         *drag = None;
     }
+    preview
 }

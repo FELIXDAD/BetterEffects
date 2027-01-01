@@ -486,16 +486,35 @@ impl Panel for FootagePanel {
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
-        if action.id != crate::actions::ids::PLAY {
+        use crate::actions::ids;
+        let id = action.id.as_str();
+        // CPanoProjFootage owns these keys. Even a still must not trim a
+        // selected timeline layer behind the focused Footage panel.
+        if !matches!(
+            id,
+            ids::PLAY | ids::TRIM_IN | ids::TRIM_OUT | ids::GO_IN | ids::GO_OUT | ids::STEP
+        ) {
             return false;
         }
-        // A still has nothing to play (AE).
-        if let Some(f) = self.footage(cx).filter(Footage::timed) {
-            if self.playing.is_some() {
-                self.stop(&common::session(cx.resources));
-            } else {
-                self.play(cx, &f);
+        let Some(f) = self.footage(cx).filter(Footage::timed) else {
+            return true;
+        };
+        let playing = self.playing.is_some();
+        self.stop(&common::session(cx.resources));
+        let (first, end) = f.marks;
+        let frame = f.rate().frame_to_time(1);
+        match id {
+            ids::PLAY if !playing => self.play(cx, &f),
+            ids::TRIM_IN if self.time < end => set_marks(cx, &f, (self.time, end)),
+            ids::TRIM_OUT if self.time >= first => set_marks(cx, &f, (first, self.time + frame)),
+            ids::GO_IN => self.time = first,
+            ids::GO_OUT => self.time = (end - frame).max(first),
+            ids::STEP => {
+                let by = action.params["frames"].as_i64().unwrap_or(1);
+                let last = (f.duration.unwrap_or_default() - frame).max(Time::ZERO);
+                self.time = (self.time + f.rate().frame_to_time(by)).clamp(Time::ZERO, last);
             }
+            _ => {}
         }
         true
     }
@@ -673,10 +692,11 @@ impl FootagePanel {
     ) -> bool {
         let (first, end) = f.marks;
         let near = |p: egui::Pos2, x: f32, by: f32| (p.x - x).abs() <= by;
-        // What a press takes: the indicator before the ends, where they are together.
+        // At open the time indicator and the In point coincide. Take the
+        // indicator by its triangle, the bracket by its grip below it.
         let part = |p: egui::Pos2| {
             let middle = (axis.x(first) + axis.x(end)) / 2.0;
-            if near(p, axis.x(self.time), 5.0) {
+            if p.y <= resp.rect.top() + 7. && near(p, axis.x(self.time), 5.0) {
                 None
             } else if near(p, axis.x(first), 5.0) {
                 Some(Part::In)
@@ -772,6 +792,11 @@ impl FootagePanel {
                 ink,
             );
         }
+        for (x, dx) in [(part.left(), 4.), (part.right(), -4.)] {
+            let at = pos2(x, part.bottom() - 1.);
+            p.line_segment([at - vec2(0., 8.), at], Stroke::new(2., color::TEXT_STRONG));
+            p.line_segment([at, at + vec2(dx, 0.)], Stroke::new(2., color::TEXT_STRONG));
+        }
         if !axis.is_whole(marks) {
             for k in 0..4_u8 {
                 p.vline(
@@ -820,8 +845,19 @@ impl FootagePanel {
         };
         let time_w = width(ui, &times[0]).max(width(ui, &times[1]));
         let long_w = width(ui, &long);
-        // Too narrow: first how long it is goes, then the times beside the buttons.
-        let least = 4.0 * BUTTON + 12.0;
+        // Prefer visible action names. Only the narrowest panels need icons alone.
+        let labels = [
+            "Set In Point",
+            "Set Out Point",
+            "Ripple Insert Edit",
+            "Overlay Edit",
+        ];
+        let mut widths = labels.map(|name| width(ui, tr(name)).max(BUTTON));
+        let named = widths.iter().sum::<f32>() + 24. <= r.width();
+        if !named {
+            widths.fill(BUTTON);
+        }
+        let least = widths.iter().sum::<f32>() + 12.;
         let room = r.width() - 12.0 - least;
         let with_times = room >= 2.0 * time_w;
         let with_long = room >= 2.0 * time_w + long_w;
@@ -855,14 +891,21 @@ impl FootagePanel {
             ),
         ];
         for (glyph, name, marks, shown) in set {
-            let slot = next(BUTTON);
+            let i = buttons.len();
+            let slot = next(widths[i]);
             buttons.push(slot);
             let on = marks.0 < marks.1;
             let resp = well(ui, slot, name, on).on_hover_text(format!("{}\n{shown}", tr(name)));
             let ink = bae_ui::widgets::field_frame(ui.painter(), slot, resp.hovered(), on);
             let at = slot.center() - vec2(0.0, 1.0);
             let p = ui.painter();
-            p.text(at, Align2::CENTER_CENTER, glyph, theme::body(), ink);
+            p.text(
+                at,
+                Align2::CENTER_CENTER,
+                if named { tr(labels[i]) } else { glyph },
+                theme::body(),
+                ink,
+            );
             if resp.clicked() {
                 set_marks(cx, f, marks);
             }
@@ -876,13 +919,23 @@ impl FootagePanel {
         next(8.0);
         let session = common::session(cx.resources);
         let into = edit_target(cx.stage, &session);
-        for (ripple, name) in [(true, "Ripple Insert Edit"), (false, "Overlay Edit")] {
-            let slot = next(BUTTON);
+        for (ripple, name) in [(true, labels[2]), (false, labels[3])] {
+            let slot = next(widths[buttons.len()]);
             buttons.push(slot);
             let on = into.is_some();
             let resp = well(ui, slot, name, on).on_hover_text(tr(name));
             let ink = bae_ui::widgets::field_frame(ui.painter(), slot, resp.hovered(), on);
-            edit_icon(ui.painter(), slot, ripple, ink);
+            if named {
+                ui.painter().text(
+                    slot.center(),
+                    Align2::CENTER_CENTER,
+                    tr(name),
+                    theme::body(),
+                    ink,
+                );
+            } else {
+                edit_icon(ui.painter(), slot, ripple, ink);
+            }
             next(4.0 * f32::from(u8::from(ripple)));
             if resp.clicked()
                 && let Some(comp) = &into

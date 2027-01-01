@@ -983,7 +983,7 @@ fn zoom_twirl_and_paste_at_time_shortcuts() {
     twirl(&mut h, &mut tl, false, false);
     assert!(h.session().lock().reveal.is_empty());
     assert_eq!(
-        tl.expanded,
+        *tl.expanded,
         std::collections::HashSet::from([solid.to_string()])
     );
     // Copy, then Ctrl+Alt+V at 2 s: the copy starts at 2 s.
@@ -1036,7 +1036,26 @@ fn parent_pick_whip_shift_and_cmd_click() {
     assert_eq!(rows.len(), 2);
     // The solid is layer 2; its pick whip sits left of its Parent dropdown.
     let whip = |r: Rect| pos2(r.left() - 18.0, r.center().y);
-    let r = h.drag(&mut tl, whip(rows[1]), rows[0].center(), Modifiers::SHIFT);
+    let (a, b) = (whip(rows[1]), rows[0].center());
+    h.frame(&mut tl, vec![Event::PointerMoved(a)], Modifiers::NONE);
+    h.frame(
+        &mut tl,
+        vec![button(a, true, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    h.frame(&mut tl, vec![Event::PointerMoved(b)], Modifiers::SHIFT);
+    assert!(
+        h.painted_text
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|(s, _)| s.contains("Shift"))
+    );
+    let r = h.frame(
+        &mut tl,
+        vec![button(b, false, Modifiers::SHIFT)],
+        Modifiers::NONE,
+    );
     assert_eq!(r.invocations.len(), 1, "{:?}", r.invocations);
     assert_eq!(r.invocations[0].params["move_to_parent"], true);
     h.apply(&r);
@@ -1066,6 +1085,16 @@ fn parent_pick_whip_shift_and_cmd_click() {
     // Cmd/Ctrl-click the pick whip: no parent.
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     let r = h.click(&mut tl, whip(rows[1]), cmd());
+    assert_eq!(r.invocations[0].params["keep_transform"], true);
+    h.apply(&r);
+    assert_eq!(parent(&h), None);
+    h.run(
+        "layer.set_parent",
+        json!({"layers": [solid], "parent": nul}),
+    );
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    let r = h.click(&mut tl, whip(rows[1]), Modifiers { alt: true, ..cmd() });
+    assert_eq!(r.invocations[0].params["keep_transform"], false);
     h.apply(&r);
     assert_eq!(parent(&h), None);
 }
