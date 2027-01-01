@@ -1,0 +1,49 @@
+name: Verify the skin license and install target with narrow navigation
+on:
+  push:
+    branches: [tmp/skin-019-narrow1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Verify the narrow license row across both toolbar breakpoints
+        run: |
+          set -euo pipefail
+          sed -i '
+            s/^fn motion_license_does_not_take_the_install_button()/fn narrow_license_geometry_and_destination()/
+            /^    click(&mut h, "Glide");$/a\    for width in [320., 419., 420., 559., 560., 900., 400.] { h.set_size(egui::vec2(width+16., 1050.)); h.run_steps(5); assert_market_layout(\&h, width); let link = h.get_by_label("See license file").rect(); assert!(link.right() <= width+9. \&\& link.left() >= 7.); }
+          ' crates/bae-ui-market/src/tests.rs
+          git diff -- crates/bae-ui-market/src/tests.rs
+          cargo test --locked -p bae-ui-market --lib -- narrow_license_geometry_and_destination
+          git restore -- crates/bae-ui-market/src/tests.rs
+      - name: Check both market crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-market -p bae-ui-market --all-targets --no-deps -- -D warnings
