@@ -1,0 +1,55 @@
+name: springs-logic-018
+on: { push: { branches: ['tmp/feedback018-springs-logic-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1, BAE_LEVEL: high }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: rustup toolchain install || rustup show
+      - name: Linux packages
+        if: always() && !cancelled()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core
+      - name: Reproduce the first stationary frame with the original interpolation
+        if: always() && !cancelled()
+        run: |
+          src=crates/bae-ui-motion/src/timeline
+          files="apps/bae/src/shell/mod.rs crates/bae-model/src/stage.rs crates/bae-ui-motion/src/session.rs $src/mod.rs $src/peer_motion.rs $src/tests/peer_motion.rs"
+          git restore --source=ae4dac6d922 --worktree -- $files
+          trap 'git restore --worktree --source=HEAD -- $files' EXIT
+          if cargo test --locked -p bae-ui-motion --lib remote_bar_slides_but_the_stage_and_hits_are_final >old.out 2>&1; then tail -30 old.out; exit 1; fi
+          tail -24 old.out
+          grep -F 'no motion in the first frame' old.out
+      - name: Check peer and local agent wakeup after a two second pause on the intermediate build
+        if: always() && !cancelled()
+        run: |
+          file=crates/bae-ui-motion/src/timeline/peer_motion.rs
+          git restore --source=ac8b07c222e --worktree -- $file
+          trap 'git restore --worktree --source=HEAD -- $file' EXIT
+          if cargo test --locked -p bae-ui-motion --lib edit_after_idle_uses_one_frame_then_honors_stalls >idle.out 2>&1; then tail -30 idle.out; exit 1; fi
+          tail -26 idle.out
+          test "$(grep -c 'idle start: 1' idle.out)" = 2
+      - name: Check spring rates, interruptions and skin bounds
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked -p bae-ui --lib motion::tests:: -- --test-threads=1
+      - name: Validate only the timeline motion scenarios
+        if: always() && !cancelled()
+        run: |
+          cargo test --locked -p bae-ui-motion --lib timeline::tests::peer_motion:: -- --test-threads=1 --nocapture
+      - name: Clippy for edited crates
+        if: always() && !cancelled()
+        run: |
+          cargo clippy --locked -p bae-model -p bae-ui -p bae-ui-motion -p bae --all-targets -- -D warnings
+      - name: Compare the same 200 layer panel at rest and in motion
+        if: always() && !cancelled()
+        run: |
+          file=crates/bae-ui-motion/src/timeline/tests/peer_motion.rs
+          cat tools/ci/frame_probe.rs >> "$file"
+          cargo test --locked -p bae-ui-motion --lib paint_cost_with_two_hundred_layers -- --ignored --nocapture --test-threads=1
