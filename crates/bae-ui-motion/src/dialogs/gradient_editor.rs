@@ -431,6 +431,35 @@ impl GradientEditor {
             color::TEXT,
         );
 
+        let entries = bae_ui::data::installed();
+        if entries.iter().any(|e| e.kind == "palette") {
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(place(260., 0., 140., 22.)),
+                |ui| {
+                    bae_ui::widgets::menu_button(ui, tr("Palettes"), |ui| {
+                        for e in entries.iter() {
+                            if let Some(p) = e.payload.downcast_ref::<bae_ui::data::Palette>()
+                                && ui.button(&e.name).clicked()
+                            {
+                                self.g = GradientColors {
+                                    colors: p
+                                        .stops
+                                        .iter()
+                                        .map(|&[t, r, g, b]| (t, [r, g, b]))
+                                        .collect(),
+                                    color_mids: vec![0.5; p.stops.len() - 1],
+                                    ..Default::default()
+                                };
+                                self.radial = p.radial;
+                                self.sel = Sel::Color(0);
+                                ui.close();
+                            }
+                        }
+                    });
+                },
+            );
+        }
+
         // OK / Cancel stacked at the top right.
         ui.scope_builder(
             egui::UiBuilder::new().max_rect(place(W - 64.0, 0.0, 64.0, 60.0)),

@@ -93,7 +93,25 @@ impl Staged {
                 })?;
         }
         files::sweep(&folder.0, source)?;
-        Self::look(folder)
+        let staged = Self::look(folder)?;
+        if !is_folder
+            && !source
+            && staged.has_assets()
+            && fs::metadata(from)?.len() > bae_plugin::manifest::ASSET_LIMIT
+        {
+            return Err(Problem::Unreadable(
+                "asset packages are limited to 30 MB".into(),
+            ));
+        }
+        Ok(staged)
+    }
+
+    pub(crate) fn has_assets(&self) -> bool {
+        self.package
+            .manifest
+            .data
+            .iter()
+            .any(|d| d.file_limit() == bae_plugin::manifest::ASSET_LIMIT)
     }
 
     fn look(folder: Folder) -> Result<Self, Problem> {
@@ -119,6 +137,17 @@ impl Staged {
             return Err(Problem::Loops(loops));
         }
         let (fingerprint, size) = files::fingerprint(&files)?;
+        if size > bae_plugin::manifest::ASSET_LIMIT
+            && package
+                .manifest
+                .data
+                .iter()
+                .any(|d| d.file_limit() == bae_plugin::manifest::ASSET_LIMIT)
+        {
+            return Err(Problem::Unreadable(
+                "unpacked asset packages are limited to 30 MB".into(),
+            ));
+        }
         Ok(Self {
             folder,
             package,

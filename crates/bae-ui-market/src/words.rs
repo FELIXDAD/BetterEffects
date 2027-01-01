@@ -1,6 +1,15 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("Parameter Names", "参数名称"),
+    ("Expression Language Menu", "表达式语言菜单"),
+    ("Installed Expressions", "已安装的表达式"),
+    ("Easing Presets", "缓动预设"),
+    ("Text Styles", "文字样式"),
+    ("Palettes", "配色"),
+    ("Output Module Templates", "输出模块模板"),
+    ("Apply Color LUT", "应用颜色 LUT"),
+    ("Language / 语言", "语言 / Language"),
     (
         "{name} {version} requests these permissions",
         "{name} {version} 申请以下权限",

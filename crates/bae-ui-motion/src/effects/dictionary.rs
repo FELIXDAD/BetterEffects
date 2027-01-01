@@ -613,6 +613,29 @@ pub(super) fn lookup(match_name: &str, key: Text, source: &str) -> Option<String
 
 // Timeline layers reuse a plug-in definition. Cache its fixed labels together;
 // instance-specific names and hover notes always follow the live control.
+static PACKAGES: std::sync::OnceLock<RwLock<personal::Book>> = std::sync::OnceLock::new();
+
+pub(crate) fn read_data(bytes: &[u8]) -> Result<bae_ui::data::Payload, String> {
+    let book = personal::Book::parse(bytes).map_err(|e| e.to_string())?;
+    if book.len() == 0 {
+        return Err("empty parameter dictionary".into());
+    }
+    Ok(std::sync::Arc::new(book))
+}
+
+pub(crate) fn use_data(entries: &[bae_ui::data::Entry]) {
+    let mut book = personal::Book::default();
+    for d in entries {
+        if let Some(values) = d.payload.downcast_ref::<personal::Book>() {
+            book.merge(values, false);
+        }
+    }
+    if book.len() != 0 || PACKAGES.get().is_some() {
+        *PACKAGES.get_or_init(RwLock::default).write().unwrap() = book;
+        invalidate();
+    }
+}
+
 static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn invalidate() {

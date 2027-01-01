@@ -628,3 +628,51 @@ fn shortcuts_buttons_fit_narrow_work_areas() {
         }
     }
 }
+
+#[test]
+fn market_data_unloads_workspace_and_shortcuts_without_losing_edits() {
+    use crate::data::{self, Entry};
+    let mut wb = workbench();
+    let spaces = wb.presets.clone();
+    let maps = wb.keymaps.clone();
+    maps.register(Owner::Core, "ae", Keymap::new("AE", Vec::new()))
+        .unwrap();
+    let make = |kind: &str, payload| Entry {
+        id: format!("data:org.example.{kind}"),
+        kind: kind.into(),
+        name: kind.into(),
+        category: String::new(),
+        path: Default::default(),
+        payload,
+    };
+    let keys=make("keymap",data::keymap(br#"{"kind":"bae-keyboard-shortcuts","version":1,"keymap":"ae","add":[{"chord":"F6","action":"file.save"}]}"#).unwrap());
+    let space = make(
+        "workspace",
+        data::workspace(br#"{"root":{"frame":{"id":1,"tabs":["project"],"active":0}}}"#).unwrap(),
+    );
+    let previous = wb.active_workspace().to_owned();
+    let before = wb.shortcuts_in_use("ae");
+    data::install(vec![keys.clone(), space.clone()].into(), &spaces, &maps);
+    wb.refresh_registries();
+    assert!(wb.switch_workspace(&space.id));
+    wb.open_shortcut_editor();
+    wb.editor.session.as_mut().unwrap().choose_preset(&keys.id);
+    wb.commit_shortcut_editor();
+    assert_eq!(
+        wb.shortcuts_in_use("ae").preset.as_deref(),
+        Some(keys.id.as_str())
+    );
+    wb.dock.layout.root = Node::tabs(&["timeline", "project"]);
+    data::install(Arc::default(), &spaces, &maps);
+    wb.refresh_registries();
+    assert_eq!(wb.active_workspace(), previous);
+    assert_eq!(wb.shortcuts_in_use("ae"), before);
+    assert!(
+        wb.state
+            .custom
+            .values()
+            .any(|w| w.title == "workspace" && w.layout.panel_ids().len() == 2)
+    );
+    assert!(!wb.switch_workspace(&space.id));
+    assert!(maps.get(&keys.id).is_none());
+}

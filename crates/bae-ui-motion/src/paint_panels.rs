@@ -556,7 +556,7 @@ fn title_line(ui: &mut Ui, form: &Form, title: &str) {
     });
 }
 
-mod brushes;
+pub(crate) mod brushes;
 pub(crate) use brushes::{BrushLibrary, BrushesPanel};
 
 const BRUSH_LABELS: [&str; 8] = [

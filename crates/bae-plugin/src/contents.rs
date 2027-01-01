@@ -67,7 +67,8 @@ pub fn has_a_use(path: &str) -> bool {
 pub fn names(manifest: &PluginManifest, path: &str) -> bool {
     let mut fonts = manifest.fonts.iter().flat_map(FileDecl::paths);
     let mut extensions = manifest.ae_extensions.iter();
-    fonts.any(|font| font == path)
+    manifest.data.iter().any(|d| d.file == path)
+        || fonts.any(|font| font == path)
         || extensions.any(|one| crate::extension::has(&one.folder, path))
         || crate::ae_plugin::has(manifest, path)
 }

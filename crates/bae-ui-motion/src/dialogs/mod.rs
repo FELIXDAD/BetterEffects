@@ -10,7 +10,7 @@ pub(crate) mod auto_trace;
 mod camera_settings;
 pub(crate) mod collect_files;
 mod comp_from_selection;
-mod comp_settings;
+pub(crate) mod comp_settings;
 pub(crate) mod delete_items;
 pub(crate) mod fields;
 pub(crate) mod go_to_time;

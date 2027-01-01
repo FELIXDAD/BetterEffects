@@ -21,7 +21,7 @@ const CUSTOM_PREFIX: &str = "user:";
 impl WorkspacePreset {
     /// Saved and imported names belong to the user, including names like "Text".
     pub fn display_title(&self, id: &str) -> &str {
-        if id.starts_with(CUSTOM_PREFIX) {
+        if id.starts_with(CUSTOM_PREFIX) || id.starts_with(crate::data::PREFIX) {
             &self.title
         } else {
             tr(&self.title)
@@ -488,6 +488,73 @@ impl EditList {
         );
         let line = egui::Stroke::new(1.0, color::FIELD_BORDER);
         p.hline(rect.x_range(), rect.bottom() - 0.5, line);
+    }
+}
+
+impl Workbench {
+    pub(super) fn register_installed_workspaces(&self) {
+        for (id, preset) in &self.workspaces {
+            if id.starts_with(crate::data::PREFIX) {
+                self.register_workspace_menu(id, &preset.title);
+            }
+        }
+    }
+
+    pub(super) fn refresh_installed_workspaces(&mut self) {
+        let old = std::mem::take(&mut self.workspaces);
+        self.rebuild_workspaces();
+        self.register_installed_workspaces();
+        for (id, preset) in old {
+            if !id.starts_with(crate::data::PREFIX) {
+                continue;
+            }
+            let current = self.preset(&id).cloned();
+            if current.as_ref().is_some_and(|p| p.layout == preset.layout) {
+                continue;
+            }
+            let active = self.active == id;
+            if active {
+                self.capture();
+            }
+            let layout = self.state.current.remove(&id);
+            let saved = self.state.saved.remove(&id);
+            let original = arrangement(&Dock::from_layout(preset.layout.clone()).layout);
+            if let Some(changed) = layout
+                .into_iter()
+                .chain(saved)
+                .find(|l| arrangement(l) != original)
+            {
+                self.add_workspace(&preset.title, preset.keymap.clone(), changed);
+            }
+            if current.is_none() {
+                self.menus
+                    .unregister(&format!("menu.window.workspace.{id}"));
+            }
+            if active {
+                let restore = current
+                    .map(|_| id.clone())
+                    .or_else(|| {
+                        self.state
+                            .previous_workspace
+                            .take()
+                            .filter(|name| self.preset(name).is_some())
+                    })
+                    .or_else(|| self.workspaces.first().map(|w| w.0.clone()));
+                if let Some(name) = restore {
+                    self.load_workspace(&name);
+                }
+            }
+            self.save_requested = true;
+        }
+        if self.active.is_empty()
+            && self
+                .state
+                .active
+                .as_deref()
+                .is_some_and(|id| id.starts_with(crate::data::PREFIX) && self.preset(id).is_none())
+        {
+            self.state.active = self.state.previous_workspace.take();
+        }
     }
 }
 
