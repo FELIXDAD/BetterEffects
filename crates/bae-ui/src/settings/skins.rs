@@ -334,7 +334,7 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool) -> egui::Response {
             color,
         );
     };
-    let rgb = |[r, g, b]| Color32::from_rgb(r, g, b);
+    let rgb = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
     let header = style.parts.header_fill.map_or(p.panel, rgb);
     let indicator = style.parts.tab_ink.map_or(p.text, rgb);
     tile(0., 0., 112., 57., p.window);
