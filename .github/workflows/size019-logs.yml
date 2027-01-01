@@ -1,0 +1,45 @@
+name: Windows compare release diagnostics
+on:
+  push:
+    branches: [tmp/size-019-logs]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  BAE_LOG: bae_frame=debug
+  BAE_GPU_VALIDATION: 0
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Compare ordinary and failed pipeline creation
+        run: |
+          for target in debug info; do
+            if [[ "$target" == info ]]; then
+              sed -i '/^log = /s/release_max_level_debug/release_max_level_info/' Cargo.toml
+              git diff -- Cargo.toml
+              grep '^tracing = .*release_max_level_debug' Cargo.toml
+            fi
+            export BAE_DIAGNOSTICS="$RUNNER_TEMP/compare/$target"
+            cargo tree -p bae-gpu --locked -e features -i log | grep -F "log feature \"release_max_level_$target\""
+            cargo test --release --locked -p bae-gpu --test shipped_shaders -- --nocapture --test-threads=1
+            test -s "$BAE_DIAGNOSTICS/pipeline.txt"
+          done
+          cd "$RUNNER_TEMP/compare"
+          sha256sum */pipeline.txt
+          cmp debug/pipeline.txt info/pipeline.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pipeline-diagnostics
+          path: ${{ runner.temp }}/compare/*/pipeline.txt
+          retention-days: 3
+          if-no-files-found: error

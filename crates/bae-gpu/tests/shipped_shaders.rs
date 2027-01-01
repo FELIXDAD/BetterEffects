@@ -85,3 +85,42 @@ fn shipped_shaders_need_no_compiler() {
     let compiled = records(&dir.path().join("shipped"));
     assert!(compiled.is_empty(), "compiled again: {compiled:?}");
 }
+
+#[test]
+fn pipeline_message_and_frame_logging() {
+    let path = PathBuf::from(std::env::var_os("BAE_DIAGNOSTICS").unwrap());
+    std::fs::create_dir_all(&path).unwrap();
+    let _guard = bae_platform::logging::init(&bae_platform::logging::LogOptions {
+        stderr: false,
+        file_dir: Some(path.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    tracing::debug!(target:"bae_frame","frame diagnostics still enabled");
+    bae_platform::logging::flush();
+    let written =
+        std::fs::read_to_string(bae_platform::logging::current_log_file().unwrap()).unwrap();
+    assert!(
+        written.contains("frame diagnostics still enabled"),
+        "{written}"
+    );
+    let gpu = GpuContext::new_headless(GpuContextDescriptor::default().with_env()).unwrap();
+    let device = gpu.device();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("intentional validation error"),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    });
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let _pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("intentional failure"),
+        layout: None,
+        module: &module,
+        entry_point: Some("missing_entry"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let error = pollster::block_on(errors.pop()).expect("missing entry point must be rejected");
+    let text = format!("{error}\n{error:?}");
+    assert!(text.contains("missing_entry"), "{text}");
+    std::fs::write(path.join("pipeline.txt"), text).unwrap();
+}
