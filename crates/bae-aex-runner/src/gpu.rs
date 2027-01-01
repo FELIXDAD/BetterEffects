@@ -22,7 +22,7 @@ static CURRENT: Mutex<Option<&'static Device>> = Mutex::new(None);
 /// The device in use: the one of the plug-in that renders, else the platform's own.
 pub(crate) fn device() -> Option<&'static Device> {
     let current = *CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    current.or_else(usual)
+    current.or_else(|| offered(false).next())
 }
 
 /// From now on `device` is the one plug-ins ask about.
