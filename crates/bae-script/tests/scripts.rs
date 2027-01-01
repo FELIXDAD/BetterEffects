@@ -498,6 +498,47 @@ fn members_are_there_under_their_names_written_together() {
     );
 }
 
+/// AE 26.2.1 raises ReferenceError 45, including for fields the wrapper already read.
+/// A marker value is a copy. Its property belongs to the layer.
+#[test]
+fn removed_references_throw_even_for_cached_fields() {
+    let out = Fx::new().ok(r#"
+        var project = app.project, f = project.items.addFolder("Empty"), cached = f.id, checks = [];
+        function gone(o, fields) {
+            if (isValid(o) || Object.isValid(o)) throw Error("still valid: " + fields);
+            for (var i = 0; i < fields.length; i++) {
+                try { var read = o[fields[i]]; throw Error("read " + fields[i]); }
+                catch (e) {
+                    if (e.name !== "ReferenceError" || e.number !== 45 || e.message !== "Object is invalid") throw e;
+                }
+            }
+            checks.push(true);
+        }
+        f.remove(); gone(f, ["id", "name", "numItems"]);
+        var c = project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "S", 10, 10, 1), src = l.source;
+        var effects = l.property("ADBE Effect Parade"), e = effects.addProperty("ADBE Gaussian Blur 2");
+        var child = e.property(1), other = effects.property(1);
+        e.remove(); gone(other, ["name", "matchName", "propertyIndex"]); gone(child, ["name", "value"]);
+        var replacement = effects.addProperty("ADBE Gaussian Blur 2");
+        gone(e, ["name"]); checks.push(isValid(replacement));
+        var m = l.property("ADBE Mask Parade").addProperty("ADBE Mask Atom"), path = m.property("ADBE Mask Shape");
+        m.remove(); gone(m, ["name", "maskMode"]); gone(path, ["name", "value"]);
+        var marker = l.property("ADBE Marker"), transform = l.property("ADBE Transform Group"), opacity = l.opacity;
+        marker.setValueAtTime(1, new MarkerValue("Mark"));
+        var mark = marker.keyValue(1);
+        marker.removeKey(1);
+        checks.push(isValid(mark) && mark.comment === "Mark" && isValid(marker) && marker.numKeys === 0);
+        cached = l.id; l.remove();
+        gone(l, ["id", "index", "name"]); gone(transform, ["matchName"]); gone(opacity, ["name", "value"]);
+        gone(marker, ["name", "numKeys"]); gone(replacement, ["name"]);
+        src.remove(); gone(src, ["id", "name"]);
+        c.remove(); gone(c, ["id", "name", "numLayers"]);
+        checks
+    "#);
+    assert_eq!(out, json!(vec![true; 15]));
+}
+
 /// Scripts ask whether what they hold is still there (AE 26.2.1 has two functions for it, which
 /// answer other questions of what is no object of its own).
 #[test]
