@@ -23,7 +23,7 @@ fn product(exe: &Path, releases: &str, key: &str) -> Product {
     let mac = cfg!(target_os = "macos") && exe.components().any(|c| c.as_os_str() == "MacOS");
     Product {
         name: "BAE".into(),
-        version: version.unwrap_or(Version(0, 0, 0)),
+        version: version.unwrap_or(Version::new(0, 0, 0)),
         releases: releases.split(' ').map(str::to_owned).collect(),
         package: if mac {
             "BAE-{version}.dmg"

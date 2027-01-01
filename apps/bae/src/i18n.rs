@@ -482,6 +482,16 @@ const ZH: &[(&str, &str)] = &[
         "命名版本和分支已能读取，并已随项目一起保存。",
     ),
     // CEP extension panels (`crate::cep`): AE's signature rule.
+    #[cfg(target_os = "linux")]
+    (
+        "Chinese fonts are missing. Install Noto Sans CJK (Ubuntu: fonts-noto-cjk) and restart BAE.",
+        "缺少中文字体，请安装 Noto Sans CJK（Ubuntu 上为 fonts-noto-cjk）后重启 BAE。",
+    ),
+    #[cfg(target_os = "linux")]
+    (
+        "This panel needs a WebView, which BAE for Linux does not support yet.",
+        "此面板需要 WebView，Linux 版 BAE 暂不支持。",
+    ),
     ("Checking the extension’s signature…", "正在检查扩展的签名…"),
     (
         "This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.",
@@ -981,7 +991,29 @@ pub fn init_from_env() {
 /// Switches to the language Preferences > Appearance > Language picks
 /// (`system`, `zh-CN`, `en`); the UI follows on the next frame.
 pub fn apply_setting(value: &str) {
-    set(i18n::lang_for_setting(value));
+    let lang = i18n::lang_for_setting(value);
+    #[cfg(target_os = "linux")]
+    let lang = if lang == Lang::Zh && !chinese_fonts() {
+        Lang::En
+    } else {
+        lang
+    };
+    set(lang);
+}
+
+/// Fontconfig may return a Latin face for a missing fallback family.
+#[cfg(target_os = "linux")]
+pub(crate) fn chinese_fonts() -> bool {
+    use skrifa::MetadataProvider as _;
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        bae_ui::theme::system_ui_fonts().iter().any(|font| {
+            skrifa::FontRef::from_index(font.data, font.index).is_ok_and(|face| {
+                let map = face.charmap();
+                "中文".chars().all(|c| map.map(c).is_some())
+            })
+        })
+    })
 }
 
 fn set(lang: Lang) {
