@@ -30,5 +30,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 bae-model.workspace = true
-egui_kittest.workspace = true
+egui_kittest = {workspace=true, features=["wgpu"]}
+image = {workspace=true, features=["png"]}
 tempfile.workspace = true
