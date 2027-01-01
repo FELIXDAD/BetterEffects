@@ -4558,6 +4558,39 @@ mod tests {
     }
 
     #[test]
+    fn stack_grip_is_inside_content_and_stops_at_twenty_points() {
+        let ctx = crate::testing::ctx_with_fonts();
+        let mut dock = Dock::new(Node::frame(
+            Frame::new(&["align", "audio"])
+                .stacked(Some(160.0))
+                .multi(&["align", "audio"]),
+        ));
+        let areas = || {
+            let panels = panel_areas(&ctx);
+            [panels[0].rect, panels[1].rect]
+        };
+        run(&ctx, &mut dock, Vec::new());
+        let [first, second] = areas();
+        let grip = dock
+            .id
+            .with(("tab", PanelId::new("align")))
+            .with("stack-resize");
+        let hit = ctx.read_response(grip).unwrap().rect;
+        let from = first.center_bottom() - vec2(0.0, 3.0);
+        assert!(hit.contains(from));
+        assert!(!hit.contains(first.center_bottom() + vec2(0.0, 1.0)));
+        let to = from - vec2(0.0, 170.0);
+        run(&ctx, &mut dock, vec![Event::PointerMoved(from)]);
+        run(&ctx, &mut dock, vec![press(from, true)]);
+        run(&ctx, &mut dock, vec![Event::PointerMoved(to)]);
+        run(&ctx, &mut dock, vec![press(to, false)]);
+        run(&ctx, &mut dock, Vec::new());
+        let [short, next] = areas();
+        assert_eq!(short.height(), 20.0);
+        assert_eq!(next, second.translate(vec2(0.0, -140.0)));
+    }
+
+    #[test]
     fn first_stack_resize_keeps_scroll_caret_and_uncommitted_text() {
         #[derive(Default)]
         struct Editor {
