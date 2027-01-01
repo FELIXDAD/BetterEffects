@@ -256,6 +256,7 @@ pub fn stay(
             monitors: Some(aegp::monitor::listening()),
             trackers: Some(aegp::tracker::registered()),
             idle: effect.is_none() && aegp::has_idle_hooks(),
+            menu_updates: Some(effect.is_none() && aegp::updates_menus()),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),
         }),

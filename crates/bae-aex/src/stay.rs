@@ -1,12 +1,11 @@
 //! General plug-ins that stay while BAE runs ([`bae_aex_host::stay`]): those that ask AE for idle
-//! time. Which ones do is known once each was started; what they asked for is kept with the file's
+//! time, menu updates or queue events. Which ones do is known once each was started; what they asked for is kept with the file's
 //! stamp. A new runner probes pre-AEIO cache entries once for formats.
-//! Those with no formats and no idle hook need no further background starts.
 //!
 //! FX Console, which is one, is not started while BAE's own window for what it does is used
 //! ([`use_quick_search`]), which takes over what is set in it ([`console_settings`]).
 //!
-//! Those that only have commands in the menus are started when the user chooses one: what the
+//! Those that only have static commands in the menus are started when the user chooses one: what the
 //! commands are is known from the first start.
 //!
 //! They start once BAE's window is there, on the thread that read the plug-in folders. One
@@ -82,7 +81,8 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
         Ok(stays) => {
             stays.resident()
                 || (known.runner != runner
-                    && (stays.monitors.is_none()
+                    && ((stays.menu_updates.is_none() && !stays.commands.is_empty())
+                        || stays.monitors.is_none()
                         || stays.trackers.is_none()
                         || stays
                             .formats
@@ -1012,6 +1012,30 @@ mod tests {
         MENUS.lock().1.retain(|m| m.plugin != plugin);
     }
 
+    #[test]
+    fn only_a_dynamic_menu_needs_its_owner_before_the_first_command() {
+        let start = |updates, runner| {
+            let item = Known {
+                stamp: (0, 0),
+                runner,
+                crashes: 0,
+                stays: Ok(Stays {
+                    monitors: Some(false),
+                    trackers: Some(Vec::new()),
+                    menu_updates: updates,
+                    idle: false,
+                    commands: vec![MenuCommand::default()],
+                    formats: Some(Vec::new()),
+                }),
+            };
+            is_started(Some(&item), (1, 1))
+        };
+        assert!(start(Some(true), (1, 1)));
+        assert!(!start(Some(false), (1, 1)));
+        assert!(start(None, (2, 2)));
+        assert!(!start(Some(false), (2, 2)));
+    }
+
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.
     #[test]
@@ -1027,6 +1051,7 @@ mod tests {
             Ok(Stays {
                 monitors: Some(false),
                 trackers: Some(Vec::new()),
+                menu_updates: Some(false),
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),

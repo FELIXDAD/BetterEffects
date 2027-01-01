@@ -114,6 +114,9 @@ pub struct Stays {
     /// There is a queue listener, even if the plug-in has no idle hook.
     #[serde(default)]
     pub monitors: Option<bool>,
+    /// Update-menu callbacks can run before the first command. Missing in older scans.
+    #[serde(default)]
+    pub menu_updates: Option<bool>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.
@@ -124,9 +127,9 @@ pub struct Stays {
 }
 
 impl Stays {
-    /// An idle hook or a listener keeps the general plug-in alive.
+    /// An idle hook, menu update hook or queue listener keeps the general plug-in alive.
     pub fn resident(&self) -> bool {
-        self.idle || self.monitors == Some(true)
+        self.idle || self.monitors == Some(true) || self.menu_updates == Some(true)
     }
 }
 
