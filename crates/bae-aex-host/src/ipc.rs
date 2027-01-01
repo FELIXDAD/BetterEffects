@@ -1849,13 +1849,18 @@ pub enum Request {
     Unmap,
 }
 
-/// Overrides requested for a composition, distinct from an editor's layer input.
+/// A checkout other than the effect's input, requested by the active editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ItemView {
-    /// Request draft quality for this view.
-    pub draft: bool,
-    /// Include guide layers in the requested image.
-    pub guides: bool,
+pub enum ItemView {
+    /// The layer referenced by this parameter index.
+    Layer(u32),
+    /// The active composition with explicit view switches.
+    Composition {
+        /// Request draft quality for this view.
+        draft: bool,
+        /// Include guide layers in the requested image.
+        guides: bool,
+    },
 }
 
 /// The runner's answer.
@@ -1873,7 +1878,7 @@ pub enum Reply {
     Loaded(EffectInfo),
     /// The editor wants its input at this comp time and downsample factor.
     DialogFrame(LayerTime, u32),
-    /// A composition in this editor with its own view switches.
+    /// An explicit layer parameter or composition view.
     DialogItem(LayerTime, u32, ItemView),
     /// The plug-in wants the user to pick a colour ([`PickColor`]).
     PickColor {
@@ -2650,13 +2655,16 @@ impl Runner {
             plugin,
             effect,
             dialog,
-            |at, scale, _| input(at, scale),
+            |at, scale, view| match view {
+                Some(ItemView::Layer(_)) => None,
+                _ => input(at, scale),
+            },
             pick,
             script,
         )
     }
 
-    /// Like the layer preview callback, with explicit composition checkouts.
+    /// Like the layer preview callback, with explicit layer and composition checkouts.
     #[allow(clippy::too_many_arguments)]
     pub fn dialog_with_frames(
         &mut self,

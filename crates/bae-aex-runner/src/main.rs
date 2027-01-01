@@ -1498,6 +1498,7 @@ fn frames_through(
             Some(view) if std::env::var_os("BAE_AEX_ITEM_VIEW").is_some() => {
                 Reply::DialogItem(at, scale, view)
             }
+            Some(bae_aex_host::ipc::ItemView::Layer(_)) => return None,
             _ => Reply::DialogFrame(at, scale),
         };
         write_message(pipe, &ask).ok()?;
