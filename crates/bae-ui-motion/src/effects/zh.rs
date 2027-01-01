@@ -219,6 +219,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Reorder Effects", "排列效果"),
     ("Renumber Effect Parameters", "更新效果参数的编号"),
     ("Effect On/Off", "效果开关"),
+    ("Effect Mask References", "效果蒙版引用"),
     ("Cut", "剪切"),
     ("Add Shape", "添加形状"),
     ("New Mask", "新建蒙版"),
