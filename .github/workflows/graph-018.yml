@@ -1,0 +1,48 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-018-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+
+      - name: Check the six-point arm and exact post-expression curves
+        run: |
+          cat perf.rs >> crates/bae-ui-motion/src/timeline/tests/graph.rs
+          cargo test --release --locked -p bae-ui-motion --lib -- speed_box_short_arms_are_six post_expression_graph_shows_scale
+      - name: Measure 2400 calls to valueAtTime per point
+        if: always()
+        run: cargo test --release --locked -p bae-ui-motion --lib graph_expression_budget_under_repeated_value_at_time -- --ignored --nocapture
+      - name: Measure the evaluated speed graph at 600 keys
+        if: always()
+        run: cargo test --release --locked -p bae-ui-motion --lib graph_cost_with_expression_600 -- --ignored --nocapture
+      - name: Check formatting and lints
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui-motion/src/timeline/tests/graph.rs
+          cargo fmt -p bae-anim -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-anim -p bae-ui-motion --all-targets --no-deps -- -D warnings
