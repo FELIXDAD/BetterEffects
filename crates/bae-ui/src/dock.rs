@@ -832,6 +832,8 @@ enum Action {
 #[derive(Clone, Copy)]
 struct TabStyle {
     height: f32,
+    // Indexed by TabInfo::viewer. Composition and timeline tools meet the strip.
+    content_inset: [f32; 2],
     gap: f32,
     pad: f32,
     line: f32,
@@ -845,6 +847,7 @@ struct TabStyle {
 thread_local! {
     static TABS: std::cell::Cell<TabStyle> = const { std::cell::Cell::new(TabStyle {
         height: metrics::TAB_BAR_H,
+        content_inset: [0.0; 2],
         gap: geom::TAB_SPACING,
         pad: geom::TAB_PAD,
         line: 1.0,
@@ -859,8 +862,11 @@ thread_local! {
 pub(crate) fn bind_tabs(style: crate::skin::SkinStyle) {
     use crate::skin::Tabs;
     let parts = style.parts;
+    // Leave 6 pt under a 32 pt header. Classic and compact strips stay flush.
+    let inset = ((parts.tab_height - metrics::TAB_BAR_H) * 1.5).clamp(0.0, 8.0);
     let mut resolved = TabStyle {
         height: parts.tab_height,
+        content_inset: [inset, 0.0],
         gap: parts.tab_gap,
         pad: parts.tab_gap.min(geom::TAB_PAD),
         line: parts.tab_line,
@@ -1367,10 +1373,11 @@ impl Dock {
         frame.id = self.new_frame_id();
         frame.tabs = vec![panel];
         self.focused = Some(frame.id);
+        let style = TABS.get();
         self.add_window(
             Node::Frame(frame),
             None,
-            [size.x, size.y + TABS.get().height],
+            [size.x, size.y + style.height + style.content_inset[0]],
         );
     }
 
@@ -1932,6 +1939,7 @@ impl Dock {
         crate::titlebar::paint_header(ui.painter(), bar, color::PANEL);
         let font = theme::body();
         let baseline = bar.top() + geom::BASELINE - compact * 0.5;
+        let mut content_top = bar.bottom();
         let mut tab_rects = Vec::new();
         // Those of documents: the panel's and their own index.
         let mut document_rects: Vec<(usize, usize, Rect)> = Vec::new();
@@ -2159,6 +2167,7 @@ impl Dock {
             let text_x = cx;
             cx += galley.size().x;
             let tc = if active {
+                content_top += style.content_inset[usize::from(info.viewer)];
                 if tabs.len() >= style.minimum {
                     // A filled pill starts after the close, label and lock glyphs.
                     let start = if close_slot & style.include_icons {
@@ -2247,7 +2256,7 @@ impl Dock {
         self.store_tab_rects(ui, frame.id, tab_rects);
         ui.data_mut(|d| d.insert_temp(self.id.with(("documentrects", frame.id)), document_rects));
 
-        Rect::from_min_max(pos2(rect.left(), bar.bottom()), rect.max)
+        Rect::from_min_max(pos2(rect.left(), content_top), rect.max)
     }
 
     fn select_tab(&mut self, frame: &Frame, tab: &FrameTab, host: &mut impl PanelHost) {
@@ -2428,18 +2437,23 @@ impl Dock {
         let offset = style.height - metrics::TAB_BAR_H - compact;
         let closed_h = metrics::STACK_HEADER_H + offset;
         let open_h = style.height - compact;
-        let headers_h =
+        let mut headers_h =
             n as f32 * (closed_h + geom::STACK_SEP) + (open_h - closed_h) * expanded as f32;
-        let free = (rect.height() - headers_h).max(0.0);
         // Panels that fit their contents take what they used last frame; the
         // other expanded panels share the rest (AE: Properties, then Effects &
         // Presets down to the bottom).
         let fits: Vec<Option<f32>> = (0..n)
             .map(|i| {
-                (frame.expanded(i) && host.tab(&frame.tabs[i]).fit_height)
+                if !frame.expanded(i) {
+                    return None;
+                }
+                let info = host.tab(&frame.tabs[i]);
+                headers_h += style.content_inset[usize::from(info.viewer)];
+                info.fit_height
                     .then(|| fitted_height(ui.ctx(), self.id, &frame.tabs[i]).unwrap_or(0.0))
             })
             .collect();
+        let free = (rect.height() - headers_h).max(0.0);
         let flexible = expanded - fits.iter().flatten().count();
         let reserve = if flexible > 0 {
             120.0 * flexible as f32
@@ -2472,6 +2486,7 @@ impl Dock {
             self.stack_header(ui, header, frame, i, &info, host);
             y += h;
             if is_open {
+                y += style.content_inset[usize::from(info.viewer)];
                 let own_h = fits[i].map_or(content_h, |h| (h * fit_scale).floor());
                 let content = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), own_h));
                 if fits[i].is_some() {
@@ -3765,7 +3780,11 @@ fn frame_mins(root: &Node, host: &mut impl PanelHost) -> Vec<(FrameId, Vec2)> {
                     .map(|p| host.tab(p).min_size)
                     .fold(Vec2::ZERO, Vec2::max);
                 if content != Vec2::ZERO {
-                    out.push((f.id, content + vec2(0.0, TABS.get().height)));
+                    let style = TABS.get();
+                    out.push((
+                        f.id,
+                        content + vec2(0.0, style.height + style.content_inset[0]),
+                    ));
                 }
             }
             Node::Frame(_) => {}
