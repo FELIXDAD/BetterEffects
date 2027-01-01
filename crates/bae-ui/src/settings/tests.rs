@@ -589,13 +589,17 @@ fn preference_columns_align_across_groups_and_languages() {
                         assert_eq!(numbers.len(), 2);
                         aligned(numbers[0], numbers[1]);
                     }
-                    for label in page.items.iter().filter_map(column_label) {
-                        for shape in &h.output().shapes {
-                            if let egui::Shape::Text(t) = &shape.shape
-                                && t.galley.text() == label
-                            {
-                                assert!(!t.galley.elided, "{}: {label}", page.id);
-                            }
+                    let mut labels = Vec::new();
+                    schema::visit_here(page.items, &mut |p| {
+                        if !p.quiet && !p.label.is_empty() {
+                            labels.push(tr(p.label));
+                        }
+                    });
+                    for shape in &h.output().shapes {
+                        if let egui::Shape::Text(t) = &shape.shape
+                            && labels.contains(&t.galley.text())
+                        {
+                            assert!(!t.galley.elided, "{}: {}", page.id, t.galley.text());
                         }
                     }
                 }
@@ -603,6 +607,7 @@ fn preference_columns_align_across_groups_and_languages() {
         }
     }
 
+    crate::i18n::set_lang(crate::Lang::En);
     const LONG: &str =
         "A description longer than half of this page should use the whole row if necessary";
     const ITEMS: &[Item] = &[
