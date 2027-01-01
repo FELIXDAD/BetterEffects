@@ -516,7 +516,7 @@ mod tests {
         );
         // Made together, however slowly they were taken in.
         assert_eq!(doubles, [false, false, false, true, false, false]);
-        // Held on purpose, passes going by: not a click, as before.
+        // A deliberate stationary mouse hold also clicks on release.
         let mut clicked = false;
         for events in [vec![button(true)], vec![], vec![button(false)]] {
             let input = RawInput {
@@ -529,7 +529,99 @@ mod tests {
             clicked |= ctx.input(|i| i.pointer.primary_clicked());
             ctx.end_pass().drop_without_applying_deltas();
         }
-        assert!(!clicked);
+        assert!(clicked);
+    }
+
+    #[test]
+    fn held_mouse_clicks_once_but_movement_drags_and_touch_opens_a_menu() {
+        let ctx = crate::testing::ctx_with_fonts();
+        configure(&ctx, None);
+        split_passes(&ctx);
+        let mut checked = false;
+        let mut frame = |time, events| {
+            let mut replies = Vec::new();
+            ctx.run_ui(
+                RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    // ScriptUI custom buttons allocate a click-sensitive rectangle.
+                    replies = vec![
+                        ui.button("OK"),
+                        crate::widgets::checkbox(ui, &mut checked, "Enable"),
+                        ui.allocate_exact_size(egui::vec2(160., 52.), egui::Sense::click())
+                            .1,
+                        ui.allocate_exact_size(
+                            egui::vec2(160., 24.),
+                            egui::Sense::click_and_drag(),
+                        )
+                        .1,
+                    ];
+                },
+            )
+            .drop_without_applying_deltas();
+            replies
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let widgets = frame(0.0, vec![]);
+        let mut time = 0.1;
+        for (index, control) in widgets.iter().enumerate() {
+            let pos = control.rect.center();
+            for move_away in [false, true] {
+                frame(time, vec![Event::PointerMoved(pos), button(pos, true)]);
+                let held = frame(time + 1.4, vec![]);
+                assert!(!held[index].clicked() && !held[index].dragged());
+                let end = if move_away {
+                    pos + egui::vec2(240., 0.)
+                } else {
+                    pos
+                };
+                let moved = frame(time + 1.5, vec![Event::PointerMoved(end)]);
+                assert_eq!(moved[index].drag_started(), index == 3 && move_away);
+                let up = frame(time + 1.52, vec![button(end, false)]);
+                assert_eq!(up[index].clicked(), !move_away, "widget {index}");
+                assert_eq!(
+                    click_run(&ctx, PointerButton::Primary),
+                    (!move_away).then_some(1)
+                );
+                assert!(!frame(time + 1.6, vec![])[index].clicked());
+                time += 3.;
+            }
+        }
+        let pos = widgets[0].rect.center();
+        let touch = |phase| Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(42),
+            phase,
+            pos,
+            force: None,
+        };
+        frame(
+            time,
+            vec![
+                touch(egui::TouchPhase::Start),
+                Event::PointerMoved(pos),
+                button(pos, true),
+            ],
+        );
+        assert!(!frame(time + 0.7, vec![])[0].long_touched());
+        assert!(frame(time + 0.9, vec![])[0].secondary_clicked());
+        let release = frame(
+            time + 1.5,
+            vec![touch(egui::TouchPhase::End), button(pos, false)],
+        );
+        assert!(!release[0].clicked());
+        frame(time + 2., vec![button(pos, true)]);
+        frame(time + 3., vec![]);
+        assert!(frame(time + 3.5, vec![button(pos, false)])[0].clicked());
+        assert!(checked);
     }
 
     /// A quick stroke that falls into one slow pass, or its way and its end
