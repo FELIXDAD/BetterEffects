@@ -1,0 +1,47 @@
+name: Timeline collaboration timing and signed size
+on:
+  push:
+    branches: [checks/peer-ui-cost18]
+permissions:
+  contents: read
+jobs:
+  cost:
+    runs-on: macos-latest
+    timeout-minutes: 230
+    env:
+      CARGO_INCREMENTAL: 0
+      BAE_LEVEL: high
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 7
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Save measurement harness outside the checkout
+        run: |
+          mkdir -p "$RUNNER_TEMP/proof"
+          cp tools/ci/timeline_cost.rs "$RUNNER_TEMP/fixture.rs"
+      - name: Compare release binaries on the same host
+        run: |
+          set -euo pipefail
+          for pair in base:c6cf1128e2f motion:b1c97cc6e07 transfers:681c92f5f43; do
+            export CASE="${pair%:*}"
+            git switch --detach "${pair#*:}"
+            cargo xtask size --no-breakdown --json "$RUNNER_TEMP/proof/$CASE-size.json"
+            cat "$RUNNER_TEMP/proof/$CASE-size.json"
+            if [[ "$CASE" != transfers ]]; then
+              tests=crates/bae-ui-motion/src/timeline/tests/mod.rs
+              cat "$RUNNER_TEMP/fixture.rs" >> "$tests"
+              cargo test --release --locked -p bae-ui-motion --lib timeline::tests::timeline_018_cost -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/proof/$CASE.log"
+              git restore -- "$tests"
+              test "$(grep -c PEER_TIMING "$RUNNER_TEMP/proof/$CASE.log")" = 6
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: peer-timeline-release
+          path: ${{ runner.temp }}/proof
