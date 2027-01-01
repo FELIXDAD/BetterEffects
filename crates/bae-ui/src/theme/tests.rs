@@ -102,3 +102,80 @@ fn mixed_ui_text_and_single_line_controls_align_to_one_pixel() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[cfg(windows)]
+#[test]
+fn bold_title_and_buttons_ignore_fallback_line_metrics() {
+    use skrifa::{
+        FontRef, MetadataProvider, Tag,
+        instance::{LocationRef, Size},
+    };
+
+    let mut faces = system_ui_fonts().to_vec();
+    let i = faces.iter().position(|f| f.name == BOLD_CJK).unwrap();
+    let original = faces[i];
+    let font = FontRef::from_index(original.data, original.index).unwrap();
+    let em = f32::from(
+        font.metrics(Size::unscaled(), LocationRef::default())
+            .units_per_em,
+    );
+    let mut failures = Vec::new();
+
+    for (shift, gap) in [(0.15, 0.0), (-0.15, 0.0), (0.0, 0.2)] {
+        let mut bytes = original.data.to_vec();
+        // Keep the outlines intact. Move both signed extrema by the same
+        // amount, or increase the leading. Patch both possible metric sources
+        // and use the face's table offsets, including inside a collection.
+        for (tag, start) in [(b"hhea", 4), (b"OS/2", 68)] {
+            let table = font.table_data(Tag::new(tag)).unwrap().as_bytes();
+            let base = table.as_ptr() as usize - original.data.as_ptr() as usize + start;
+            for (j, change) in [shift, shift, gap].into_iter().enumerate() {
+                let pos = base + j * 2;
+                let old = i16::from_be_bytes([bytes[pos], bytes[pos + 1]]);
+                let new = old + (change * em).round() as i16;
+                bytes[pos..pos + 2].copy_from_slice(&new.to_be_bytes());
+            }
+        }
+        let offset = ink_offset(&original, &bytes).unwrap();
+        assert!((offset - original.y_offset_factor + shift - gap * 0.5).abs() < 1.0 / em);
+        faces[i].y_offset_factor = offset;
+        let mut defs = ui_fonts(&faces);
+        std::sync::Arc::make_mut(defs.font_data.get_mut(BOLD_CJK).unwrap()).font = bytes.into();
+        let ctx = Context::default();
+        ctx.set_fonts(defs);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let mut out = ctx.run_ui(input, |ui| {
+                let title = bold(&ctx, metrics::FONT_SIZE + 1.0).unwrap();
+                ui.label(egui::RichText::new("BAE 0.2.17 已经准备好").font(title));
+                dialog::pill(ui, "BAE 重启并更新", true, true);
+                dialog::pill(ui, "BAE 稍后", false, true);
+            });
+            out.textures_delta.clear();
+            let atlas = ctx.fonts(|f| f.image());
+            let mut rows = 0;
+            for clipped in out.shapes {
+                if let egui::Shape::Text(t) = clipped.shape {
+                    let latin = ink(&t.galley, &atlas, scale, |c| c.is_ascii_uppercase());
+                    let cjk = ink(&t.galley, &atlas, scale, |c| !c.is_ascii());
+                    let line = format!(
+                        "shift {shift}, gap {gap}, {scale}x {}: {latin} vs {cjk} px",
+                        t.galley.text()
+                    );
+                    eprintln!("{line}");
+                    if (latin - cjk).abs() > 1.0 {
+                        failures.push(line);
+                    }
+                    rows += 1;
+                }
+            }
+            assert_eq!(rows, 3);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

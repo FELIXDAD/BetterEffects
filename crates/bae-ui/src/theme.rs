@@ -863,7 +863,7 @@ fn find_system_ui_fonts_uncached() -> Found {
         });
     }
     for face in &mut out {
-        face.y_offset_factor = ink_offset(face).unwrap_or_default();
+        face.y_offset_factor = ink_offset(face, face.data).unwrap_or_default();
     }
     let mut plain = Vec::new();
     for face in [Face::Arial, Face::Tahoma, Face::Trebuchet] {
@@ -891,7 +891,7 @@ fn find_system_ui_fonts_uncached() -> Found {
 
 /// epaint centres each fallback's line box in the row. Move the ink to that
 /// same centre. Font coordinates point up, epaint's offset points down.
-fn ink_offset(face: &SystemFont) -> Option<f32> {
+fn ink_offset(face: &SystemFont, bytes: &[u8]) -> Option<f32> {
     use skrifa::{
         FontRef, MetadataProvider,
         instance::{LocationRef, Size},
@@ -908,7 +908,7 @@ fn ink_offset(face: &SystemFont) -> Option<f32> {
         "ui-ko" => '한',
         _ => return None,
     };
-    let font = FontRef::from_index(face.data, face.index).ok()?;
+    let font = FontRef::from_index(bytes, face.index).ok()?;
     let glyph = font.charmap().map(sample)?;
     let size = Size::unscaled();
     // Match epaint: default line metrics, outlines at the chosen weight.
@@ -1000,11 +1000,15 @@ pub fn install_fonts(ctx: &Context) {
 /// [`system_ui_fonts`] as egui's proportional and monospace families (the UI's
 /// monospace text also uses the system UI font, as AE does).
 pub fn ui_font_definitions() -> FontDefinitions {
+    ui_fonts(system_ui_fonts())
+}
+
+fn ui_fonts(faces: &[SystemFont]) -> FontDefinitions {
     let mut defs = FontDefinitions::empty();
     let mut names = Vec::new();
     let mut bold = Vec::new();
     let mut latin_origin = 0.0;
-    for font in system_ui_fonts() {
+    for font in faces {
         let mut data = FontData::from_static(font.data);
         data.index = font.index;
         // Keep the full measured slope at every weight. epaint snaps the
