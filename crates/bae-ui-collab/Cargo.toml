@@ -16,6 +16,7 @@ bae-app.workspace = true
 bae-model.workspace = true
 # Layer and item names in the list of changes.
 bae-motion.workspace = true
+# Check available memory before loading an older document.
 bae-platform.workspace = true
 bae-sync.workspace = true
 bae-ui.workspace = true

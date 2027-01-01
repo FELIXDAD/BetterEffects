@@ -2213,6 +2213,16 @@ impl Shell {
     /// they are kept for the hub and for tests.
     fn run_collab(&mut self, inv: &Invocation) {
         match inv.id.as_str() {
+            bae_ui_motion::dialogs::retention::APPLY => {
+                if let Err(message) =
+                    crate::collab::apply_retention(&mut self.document, self.app.resources())
+                {
+                    self.workspace
+                        .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, message)));
+                }
+                crate::collab::publish_retention(&self.document, self.app.resources(), false);
+                self.request_redraw();
+            }
             crate::collab::ids::SHARE => {
                 // By name: no disk access on the UI thread (#1056).
                 if !self
@@ -2530,6 +2540,10 @@ impl Shell {
         {
             s.lock()
                 .peer_edits(self.document.stage(), &outcome.events, Instant::now());
+        }
+        if pumped.team_changed {
+            crate::collab::publish_retention(&self.document, self.app.resources(), false);
+            self.request_redraw();
         }
         if outcome.presence_changed || outcome.status_changed {
             self.publish_collaborators();
@@ -6634,6 +6648,12 @@ impl ApplicationHandler<UserEvent> for Shell {
         let save_at = self.poll_save();
         let autosave_at = self.run_autosave();
         let snapshot_at = self.document.tick_versions(Instant::now());
+        self.document.release_closed_view(|| {
+            self.workspace
+                .open_panels()
+                .iter()
+                .any(|p| p.kind() == "version_history")
+        });
         self.document.prepare_versions();
         self.poll_restore();
         if let Some(emergency) = self.emergency.as_mut() {
@@ -6772,7 +6792,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         // out). Links quitting waited for are not waited for again.
         leaving::writes("the project's edits");
         self.autosave.settle(&self.document);
-        self.document.stop_sharing();
+        self.document.close_project_links();
         let deadline = Instant::now() + files::LINK_WAIT;
         self.document.wait_own_link(deadline);
         self.document.wait_other_links(deadline);

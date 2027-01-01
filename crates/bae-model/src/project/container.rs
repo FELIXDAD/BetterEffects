@@ -69,6 +69,18 @@ pub fn project_zip(file: &fs::File, path: &Path) -> Result<ProjectZip, ProjectEr
     Ok(open_zip(file, path, true)?.zip)
 }
 
+/// Read the exact entry inspected by the project size report. Keep ZIP
+/// decoding next to the regular project reader so the CLI can share it.
+#[inline(never)]
+pub fn project_entry(zip: &mut ProjectZip, index: usize) -> Result<Vec<u8>, ProjectError> {
+    let mut entry = zip.by_index(index)?;
+    let mut bytes = Vec::with_capacity(entry.size().min(MOST_RESERVED) as usize);
+    entry
+        .read_to_end(&mut bytes)
+        .map_err(zip::result::ZipError::Io)?;
+    Ok(bytes)
+}
+
 /// Length and modification time of a file, to tell whether someone wrote it
 /// since.
 pub(super) type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
@@ -247,6 +259,25 @@ impl ProjectDocs {
         matches!(&self.0, Place::File(_, Some(package)) if holds_files(package))
     }
 
+    /// Avoid importing a potentially multi-gigabyte document just to reject
+    /// its baseline. Count both current and shallow-root state conservatively.
+    pub fn state_over_limit(&mut self, name: &str, limit: usize) -> Result<bool, ProjectError> {
+        let Place::File(_, Some(package)) = &mut self.0 else {
+            return Ok(false);
+        };
+        let mut f = package.by_name(name)?;
+        if f.size() <= limit as u64 {
+            return Ok(false);
+        }
+        let mut prefix = [0; loro_internal::encoding::UPDATE_BLOCKS_START + 4];
+        f.read_exact(&mut prefix)
+            .map_err(zip::result::ZipError::Io)?;
+        Ok(
+            loro_internal::encoding::snapshot_state_size(&prefix, f.size())
+                .is_none_or(|bytes| bytes > limit as u64),
+        )
+    }
+
     /// A document's snapshot; `None` if there is none of that name.
     pub fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, ProjectError> {
         match &mut self.0 {
@@ -323,15 +354,18 @@ pub(super) struct Entries<'a> {
 pub(super) fn write(
     tmp: &Path,
     entries: Entries<'_>,
-    data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    mut data: impl FnMut(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
-    write_entries(tmp, entries, data).map_err(|e| e.of(tmp))
+    write_entries(tmp, entries, &mut data).map_err(|e| e.of(tmp))
 }
 
+// Invoke the callback once per package. A checkpoint rewrite, a normal save
+// and a side-document save can all use one copy of the complete ZIP writer.
+#[inline(never)]
 fn write_entries(
     tmp: &Path,
     entries: Entries<'_>,
-    data: impl FnOnce(Put<'_>) -> Result<(), ProjectError>,
+    data: &mut dyn FnMut(Put<'_>) -> Result<(), ProjectError>,
 ) -> Result<(), ProjectError> {
     let Entries {
         source,
