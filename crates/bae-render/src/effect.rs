@@ -67,6 +67,9 @@ pub struct SceneLayer {
     pub kind: LayerKind,
     /// The unprocessed source is a solid, independent of the masks and effects.
     pub solid_source: bool,
+    /// The layer's own properties and its parent chain are known to be constant.
+    /// For a solid this also covers the source, but never masks or effects.
+    pub fixed_layer: bool,
     /// It is only heard.
     pub sound: bool,
     /// Layer pixels to comp pixels at the frame's time.
@@ -1120,7 +1123,7 @@ impl EffectParams<'_> {
 /// space: its transform, opacity, visibility and track matte do not apply.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LayerDependency {
-    /// The layer (of the comp the effect's layer is in).
+    /// The layer in the effect's comp or an explicitly addressed nested comp.
     pub layer: PrimPath,
     /// The comp time to sample it at (another time: previous / next frames).
     pub time: Time,
@@ -1187,6 +1190,17 @@ pub enum Colors {
     PerPixel,
 }
 
+/// A layer render with its own resolution or composition.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LayerCheckout {
+    /// The nested composition to sample at the requested time, or the current one.
+    pub comp: Option<PrimPath>,
+    /// Stop before this effect, or draw the whole stack.
+    pub before: Option<PrimPath>,
+    /// Use full resolution even for a reduced preview.
+    pub full: bool,
+}
+
 /// How much of a referenced layer an effect reads (AE's layer popup).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LayerStage {
@@ -1203,6 +1217,8 @@ pub enum LayerStage {
     /// text, shapes and other layers whose effects see them placed in the comp
     /// are, also without effects.
     Rendered,
+    /// An independent layer checkout with an optional resolution override.
+    Checkout(Box<LayerCheckout>),
     /// The prefix of the layer’s effect stack, stopping at this effect prim.
     BeforeEffect {
         /// Stop before this effect.

@@ -508,6 +508,9 @@ pub struct EvaluatedEffect {
     /// The mask of its layer it is limited to (Compositing Options > Masks,
     /// [`bae_model::effect::MASK_ATTR`]).
     pub mask: Option<PrimPath>,
+    /// Further references in the order of the effect's mask parade.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub additional_masks: Option<Arc<[PrimPath]>>,
     /// How much of its result shows, 0 to 1 (Compositing Options > Effect Opacity,
     /// [`bae_model::effect::OPACITY_ATTR`]).
     pub opacity: f64,

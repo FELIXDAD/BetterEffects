@@ -1237,6 +1237,19 @@ impl Use {
                 to_frame: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
             };
             places.push(("over the picture".into(), event(HANDLES, Some(over), size)));
+            for (window, name) in [
+                (Window::Layer, "over the layer"),
+                (Window::Preview, "in a preview"),
+            ] {
+                if let Some(request) = self.module.requested_port(window) {
+                    let dimensions =
+                        std::array::from_fn(|i| if request[i] > 0 { request[i] } else { size[i] });
+                    places.push((
+                        name.into(),
+                        event(HANDLES, Some(Over { window, ..over }), dimensions),
+                    ));
+                }
+            }
         }
         for (name, event) in places {
             let mut editors = Editors::default();

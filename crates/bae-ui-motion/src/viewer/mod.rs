@@ -2255,12 +2255,14 @@ impl Panel for CompositionViewer {
             );
         }
         let dragged = (self.camera_drag.as_ref()).and_then(|d| d.project_camera());
-        let view_camera = dragged.or_else(|| {
+        let preview_camera = dragged.or_else(|| {
             session.lock().views3d.get(&info.path).and_then(|v| {
                 let kept = comp.default_camera.as_ref();
                 v.camera_of(panes[active], size, info.pixel_aspect, kept)
+                    .map(crate::live_preview::PreviewCamera::view)
             })
         });
+        let view_camera = preview_camera.as_ref().map(|p| p.camera);
         let view = View {
             camera: Some((
                 view_camera.unwrap_or_else(|| view3d::active_camera(&comp, size)),
@@ -2339,7 +2341,14 @@ impl Panel for CompositionViewer {
             && !(editing || wireframe || frozen || render_preview.is_some())
             && let Some(g) = self.gpu.as_mut()
         {
-            g.ask_histogram(cx.resources, cx.stage, &comp, now, resolution, view_camera);
+            g.ask_histogram(
+                cx.resources,
+                cx.stage,
+                &comp,
+                now,
+                resolution,
+                preview_camera.clone(),
+            );
         }
         let image = if wireframe || frozen {
             None
@@ -2354,7 +2363,7 @@ impl Panel for CompositionViewer {
                     cx.stage,
                     &comp,
                     resolution,
-                    view_camera,
+                    preview_camera,
                     measure,
                 )
             })
@@ -3111,6 +3120,7 @@ impl Panel for CompositionViewer {
                 .or_else(|| {
                     select_tool::frame(
                         &mut self.select,
+                        self.plugin_handles.declined,
                         ui,
                         &resp,
                         cx,
