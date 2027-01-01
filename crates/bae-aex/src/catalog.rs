@@ -1424,6 +1424,16 @@ fn register(
         .definitions
         .replace(owner, id.as_str(), Arc::new(def))
         .map_err(|e| format!("{name}: {e}"))?;
+    // Publish only the winning, installed definition. The separate menu
+    // process is still started lazily, on the user's first command.
+    if !info.commands.is_empty() {
+        crate::stay::effect_commands(
+            &installed.path,
+            installed.effect,
+            name,
+            info.commands.clone(),
+        );
+    }
     Ok(true)
 }
 
