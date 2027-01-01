@@ -311,3 +311,85 @@ fn aep_solid_fill_covers_the_document_with_or_without_a_vector_mask() {
     let raster = select(PixelMask::AfterEffects, false);
     assert_eq!(decode(&file, raster).unwrap().rgba, fallback.rgba);
 }
+
+#[test]
+fn aep_vector_stroke_content_uses_its_solid_descriptor() {
+    use bae_interop_psd::format::{
+        Compression, Descriptor, LayerRecord, PsdBuilder, TaggedBlock, VersionedDescriptor,
+        descriptor::Value as D,
+        layer::{ChannelData, Rect},
+    };
+
+    // The saved preview and the mask in the composition do not intersect.
+    let mut file = PsdBuilder::new(960, 540).build().unwrap();
+    let white = Descriptor::new("RGBC")
+        .with("Rd  ", D::Double(255.))
+        .with("Grn ", D::Double(255.))
+        .with("Bl  ", D::Double(255.));
+    let fill = VersionedDescriptor::new(Descriptor::new("null").with("Clr ", D::Descriptor(white)))
+        .to_bytes();
+    let wrapped = [b"SoCo".as_slice(), &fill].concat();
+    let preview = Rect::from_xywh(4, 6, 48, 32);
+    file.layers_mut().push(LayerRecord {
+        rect: preview,
+        channels: [-1, 0, 1, 2]
+            .into_iter()
+            .map(|id| ChannelData {
+                id,
+                compression: Some(Compression::Raw),
+                data: vec![255; 48 * 32],
+            })
+            .collect(),
+        blocks: vec![
+            TaggedBlock::new(*b"vscg", wrapped.clone()),
+            TaggedBlock::new(*b"vsms", vec![0, 0, 0, 3, 0, 0, 0, 0]),
+        ],
+        ..Default::default()
+    });
+    let encoded = file.to_bytes().unwrap();
+    let mut file = PsdFile::from_bytes(&encoded).unwrap();
+    let select = |mask, canvas| {
+        Some(LayerImage {
+            key: LayerKey::Index(0),
+            mask,
+            canvas,
+        })
+    };
+    let ae = select(PixelMask::AfterEffects, false);
+    let doc = Rect::from_xywh(0, 0, 960, 540);
+    assert_eq!(
+        bounds(&file, ae).unwrap(),
+        doc,
+        "wrapped solid should cover the document"
+    );
+    for canvas in [false, true] {
+        let sel = select(PixelMask::AfterEffects, canvas);
+        let (shown, offset) = decode_shown(&file, sel).unwrap();
+        assert_eq!((shown.width, shown.height, offset), (960, 540, [0, 0]));
+        let Samples::Eight(pixels) = shown.rgba else {
+            panic!("expected 8-bit fill")
+        };
+        assert!(pixels.iter().all(|p| *p == [255; 4]));
+        let full = decode(&file, sel).unwrap();
+        assert_eq!((full.width, full.height), (960, 540));
+        assert!(full.rgba.iter().all(|p| *p == [1.; 4]));
+    }
+    let saved = select(PixelMask::AsSaved, false);
+    assert_eq!(bounds(&file, saved).unwrap(), preview);
+    let raster = decode(&file, saved).unwrap();
+    for other in [
+        b"SoC".to_vec(),
+        b"SoCo".to_vec(),
+        [b"GdFl".as_slice(), &fill].concat(),
+    ] {
+        file.layers_mut()[0].blocks[0].data = other;
+        assert_eq!(bounds(&file, ae).unwrap(), preview);
+        assert_eq!(decode(&file, ae).unwrap().rgba, raster.rgba);
+    }
+    let layer = &mut file.layers_mut()[0];
+    layer.blocks[0].data = wrapped;
+    layer.rect = Rect::from_xywh(0, 0, 0, 0);
+    layer.channels.clear();
+    assert_eq!(bounds(&file, ae).unwrap(), doc);
+    assert_eq!(decode(&file, ae).unwrap().rgba[270 * 960 + 480], [1.; 4]);
+}
