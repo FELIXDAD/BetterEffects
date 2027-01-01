@@ -12,7 +12,7 @@
 
 <p align="center"><sub><a href="README.md">中文</a> · English</sub></p>
 
-<h2 align="center">A free, open-source After Effects alternative.</h2>
+<h2 align="center">Free, open-source software for motion graphics and compositing.</h2>
 
 <p align="center">
   Open your .aep directly and keep your AE plug-ins and scripts.<br>
@@ -211,7 +211,7 @@ Export: MP4 and MOV (H.264, HEVC, plus ProRes on the Mac), PNG / JPEG / TIFF / T
 
 ## Install
 
-Download the file for your system from the [0.2.16 release page](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16).
+Download the file for your system from the [0.2.16 release page](https://github.com/FELIXDAD/BetterEffects/releases/tag/v0.2.16). If you can’t reach GitHub, download it from the [BAE website](https://rimlight.studio/docs/bae/#download).
 
 - **Mac**: `aarch64-macos.dmg`, Apple silicon, macOS 12 or later. Drag BAE into Applications.
 - **Windows**: `x86_64-windows.zip`, Windows 10 / 11, 64-bit. Unzip everything and run `bae.exe`.

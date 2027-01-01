@@ -266,10 +266,14 @@ impl MarketPanel {
             color::TEXT_STRONG,
             room.width(),
         );
+        let speed = service.state().jobs.get(&listing.id).map(|job| job.speed());
         let failed = service.state().failed.get(&listing.id).cloned();
         let (words, ink) = match &failed {
             Some(problem) => (problem.as_str(), color::TRAFFIC_CLOSE),
-            None => (listing.summary.get(), color::TEXT),
+            None => (
+                speed.as_deref().unwrap_or_else(|| listing.summary.get()),
+                color::TEXT,
+            ),
         };
         let about = lines(p, words, text.width(), 2, ink);
         p.galley(pos2(text.left(), row.bottom() + 5.0), about, ink);
