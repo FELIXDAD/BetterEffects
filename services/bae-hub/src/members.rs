@@ -6,7 +6,7 @@ use crate::config::{Access, generate_token};
 use crate::{HubError, ProjectId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::net::IpAddr;
@@ -78,7 +78,7 @@ struct Records {
 
 struct State {
     records: Records,
-    failures: BTreeMap<IpAddr, (Instant, u8)>,
+    failures: HashMap<IpAddr, (Instant, u8)>,
 }
 
 pub(crate) struct Membership {
@@ -130,7 +130,7 @@ impl Membership {
             path,
             state: Mutex::new(State {
                 records,
-                failures: BTreeMap::new(),
+                failures: HashMap::new(),
             }),
         })
     }

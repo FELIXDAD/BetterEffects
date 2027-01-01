@@ -851,7 +851,9 @@ impl RelayThread {
     }
 
     fn serve(self, mut relay: Relay, mut store: Option<PeerHandle>, mut notes: StoreNotes) {
-        let mut peers: BTreeMap<PeerHandle, PeerInfo> = BTreeMap::new();
+        // Relay assigns increasing handles. Keep the same order as its peer
+        // vector without a second tree of per-connection metadata.
+        let mut peers: Vec<(PeerHandle, PeerInfo)> = Vec::new();
         let mut retry_store_at: Option<Instant> = None;
         let mut idle_since = Some(Instant::now());
         let (mut received, mut sent) = (0u64, 0u64);
@@ -886,7 +888,7 @@ impl RelayThread {
                             access = info.access.as_str(),
                             "client connected"
                         );
-                        peers.insert(handle, info);
+                        peers.push((handle, info));
                         let _ = reply.send(handle);
                         connected = true;
                     }
@@ -902,7 +904,8 @@ impl RelayThread {
             for (handle, e) in out.disconnected {
                 if Some(handle) == store {
                     self.store_failed(&e, &mut store, &mut retry_store_at);
-                } else if peers.remove(&handle).is_some() {
+                } else if let Some(i) = peers.iter().position(|p| p.0 == handle) {
+                    peers.remove(i);
                     tracing::info!(project = %self.id, peer = ?handle, "client disconnected");
                 }
             }
@@ -968,23 +971,27 @@ impl RelayThread {
         // its last edits and closed at the same moment would otherwise take
         // the hub's closing frame for the answer to its own and report the
         // edits as delivered, while nothing read them.
-        let closing: Vec<PeerHandle> = (peers.keys().copied())
+        let mut closing: Vec<PeerHandle> = peers
+            .iter()
+            .map(|p| p.0)
             .filter(|h| relay.start_closing(*h))
             .collect();
         let deadline = Instant::now() + CLIENTS_CLOSE_WAIT;
-        while peers.keys().any(|h| closing.contains(h)) && Instant::now() < deadline {
+        while !closing.is_empty() && Instant::now() < deadline {
             let out = relay.pump();
             self.log_skipped(out.errors, &peers);
             for (handle, e) in out.disconnected {
                 if Some(handle) == store {
                     self.store_failed(&e, &mut store, &mut retry_store_at);
-                } else if peers.remove(&handle).is_some() {
+                } else if let Some(i) = peers.iter().position(|p| p.0 == handle) {
+                    peers.remove(i);
+                    closing.retain(|h| *h != handle);
                     tracing::info!(project = %self.id, peer = ?handle, "client disconnected");
                 }
             }
             std::thread::sleep(self.ticks.active);
         }
-        let silent = peers.keys().filter(|h| closing.contains(h)).count();
+        let silent = closing.len();
         if silent > 0 {
             tracing::info!(project = %self.id, clients = silent, "clients did not answer the hub going away in time");
         }
@@ -1031,7 +1038,7 @@ impl RelayThread {
     fn log_skipped(
         &self,
         errors: impl IntoIterator<Item = (PeerHandle, SyncError)>,
-        peers: &BTreeMap<PeerHandle, PeerInfo>,
+        peers: &[(PeerHandle, PeerInfo)],
     ) {
         if !ADMIN_REPORTS {
             if errors.into_iter().next().is_some() {
@@ -1040,7 +1047,7 @@ impl RelayThread {
             return;
         }
         for (handle, e) in errors {
-            let info = peers.get(&handle);
+            let info = peers.iter().find(|p| p.0 == handle).map(|p| &p.1);
             match &e {
                 SyncError::MessageTooLarge {
                     doc: Some(doc),
@@ -1155,7 +1162,7 @@ impl RelayThread {
     fn publish_status(
         &self,
         relay: &Relay,
-        peers: &BTreeMap<PeerHandle, PeerInfo>,
+        peers: &[(PeerHandle, PeerInfo)],
         store: Option<PeerHandle>,
         notes: &StoreNotes,
         idle_since: Option<Instant>,
