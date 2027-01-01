@@ -119,14 +119,11 @@ impl Request {
     }
 
     fn parse(head: &[u8]) -> Option<Request> {
-        let text = std::str::from_utf8(head).ok()?;
-        let mut lines = text.split("\r\n");
-        let mut first = lines.next()?.split(' ');
-        let method = first.next()?.to_owned();
-        let target = first.next()?;
-        if !first.next()?.starts_with("HTTP/1.") {
-            return None;
-        }
+        let bae_sync::http_head::Head {
+            method,
+            target,
+            headers,
+        } = bae_sync::http_head::parse(head)?;
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         let query = query
             .split('&')
@@ -136,15 +133,8 @@ impl Request {
                 (percent_decode(k), percent_decode(v))
             })
             .collect();
-        let headers = lines
-            .take_while(|l| !l.is_empty())
-            .filter_map(|l| {
-                let (n, v) = l.split_once(':')?;
-                Some((n.trim().to_ascii_lowercase(), v.trim().to_owned()))
-            })
-            .collect();
         Some(Request {
-            method,
+            method: method.to_owned(),
             path: percent_decode(path),
             query,
             headers,
@@ -275,9 +265,13 @@ impl From<HubError> for Reply {
             _ => 500,
         };
         if status == 500 {
-            tracing::error!(error = %e, "request failed");
+            tracing::error!("request failed");
         }
-        Reply::error(status, e.to_string())
+        if status == 500 {
+            Reply::error(status, "request failed")
+        } else {
+            Reply::error(status, e.to_string())
+        }
     }
 }
 
@@ -308,11 +302,13 @@ fn handle(stream: TcpStream, addr: SocketAddr, shared: &Shared) {
         }
         return;
     }
+    // Monitoring and NAS project enumeration belong only to the standalone
+    // service. The desktop serves just its project and team requests.
     let reply = match req.path.as_str() {
-        "/healthz" => Reply::text(200, "ok\n"),
-        "/v1/info" => info(shared),
-        "/v1/status" => status(&req, shared),
-        "/v1/projects" => projects(&req, shared),
+        "/healthz" if cfg!(feature = "standalone") => Reply::text(200, "ok\n"),
+        "/v1/info" if cfg!(feature = "standalone") => info(shared),
+        "/v1/status" if cfg!(feature = "standalone") => status(&req, shared),
+        "/v1/projects" if cfg!(feature = "standalone") => projects(&req, shared),
         _ => Reply::error(404, "no such endpoint"),
     };
     answer(stream, req.head_len, reply);

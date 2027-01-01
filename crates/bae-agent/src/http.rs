@@ -341,34 +341,13 @@ fn bad(message: &str) -> io::Error {
 
 /// One HTTP/1.1 request; `None` at a clean end of the connection.
 pub fn read_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
+    let Some(head) = bae_sync::http_head::read(reader, MAX_HEADERS)? else {
         return Ok(None);
-    }
-    let mut parts = line.split_whitespace();
-    let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
-        return Err(bad("malformed request line"));
     };
-    let (method, path) = (method.to_owned(), path.to_owned());
-    let mut headers = HashMap::new();
-    let mut size = line.len();
-    loop {
-        let mut h = String::new();
-        if reader.read_line(&mut h)? == 0 {
-            return Err(bad("connection closed in the headers"));
-        }
-        size += h.len();
-        if size > MAX_HEADERS {
-            return Err(bad("headers too large"));
-        }
-        let h = h.trim_end();
-        if h.is_empty() {
-            break;
-        }
-        if let Some((name, value)) = h.split_once(':') {
-            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
-        }
-    }
+    let request = bae_sync::http_head::parse(&head).ok_or_else(|| bad("malformed HTTP request"))?;
+    let method = request.method.to_owned();
+    let path = request.target.to_owned();
+    let headers: HashMap<_, _> = request.headers.into_iter().collect();
     let chunked = headers
         .get("transfer-encoding")
         .is_some_and(|t| t.to_ascii_lowercase().contains("chunked"));
