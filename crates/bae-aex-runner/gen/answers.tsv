@@ -120,7 +120,7 @@ AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询�
 AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
-AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	这一条命令完了就画，画好叫它；不是另外同时画
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	复制请求选项，按批在回调线程交图，支持在上一帧的回调或取帧中取消，取消时交空帧
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	自绘按用途与取图设置缓存，工程版本或时间改变后重新取图。未并行取图
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	part	自绘按用途与取图设置缓存，工程版本或时间改变后重新取图。未并行取图
 PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件在所在 BAE 窗口单次读回并按物理像素方形取样；跨窗口、窗口外或无结果返回 515
