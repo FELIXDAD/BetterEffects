@@ -4,14 +4,15 @@
 use crate::{Diagnostic, PackageSource, manifest::DataDecl};
 use std::{path::Path, sync::OnceLock};
 
-type Reader = fn(&str, &Path, &[u8]) -> Result<(), String>;
+pub type Payload = std::sync::Arc<dyn std::any::Any + Send + Sync>;
+type Reader = fn(&str, &Path, &[u8]) -> Result<Payload, String>;
 static READER: OnceLock<Reader> = OnceLock::new();
 
 pub fn set_reader(reader: Reader) {
     let _ = READER.set(reader);
 }
 
-pub(crate) fn check(item: &DataDecl, source: &dyn PackageSource) -> Result<(), Diagnostic> {
+pub(crate) fn check(item: &DataDecl, source: &dyn PackageSource) -> Result<Payload, Diagnostic> {
     let fail = |reason: &str| Diagnostic::error(&item.file, reason);
     let path = source
         .root()
@@ -41,7 +42,7 @@ pub(crate) fn check(item: &DataDecl, source: &dyn PackageSource) -> Result<(), D
         return Err(fail("empty or oversized data file"));
     }
     if let Some(reader) = READER.get() {
-        reader(&item.kind, &path, &bytes).map_err(|e| fail(&e))?;
+        return reader(&item.kind, &path, &bytes).map_err(|e| fail(&e));
     } else if item.file.ends_with(".json") {
         let v: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|e| fail(&e.to_string()))?;
@@ -49,5 +50,5 @@ pub(crate) fn check(item: &DataDecl, source: &dyn PackageSource) -> Result<(), D
             return Err(fail("expected a JSON object"));
         }
     }
-    Ok(())
+    Ok(std::sync::Arc::new(()))
 }

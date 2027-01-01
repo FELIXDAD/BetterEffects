@@ -155,6 +155,8 @@ pub struct EffectPackage {
 pub struct Package {
     /// The manifest.
     pub manifest: PluginManifest,
+    /// Typed data in manifest order, shared with the host without reparsing it.
+    pub data: Vec<crate::data::Payload>,
     /// Effects, in manifest order.
     pub effects: Vec<EffectPackage>,
     /// Script module and the manifest entries it implements.
@@ -255,9 +257,11 @@ impl Package {
                 shader_files,
             });
         }
+        let mut data = Vec::new();
         for item in &manifest.data {
-            if let Err(problem) = crate::data::check(item, source) {
-                diags.push(problem);
+            match crate::data::check(item, source) {
+                Ok(value) => data.push(value),
+                Err(problem) => diags.push(problem),
             }
         }
         diags.extend(crate::skins::check(&manifest, source));
@@ -269,6 +273,7 @@ impl Package {
             crate::scripts::ScriptPackage::read(&manifest, source).map_err(|e| vec![e])?;
         let locale = Locale::read(source).map_err(|e| vec![e])?;
         Ok(Package {
+            data,
             manifest,
             effects,
             scripts,
