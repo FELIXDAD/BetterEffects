@@ -88,6 +88,10 @@ fn json_text(bytes: &[u8]) -> Result<&str, String> {
     })
 }
 
+pub fn json_value(bytes: &[u8]) -> Result<serde_json::Value, String> {
+    bae_model::parse_json_value(json_text(bytes)?).map_err(|e| e.to_string())
+}
+
 pub fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     serde_json::from_str(json_text(bytes)?).map_err(|e| e.to_string())
 }

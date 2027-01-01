@@ -62,8 +62,12 @@ pub(crate) fn check(
     if let Some(reader) = READER.get() {
         return reader(&item.kind, &path, &bytes).map_err(|e| fail(&e));
     } else if item.file.ends_with(".json") {
-        let v: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|e| fail(&e.to_string()))?;
+        let v = match std::str::from_utf8(&bytes) {
+            Ok(text) => bae_model::parse_json_value(text),
+            // Preserve the byte reader's diagnostic on malformed UTF-8.
+            Err(_) => serde_json::from_slice(&bytes),
+        }
+        .map_err(|e| fail(&e.to_string()))?;
         if !v.is_object() {
             return Err(fail("expected a JSON object"));
         }
