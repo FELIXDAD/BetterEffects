@@ -1072,3 +1072,52 @@ fn short_bars_trim_both_ways_even_at_the_ends_of_the_comp() {
         }
     }
 }
+
+#[test]
+fn feedback019_a_long_movie_can_be_moved_by_its_clipped_ends() {
+    use crate::project::{DropPlacement, ItemDrag};
+    let mut h = H::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("long.mov");
+    std::fs::write(&file, "movie").unwrap();
+    let movie = path(&h.run("item.import", json!({"files":[{"path":file,"attrs":{
+        "width": Value::Int(64), "height": Value::Int(36), "has_video": Value::Bool(true),
+        "duration": Value::Time(Time(30*SEC)), "frame_rate": Value::FrameRate(bae_model::FrameRate::FPS_30)
+    }}]}))["items"][0]);
+    let mut r = PanelRequests::default();
+    let id = PanelId::new("timeline");
+    let mut cx = PanelContext::new(&id, "timeline", &h.stage, &h.author, &h.resources, &mut r);
+    ItemDrag(vec![movie]).add_as_layer(
+        &mut cx,
+        &h.session(),
+        DropPlacement::Timeline {
+            index: 0,
+            start: Some(Time::ZERO),
+        },
+    );
+    h.apply(&r);
+    let movie = query::comp_layers(&h.stage, &h.comp)[0].clone();
+    assert_eq!(
+        query::layer_timing(&h.stage, &movie).out_point,
+        Time(30 * SEC)
+    );
+    let mut tl = TimelinePanel::default();
+    for (right, by, start) in [(true, -2., -2), (false, 1., -1)] {
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let b = bar_rect(&tl, &movie);
+        let from = pos2(
+            if right { b.right() - 2. } else { b.left() + 2. },
+            b.center().y,
+        );
+        let to = from + vec2(x_of(&tl, by) - x_of(&tl, 0.), 0.);
+        let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+        assert_eq!(r.invocations[0].id, "layer.shift_time");
+        h.apply(&r);
+        let t = query::layer_timing(&h.stage, &movie);
+        assert_eq!(
+            (t.in_point, t.out_point),
+            (Time(start * SEC), Time((start + 30) * SEC))
+        );
+    }
+}
