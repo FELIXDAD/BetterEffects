@@ -1,0 +1,38 @@
+name: Check the combined preview and effects changes
+on: { push: { branches: ['tmp/perf019-port-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_GPU_BACKEND: vulkan
+  BAE_REQUIRE_GPU: '1'
+  PYTHONUTF8: '1'
+jobs:
+  port:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 15 }
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev mesa-vulkan-drivers libxkbcommon-dev libfontconfig1-dev libudev-dev fonts-dejavu-core libwayland-dev
+          rustup show
+          mkdir results
+          echo "BAE_HOME=$RUNNER_TEMP/perf" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: perf019-port, cache-on-failure: true }
+      - name: Type check cross-platform timing fixtures (the native plug-in runner needs Windows or Mac)
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          python3 tools/perf019/fixtures.py
+          cargo check --locked -p bae-ui-motion -p bae-effects -p bae-media -p bae-aex --features bae-gpu/vulkan --tests --examples --keep-going 2>&1 | tee results/harness.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: port, path: results/, retention-days: 4}
