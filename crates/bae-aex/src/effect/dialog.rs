@@ -657,6 +657,16 @@ impl AexEffect {
             .then(|| self.options_button.as_deref().unwrap_or_default())
     }
 
+    /// Optional display metadata in the same order as the effect definition.
+    pub fn slider_info(&self, index: usize, id: u32) -> Option<&bae_aex_host::params::SliderInfo> {
+        let parameter = self
+            .params
+            .get(index)
+            .filter(|p| p.disk_id.0 == id)
+            .or_else(|| self.params.iter().find(|p| p.disk_id.0 == id))?;
+        parameter.slider_info.as_deref()
+    }
+
     /// NO_DATA also occupies a row but has no button selector.
     pub fn button(&self, id: u32) -> Option<&str> {
         match &self.params.iter().find(|p| p.disk_id.0 == id)?.kind {
@@ -1389,6 +1399,7 @@ mod tests {
             },
             ui: Default::default(),
             custom_ui_size: None,
+            slider_info: None,
         };
         let plugin = |name: &str, (send_update_params_ui, has_dialog): (bool, bool)| {
             let def = EffectDef {

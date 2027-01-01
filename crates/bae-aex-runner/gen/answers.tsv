@@ -138,10 +138,10 @@ field	allow_asynch	part	允许异步时也在调用内算完，参数保持原�
 field	mask0	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
 field	fcm_table	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
 field	fcd_table	none	现有采样直接计算，不生成旧取样表，缺 AE 返回值对照
-field	value_str	none	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证
-field	value_desc	none	插件登记的文字会原样回传，AE 26.2.1 的更新、绘制回调也保留。面板显示未验证
-field	useExponent	none	登记值会回传。Premiere 文档说明指数滑块，未确认 AE 是否按指数拖动
-field	exponent	none	登记值会回传。Premiere 文档说明指数滑块，未确认 AE 是否按指数拖动
+field	value_str	part	回传登记文字，在参数名提示中保留文字和描述，AE 显示位置待核
+field	value_desc	part	回传登记文字，在参数名提示中保留文字和描述，AE 显示位置待核
+field	useExponent	part	启用正指数时展开滑块双向换算，数值输入仍用原单位，AE 曲线待核
+field	exponent	part	启用正指数时展开滑块双向换算，数值输入仍用原单位，AE 曲线待核
 field	il	part	读取工程保留的上下场优先，尚未核对标签签名或支持改写
 field	depthL	part	读取 .aep 记录的素材像素深度，缺记录时不拿工程位深推算
 field	motion_dB	part	读取分场素材的高质量分场设置，未接写入和实际去隔行
