@@ -2,12 +2,14 @@
 //! asks about itself then. The runner runs idle hooks ([`super::script`]), menu hooks
 //! ([`super::menus`]) and, when it ends, the hooks for the end. Renderers are unavailable.
 
+use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use after_effects_sys as ae;
+use bae_aex_host::stay::Artisan;
 
 use super::menus::{command_hook, menu_hook};
 use super::script::{register_idle_hook, utf16_handle};
@@ -31,6 +33,7 @@ pub fn over() {
             }
         }
     }
+    RENDERERS.with_borrow_mut(Vec::clear);
 }
 
 unsafe extern "C" fn death_hook(
@@ -58,20 +61,127 @@ unsafe extern "C" fn about_hook(
     if hook.is_null() { bad() } else { ok() }
 }
 
-/// A 3D renderer.
-unsafe extern "C" fn artisan(
-    _: ae::A_Version,
-    _: ae::A_Version,
-    _: ae::AEGP_PluginID,
-    _: *mut c_void,
-    _: *const c_char,
-    _: *const c_char,
+// Each renderer belongs to the thread that started its general plug-in.
+// Keep a copy of the entries (the caller may use a stack table), never
+// the caller's table pointer. The library stays loaded until process exit.
+pub(super) struct Renderer {
+    pub(super) description: Artisan,
+    pub(super) owner: ae::AEGP_PluginID,
+    pub(super) refcon: *mut c_void,
+    pub(super) calls: ae::PR_ArtisanEntryPoints,
+}
+
+thread_local! {
+    static RENDERERS: RefCell<Vec<Renderer>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Only descriptions can cross the process boundary.
+pub(crate) fn artisans() -> Vec<Artisan> {
+    RENDERERS.with_borrow(|all| all.iter().map(|r| r.description.clone()).collect())
+}
+
+/// Revalidate the cached key and version in a fresh renderer process.
+pub(super) fn load_renderer(path: &std::path::Path, expected: &[u8]) -> Result<Renderer, String> {
+    RENDERERS.with_borrow_mut(Vec::clear);
+    let result = general::started_as(path, false);
+    let registered = RENDERERS.with_borrow_mut(std::mem::take);
+    result?;
+    registered
+        .into_iter()
+        .find(|r| r.description.identity() == expected)
+        .ok_or_else(|| "renderer missing or changed".into())
+}
+
+unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
+    api: ae::A_Version,
+    version: ae::A_Version,
+    id: ae::AEGP_PluginID,
+    refcon: *mut c_void,
+    key: *const c_char,
+    name: *const c_char,
     entries: *mut ae::PR_ArtisanEntryPoints,
+) -> ae::A_Err {
+    // SAFETY: both registration slots have the same signature.
+    unsafe { register_renderer(api, version, id, refcon, key, name, entries, INTERACTIVE) }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn register_renderer(
+    api: ae::A_Version,
+    version: ae::A_Version,
+    id: ae::AEGP_PluginID,
+    refcon: *mut c_void,
+    key: *const c_char,
+    name: *const c_char,
+    entries: *mut ae::PR_ArtisanEntryPoints,
+    interactive: bool,
 ) -> ae::A_Err {
     if entries.is_null() {
         return bad();
     }
-    not_yet("3D renderers");
+    // Never read a different ABI's table or let a dependency register
+    // under the file name of the plug-in that happened to load it.
+    let guest = general::is_guest(id);
+    if api.majorS != ae::PR_ARTISAN_API_VERSION_MAJOR as i16
+        || api.minorS != ae::PR_ARTISAN_API_VERSION_MINOR as i16
+        || (!guest && !general::is_primary(id))
+    {
+        let code = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
+        return if interactive {
+            crate::gaps::refused_for(
+                code,
+                "AEGP_RegisterInteractiveArtisan: unsupported owner or API",
+            )
+        } else {
+            crate::gaps::refused_for(code, "AEGP_RegisterArtisan: unsupported owner or API")
+        };
+    }
+    if guest {
+        // A suite provider may abort startup on any error. Its own
+        // process will publish the renderer under the correct file.
+        crate::gaps::once(crate::gaps::Key::Place(file!(), line!(), column!()), || {
+            "the plug-in registers its renderer in its own process".into()
+        });
+        return ok();
+    }
+    if key.is_null() || name.is_null() {
+        return bad();
+    }
+    // SAFETY: the supported registration ABI supplies two C strings and
+    // an initialized function table for the duration of this call.
+    let (key, name, calls) = unsafe { (CStr::from_ptr(key), CStr::from_ptr(name), *entries) };
+    let Ok(key) = key.to_str() else {
+        return bad();
+    };
+    // The ABI packs pointers to four-byte alignment. Copy before borrowing.
+    let (render, query) = (calls.render_func, calls.query_func0);
+    if key.is_empty() || name.is_empty() || render.is_none() {
+        return bad();
+    }
+    let (dialog, flatten, about) = (
+        calls.do_instance_dialog_func0,
+        calls.flatten_instance_func0,
+        calls.global_do_about_func0,
+    );
+    let description = Artisan {
+        match_name: key.to_owned(),
+        name: crate::host::text(name.to_bytes()),
+        interactive,
+        api: [api.majorS, api.minorS],
+        version: [version.majorS, version.minorS],
+        query: query.is_some(),
+        options: dialog.is_some() && flatten.is_some(),
+        about: about.is_some(),
+    };
+    RENDERERS.with_borrow_mut(|all| {
+        all.push(Renderer {
+            description,
+            owner: id,
+            refcon,
+            calls,
+        })
+    });
     ok()
 }
 
@@ -187,11 +297,11 @@ static REGISTER_SUITE5: LazyLock<[Stub; STUB_SLOTS]> = LazyLock::new(|| {
             (3, slot!(about_hook, About)),
             (4, slot!(about_hook, About)),
             (5, slot!(about_hook, About)),
-            (6, slot!(artisan, Artisan)),
+            (6, slot!(artisan::<false>, Artisan)),
             (7, slot!(file_kind, FileKind)),
             (8, slot!(register_idle_hook, Idle)),
             (9, slot!(tracker, Tracker)),
-            (10, slot!(artisan, Artisan)),
+            (10, slot!(artisan::<true>, Artisan)),
             (11, slot!(preset_text, Text)),
         ],
     )
@@ -367,6 +477,81 @@ pub(super) unsafe extern "C" fn no_windows(out: *mut ae::A_Boolean) -> ae::A_Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    unsafe extern "C" fn draw(
+        _: *const ae::PR_InData,
+        _: ae::PR_GlobalContextH,
+        _: ae::PR_InstanceContextH,
+        _: ae::PR_RenderContextH,
+        _: ae::PR_Handle,
+        _: ae::PR_Handle,
+        _: ae::PR_Handle,
+    ) -> i32 {
+        0
+    }
+
+    #[test]
+    fn artisan_entries_are_owned_by_the_primary_plugin() {
+        let _alone = crate::gaps::alone();
+        let id = general::test_general(false);
+        let guest = general::test_general(true);
+        let effect = general::number_effect(0);
+        let mut token = 7_u8;
+        let refcon = std::ptr::from_mut(&mut token).cast();
+        let api = ae::A_Version {
+            majorS: 1,
+            minorS: 0,
+        };
+        let other = ae::A_Version {
+            majorS: 2,
+            minorS: 0,
+        };
+        let invalid = ae::PF_Err_INVALID_CALLBACK as ae::A_Err;
+        let param = ae::A_Err_PARAMETER as ae::A_Err;
+        // SAFETY: v6 is RegisterSuite5. The strings and local callback
+        // table outlive each call. Null arguments exercise validation.
+        unsafe {
+            let suite = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+            for (method, interactive) in [
+                (suite.AEGP_RegisterArtisan, false),
+                (suite.AEGP_RegisterInteractiveArtisan, true),
+            ] {
+                RENDERERS.with_borrow_mut(Vec::clear);
+                let register = method.unwrap();
+                let call = |owner, v, key, entries| {
+                    register(v, other, owner, refcon, key, c"Scene".as_ptr(), entries)
+                };
+                let key = c"Test Scene".as_ptr();
+                let mut entries: ae::PR_ArtisanEntryPoints = std::mem::zeroed();
+                assert_eq!(call(id, api, key, std::ptr::null_mut()), param);
+                assert_eq!(call(id, api, key, &mut entries), param);
+                entries.render_func = Some(draw);
+                assert_eq!(call(id, api, c"".as_ptr(), &mut entries), param);
+                assert_eq!(call(id, api, std::ptr::null(), &mut entries), param);
+                assert_eq!(call(id, other, key, &mut entries), invalid);
+                assert_eq!(call(effect, api, key, &mut entries), invalid);
+                assert_eq!(call(guest, other, key, &mut entries), invalid);
+                assert_eq!(call(guest, api, key, &mut entries), ok());
+                assert!(artisans().is_empty());
+                assert_eq!(call(id, api, key, &mut entries), ok());
+                entries.render_func = None;
+                assert_eq!(call(id, api, key, &mut entries), param);
+                RENDERERS.with_borrow(|all| {
+                    let r = all
+                        .iter()
+                        .find(|r| r.description.interactive == interactive)
+                        .unwrap();
+                    assert_eq!(r.owner, id);
+                    assert_eq!(r.refcon, refcon);
+                    let copied = r.calls.render_func;
+                    assert!(copied.is_some());
+                    assert!(!r.description.query);
+                    assert_eq!(r.description.version, [2, 0]);
+                });
+                RENDERERS.with_borrow_mut(Vec::clear);
+            }
+        }
+    }
 
     #[test]
     fn only_the_register_io_slot_changes_after_v6() {

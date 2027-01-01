@@ -2,7 +2,7 @@
 //! reading, which After Effects has read before anybody can ask. One list for scripts, plug-ins and
 //! the windows that find effects by name.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use crate::PendingRegistrations;
@@ -27,6 +27,7 @@ pub struct InstalledEffects(Arc<Inner>);
 
 struct Inner {
     list: Box<List>,
+    renderers: OnceLock<Vec<String>>,
     /// Those of plug-ins to be read.
     pending: Mutex<Option<PendingRegistrations>>,
 }
@@ -39,8 +40,19 @@ impl InstalledEffects {
     ) -> Self {
         InstalledEffects(Arc::new(Inner {
             list: Box::new(list),
+            renderers: OnceLock::new(),
             pending: Mutex::default(),
         }))
+    }
+
+    /// Available non-interactive renderer keys from the completed scan.
+    pub fn publish_renderers(&self, names: Vec<String>) {
+        let _ = self.0.renderers.set(names);
+    }
+
+    /// Reading while discovery is still in progress must not freeze the list.
+    pub fn renderers(&self) -> &[String] {
+        self.0.renderers.get().map_or(&[], Vec::as_slice)
     }
 
     /// Plug-ins are read by `pending` from here on.

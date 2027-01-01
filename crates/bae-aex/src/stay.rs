@@ -19,8 +19,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
-pub use bae_aex_host::stay::{Keys, MenuCommand};
-use bae_aex_host::stay::{Now, Resident, Serves, Stays};
+pub use bae_aex_host::stay::{Artisan, Keys, MenuCommand};
+use bae_aex_host::stay::{FileFormat, Now, Resident, Serves, Stays};
 use bae_plugin::{Notice, NoticeKind, Notices};
 use bae_render::effect::CompFacts;
 pub use fx_console::{ConsoleFavorite, ConsoleItem, ConsoleSettings, ConsoleShortcut};
@@ -82,6 +82,10 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
             stays.idle
                 || (known.runner != runner
                     && (stays.trackers.is_none()
+                        || stays
+                            .artisans
+                            .as_ref()
+                            .is_none_or(|entries| !entries.is_empty())
                         || stays
                             .formats
                             .as_ref()
@@ -579,15 +583,147 @@ struct Starts {
 
 static STARTS: OnceLock<Starts> = OnceLock::new();
 
-fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
+/// Renderers found by the general plug-in scan, including colliding names.
+#[derive(Default)]
+pub struct Renderers(Vec<(PathBuf, Artisan)>);
+
+impl Renderers {
+    /// Open a renderer-owned dialog in a fresh process, only on explicit
+    /// user action. The caller commits the returned bytes with the settings.
+    pub fn dialog(
+        &self,
+        key: &str,
+        about: bool,
+        flat: bae_model::Bytes,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let (plugin, renderer) = self
+            .resolve(key, false)
+            .or_else(|| self.interactive(key))
+            .ok_or_else(|| key.to_owned())?;
+        let exe = crate::runner_exe().ok_or_else(|| crate::no_runner().why)?;
+        let edit = || {
+            let mut runner = Runner::start_for_user(&exe, plugin)?;
+            runner.open_artisan(plugin, renderer, flat)?;
+            runner.artisan_dialog(about)
+        };
+        edit().map_err(|why| format!("{} · {why}", renderer.name))
+    }
+
+    /// Each description is tied to the file BAE scanned.
+    pub fn all(&self) -> &[(PathBuf, Artisan)] {
+        &self.0
+    }
+
+    /// Prefer the ordinary entry when a file registers both modes.
+    /// Built-in keys must never be shadowed by third-party registrations.
+    pub fn choices(&self) -> impl Iterator<Item = &Artisan> {
+        self.0.iter().filter_map(|(file, r)| {
+            ((!r.interactive
+                || !self.0.iter().any(|(path, other)| {
+                    !other.interactive && (other.match_name == r.match_name || path == file)
+                }))
+                && !matches!(
+                    r.match_name.as_str(),
+                    "ADBE Advanced 3d" | "ADBE Escher" | "ADBE Calder" | "ADBE Ernst"
+                )
+                && self.resolve(&r.match_name, r.interactive).is_some())
+            .then_some(r)
+        })
+    }
+
+    /// A companion must come from the selected file. Some plug-ins use
+    /// separate names for the two entries. Never guess between two views.
+    pub fn interactive(&self, key: &str) -> Option<(&Path, &Artisan)> {
+        let Some((file, _)) = self.resolve(key, false) else {
+            if self
+                .0
+                .iter()
+                .any(|(_, r)| !r.interactive && r.match_name == key)
+            {
+                return None;
+            }
+            return self.resolve(key, true);
+        };
+        let mut views = self.0.iter().filter(|(p, r)| p == file && r.interactive);
+        if let Some((_, entry)) = views.clone().find(|(_, r)| r.match_name == key) {
+            return self
+                .resolve(&entry.match_name, true)
+                .filter(|(p, _)| *p == file);
+        }
+        let (_, candidate) = views.next()?;
+        views.next().is_none().then_some((file, candidate))
+    }
+
+    /// A saved renderer key is usable only with one unambiguous provider.
+    /// Identical copies were folded at discovery. Distinct versions remain ambiguous.
+    pub fn resolve(&self, key: &str, interactive: bool) -> Option<(&Path, &Artisan)> {
+        let mut matches = self
+            .0
+            .iter()
+            .filter(|(_, r)| r.match_name == key && r.interactive == interactive);
+        let (path, artisan) = matches.next()?;
+        matches
+            .next()
+            .is_none()
+            .then_some((path.as_path(), artisan))
+    }
+}
+
+static RENDERERS: OnceLock<Renderers> = OnceLock::new();
+
+/// Empty before discovery or if no plug-in supplied a renderer.
+pub fn renderers() -> &'static Renderers {
+    static EMPTY: Renderers = Renderers(Vec::new());
+    RENDERERS.get().unwrap_or(&EMPTY)
+}
+
+fn providers(
+    order: &[PathBuf],
+    known: &BTreeMap<PathBuf, Known>,
+) -> (Vec<(PathBuf, FileFormat)>, Renderers) {
     let mut found = Vec::new();
+    let mut registered: Vec<(usize, &PathBuf, &Vec<Artisan>)> = Vec::new();
     for (path, k) in known {
         if k.crashes < CRASHES_BEFORE_GIVING_UP
             && let Ok(stays) = &k.stays
-            && let Some(formats) = &stays.formats
         {
-            found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            if let Some(formats) = &stays.formats {
+                found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            }
+            if let Some(entries) = &stays.artisans
+                && !entries.is_empty()
+                && let Some(rank) = order.iter().position(|file| file == path)
+            {
+                // Typically only one file has an Artisan. Insert the rare
+                // provider in scan order without another whole-table sort.
+                let at = registered.partition_point(|(n, ..)| *n < rank);
+                registered.insert(at, (rank, path, entries));
+            }
         }
+    }
+    // The cache sorts by path. Respect the original folder search order
+    // instead, without changing which file formats get priority.
+    let mut renderers = Renderers::default();
+    for (_, path, entries) in registered {
+        for entry in entries {
+            if !renderers.0.iter().any(|(_, seen)| {
+                seen.match_name == entry.match_name
+                    && seen.interactive == entry.interactive
+                    && seen.version == entry.version
+            }) {
+                renderers.0.push((path.clone(), entry.clone()));
+            }
+        }
+    }
+    (found, renderers)
+}
+
+fn readers(runner_exe: &Path, order: &[PathBuf], known: &BTreeMap<PathBuf, Known>) {
+    let (found, renderers) = providers(order, known);
+    if !renderers.0.is_empty() {
+        let _ = RENDERERS.set(renderers);
+        bae_render::graph::external::install(crate::artisan::prepare, crate::artisan::view_key);
+        bae_anim::ExternalRenderer::install_projection(crate::artisan::project);
     }
     crate::reader::publish(runner_exe, found);
 }
@@ -604,7 +740,7 @@ fn known_files(files: &[PathBuf], kept: &Path) -> BTreeMap<PathBuf, Known> {
 /// A command without a window can use readers discovered by the desktop.
 /// It must not start residents or wait for a window owner.
 pub(crate) fn cached_readers(files: &[PathBuf], runner_exe: &Path, kept: &Path) {
-    readers(runner_exe, &known_files(files, kept));
+    readers(runner_exe, files, &known_files(files, kept));
 }
 
 /// Starts those of the general plug-ins in `files` that stay, once BAE's window is there, and FX
@@ -630,11 +766,12 @@ pub(crate) fn start(
     });
     let kept = &starts.kept;
     files.dedup();
+    let mut pending = Vec::new();
     let mut probes = Vec::new();
-    files.retain_mut(|path| {
+    for path in &files {
         // (From here on the user starts it with the preference, or ends it.)
         if is_replaced(path) {
-            return false;
+            continue;
         }
         let mut kept = kept.lock();
         let known = kept.files.get(path);
@@ -648,11 +785,11 @@ pub(crate) fn start(
             }
         }
         if !is_started(known, runner) {
-            return false;
+            continue;
         }
         if known.is_some_and(|k| k.stays.as_ref().is_ok_and(|s| !s.idle)) {
-            probes.push(std::mem::take(path));
-            return false;
+            probes.push(path);
+            continue;
         }
         let adobes = known.is_none() && bae_aex_host::scan::is_adobes(path);
         if adobes {
@@ -663,18 +800,20 @@ pub(crate) fn start(
                 crashes: 0,
             };
             kept.files.insert(path.clone(), known);
+        } else {
+            pending.push(path);
         }
-        !adobes
-    });
+    }
     kept.lock().save();
-    let any = !files.is_empty() || !probes.is_empty();
+    let probed = !pending.is_empty() || !probes.is_empty();
     // On the scan thread, after the window and the usual resident starts.
     // TURN and Runner::drop limit extra discovery processes to one at a time.
-    for path in files.into_iter().chain(probes) {
-        starts.start(path, None, None);
+    for path in pending.into_iter().chain(probes) {
+        starts.start(path.clone(), None, None);
     }
-    readers(runner_exe, &kept.lock().files);
-    starts.report(startup, |_| true, any);
+    // Both formats and renderers include this launch's completed probes.
+    readers(runner_exe, &files, &kept.lock().files);
+    starts.report(startup, |_| true, probed);
 }
 
 /// Only retry re-enabled general plug-ins still present in this search.
@@ -1002,6 +1141,129 @@ mod tests {
         MENUS.lock().1.retain(|m| m.plugin != plugin);
     }
 
+    #[test]
+    fn pre_artisan_cache_is_probed_once_on_upgrade() {
+        let mut cached: Known = serde_json::from_str(
+            r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[],"trackers":[]}}}"#,
+        ).unwrap();
+        assert!(!is_started(Some(&cached), (2, 2)));
+        assert!(is_started(Some(&cached), (3, 3)));
+        cached.stays.as_mut().unwrap().artisans = Some(Vec::new());
+        assert!(!is_started(Some(&cached), (3, 3)));
+    }
+
+    #[test]
+    fn interactive_peers_never_cross_plugin_files() {
+        let registration = |file: &str, name: &str, interactive| {
+            (
+                PathBuf::from(file),
+                Artisan {
+                    name: name.into(),
+                    match_name: name.into(),
+                    interactive,
+                    api: [1, 0],
+                    version: [1, 0],
+                    options: false,
+                    about: false,
+                    query: true,
+                },
+            )
+        };
+        let mut entries = Renderers(vec![
+            registration("a", "ordinary", false),
+            registration("b", "view", true),
+        ]);
+        assert!(entries.interactive("ordinary").is_none());
+        assert_eq!(entries.choices().count(), 2);
+        entries.0.push(registration("a", "local", true));
+        assert_eq!(
+            entries.interactive("ordinary").unwrap().1.match_name,
+            "local"
+        );
+        entries.0.push(registration("a", "alternate", true));
+        assert!(entries.interactive("ordinary").is_none());
+        entries.0.push(registration("a", "ordinary", true));
+        assert_eq!(
+            entries.interactive("ordinary").unwrap().1.match_name,
+            "ordinary"
+        );
+    }
+
+    #[test]
+    fn renderer_lookup_folds_equal_versions_in_scan_order() {
+        let renderer = |key: &str, interactive| Artisan {
+            name: "Scene".into(),
+            match_name: key.into(),
+            interactive,
+            api: [1, 0],
+            version: [1, 3],
+            query: false,
+            options: false,
+            about: false,
+        };
+        let provider = |entries, crashes| Known {
+            stamp: (1, 1),
+            runner: (2, 2),
+            crashes,
+            stays: Ok(Stays {
+                artisans: Some(entries),
+                ..Stays::default()
+            }),
+        };
+        let first = provider(vec![renderer("a", true), renderer("a", false)], 0);
+        let mut files = BTreeMap::from([
+            (PathBuf::from("first"), first),
+            (
+                PathBuf::from("second"),
+                provider(vec![renderer("b", false)], 0),
+            ),
+            (
+                PathBuf::from("broken"),
+                provider(vec![renderer("a", false)], CRASHES_BEFORE_GIVING_UP),
+            ),
+        ]);
+        let mut failed = provider(Vec::new(), 0);
+        failed.stays = Err("startup failed".into());
+        files.insert("failed".into(), failed);
+        let order = ["first", "duplicate", "second", "broken", "failed"].map(PathBuf::from);
+        let (_, found) = providers(&order, &files);
+        assert!(found.resolve("Scene", false).is_none());
+        assert!(found.resolve("b", true).is_none());
+        assert_eq!(found.resolve("b", false).unwrap().0, Path::new("second"));
+        for interactive in [true, false] {
+            assert_eq!(
+                found.resolve("a", interactive).unwrap().0,
+                Path::new("first")
+            );
+        }
+        files.insert("duplicate".into(), provider(vec![renderer("a", false)], 0));
+        let (_, found) = providers(&order, &files);
+        assert_eq!(found.resolve("a", false).unwrap().0, Path::new("first"));
+        let mut reversed = order.clone();
+        reversed.swap(0, 1);
+        let (_, found) = providers(&reversed, &files);
+        assert_eq!(found.resolve("a", false).unwrap().0, Path::new("duplicate"));
+        let mut newer = renderer("a", false);
+        newer.version = [1, 4];
+        files.insert("duplicate".into(), provider(vec![newer], 0));
+        let (_, found) = providers(&order, &files);
+        assert!(found.resolve("a", false).is_none());
+        assert!(found.resolve("a", true).is_some());
+        assert_eq!(
+            found
+                .choices()
+                .map(|r| r.match_name.as_str())
+                .collect::<Vec<_>>(),
+            ["b"]
+        );
+        assert!(
+            found
+                .all()
+                .iter()
+                .any(|(path, _)| path == Path::new("duplicate"))
+        );
+    }
+
     /// One is started to see what it asks for, then only if it asks for idle time, and not
     /// one that crashes every time.
     #[test]
@@ -1019,6 +1281,7 @@ mod tests {
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
+                artisans: Some(Vec::new()),
             })
         };
         assert!(is_started(None, bae));

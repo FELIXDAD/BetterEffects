@@ -501,6 +501,8 @@ fn shared_setting(prim_type: &str, attr: &str) -> bool {
         "shutter_phase",
         "motion_blur_samples",
         "renderer",
+        "renderer_match_name",
+        "renderer_options",
         "preserve_frame_rate",
         "preserve_resolution",
         "guides",

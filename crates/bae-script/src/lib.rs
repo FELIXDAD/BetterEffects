@@ -1395,6 +1395,44 @@ mod tests {
         assert_eq!(times, [3.0, 3.0, 1.0, 1.0, 2.0, 4.0, 3.0]);
     }
 
+    #[test]
+    fn registered_renderers_round_trip_and_unknown_names_use_classic() {
+        let defs = Arc::new(Registry::<EffectDef>::new());
+        let installed = registered(defs.clone());
+        assert!(installed.renderers().is_empty());
+        installed.publish_renderers(vec!["Test Render".into()]);
+        let mut reg = standard_commands(defs.clone());
+        reg.register(RunScript {
+            installed: Some(installed),
+            ..RunScript::standalone(defs)
+        })
+        .unwrap();
+        let source = r#"var c = app.project.items.addComp("C", 9, 9, 1, 9, 24);
+            var names = c.renderers;
+            c.renderer = "Test Render";
+            var chosen = c.renderer;
+            c.renderer = "Unknown";
+            var fallback = c.renderer;
+            c.renderer = "ADBE Ernst";
+            [names, chosen, fallback, c.renderer]"#;
+        let mut stage = Stage::new();
+        let author = AuthorId::new("user:test").unwrap();
+        let args = serde_json::json!({"source": source});
+        let out = reg.execute(&mut stage, &author, RUN_SCRIPT, args).unwrap();
+        let report: ScriptReport = serde_json::from_value(out.output).unwrap();
+        assert_eq!(report.error, None);
+        let names = [
+            "ADBE Advanced 3d",
+            "ADBE Calder",
+            "ADBE Ernst",
+            "Test Render",
+        ];
+        assert_eq!(
+            report.result,
+            serde_json::json!([names, names[3], names[0], names[2]])
+        );
+    }
+
     /// `app.effects` has all effects from the beginning, as in After Effects, also those of plug-ins
     /// that are still being read; one of them is read when a script adds it, by either name.
     #[test]

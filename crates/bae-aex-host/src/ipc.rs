@@ -35,7 +35,7 @@ use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
-use crate::stay::{FileFormat, MenuCommand, Now, Stays};
+use crate::stay::{Artisan, FileFormat, MenuCommand, Now, Stays};
 use crate::turns::{Turn, Turns};
 use crate::ui::{Rgba, UiAnswer, UiEvent, UiEventKind};
 
@@ -1370,15 +1370,23 @@ pub struct FrameLayout {
 impl FrameLayout {
     /// The layout of `frame` with `others`.
     pub fn new(frame: &Frame, others: &[OtherFrame]) -> FrameLayout {
+        Self::regions(
+            frame.input_len(),
+            others.iter().map(|o| o.len(frame.depth)),
+            frame.output_len(),
+        )
+    }
+
+    pub(crate) fn regions(first: usize, rest: impl Iterator<Item = usize>, last: usize) -> Self {
         let mut at = 0;
         let mut region = |len: usize| {
             let start = at;
             at = (start + len + WORLD_SLACK).next_multiple_of(REGION_ALIGN);
             start..start + len
         };
-        let input = region(frame.input_len());
-        let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
-        let output = region(frame.output_len());
+        let input = region(first);
+        let others = rest.map(&mut region).collect();
+        let output = region(last);
         let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
         FrameLayout {
             input,
@@ -1766,6 +1774,19 @@ impl TrackFrame {
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Start one renderer in its own process after rechecking discovery.
+    OpenArtisan(PathBuf, bae_model::Bytes, bae_model::Bytes),
+    /// Show About (true) or Options (false) for the loaded renderer.
+    ArtisanDialog(bool),
+    /// A coordinate conversion for the active composition.
+    ArtisanTransform(crate::canvas::Packet),
+    /// Render into the same shared mapping used for effect checkouts.
+    DrawArtisan {
+        /// Scene and pixel locations for this operation.
+        draw: crate::canvas::Packet,
+        /// Supplied only when the mapping changes.
+        shm: Option<ShmSpec>,
+    },
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
@@ -1944,6 +1965,10 @@ pub enum ItemView {
 pub enum Reply {
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
+    /// A changed, flat copy of the settings. Done means no change.
+    PluginOptions(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
+    /// Replacement or original transform from a renderer query.
+    ArtisanTransform(bae_model::Bytes),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
     /// The process-local input number and its description, never any pointers.
@@ -2401,6 +2426,7 @@ pub struct Runner {
     patience: Patience,
     /// Last progress update acknowledged without cancellation.
     progress_at: Option<std::time::Instant>,
+    on_render: Option<Box<dyn Fn(crate::canvas::Progress) + Send + Sync>>,
     /// How long a question no window belongs to may take, its plug-in's start
     /// included.
     answer_within: Duration,
@@ -2574,6 +2600,7 @@ impl Runner {
             cpu: None,
             patience: Patience::FRAME,
             progress_at: None,
+            on_render: None,
             answer_within: Duration::from_secs(60),
             wanted: None,
             asked: Vec::new(),
@@ -2633,6 +2660,14 @@ impl Runner {
     /// With `None` (an export) wait for every frame.
     pub fn set_wanted(&mut self, wanted: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) {
         self.wanted = wanted;
+    }
+
+    /// Listen to renderer progress without opening a progress window.
+    pub fn on_render_progress(
+        &mut self,
+        notify: impl Fn(crate::canvas::Progress) + Send + Sync + 'static,
+    ) {
+        self.on_render = Some(Box::new(notify));
     }
 
     /// It was started for something the user clicked on ([`Runner::start_for_user`]).
@@ -2993,6 +3028,7 @@ impl Runner {
         if let (
             Request::Render { shm: Some(_), .. }
             | Request::DialogPixels { shm: Some(_), .. }
+            | Request::DrawArtisan { shm: Some(_), .. }
             | Request::ReadFile { shm: Some(_), .. }
             | Request::Track { shm: Some(_), .. },
             Some(shm),
@@ -3097,6 +3133,20 @@ impl Runner {
             self.send(&Request::Answer(Answer::Noted))?;
             return Ok(None);
         }
+        if let Asked::Rendering(progress) = question {
+            // Polling for cancellation is not proof of forward progress.
+            // In particular, do not move the frame deadline on each poll.
+            let reply = if self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                Answer::Cancelled
+            } else {
+                if let Some(notify) = &self.on_render {
+                    notify(progress);
+                }
+                Answer::Noted
+            };
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         if let Asked::Progress(progress) = question {
             let tick = matches!(progress, crate::windows::Progress::Tick(..));
             let reply = crate::windows::update(self.pid(), progress);
@@ -3120,7 +3170,7 @@ impl Runner {
 
     /// The runner's reply to a frame, waited for with [`Patience`]: as long
     /// as the runner works on it.
-    fn receive_frame(&mut self, cancellable: bool) -> Result<Reply, RunnerError> {
+    fn receive_frame(&mut self, cancellable: bool, bounded: bool) -> Result<Reply, RunnerError> {
         let mut signalled = false;
         let p = self.patience;
         let asked = std::time::Instant::now();
@@ -3165,7 +3215,14 @@ impl Runner {
                 _ => None,
             };
             last = (now, cpu);
-            let since = now - self.progress_at.unwrap_or(asked).max(asked);
+            // Renderer initialization, queries and frames must finish even
+            // when the plug-in continuously updates a progress dialog.
+            let since = now
+                - if bounded {
+                    asked
+                } else {
+                    self.progress_at.unwrap_or(asked).max(asked)
+                };
             if let Some(why) = p.give_up(since, quiet.map(|q| q.min(since))) {
                 return Err(self.stop(why));
             }
@@ -3197,15 +3254,18 @@ impl Runner {
     /// Sends a frame's request ([`Self::exchange`]) and waits for its reply
     /// with [`Patience`].
     fn exchange_frame(&mut self, request: &Request) -> Result<Reply, RunnerError> {
-        let renders = matches!(request, Request::Render { .. } | Request::Track { .. });
+        let renders = matches!(
+            request,
+            Request::Track { .. } | Request::Render { .. } | Request::DrawArtisan { .. }
+        );
         let _turn = renders.then(|| self.turn());
         let cancellable = matches!(
             request,
-            Request::Track { .. }
-                | Request::Render {
-                    cancellable: true,
-                    ..
-                }
+            Request::Render {
+                cancellable: true,
+                ..
+            } | Request::Track { .. }
+                | Request::DrawArtisan { .. }
         );
         if cancellable {
             let last = self
@@ -3216,7 +3276,11 @@ impl Runner {
             *last = 0;
         }
         self.send(request)?;
-        self.receive_frame(cancellable)
+        let bounded = matches!(
+            request,
+            Request::OpenArtisan(..) | Request::DrawArtisan { .. } | Request::ArtisanTransform(_)
+        );
+        self.receive_frame(cancellable, bounded)
     }
 
     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
@@ -3254,6 +3318,29 @@ impl Runner {
             "the plug-in did not answer within {} s and was stopped",
             timeout.as_secs()
         ))
+    }
+
+    /// Bind one renderer for this runner's lifetime. Use the frame watchdog
+    /// so a hang or cancellation during setup cannot block the viewer.
+    pub fn open_artisan(
+        &mut self,
+        plugin: &Path,
+        renderer: &Artisan,
+        flat: bae_model::Bytes,
+    ) -> Result<(), RunnerError> {
+        let request = Request::OpenArtisan(plugin.to_owned(), renderer.identity().into(), flat);
+        let reply = self.exchange_frame(&request).map_err(|e| match e {
+            RunnerError::Crashed(why) => {
+                RunnerError::Crashed(format!("{}: {why}", renderer.match_name))
+            }
+            other => other,
+        })?;
+        match reply {
+            Reply::Done => Ok(()),
+            other => Err(RunnerError::Failed(format!(
+                "unexpected renderer reply {other:?}"
+            ))),
+        }
     }
 
     /// Start just the file plug-in. Unlike a resident, it keeps serving
@@ -3317,6 +3404,49 @@ impl Runner {
         self.read_file(id, FileRead::Sound(first, count), count as usize * 4)
     }
 
+    /// Query the currently loaded renderer under the frame watchdog.
+    pub fn artisan_transform(
+        &mut self,
+        query: crate::canvas::Transform,
+    ) -> Result<[[f64; 4]; 4], RunnerError> {
+        match self.exchange_frame(&Request::ArtisanTransform(query.pack()))? {
+            Reply::ArtisanTransform(matrix) => crate::canvas::Transform::read_matrix(&matrix)
+                .ok_or_else(|| RunnerError::Failed("invalid renderer matrix".into())),
+            other => Err(RunnerError::Failed(format!(
+                "unexpected renderer reply {other:?}"
+            ))),
+        }
+    }
+
+    /// Draw after the caller has filled the inputs of this exact mapping.
+    pub fn draw_artisan(
+        &mut self,
+        draw: crate::canvas::Draw,
+        memory: u64,
+    ) -> Result<(), RunnerError> {
+        let layout = draw
+            .layout()
+            .ok_or_else(|| RunnerError::Failed("invalid renderer dimensions".into()))?;
+        let shm = self
+            .shm
+            .as_mut()
+            .filter(|s| memory == self.shm_id && s.map.len() >= layout.len)
+            .ok_or_else(|| RunnerError::Failed("stale renderer mapping".into()))?;
+        shm.map[layout.output].fill(0);
+        let ask = Request::DrawArtisan {
+            draw: draw.pack(),
+            shm: (!self.mapped).then(|| shm.spec()),
+        };
+        self.told_where = true;
+        match self.exchange_frame(&ask)? {
+            Reply::Rendered => {
+                self.mapped = true;
+                Ok(())
+            }
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
     fn read_file(&mut self, id: usize, read: FileRead, len: usize) -> Result<&[u8], RunnerError> {
         let ask = Request::ReadFile {
             id,
@@ -3329,6 +3459,24 @@ impl Runner {
                 self.mapped = true;
                 Ok(&self.shm.as_ref().unwrap().map[..len])
             }
+            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        }
+    }
+
+    /// Only for the existing Options and About actions.
+    pub fn artisan_dialog(&mut self, about: bool) -> Result<Option<Vec<u8>>, RunnerError> {
+        self.plugin_dialog(Request::ArtisanDialog(about))
+    }
+
+    fn plugin_dialog(&mut self, request: Request) -> Result<Option<Vec<u8>>, RunnerError> {
+        if !self.for_user {
+            return Err(RunnerError::Failed(
+                "plug-in dialog requires a user action".into(),
+            ));
+        }
+        match self.loads(&request)? {
+            Reply::PluginOptions(data) => Ok(Some(data)),
+            Reply::Done => Ok(None),
             other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         }
     }
@@ -4147,7 +4295,7 @@ mod tests {
     fn a_hang_is_told_from_a_crash() {
         let mut blind = script("blind-hang", "exec sleep 30");
         blind.set_patience(quick());
-        let e = blind.receive_frame(false).unwrap_err();
+        let e = blind.receive_frame(false, false).unwrap_err();
         assert!(e.timed_out(), "{e:?}");
         let mut killed = script("killed-hang", "head -c 1 >/dev/null; kill -KILL $$");
         let e = killed.describe(Path::new("x.plugin")).unwrap_err();
@@ -4397,7 +4545,7 @@ done"#;
             "while [ $SECONDS -lt 2 ]; do :; done\nprintf '\\012\\000\\000\\000\"Rendered\"'\nexec sleep 30",
         ));
         let asked = std::time::Instant::now();
-        let reply = slow.receive_frame(false);
+        let reply = slow.receive_frame(false, false);
         assert!(matches!(reply, Ok(Reply::Rendered)), "{reply:?}");
         assert!(asked.elapsed() >= Duration::from_millis(1000));
         assert!(slow.alive());
@@ -4419,7 +4567,7 @@ done"#;
             std::thread::sleep(Duration::from_millis(100));
             wanted.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        let e = busy.receive_frame(false).unwrap_err();
+        let e = busy.receive_frame(false, false).unwrap_err();
         flip.join().unwrap();
         let took = asked.elapsed();
         assert!(matches!(e, RunnerError::Abandoned), "{e:?}");
@@ -4437,7 +4585,7 @@ done"#;
     fn a_stuck_runner_is_stopped() {
         let mut idle = watched(script("idle", "exec sleep 30"));
         let asked = std::time::Instant::now();
-        let e = idle.receive_frame(false).unwrap_err();
+        let e = idle.receive_frame(false, false).unwrap_err();
         let took = asked.elapsed();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("stopped working")),
@@ -4451,7 +4599,7 @@ done"#;
 
         let mut busy = watched(script("busy", "while :; do :; done"));
         let asked = std::time::Instant::now();
-        let e = busy.receive_frame(false).unwrap_err();
+        let e = busy.receive_frame(false, false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("still not done")),
             "{e:?}"
@@ -4461,7 +4609,7 @@ done"#;
         let mut blind = script("blind", "exec sleep 30");
         blind.set_patience(quick());
         let asked = std::time::Instant::now();
-        let e = blind.receive_frame(false).unwrap_err();
+        let e = blind.receive_frame(false, false).unwrap_err();
         assert!(
             matches!(&e, RunnerError::Crashed(m) if m.contains("did not answer")),
             "{e:?}"

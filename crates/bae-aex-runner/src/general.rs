@@ -183,6 +183,10 @@ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
     }
 }
 
+pub(crate) fn render_progress(value: bae_aex_host::canvas::Progress) -> bool {
+    matches!(ask(Question::Rendering(value)), Some(Answer::Cancelled))
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -621,6 +625,16 @@ fn number(plugin: Numbered) -> ae::AEGP_PluginID {
 fn of<T>(id: ae::AEGP_PluginID, read: impl FnOnce(&mut Numbered) -> T) -> Option<T> {
     let at = usize::try_from(id).ok()?.checked_sub(1)?;
     numbered().get_mut(at).map(read)
+}
+
+/// A plug-in ID for registration tests, without loading a library.
+#[cfg(test)]
+pub(crate) fn test_general(guest: bool) -> ae::AEGP_PluginID {
+    number(Numbered {
+        library: Some("renderer.plugin".into()),
+        refcon: 0,
+        guest,
+    })
 }
 
 /// A number for an effect, with what its hooks are handed.

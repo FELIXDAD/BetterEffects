@@ -231,12 +231,15 @@ impl Command for CreateStereoRig {
         if one_node {
             set(tx, &camera, "camera:type", Value::Enum("two_node".into()))?;
         }
-        let renderer = tx
+        let renderer = tx.stage().prim(&main).map(|v| query::renderer(&v));
+
+        let options = tx
             .stage()
             .prim(&main)
-            .and_then(|v| query::static_value(&v, "renderer"))
-            .and_then(|v| v.as_str().map(str::to_owned));
-
+            .and_then(|v| match v.value("renderer_options") {
+                Some(Value::Bytes(data)) if !data.is_empty() => Some(data.clone()),
+                _ => None,
+            });
         let [left_name, right_name, stereo_name] = comp_names(&info.name);
         let new_comp = |tx: &mut Transaction<'_>, name: &str| {
             Ok::<_, CommandError>(
@@ -263,6 +266,7 @@ impl Command for CreateStereoRig {
                             preserve_frame_rate: None,
                             preserve_resolution: None,
                             renderer: renderer.clone(),
+                            renderer_options: options.clone(),
                             label: None,
                         },
                     )?

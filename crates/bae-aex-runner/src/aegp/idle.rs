@@ -134,7 +134,9 @@ pub(super) fn ratio(fps: f64) -> [u32; 2] {
 /// What comp `id` is: the active comp as BAE said while the project is as
 /// it was then, otherwise read through a script.
 pub(super) fn comp(id: u32) -> Option<CompInfo> {
-    let stamp = idle_stamp()?;
+    let Some(stamp) = idle_stamp() else {
+        return super::artisan::canvas::comp_info(id);
+    };
     if let Some(c) = idle_comp().filter(|c| c.id == id && stamp.given == stamp.now) {
         return Some(c);
     }
@@ -288,8 +290,11 @@ fn idle_handle(comp: Option<u32>, layer: &str) -> Result<ae::AEGP_LayerH, ae::A_
         eprintln!("bae-aex-runner: BAE described a layer as {text:?}");
         crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err)
     })?;
-    let mut layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(layers.keep(fresh))
+    Ok(keep(fresh))
+}
+
+pub(super) fn keep(fresh: IdleLayer) -> ae::AEGP_LayerH {
+    LAYERS.lock().unwrap_or_else(|e| e.into_inner()).keep(fresh)
 }
 
 /// The layer at place `index` of comp `comp`, from 0; null where there is none. ([`layer_handle`]

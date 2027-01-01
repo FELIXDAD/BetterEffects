@@ -322,22 +322,36 @@ unsafe extern "C" fn shutter_range(
         let (Some(now), Some(s), Some(d)) = (seconds(t), start.as_mut(), duration.as_mut()) else {
             return bad();
         };
-        let frame = f64::from(c.frame_rate[1]) / f64::from(c.frame_rate[0].max(1));
-        // The whole frame without motion blur.
-        let ([angle, phase], parts) = if c.motion_blur {
-            (c.shutter, 360)
-        } else {
-            ([360.0, 0.0], 1)
-        };
-        let scale = c.frame_rate[0].max(1).saturating_mul(parts);
-        let in_units = |v: f64| ae::A_Time {
-            value: (v * f64::from(scale)).round() as ae::A_long,
-            scale: scale as ae::A_u_long,
-        };
-        *s = in_units(now + phase / 360.0 * frame);
-        *d = in_units(angle / 360.0 * frame);
+        [*s, *d] = shutter_times(&c, now);
         ok()
     }
+}
+
+pub(super) fn shutter_times(c: &CompInfo, now: f64) -> [ae::A_Time; 2] {
+    let frame = f64::from(c.frame_rate[1]) / f64::from(c.frame_rate[0].max(1));
+    // The whole frame without motion blur.
+    let ([angle, phase], parts) = if c.motion_blur {
+        (c.shutter, 360)
+    } else {
+        ([360.0, 0.0], 1)
+    };
+    let scale = c.frame_rate[0].max(1).saturating_mul(parts);
+    let in_units = |v: f64| {
+        // A long timeline can exceed A_long at 360 ticks per comp
+        // tick. Reduce only the overflowing result, not the duration.
+        let mut scale = scale;
+        while scale > 1 && (v * f64::from(scale)).abs() > f64::from(i32::MAX) {
+            scale /= 2;
+        }
+        ae::A_Time {
+            value: (v * f64::from(scale)).round() as ae::A_long,
+            scale: scale as ae::A_u_long,
+        }
+    };
+    [
+        in_units(now + phase / 360.0 * frame),
+        in_units(angle / 360.0 * frame),
+    ]
 }
 
 /// AEGP_GetCompSuggestedMotionBlurSamples.

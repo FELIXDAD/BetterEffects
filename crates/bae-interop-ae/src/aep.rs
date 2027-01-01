@@ -494,6 +494,8 @@ fn alpha_mode(sspc: &Fields<'_>, file: &str) -> Option<(&'static str, [f64; 3])>
 /// from a source BAE cannot name: the frames of a sequence in alphabetical order (BAE
 /// takes those that are in its folder), a linked composition of another app.
 const KEPT_SOURCE: &str = "ae:footage_source";
+/// Original children, including localized labels, private data and padding.
+const KEPT_RENDERER: &str = "ae:rendererRecord";
 
 #[derive(Debug, Clone)]
 struct FootageFile {
@@ -1503,16 +1505,19 @@ impl<'a> Reader<'a> {
                 Value::Int(i64::from(n)),
             );
         }
-        // The 3D renderer: a `PRin` list with its match name (none: Classic
-        // 3D, whose match name is "ADBE Advanced 3d").
-        let renderer = chunk
-            .list_child(b"PRin")
-            .and_then(|l| l.child(b"prin"))
-            .map(|p| Fields(p.data).cstr(4, 48));
-        match renderer.as_deref() {
-            Some("ADBE Calder") => set(s, "renderer", Value::Enum("advanced_3d".into())),
-            Some("ADBE Ernst") => set(s, "renderer", Value::Enum("cinema_4d".into())),
-            _ => {}
+        if let Some(record) = chunk.list_child(b"PRin")
+            && let Some(header) = record.child(b"prin")
+        {
+            let key = Fields(header.data).cstr(4, 48);
+            match key.as_str() {
+                "ADBE Calder" => set(s, "renderer", Value::Enum("advanced_3d".into())),
+                "ADBE Ernst" => set(s, "renderer", Value::Enum("cinema_4d".into())),
+                "" | "ADBE Escher" | "ADBE Advanced 3d" => {}
+                _ => set(s, "renderer_match_name", Value::String(key)),
+            }
+            // Never hand unverified AE container data to a plug-in as an
+            // in-memory handle. Keep the entire record for lossless export.
+            set(s, KEPT_RENDERER, Value::Bytes(record.data.to_vec().into()));
         }
         let comp = CompFrame {
             size: it.size.unwrap_or((0, 0)),

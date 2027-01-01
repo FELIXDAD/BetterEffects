@@ -722,6 +722,8 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 "classic_3d",
                 &["classic_3d", "cinema_4d", "advanced_3d"],
             ),
+            string("renderer_match_name").doc("External 3D renderer, empty for built-ins."),
+            AttrDef::new("renderer_options", ValueType::Bytes, DefaultValue::None, false),
             boolean("preserve_frame_rate", false),
             boolean("preserve_resolution", false),
             // The comp's own markers locked (the marker menu's Lock Markers).

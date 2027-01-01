@@ -29,6 +29,7 @@ fn is_read(attr: &str) -> bool {
             | "kind"
             | "source"
             | "match_name"
+            | "renderer_match_name"
     ) || attr.starts_with(essential::OVERRIDE_PREFIX)
 }
 
@@ -46,6 +47,8 @@ pub(crate) fn may_differ(stage: &Stage, revision: u64) -> bool {
 /// an edit only the layers it changed are looked at.
 #[derive(Default)]
 pub(crate) struct CompEffects {
+    /// The last traversal found a renderer in this composition or one it shows.
+    pub(crate) external: bool,
     /// The project version, and the layers by path.
     comps: HashMap<PrimPath, (u64, HashMap<PrimPath, LayerEffects>)>,
 }
@@ -108,12 +111,18 @@ impl CompEffects {
     /// layer is soloed; guide layers only in `comp` itself), and on the track
     /// mattes those use. Nested comps count only through such layers.
     pub(crate) fn of(&mut self, stage: &Stage, comp: &PrimPath) -> Vec<String> {
+        self.external = false;
         let mut names: Vec<String> = Vec::new();
         let mut comps = vec![(comp.clone(), true)];
         let mut seen = HashSet::new();
         while let Some((comp, top)) = comps.pop() {
             if !seen.insert(comp.clone()) {
                 continue;
+            }
+            if !self.external {
+                self.external = stage.prim(&comp).is_some_and(|view| {
+                    matches!(view.value("renderer_match_name"), Some(Value::String(name)) if !name.is_empty())
+                });
             }
             let paths = query::comp_layers(stage, &comp);
             let known = self.layers(stage, &comp, &paths);

@@ -780,6 +780,7 @@ fn scan_cli() -> u8 {
 /// The loaded effect, its instances and the frame memory.
 #[derive(Default)]
 struct State {
+    artisan: Option<Box<bae_aex_runner::artisan::Session>>,
     files: Option<bae_aex_runner::aeio::Formats>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
@@ -832,6 +833,28 @@ impl State {
 
     fn handle(&mut self, request: Request) -> Reply {
         match request {
+            Request::ArtisanDialog(about) => {
+                let Some(session) = &mut self.artisan else {
+                    return Reply::Failed("no renderer loaded".into());
+                };
+                match session.dialog(about) {
+                    Ok(Some(data)) => Reply::PluginOptions(data),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenArtisan(plugin, expected, flat) => {
+                if self.artisan.is_some() || self.module.is_some() || self.files.is_some() {
+                    return Reply::Failed("renderer needs a dedicated runner".into());
+                }
+                match bae_aex_runner::artisan::Session::open(&plugin, &expected, flat.into_vec()) {
+                    Ok(renderer) => {
+                        self.artisan = Some(Box::new(renderer));
+                        Reply::Done
+                    }
+                    Err(e) => Reply::Failed(e),
+                }
+            }
             Request::FileFormats(plugin) => {
                 if self.files.is_some() {
                     return Reply::Failed("file plug-in already started".into());
@@ -861,6 +884,41 @@ impl State {
                 match files.open(index, signature, &path) {
                     Ok((id, info)) => Reply::OpenedFile(id, info),
                     Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::ArtisanTransform(query) => {
+                let Some(session) = &mut self.artisan else {
+                    return Reply::Failed("no renderer loaded".into());
+                };
+                let Some(query) = bae_aex_host::canvas::Transform::unpack(query) else {
+                    return Reply::Failed("invalid renderer query".into());
+                };
+                match session.transform(query) {
+                    Ok(matrix) => Reply::ArtisanTransform(
+                        bae_aex_host::canvas::Transform::matrix_bytes(matrix),
+                    ),
+                    Err(code) => Reply::Failed(format!("renderer transform failed ({code})")),
+                }
+            }
+            Request::DrawArtisan { draw, shm } => {
+                if let Some(spec) = shm {
+                    match spec.open() {
+                        Ok(m) => self.shm = Some(m),
+                        Err(e) => return Reply::Failed(format!("cannot map renderer frame: {e}")),
+                    }
+                }
+                let (Some(session), Some(map)) = (&mut self.artisan, &mut self.shm) else {
+                    return Reply::Failed("no renderer or frame memory".into());
+                };
+                let Some(draw) = bae_aex_host::canvas::Draw::unpack(draw) else {
+                    return Reply::Failed("invalid renderer scene".into());
+                };
+                match session.draw(draw, map) {
+                    Ok(()) => Reply::Rendered,
+                    Err(code) if code == after_effects_sys::PF_Interrupt_CANCEL as i32 => {
+                        Reply::Cancelled
+                    }
+                    Err(code) => Reply::Failed(format!("renderer draw failed ({code})")),
                 }
             }
             Request::ReadFile { id, read, shm } => {

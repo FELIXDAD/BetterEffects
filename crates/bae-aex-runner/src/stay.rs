@@ -49,6 +49,11 @@ pub(crate) struct Window;
 
 #[cfg(not(any(target_os = "macos", windows)))]
 impl Window {
+    pub(crate) fn surface() -> Option<Self> {
+        None
+    }
+    pub(crate) fn resize(self, _: [u32; 2]) {}
+    pub(crate) fn retire(self) {}
     pub(crate) fn new(_: &str) -> Option<Window> {
         None
     }
@@ -181,6 +186,11 @@ pub fn stay(
             idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),
+            artisans: Some(if effect.is_none() {
+                aegp::artisans()
+            } else {
+                Vec::new()
+            }),
         }),
         Err(e) => Reply::Failed(e),
     };
