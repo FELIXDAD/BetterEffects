@@ -451,7 +451,7 @@ impl super::super::Shell {
                     respond(answer, result);
                     continue;
                 }
-                let mut request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                let mut request: Value = bae_model::read_json_value(&bytes).unwrap_or_default();
                 if matches!(
                     request["op"].as_str(),
                     Some("preview" | "geometry" | "frame")

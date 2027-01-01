@@ -349,3 +349,29 @@ fn project_effects_capacity_and_aep_total_limit() {
         "{error}"
     );
 }
+
+#[test]
+fn project_effects_invalid_stored_json_disables_only_the_damaged_definition() {
+    let (regs, effects) = registries();
+    let mut stage = Stage::new();
+    effects.watch(&mut stage);
+    let name = install(&mut stage, &effects, definition());
+    let mut second = definition();
+    second["id"] = json!("other");
+    let other = install(&mut stage, &effects, second);
+    let def = regs.definitions.get(&name).unwrap();
+    stage
+        .transact(&author(), "Damaged data", |tx| {
+            extension_data::define_effect(tx, None, &def, "{".into())
+        })
+        .unwrap();
+    assert!(regs.effects.get(&name).is_none());
+    assert!(regs.effects.get(&other).is_some());
+    let (fresh, reader) = registries();
+    reader.sync(&stage);
+    assert!(fresh.effects.get(&name).is_none());
+    assert!(fresh.effects.get(&other).is_some());
+    assert!(effects.prepare(&stage, PLUGIN, definition()).is_err());
+    stage.undo(&author()).unwrap();
+    assert!(regs.effects.get(&name).is_some());
+}

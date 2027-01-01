@@ -143,7 +143,7 @@ pub fn get(
     match stage.prim(&path).and_then(|v| v.value(&name)) {
         None => Ok(None),
         Some(Value::String(s)) if s.is_empty() => Ok(None),
-        Some(Value::String(s)) if s.len() <= MAX_SCOPE => serde_json::from_str(s)
+        Some(Value::String(s)) if s.len() <= MAX_SCOPE => bae_model::parse_json_value(s)
             .map(Some)
             .map_err(|_| fail("invalid extension data")),
         _ => Err(fail("invalid extension data")),
