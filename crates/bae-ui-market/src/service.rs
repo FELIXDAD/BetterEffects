@@ -368,10 +368,22 @@ impl Service {
     }
 
     fn withdraw(&self, catalog: &Catalog) {
-        let stopped = self.market.withdraw(catalog).unwrap_or_else(|problem| {
-            tracing::warn!("withdrawn plug-ins: {}", problem.sentence());
-            Vec::new()
-        });
+        let stopped = if let Some(runtime) = &self.runtime {
+            self.market.withdraw_for_session(catalog, runtime)
+        } else {
+            self.market.withdraw(catalog).unwrap_or_else(|problem| {
+                tracing::warn!("withdrawn plug-ins: {}", problem.sentence());
+                Vec::new()
+            })
+        };
+        if !stopped.is_empty() {
+            self.show_withdrawn(&stopped);
+            self.load_again();
+        }
+    }
+
+    /// The initial scan may have already disabled these before there was a window.
+    pub fn show_withdrawn(&self, stopped: &[(Installed, bae_market::catalog::Withdrawn)]) {
         if stopped.is_empty() {
             return;
         }
@@ -381,7 +393,6 @@ impl Service {
                 .replace("{why}", why.why.get())
         });
         self.state().notice = Some(said.collect::<Vec<_>>().join("\n"));
-        self.load_again();
     }
 
     /// Something else changed what is loaded.
@@ -397,7 +408,15 @@ impl Service {
     /// The same with the `first` catalog there is. Both are there at once: what is installed is
     /// never offered to be installed, not for a moment.
     fn read_with(&self, first: Option<Arc<Catalog>>) {
-        let installed = Arc::new(self.market.store.all());
+        let mut installed = self.market.store.all();
+        if let Some(runtime) = &self.runtime {
+            for plugin in &mut installed {
+                if runtime.is_withdrawn(plugin.id()) {
+                    plugin.enabled = false;
+                }
+            }
+        }
+        let installed = Arc::new(installed);
         let known = self.state().catalog.clone();
         let catalog = known.or_else(|| first.clone());
         let updates = catalog.as_ref().map(|c| self.market.updates(c));
@@ -558,7 +577,9 @@ impl Service {
     ) -> Result<(), Problem> {
         let id = staged.id().to_owned();
         let done = self.market.store.install(staged, origin, approval)?;
+        let checked = self.check_installed(&id);
         self.load_again();
+        checked?;
         if done == bae_market::Done::Installed {
             let mut state = self.state();
             state.said = state.installed(&id).map(crate::place::said);
@@ -619,7 +640,12 @@ impl Service {
     pub fn go_back(self: &Arc<Self>, id: &str) {
         let id = id.to_owned();
         self.thread("bae-market-back", move |me| {
-            let result = me.market.store.go_back(&id).map(|_| true);
+            let result = me
+                .market
+                .store
+                .go_back(&id)
+                .and_then(|_| me.check_installed(&id))
+                .map(|()| true);
             me.load_again();
             me.finish(&id, &id, result);
         });
@@ -634,10 +660,25 @@ impl Service {
         });
     }
 
+    fn check_installed(&self, id: &str) -> Result<(), Problem> {
+        if let Some(runtime) = &self.runtime {
+            let catalog = self.state().catalog.clone();
+            if let Some(catalog) = catalog.or_else(|| self.market.known().map(Arc::new)) {
+                self.market.check_installed(&catalog, runtime, id)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn enable(self: &Arc<Self>, id: &str, enabled: bool) {
         let id = id.to_owned();
         self.thread("bae-market-enable", move |me| {
-            let result = me.market.store.enable(&id, enabled);
+            let checked = if enabled {
+                me.check_installed(&id)
+            } else {
+                Ok(())
+            };
+            let result = checked.and_then(|()| me.market.store.enable(&id, enabled));
             me.load_again();
             me.finish(&id, &id, result.map(|_| true));
         });

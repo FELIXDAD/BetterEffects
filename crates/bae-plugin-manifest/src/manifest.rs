@@ -4,7 +4,7 @@
 //! unknown keys (with line and column). [`PluginManifest::validate`] then checks
 //! the rules that serde cannot express: id syntax, uniqueness, ranges, form
 //! specific keys, pass/texture consistency and expression syntax. Shader
-//! compilation is a separate step ([`crate::wgsl`]).
+//! compilation is a separate step (`bae_plugin::wgsl`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -87,6 +87,9 @@ pub struct PluginManifest {
     /// `[[template]]`: projects to begin a new one from.
     #[serde(default, rename = "template")]
     pub templates: Vec<FileDecl>,
+    /// `[[ae_plugin]]`: native effects made for After Effects (API 1.1).
+    #[serde(default, rename = "ae_plugin")]
+    pub ae_plugins: Vec<FileDecl>,
     /// `[market]`: what the plug-in market shows beside `[plugin]`.
     #[serde(default)]
     pub market: Option<MarketInfo>,
@@ -155,7 +158,7 @@ const TRANSITION: &str = "Transition";
 
 /// The id of a category of the Effect menu: `Blur & Sharpen` is `blur-sharpen`.
 fn category_id(category: &str) -> Option<String> {
-    let known = crate::advice::EFFECT_CATEGORIES.contains(&category);
+    let known = crate::EFFECT_CATEGORIES.contains(&category);
     let words = category.split([' ', '&']).filter(|word| !word.is_empty());
     known.then(|| words.collect::<Vec<_>>().join("-").to_lowercase())
 }
@@ -180,7 +183,7 @@ pub const MARKET_CATEGORIES: &[&str] = &[
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MarketInfo {
-    /// What it mainly is, of what is in it (API 1.1): `font`.
+    /// What it mainly is, of what is in it (API 1.1): `ae-plugin`.
     #[serde(default)]
     pub kind: Option<String>,
     /// One of [`MARKET_CATEGORIES`]; with API 1.1 one of its main kind.
@@ -831,7 +834,7 @@ impl ParamDecl {
 }
 
 /// Numbers of a TOML scalar or array (integers become floats).
-pub(crate) fn numbers(v: &toml::Value) -> Option<Vec<f64>> {
+pub fn numbers(v: &toml::Value) -> Option<Vec<f64>> {
     let one = |v: &toml::Value| match v {
         toml::Value::Integer(i) => Some(*i as f64),
         toml::Value::Float(f) => Some(*f),
@@ -1009,6 +1012,7 @@ pub struct FileDecl {
     /// Default display name.
     pub name: String,
     /// The file (package-relative).
+    #[serde(default)]
     pub file: String,
     /// Where the market lists it, of the categories of its kind (API 1.1).
     #[serde(default)]
@@ -1016,6 +1020,25 @@ pub struct FileDecl {
     /// Description.
     #[serde(default)]
     pub description: String,
+    /// `[[ae_plugin]]`, in place of `file`: the folder with the plug-ins for Windows.
+    #[serde(default)]
+    pub windows: String,
+    /// `[[ae_plugin]]`: the folder with those for the Mac.
+    #[serde(default)]
+    pub macos: String,
+}
+
+/// A table of files: `[[preset]]` and the like ([`PluginManifest::file_tables`]).
+pub struct FileTable<'a> {
+    /// As in the manifest.
+    pub name: &'static str,
+    /// The kind of plug-in they make it (docs/plugins/market-kinds.md).
+    pub kind: &'static str,
+    /// What it lists.
+    pub files: &'a [FileDecl],
+    /// What the files can be.
+    extensions: &'static [&'static str],
+    since_1_1: bool,
 }
 
 /// What a `[[preset]]` can be: BAE's own and After Effects'.
@@ -1192,7 +1215,7 @@ impl PluginManifest {
     }
 
     /// Validates everything serde cannot (spec §5.4). File existence and shader
-    /// compilation are checked by [`crate::package::Package::load`].
+    /// compilation are checked by `bae_plugin::Package::load`.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut v = Validator::default();
         v.manifest(self);
@@ -1227,13 +1250,40 @@ impl PluginManifest {
         }
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
         files.extend(self.panels.iter().map(|p| p.page.as_str()));
-        let own = self.presets.iter().chain(&self.templates);
-        files.extend(own.map(|f| f.file.as_str()));
+        let tables = self.file_tables();
+        files.extend((tables.iter()).flat_map(|t| {
+            t.files
+                .iter()
+                .filter(|f| !f.file.is_empty())
+                .map(|f| f.file.as_str())
+        }));
         if let Some(market) = &self.market {
             files.extend(market.cover.as_deref());
             files.extend(market.screenshots.iter().map(String::as_str));
         }
         files
+    }
+
+    /// The tables of files that are there to be used as they are.
+    pub fn file_tables(&self) -> [FileTable<'_>; 3] {
+        let table = |name, kind, files, extensions, since_1_1| FileTable {
+            name,
+            kind,
+            files,
+            extensions,
+            since_1_1,
+        };
+        [
+            table("ae_plugin", "ae-plugin", &self.ae_plugins[..], &[], true),
+            table(
+                "template",
+                "template",
+                &self.templates,
+                TEMPLATE_EXTENSIONS,
+                false,
+            ),
+            table("preset", "preset", &self.presets, PRESET_EXTENSIONS, false),
+        ]
     }
 
     /// The kinds of things in it, by their ids in the market (docs/plugins/market-kinds.md), in the
@@ -1246,10 +1296,9 @@ impl PluginManifest {
             ("panel", self.panels.len()),
             ("effect", effects.len()),
             ("transition", transitions.len()),
-            ("template", self.templates.len()),
-            ("preset", self.presets.len()),
         ];
-        let there = kinds.into_iter().filter(|(_, n)| *n > 0);
+        let tables = self.file_tables().map(|t| (t.kind, t.files.len()));
+        let there = kinds.into_iter().chain(tables).filter(|(_, n)| *n > 0);
         there.map(|(kind, _)| kind).collect()
     }
 
@@ -1265,17 +1314,18 @@ impl PluginManifest {
         if let (Some(main), Some(market)) = (main, given) {
             all.push((main, Some(market.category.clone())));
         }
+        let tables = self.file_tables();
         let of = |kind: &'static str| -> Vec<(&str, Option<String>)> {
-            let files = match kind {
-                "effect" => {
-                    let effects = self.effects.iter().filter(|e| e.category != TRANSITION);
-                    return effects.map(|e| (kind, category_id(&e.category))).collect();
-                }
-                "preset" => &self.presets,
-                "template" => &self.templates,
-                _ => return vec![(kind, None)],
-            };
-            files.iter().map(|f| (kind, f.category.clone())).collect()
+            if kind == "effect" {
+                let effects = self.effects.iter().filter(|e| e.category != TRANSITION);
+                return effects.map(|e| (kind, category_id(&e.category))).collect();
+            }
+            match tables.iter().find(|table| table.kind == kind) {
+                Some(table) => (table.files.iter())
+                    .map(|f| (kind, f.category.clone()))
+                    .collect(),
+                None => vec![(kind, None)],
+            }
         };
         all.extend(kinds.into_iter().flat_map(of));
         all.sort_by_key(|(kind, _)| Some(*kind) != main);
@@ -1317,7 +1367,7 @@ pub enum Misfit {
 }
 
 /// 1-based line and column of byte `offset` in `text`.
-pub(crate) fn line_col(text: &str, offset: usize) -> (u32, u32) {
+pub fn line_col(text: &str, offset: usize) -> (u32, u32) {
     let offset = offset.min(text.len());
     let prefix = &text[..offset];
     let line = prefix.matches('\n').count() + 1;
@@ -1427,18 +1477,32 @@ impl Validator {
                 ));
             }
         }
-        let files = [
-            ("preset", &m.presets, PRESET_EXTENSIONS),
-            ("template", &m.templates, TEMPLATE_EXTENSIONS),
-        ];
-        for (table, list, extensions) in files {
-            for f in list {
-                unique(self, table, &f.id);
+        let tables = m.file_tables();
+        for table in &tables {
+            for f in table.files {
+                unique(self, table.name, &f.id);
                 if f.name.trim().is_empty() {
                     self.err("name must not be empty");
                 }
-                self.path(&f.file);
-                self.extension(&f.file, extensions);
+                if table.name == "ae_plugin" {
+                    if !f.file.is_empty() {
+                        self.err("an AE plug-in needs platform folders instead of file");
+                    }
+                    for folder in [&f.windows, &f.macos] {
+                        if !folder.is_empty() {
+                            self.path(folder);
+                        }
+                    }
+                    if let Some(wrong) = crate::ae_plugin::check(m, f) {
+                        self.err(wrong);
+                    }
+                } else {
+                    if !(f.windows.is_empty() && f.macos.is_empty()) {
+                        self.err("only an [[ae_plugin]] has platform folders");
+                    }
+                    self.path(&f.file);
+                    self.extension(&f.file, table.extensions);
+                }
             }
         }
         if let Some(market) = &m.market {
@@ -1450,8 +1514,7 @@ impl Validator {
             + m.commands.len()
             + m.automations.len()
             + m.panels.len()
-            + m.presets.len()
-            + m.templates.len()
+            + tables.iter().map(|t| t.files.len()).sum::<usize>()
             + others.iter().map(|(_, l)| l.len()).sum::<usize>();
         if any == 0 {
             self.warn("the plugin declares no contributions");
@@ -1467,10 +1530,10 @@ impl Validator {
 
     /// What only a manifest of API 1.1 may have, and what one has to have.
     fn since_1_1(&mut self, m: &PluginManifest) {
-        let files = [("preset", &m.presets), ("template", &m.templates)];
-        let categories = files.iter().flat_map(|(table, list)| {
-            let with = list.iter().filter_map(|f| f.category.as_deref());
-            with.map(|category| (*table, category))
+        let tables = m.file_tables();
+        let categories = tables.iter().flat_map(|table| {
+            let with = table.files.iter().filter_map(|f| f.category.as_deref());
+            with.map(|category| (table.name, category))
         });
         let categories: Vec<(&str, &str)> = categories.collect();
         let kind = m.market.as_ref().and_then(|market| market.kind.as_deref());
@@ -1484,6 +1547,10 @@ impl Validator {
                 self.err("`kind` needs api = \"1.1\" in [plugin]");
             }
             self.context.clear();
+            for table in tables.iter().filter(|t| t.since_1_1 && !t.files.is_empty()) {
+                let name = table.name;
+                self.err(format!("[[{name}]] needs api = \"1.1\" in [plugin]"));
+            }
             for (table, _) in &categories {
                 self.err(format!(
                     "`category` in [[{table}]] needs api = \"1.1\" in [plugin]"
@@ -1494,21 +1561,31 @@ impl Validator {
         self.context = "[plugin]".into();
         // (A build from before that release is one of the older ones by its number.)
         let here = semver::Version::parse(bae_platform::VERSION).expect("BAE's own version");
-        let older =
-            |host: &semver::VersionReq| here > LAST_WITHOUT_1_1 && host.matches(&LAST_WITHOUT_1_1);
+        // 0.2.14–0.2.17 know API 1.1 but not the new file tables. Check every contribution,
+        // including those outside the main market category.
+        let files = tables.iter().any(|t| t.since_1_1 && !t.files.is_empty());
+        let older = |host: &semver::VersionReq| {
+            let accepts = |last: semver::Version| here > last && host.matches(&last);
+            accepts(LAST_WITHOUT_1_1)
+                || (files && (14..18).any(|patch| accepts(semver::Version::new(0, 2, patch))))
+        };
         if m.plugin.host.as_ref().is_none_or(older) {
-            self.err("api = \"1.1\" needs `host = \">=0.2.14\"`: an older BAE cannot read it");
+            self.err(if files {
+                "these file types need `host = \">=0.2.18\"`: an older BAE cannot read them"
+            } else {
+                "api = \"1.1\" needs `host = \">=0.2.14\"`: an older BAE cannot read it"
+            });
         }
         if m.native.is_some() {
             self.err("native plug-ins are of api = \"1.0\"");
         }
         for effect in &m.effects {
-            if !crate::advice::EFFECT_CATEGORIES.contains(&effect.category.as_str()) {
+            if !crate::EFFECT_CATEGORIES.contains(&effect.category.as_str()) {
                 self.context = format!("effect \"{}\"", effect.id);
                 self.err(format!(
                     "unknown category `{}`, expected one of {}",
                     effect.category,
-                    crate::advice::EFFECT_CATEGORIES.join(", ")
+                    crate::EFFECT_CATEGORIES.join(", ")
                 ));
             }
         }
@@ -2105,7 +2182,7 @@ impl Validator {
 }
 
 /// `true` for a plain WGSL identifier (ASCII subset).
-pub(crate) fn is_wgsl_ident(s: &str) -> bool {
+pub fn is_wgsl_ident(s: &str) -> bool {
     let mut chars = s.chars();
     chars
         .next()
