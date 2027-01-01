@@ -217,3 +217,82 @@ fn the_zoom_slider_answers_the_press() {
         assert_eq!(tl.zoom, zoom, "beside it, at {x} {y}");
     }
 }
+
+#[test]
+fn feedback019_timeline_restores_scroll_zoom_and_outline_by_comp() {
+    let a = PrimPath::new("/comps/A").unwrap();
+    let b = PrimPath::new("/comps/B").unwrap();
+    let session = SharedSession::default();
+    let mut s = session.lock();
+    let mut tl = TimelinePanel::default();
+    s.open_comp(&a);
+    tl.switch_tab(&s);
+    tl.zoom = 0.6;
+    tl.scroll = Time(SEC);
+    tl.rows_offset = 100.0;
+    tl.expanded.insert("/comps/A/layer".into());
+    tl.remember_tab(&mut s);
+    s.open_from(&a, &b);
+    tl.switch_tab(&s);
+    assert_eq!((tl.zoom, tl.scroll, tl.rows_offset), (0., Time::ZERO, 0.));
+    assert!(tl.expanded.is_empty());
+    tl.zoom = 0.2;
+    tl.remember_tab(&mut s);
+    s.open_comp(&a);
+    tl.switch_tab(&s);
+    assert_eq!(
+        (tl.zoom, tl.scroll, tl.pan_rows),
+        (0.6, Time(SEC), Some(100.))
+    );
+    assert!(tl.expanded.contains("/comps/A/layer"));
+    drop(s);
+    session.replace_project();
+    let mut s = session.lock();
+    s.open_comp(&a);
+    tl.switch_tab(&s);
+    assert!(tl.expanded.is_empty());
+    assert_eq!(tl.zoom, 0.);
+}
+
+#[test]
+fn feedback019_saved_outline_keeps_filtered_folds_and_only_its_own_selection() {
+    let h = H::new();
+    let session = h.session();
+    let mut s = session.lock();
+    let mut tl = TimelinePanel::default();
+    tl.switch_tab(&s);
+    let shown = Reveal::Attrs(vec![POS.into()]);
+    let group = format!("{}#transform", h.layer);
+    s.reveal.insert(h.layer.clone(), shown.clone());
+    s.selected_props.push((h.layer.clone(), POS.into()));
+    s.graph_set.push((h.layer.clone(), POS.into()));
+    s.graph_editor = true;
+    s.selected_layers.push(h.layer.clone());
+    s.selected_layers
+        .push(PrimPath::new("/other/layer").unwrap());
+    tl.expanded.insert(h.layer.to_string());
+    tl.closed.insert(group.clone(), shown.clone());
+    tl.folded.insert(h.layer.clone(), shown.clone());
+    tl.scroll = Time(SEC);
+    tl.rows_offset = 60.;
+    tl.zoom = 0.25;
+    tl.remember_tab(&mut s);
+    let record = s.tab_state();
+    drop(s);
+    session.replace_project();
+    let mut s = session.lock();
+    s.open_comp(&h.comp);
+    s.restore_tabs(&h.stage, &record);
+    let mut tl = TimelinePanel::default();
+    tl.switch_tab(&s);
+    assert_eq!(
+        (tl.zoom, tl.scroll, tl.pan_rows),
+        (0.25, Time(SEC), Some(60.))
+    );
+    assert!(s.graph_editor && tl.is_folded(&h.layer, &s));
+    assert_eq!(s.graph_set, s.selected_props);
+    assert_eq!(s.graph_set, [(h.layer.clone(), POS.to_owned())]);
+    assert!(tl.expanded.contains(h.layer.as_str()));
+    assert_eq!(tl.closed.get(&group), Some(&shown));
+    assert_eq!(s.selected_layers, [h.layer]);
+}
