@@ -1,0 +1,44 @@
+name: Complete the five pending macOS checks
+'on':
+  push:
+    branches: [tmp/train-019-j08mac]
+permissions: {contents: read}
+jobs:
+  mac:
+    runs-on: macos-latest
+    name: macos
+    timeout-minutes: 85
+    env:
+      CARGO_INCREMENTAL: 0
+      BAE_BUILD_SHA: '449f8e1665031fe0b0674a5362a014b7f72eb4d3'
+      BAE_REQUIRE_GPU: '1'
+      CARGO_TERM_COLOR: never
+    defaults:
+      run: {shell: bash}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: aarch64-apple-darwin-build, save-if: false}
+    - name: Check four frame hold cases in parallel and the offscreen context
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/train.yml
+        failed=0
+        cargo test --locked --no-fail-fast -p bae-aex --lib -- \
+          five_layers_share_one_runner slow_gpu_finishes_sixty_exports \
+          three_renderers_submit_before_waiting a_borrowed_output_stays_with_its_reader \
+          2>&1 | tee frame_holds_parallel.log || failed=1
+        cargo test --locked --no-fail-fast -p bae-aex-runner --lib -- \
+          metal_device_lends_one_offscreen_context_without_binding_it \
+          2>&1 | tee metal_lending.log || failed=1
+        grep -F '4 passed; 0 failed; 0 ignored' frame_holds_parallel.log || failed=1
+        grep -F '1 passed; 0 failed; 0 ignored' metal_lending.log || failed=1
+        exit "$failed"
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: joint-macos
+        path: '*.log'
+        retention-days: 7
