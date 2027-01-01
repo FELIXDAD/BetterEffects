@@ -227,7 +227,14 @@ impl AeToolbar {
             Some(k) => format!("{} ({k})", tr(shown.name())),
             None => tr(shown.name()).to_owned(),
         };
-        let resp = resp.on_hover_text(tip);
+        let resp = if let Some(detail) = pin_tip(shown) {
+            resp.on_hover_ui(|ui| {
+                ui.label(tip);
+                ui.label(tr(detail));
+            })
+        } else {
+            resp.on_hover_text(tip)
+        };
 
         let flyout_id = Id::new(("ae_tool_flyout", group as u8));
         let mut open_flyout = false;
@@ -500,13 +507,24 @@ fn puppet_options(
         Tool::PuppetStarch if legacy => "starch",
         _ => "",
     };
-    let mut pins = crate::viewer::puppet_tool::selected_pins(stage, &session.lock());
-    pins.retain(|p| {
-        let v = stage
-            .prim(p)
-            .and_then(|v| query::static_value(&v, "pin_type"));
-        v.as_ref().and_then(Value::as_str) == Some(kind)
-    });
+    let pins = if kind.is_empty() {
+        Vec::new()
+    } else {
+        let mut selected = crate::viewer::puppet_tool::selected_pins(stage, &session.lock());
+        selected.retain(|p| {
+            let Some(v) = stage.prim(p) else { return false };
+            if kind == "starch"
+                && !p
+                    .parent()
+                    .is_some_and(|e| bae_motion::puppet::is_legacy(stage, &e))
+            {
+                return false;
+            }
+            bae_anim::puppet::PinKind::from_attrs(legacy, |attr| v.value(attr))
+                .is_some_and(|k| k.in_engine(legacy).token() == kind)
+        });
+        selected
+    };
     ui.label(small(tr("Mesh:")));
     widgets::checkbox(ui, &mut o.puppet_show_mesh, tr("Show"))
         .on_hover_text(tr("Show the underlying structure used by the Puppet tool"));
@@ -627,7 +645,7 @@ fn puppet_options(
             });
         }
     }
-    if kind.is_empty() {
+    if kind.is_empty() && matches!(tool, Tool::PuppetPosition | Tool::PuppetAdvanced) {
         let tip = if cfg!(target_os = "macos") {
             "To record pin motion, Command-click and drag pins"
         } else {
@@ -820,7 +838,28 @@ fn flyout_row(ui: &mut Ui, tool: Tool, current: bool, key: &str) -> bool {
         theme::body(),
         color::TEXT_DIM,
     );
+    let resp = match pin_tip(tool) {
+        Some(detail) => resp.on_hover_text(tr(detail)),
+        None => resp,
+    };
     resp.clicked() || (over && released)
+}
+
+fn pin_tip(tool: Tool) -> Option<&'static str> {
+    Some(match tool {
+        Tool::PuppetPosition => "Drag the pin to move a point on the mesh.",
+        Tool::PuppetStarch => {
+            "Stiffen the mesh between pins, or set Amount and Extent in the Legacy engine."
+        }
+        Tool::PuppetBend => "Rotate or scale the mesh at a point that follows the other pins.",
+        Tool::PuppetAdvanced => {
+            "Move the pin, drag the ring to rotate, or drag the square to scale."
+        }
+        Tool::PuppetOverlap => {
+            "Set which part of the original mesh appears in front when it folds."
+        }
+        _ => return None,
+    })
 }
 
 /// A toolbar separator whose left edge is at `x`: 2 × 22 pt, centered on

@@ -150,6 +150,26 @@ impl Rig {
         order.into()
     }
 
+    /// Centers of Advanced-engine handles in effect order. Bend and automatic
+    /// Starch use the solved translation directly. There is no need to deform
+    /// all vertices and search the triangles once per handle.
+    pub fn pin_positions(&self, pins: &[Pin], refinement: f64) -> Vec<DVec2> {
+        let mut positions: Vec<_> = pins.iter().map(|p| p.position).collect();
+        let follows = |i: usize| pins.get(i).is_some_and(|p| p.kind.follows());
+        for part in &self.parts {
+            if !part.pins.iter().any(|&(i, _)| follows(i)) {
+                continue;
+            }
+            let solved = part.solve(pins, rounds(refinement));
+            for (&(i, rest), x) in part.pins.iter().zip(solved.as_chunks::<PER_PIN>().0) {
+                if follows(i) {
+                    positions[i] = x[2] + (pins[i].rest - rest);
+                }
+            }
+        }
+        positions
+    }
+
     /// Where the vertices go with `pins`, the effect's in the same order as
     /// when the rig was made. `refinement`: Mesh Rotation Refinement.
     pub fn pose(&self, pins: &[Pin], refinement: f64) -> Vec<DVec2> {

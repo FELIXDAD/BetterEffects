@@ -19,8 +19,8 @@ own section.
   elsewhere; `L` the cotangent Laplacian, `M` the Voronoi areas; then divided
   by their sum. (BAE's agree with AE's to 0.0001.)
 - A Position pin gives `q_j`, its Position. A Bend pin gives `A_j`, its Scale
-  times its Rotation. An Advanced pin gives both. Starch pins (Pin Type 2) act
-  as Position pins. What is not given is found (Jacobson et al. 2012, fast
+  times its Rotation. An Advanced pin gives both. For Starch pins (Pin Type 2)
+  see AE-PUP-007. What is not given is found (Jacobson et al. 2012, fast
   automatic skinning transformations): least
   `sum over triangle edges of cot/2 * |edge' - R edge|^2`, the rotations `R`
   shared by groups of triangles. In turn the unknowns are solved for given
@@ -141,3 +141,11 @@ Advanced engine, Density with the Legacy one, Scale and Rotation of Position
 and Starch pins, a pin's vertex always. Pins count from the top of the
 Timeline (the latest first). A pin's name must be the one it has: AE does not
 translate it (BAE does, so that its own names work in both languages).
+
+### AE-PUP-007 · 固化控点和已有动画
+
+AE 26.2.1 中文版在自制 340 × 96 条带上，两端各有一枚位置针。两端同移 (+40, +20) 时，原 (170, 48) 处的固化和弯曲标记都移到 (210, 68)，位置和高级针留在原处附近。仅右端上移 50 时，固化标记到 (169.99, 23)，相对无中间针有 897 个像素变化。固化的旋转调整从 20 改为 1，单端上移画面有 2,709 个像素变化。这些是 AE 画面中标记的测量值，不代表网格内部顶点坐标。
+
+固化和弯曲中心不能直接平移。四种变形针创建时都记录位置、缩放和旋转初始键，显示的属性按固定类型区分。重叠工具拖动黄叉在原网格上新增重叠点。旧版引擎不允许新建弯曲或高级针。
+
+新针的固定属性 `starch_mode` 区分变形组的自动固化（`automatic`）和旧版的硬度区域（`region`）。自动固化的位置、旋转和缩放由周围点求解，切换到旧版时按位置处理。旧版硬度区域保留数量、程度和位置，切回高级时不参与求解。缺少这一属性的旧工程及导入控点沿用已有位置约束，保留属性、关键帧和表达式。渲染参数中新增的自动固化类型编号为 5，原有编号和每个控点的字段数不变。
