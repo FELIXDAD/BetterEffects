@@ -1,9 +1,11 @@
 //! Data-only UI skin files shared by the workbench and the market checker.
 //! Resolution never opens paths supplied by a skin. The host resolves the
 //! returned asset names inside its package, before switching the UI.
+mod actors;
 mod checks;
 mod icon;
 mod style;
+pub use actors::{ACTOR_BYTES, Actor, ActorAtlas, Sequence, actor_for, decode_actors};
 pub use checks::{contrast, difference, luminance, oklab};
 pub use icon::{IconLayer, SkinIcon, parse_icon};
 pub use style::*;
@@ -89,6 +91,7 @@ pub type Colors = BTreeMap<String, [u8; 3]>;
 /// Values not needed by drawing code stay outside the per-thread snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Extension {
+    pub actors: Vec<Actor>,
     pub style: SkinStyle,
     pub family: String,
     pub layout: Layout,
@@ -112,6 +115,7 @@ pub struct Layout {
 
 #[derive(Debug)]
 pub struct ResolvedSkin {
+    pub motion_only: bool,
     pub version: u8,
     pub name: String,
     pub name_zh: String,
@@ -302,8 +306,10 @@ pub fn resolve_extension(tables: Table) -> Result<Extension, String> {
         icons.insert(key, path);
     }
     let layout = layout(root.take("layout")?)?;
+    let actors = actors::parse(root.values.remove("actor"))?;
     root.done()?;
     Ok(Extension {
+        actors,
         style,
         family,
         background_file: file,
@@ -328,6 +334,13 @@ pub fn parse_table(text: &str) -> Result<Table, String> {
 }
 
 pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
+    let motion_only = (values.contains_key("actor") || values.contains_key("motion"))
+        && values.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "skin_version" | "actor" | "motion" | "name" | "name_zh"
+            )
+        });
     let mut root = Section {
         name: "skin",
         values,
@@ -370,13 +383,20 @@ pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
         issues.push("extended fields require skin_version = 2".into());
     }
     let extension = resolve_extension(if strict { root.values } else { Table::new() })?;
-    let assets = extension
+    let mut assets: Vec<_> = extension
         .icons
         .values()
         .chain(extension.background_file.iter())
         .cloned()
         .collect();
+    let mut seen = BTreeSet::new();
+    for path in actors::paths(&extension.actors) {
+        if seen.insert(path) {
+            assets.push(path.clone());
+        }
+    }
     let mut skin = ResolvedSkin {
+        motion_only: strict && motion_only,
         version: version as u8,
         name,
         name_zh,
@@ -388,7 +408,9 @@ pub fn resolve_table(values: Table) -> Result<ResolvedSkin, String> {
         issues,
         assets,
     };
-    checks::readability(&mut skin);
+    if !skin.motion_only {
+        checks::readability(&mut skin);
+    }
     Ok(skin)
 }
 

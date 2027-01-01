@@ -45,6 +45,13 @@ fn pixels(max: u8) -> impl Fn(&Value) -> Option<u8> {
     move |v| u8::try_from(v.as_integer()?).ok().filter(|n| *n <= max)
 }
 
+fn bounded(min: f64, max: f64) -> impl Fn(&Value) -> Option<f32> {
+    move |v| {
+        let n = v.as_float().or_else(|| v.as_integer().map(|n| n as f64))?;
+        n.is_finite().then(|| n.clamp(min, max) as f32)
+    }
+}
+
 fn ink(v: &Value) -> Option<Option<[u8; 3]>> {
     color(v.as_str()?).map(Some)
 }
@@ -105,6 +112,11 @@ section!(Timeline {
 section!(Motion {
     enabled: bool = true => Value::as_bool,
     speed: f32 = 1.0 => number(0.5, 2.),
+    movement: f32 = 0.18 => bounded(0.08, 0.35),
+    appear: f32 = 0.12 => bounded(0.08, 0.35),
+    disappear: f32 = 0.08 => bounded(0.08, 0.35),
+    bounce: f32 = 0.0 => bounded(0., 0.25),
+    tint: f32 = 0.35 => bounded(0., 1.),
 });
 section!(Background {
     opacity: f32 = 1.0 => number(0.8, 1.),
