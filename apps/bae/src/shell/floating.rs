@@ -826,7 +826,10 @@ fn make_window(
     );
     state.init_accesskit(event_loop, &window, new.proxy.for_window());
     window.set_visible(true);
-    fit(&window);
+    // A tear-off follows the pointer, even across a screen edge.
+    if bae_ui::dock::translucent_window(ctx) != Some(id) {
+        fit(&window);
+    }
     let mut info = ViewportInfo::default();
     look_at(&mut info, ctx, &window, unit, true);
     Ok(Float {
