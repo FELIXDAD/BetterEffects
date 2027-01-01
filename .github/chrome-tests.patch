@@ -1,0 +1,290 @@
+--- a/crates/bae-ui/src/dock.rs
++++ b/crates/bae-ui/src/dock.rs
+@@ -4002,6 +4002,35 @@
+     use super::*;
+     use egui::{Event, Modifiers, PointerButton, RawInput};
+ 
++    #[test]
++    fn skin_header_tints_tabs_and_both_states_of_a_stack() {
++        let ctx = crate::testing::ctx_with_fonts();
++        let draw = |root| {
++            let mut dock = Dock::new(root);
++            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
++            out.textures_delta.clear();
++            out.shapes
++                .into_iter()
++                .filter_map(|s| match s.shape {
++                    egui::Shape::Rect(r) if r.fill == color::SKIN_HEADER_FILL => {
++                        Some(r.rect.height())
++                    }
++                    _ => None,
++                })
++                .collect::<Vec<_>>()
++        };
++        let single = || Node::tabs(&["one"]);
++        let mut style = crate::skin::SkinStyle::default();
++        style.parts.header = crate::skin::Header::Tinted;
++        style.parts.header_fill = Some([35, 35, 38]);
++        theme::with_skin_style(style, || {
++            assert_eq!(draw(single()), [28.0]);
++            let stack = Frame::new(&["one", "two"]).stacked(None);
++            assert_eq!(draw(Node::frame(stack)), [28.0, 24.0]);
++        });
++        assert!(draw(single()).is_empty());
++    }
++
+     /// AE 26: ` maximizes the panel under the pointer, not the focused one;
+     /// with the pointer outside the panels, the focused one; again restores.
+     #[test]
+@@ -4020,6 +4049,64 @@
+         dock.pointer = None;
+         dock.toggle_maximize(None);
+         assert_eq!(dock.maximized, Some(a));
++    }
++
++    #[test]
++    fn skin_tabs_share_their_bottom_edge_with_clicks_drops_and_the_active_line() {
++        let mut style = crate::skin::SkinStyle::default();
++        style.parts.tabs = crate::skin::Tabs::Accent;
++        style.parts.tab_height = 36.0;
++        style.parts.tab_gap = 18.0;
++        style.parts.tab_line = 2.0;
++        style.parts.tab_ink = Some([140, 188, 242]);
++        theme::with_skin_style(style, || {
++            let ctx = crate::testing::ctx_with_fonts();
++            let mut dock = Dock::new(Node::tabs(&["one", "two"]));
++            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
++            out.textures_delta.clear();
++            let target = dock.targets[0];
++            let rects = dock.tab_rects(&ctx, target.frame);
++            let second = rects[1].1;
++            assert_eq!(second.height(), 36.0);
++            assert_eq!(second.left() - rects[0].1.right(), 18.0 - geom::TAB_PAD);
++            let at = second.center_bottom() - vec2(0.0, 1.0);
++            assert_eq!(target.zones.hit(at), Some(Hit::Tabs));
++            assert!(
++                out.shapes
++                    .iter()
++                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
++                if r.fill == color::SKIN_TAB_INK && r.rect.height() == 2.0
++                && r.rect.bottom() == second.bottom()))
++            );
++            for events in [
++                vec![Event::PointerMoved(at)],
++                vec![press(at, true)],
++                vec![press(at, false)],
++            ] {
++                run(&ctx, &mut dock, events);
++            }
++            assert_eq!(dock.focused_panel(), Some(&PanelId::new("two")));
++            dock.cycle_tab(-1);
++            assert_eq!(dock.focused_panel(), Some(&PanelId::new("one")));
++        });
++    }
++
++    #[test]
++    fn skin_tabs_pill_marks_a_single_document() {
++        let mut style = crate::skin::SkinStyle::default();
++        style.parts.tabs = crate::skin::Tabs::Pill;
++        let ctx = crate::testing::ctx_with_fonts();
++        theme::with_skin_style(style, || {
++            let mut dock = Dock::new(Node::tabs(&["one"]));
++            let mut out = ctx.run_ui(RawInput::default(), |ui| dock.show(ui, &mut Host));
++            out.textures_delta.clear();
++            assert!(
++                out.shapes
++                    .iter()
++                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
++                if r.fill == color::BUTTON_ON && r.corner_radius.nw > 0))
++            );
++        });
+     }
+ 
+     /// AE's Select Next / Previous Panel in Frame (Alt+Shift+. / ,): the
+--- a/crates/bae-ui/src/dialog.rs
++++ b/crates/bae-ui/src/dialog.rs
+@@ -1447,6 +1447,44 @@
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn skin_button_layout_reserves_the_painted_height_for_forms_and_dialogs() {
++        let ctx = crate::testing::ctx_with_fonts();
++        for kind in [crate::skin::Button::Flat, crate::skin::Button::Outline] {
++            let mut style = crate::skin::SkinStyle::default();
++            style.parts.button = kind;
++            style.parts.control_height = Some(32.0);
++            style.shape.radius = Some(3);
++            style.shape.border = 2.0;
++            theme::with_skin_style(style, || {
++                let mut rects = Vec::new();
++                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
++                    rects.clear();
++                    rects.push(pill(ui, "OK", true, true).rect);
++                    rects.push(pill(ui, "Cancel", false, true).rect);
++                    rects.push(button(ui, "Edit", 80.0).rect);
++                    rects.push(crate::form::button(ui, "Apply", 80.0).rect);
++                });
++                out.textures_delta.clear();
++                assert!(
++                    rects
++                        .windows(2)
++                        .all(|pair| pair[0].bottom() <= pair[1].top())
++                );
++                for rect in rects {
++                    assert_eq!(rect.height(), 32.0);
++                    assert!(
++                        out.shapes
++                            .iter()
++                            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
++                        if r.rect == rect && r.corner_radius.nw == 3 &&
++                        (r.stroke.width == 2.0) == (kind == crate::skin::Button::Outline)))
++                    );
++                }
++            });
++        }
++    }
++
+     /// One dialog with a swatch-like button, a dropdown, a number, a
+     /// single-line and a multi-line text field.
+     struct Form {
+@@ -1679,6 +1717,40 @@
+             Outcome::Ok,
+             "OK at {target:?} did not get the click"
+         );
++    }
++
++    #[test]
++    fn skin_dropdown_flat_fields_keep_their_full_hit_rect_without_idle_borders() {
++        let ctx = crate::testing::ctx_with_fonts();
++        let mut style = crate::skin::SkinStyle::default();
++        style.parts.dropdown = crate::skin::Dropdown::Flat;
++        style.parts.control_height = Some(32.0);
++        style.shape.radius = Some(6);
++        theme::with_skin_style(style, || {
++            let mut rects = Vec::new();
++            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
++                rects.clear();
++                rects.push(dropdown(ui, "dialog", &mut 0, &[Choice::Item("A")], 112.0).rect);
++                rects.push(widgets::dropdown(ui, "field", &mut 0, &["B"], 112.0).rect);
++                rects.push(chevron_button(ui, "More").rect);
++            });
++            out.textures_delta.clear();
++            for rect in rects {
++                assert_eq!(rect.height(), 32.0);
++                assert!(
++                    out.shapes
++                        .iter()
++                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
++                    if r.rect == rect && r.corner_radius.nw == 6))
++                );
++                assert!(
++                    !out.shapes
++                        .iter()
++                        .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
++                    if r.rect == rect && r.stroke.width > 0.0))
++                );
++            }
++        });
+     }
+ 
+     /// A dropdown's menu opens above its dialog, after a click outside too,
+--- a/crates/bae-ui/src/widgets.rs
++++ b/crates/bae-ui/src/widgets.rs
+@@ -1916,6 +1916,48 @@
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn skin_slider_uses_the_same_radius_for_the_end_stop_and_drag_mapping() {
++        let mut style = crate::skin::SkinStyle::default();
++        style.parts.slider = crate::skin::Slider::Filled;
++        style.parts.knob = 16.0;
++        theme::with_skin_style(style, || {
++            let ctx = egui::Context::default();
++            let rect = Rect::from_min_size(pos2(20.0, 20.0), vec2(116.0, 18.0));
++            let at = pos2(rect.left() + 8.0 + 25.0, rect.center().y);
++            let mut value = 100.0;
++            let mut draw = |events| {
++                let mut out = ctx.run_ui(
++                    egui::RawInput {
++                        events,
++                        ..Default::default()
++                    },
++                    |ui| {
++                        ae_slider(
++                            ui,
++                            rect,
++                            &mut value,
++                            RangeInclusive::new(100.0, 0.0),
++                            "Amount",
++                        );
++                    },
++                );
++                out.textures_delta.clear();
++                out
++            };
++            let first = draw(vec![egui::Event::PointerMoved(at)]);
++            assert!(first.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
++                if c.radius == 8.0 && c.center.x == rect.left() + 8.0 && c.fill != Color32::TRANSPARENT)));
++            draw(vec![egui::Event::PointerButton {
++                pos: at,
++                button: egui::PointerButton::Primary,
++                pressed: true,
++                modifiers: Modifiers::NONE,
++            }]);
++            assert_eq!(value, 75.0);
++        });
++    }
++
+     /// A name gives way to its value from its middle: the number at its end stays longest.
+     #[test]
+     fn names_are_shortened_before_their_number() {
+@@ -1932,6 +1974,47 @@
+         ] {
+             assert_eq!(shortened(name, at_most(room)), shown, "{name} in {room}");
+         }
++    }
++
++    #[test]
++    fn skin_switch_square_knob_and_label_share_the_taller_keyboard_target() {
++        let ctx = crate::testing::ctx_with_fonts();
++        let mut style = crate::skin::SkinStyle::default();
++        style.parts.switch = crate::skin::Switch::Square;
++        style.parts.control_height = Some(32.0);
++        theme::with_skin_style(style, || {
++            let mut on = false;
++            let mut draw = |events| {
++                let mut out = ctx.run_ui(
++                    egui::RawInput {
++                        events,
++                        ..Default::default()
++                    },
++                    |ui| {
++                        let resp = switch(ui, &mut on, "Contrast");
++                        assert_eq!(resp.rect.height(), 32.0);
++                        resp.request_focus();
++                    },
++                );
++                out.textures_delta.clear();
++                out
++            };
++            let out = draw(vec![]);
++            assert!(
++                out.shapes
++                    .iter()
++                    .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
++                if r.rect.size() == Vec2::splat(8.0) && r.corner_radius.nw == 0))
++            );
++            draw(vec![egui::Event::Key {
++                key: Key::Space,
++                physical_key: None,
++                pressed: true,
++                repeat: false,
++                modifiers: Modifiers::NONE,
++            }]);
++            assert!(on);
++        });
+     }
+ 
+     /// AE counts the dividers of its popups: the choice after one keeps its
