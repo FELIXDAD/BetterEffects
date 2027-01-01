@@ -1939,7 +1939,7 @@ impl TimelinePanel {
         }
         let renaming_before = self.rename.is_some() || self.rename_group.is_some();
         let full = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full, 0.0, color::PANEL);
+        bae_ui::skin::background::paint_panel_interior(ui.painter(), full);
 
         let graph_left = full.left() + cols.viewport + LINE;
         // AE: the time graph ends before the comp marker bin, so that nothing of the comp's
