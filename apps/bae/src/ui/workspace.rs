@@ -480,6 +480,7 @@ pub struct Workspace {
     prefs: Arc<bae_prefs::PrefsStore>,
     settings: bae_ui::settings::SettingsDialog,
     settings_in_market: bool,
+    tools: bae_ui_motion::tools::SharedTools,
     /// The names of the graphics cards, and that of the one in use.
     graphics_cards: (Vec<String>, String),
     audio_page_visible: bool,
@@ -615,6 +616,10 @@ impl Workspace {
             busy: None,
             prefs,
             settings_in_market: false,
+            tools: app
+                .resource::<bae_ui_motion::tools::SharedTools>()
+                .cloned()
+                .unwrap_or_default(),
             settings: bae_ui::settings::SettingsDialog::default()
                 .with_cache_root(
                     app.resource::<bae_platform::AppDirs>()
@@ -690,6 +695,9 @@ impl Workspace {
         let (cards, used) = &self.graphics_cards;
         self.settings.set_graphics_cards(cards.clone(), used);
         self.settings_in_market = false;
+        let tools = self.tools.lock();
+        self.settings
+            .set_pens(tools.pen_choices(), tools.selected_pen());
         self.settings.open(page, &current);
         // The default app for .aep files may have changed meanwhile.
         self.aep_query = true;
@@ -1592,12 +1600,15 @@ impl Workspace {
                     match crate::shell::skin_files::save(dirs, &prefs)
                         .and_then(|()| self.prefs.set(prefs))
                     {
-                        Ok(()) => crate::shell::skin_files::cleanup(
-                            dirs,
-                            &before,
-                            &self.prefs.current(),
-                            self.settings.draft(),
-                        ),
+                        Ok(()) => {
+                            self.tools.lock().choose_pen(self.settings.chosen_pen());
+                            crate::shell::skin_files::cleanup(
+                                dirs,
+                                &before,
+                                &self.prefs.current(),
+                                self.settings.draft(),
+                            );
+                        }
                         Err(error) => out.push(bae_ui::panel::settings_not_saved(&error)),
                     }
                 }

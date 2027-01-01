@@ -159,6 +159,8 @@ pub struct Package {
     pub effects: Vec<EffectPackage>,
     /// Script module and the manifest entries it implements.
     pub scripts: Option<crate::scripts::ScriptPackage>,
+    /// One verified module per tool, in manifest order.
+    pub tools: Vec<std::sync::Arc<bae_script::CompiledModule>>,
     /// Its Chinese.
     pub locale: Locale,
     /// Warnings (errors make [`Package::load`] fail).
@@ -262,11 +264,21 @@ impl Package {
         }
         let scripts =
             crate::scripts::ScriptPackage::read(&manifest, source).map_err(|e| vec![e])?;
+        let mut tools = Vec::new();
+        for tool in &manifest.tools {
+            let code = source
+                .read_text(&tool.entry)
+                .map_err(|e| e.to_string())
+                .and_then(|js| bae_script::tool::prepare(&js))
+                .map_err(|why| vec![Diagnostic::error(&tool.entry, why)])?;
+            tools.push(std::sync::Arc::new(code));
+        }
         let locale = Locale::read(source).map_err(|e| vec![e])?;
         Ok(Package {
             manifest,
             effects,
             scripts,
+            tools,
             locale,
             warnings: diags,
             location: source.describe(),

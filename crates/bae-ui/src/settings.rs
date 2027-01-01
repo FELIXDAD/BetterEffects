@@ -413,6 +413,8 @@ pub struct SettingsDialog {
     draft: Preferences,
     requests: Vec<Request>,
     audio_device: String,
+    pen_choices: Vec<(String, String)>,
+    pen_index: usize,
     system_output: String,
     audio_outputs: std::sync::Arc<[(String, String)]>,
     levels: Option<Levels>,
@@ -590,6 +592,21 @@ impl SettingsDialog {
             let details = (levels.details)(level);
             self.draft.show_level(&details);
         }
+    }
+
+    /// Preferences keeps its own draft until the user accepts it.
+    pub fn set_pens(&mut self, choices: Vec<(String, String)>, chosen: Option<&str>) {
+        self.pen_index = choices
+            .iter()
+            .position(|(id, _)| Some(id.as_str()) == chosen)
+            .map_or(0, |i| i + 1);
+        self.pen_choices = choices;
+    }
+
+    pub fn chosen_pen(&self) -> Option<&str> {
+        self.pen_choices
+            .get(self.pen_index.checked_sub(1)?)
+            .map(|p| p.0.as_str())
     }
 
     /// Who has the graphics memory now.
@@ -1207,6 +1224,20 @@ impl SettingsDialog {
                 }
                 ui.add_space(8.0);
             }
+            Item::Preview("path.pen") => {
+                let mut selected = self.pen_index;
+                let names: Vec<_> = std::iter::once(tr("BAE's Pen"))
+                    .chain(self.pen_choices.iter().map(|(_, name)| tr(name)))
+                    .collect();
+                line(ui, true, |ui| {
+                    self.label(ui, tr("Pen Tool:"));
+                    tall(ui, |ui| {
+                        widgets::dropdown(ui, "path.pen", &mut selected, &names, CHOICE_W)
+                    })
+                    .on_hover_text(tr("Choose which tool draws mask and shape paths."));
+                });
+                self.pen_index = selected;
+            }
             Item::Preview("about") => {
                 let pressed = self.about.as_mut().and_then(|draw| draw(ui));
                 self.requests.extend(pressed.map(str::to_owned));
@@ -1805,6 +1836,7 @@ fn column_label(item: &'static Item) -> Option<&'static str> {
             } => return None,
             _ => p.label,
         },
+        Item::Preview("path.pen") => "Pen Tool:",
         Item::Preview("graphics_memory") => "GPU Memory:",
         Item::Info(_, "") => return None,
         Item::Info(label, _) => label,

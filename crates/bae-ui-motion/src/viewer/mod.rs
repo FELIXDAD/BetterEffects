@@ -36,6 +36,8 @@ mod follow;
 mod gradient_points;
 pub(crate) mod plugin_handles;
 pub(crate) use follow::merged;
+mod extension_draw;
+mod extension_pen;
 mod free_transform;
 mod gizmo3d;
 mod group_edit;
@@ -2816,7 +2818,11 @@ impl Panel for CompositionViewer {
             // egui-winit also reports the first finger as a mouse drag.
             // Keep it out of the editing tools during a pinch.
             Tool::Hand
-        } else if tool.is_pen() && command && !self.pen.busy() {
+        } else if tool.is_pen()
+            && command
+            && !self.pen.busy()
+            && !(tool == Tool::Pen && tools.lock().selected_pen().is_some())
+        {
             Tool::Selection
         } else if tool == Tool::Selection
             && (self.pen.busy() || command && alt && !self.select.busy() && over_path())
@@ -2925,6 +2931,7 @@ impl Panel for CompositionViewer {
             && self.pen.drawing.is_none()
             && resp.hovered()
             && ui.input(|i| i.pointer.primary_pressed())
+            && !(effective == Tool::Pen && tools.lock().selected_pen().is_some())
             && pointer.is_some_and(|pos| motion_path::add_key(&self.motion_path, cx, pos));
         let pen = pen_tool::frame(
             &mut self.pen,
@@ -3180,7 +3187,9 @@ impl Panel for CompositionViewer {
             let shown = pen.as_ref().map_or(effective, |p| p.tool);
             cursor::show(
                 ui,
-                select_cursor
+                pen.as_ref()
+                    .and_then(|p| p.cursor)
+                    .or(select_cursor)
                     .or(type_cursor.map(cursor::Cursor::System))
                     .unwrap_or_else(|| cursor::for_tool(shown, hover)),
             );

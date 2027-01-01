@@ -224,7 +224,7 @@ BAE_GROUPS = {
     # plug-in. One line each; the rest is said under the pointer. (For effects: bae-aex
     # `REPLACEMENTS`.)
     "previews": (
-        'Item::Group("Built-in Replacements", &['
+        'Item::Group("Built-in Replacements", &[Item::Preview("path.pen"), '
         'Item::P(b("previews.quick_search_by_bae", "Built-in Quick Search", true)'
         '.hint("In the place of FX Console, whose shortcut opens it. Off: the shortcut is free for FX Console and other plug-ins")), '
         'Item::P(b("previews.deep_glow_by_bae", "Deep Glow (Faster)", true)'
@@ -233,6 +233,9 @@ BAE_GROUPS = {
         '.hint("For previews and exports: Crates Long Shadow. The project keeps the plug-in\'s effect"))])',
         {
             "Built-in Replacements": "内置替代",
+            "BAE's Pen": "BAE 自己的",
+            "Pen Tool:": "钢笔工具：",
+            "Choose which tool draws mask and shape paths.": "选择用来绘制蒙版和形状路径的工具。",
             "Built-in Quick Search": "内置快速搜索",
             "In the place of FX Console, whose shortcut opens it. Off: the shortcut is free for FX Console and other plug-ins":
                 "代替 FX Console，它的快捷键弹出的是这个。关掉以后，快捷键让给 FX Console 和别的插件",

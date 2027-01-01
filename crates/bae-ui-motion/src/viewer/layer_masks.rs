@@ -102,7 +102,15 @@ impl LayerMasks {
             let over = resp.hover_pos().and_then(|p| overlay::hit(&paths, view, p));
             over.is_some()
         };
-        let tool = if tool.is_pen() && command && !self.pen.busy() {
+        let tool = if tool.is_pen()
+            && command
+            && !self.pen.busy()
+            && !(tool == Tool::Pen
+                && crate::tools::shared(cx.resources)
+                    .lock()
+                    .selected_pen()
+                    .is_some())
+        {
             Tool::Selection
         } else if tool == Tool::Selection
             && (self.pen.busy() || command && alt && !self.select.busy() && over_path())
@@ -174,7 +182,13 @@ impl LayerMasks {
                 ..Default::default()
             };
             let shown = pen.as_ref().map_or(tool, |p| p.tool);
-            cursor::show(ui, select.unwrap_or_else(|| cursor::for_tool(shown, hover)));
+            cursor::show(
+                ui,
+                pen.as_ref()
+                    .and_then(|p| p.cursor)
+                    .or(select)
+                    .unwrap_or_else(|| cursor::for_tool(shown, hover)),
+            );
         }
     }
 

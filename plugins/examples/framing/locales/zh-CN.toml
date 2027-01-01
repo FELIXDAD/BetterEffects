@@ -1,0 +1,9 @@
+[plugin]
+name = "构图线"
+description = "在查看器中选择三分线或黄金比例线。"
+
+[viewer_guide.thirds]
+name = "三分线"
+
+[viewer_guide.golden]
+name = "黄金比例线"

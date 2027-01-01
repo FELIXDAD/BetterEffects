@@ -10,6 +10,7 @@
 //! state, not in the project.
 
 pub(crate) mod cursor;
+pub mod extensions;
 pub mod toolbar;
 
 use std::collections::HashMap;
@@ -1223,6 +1224,7 @@ pub struct FillRequest {
 /// The tool state (an app resource through [`SharedTools`]).
 #[derive(Debug)]
 pub struct ToolState {
+    pub(crate) extensions: extensions::Extensions,
     current: Tool,
     /// Last used member of each group (the button shows it; shortcuts return to it).
     last: HashMap<Group, Tool>,
@@ -1252,6 +1254,7 @@ pub struct ToolState {
 impl Default for ToolState {
     fn default() -> Self {
         ToolState {
+            extensions: Default::default(),
             current: Tool::Selection,
             last: HashMap::new(),
             momentary: None,
@@ -1272,6 +1275,8 @@ impl Default for ToolState {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replacement: Option<String>,
     tool: Option<Tool>,
     last: Vec<Tool>,
     options: ToolOptions,
@@ -1397,6 +1402,7 @@ impl ToolState {
 
     fn save(&self) -> serde_json::Value {
         let saved = Saved {
+            replacement: self.extensions.selected.clone(),
             tool: Some(self.current),
             last: self.last.values().copied().collect(),
             options: self.options.clone(),
@@ -1415,6 +1421,7 @@ impl ToolState {
         if let Some(t) = saved.tool {
             self.set(t);
         }
+        self.restore_pen(saved.replacement);
         self.options = saved.options;
         self.brushes = saved.brushes;
     }
