@@ -98,6 +98,28 @@ pub struct CreateCompParams {
 
 impl Command for CreateComp {
     type Params = CreateCompParams;
+    bae_model::read_command_params!(CreateCompParams {
+        name = default,
+        parent = default,
+        folder = default,
+        width = default_width,
+        height = default_height,
+        fps = default_fps,
+        duration = default,
+        bg_color = default,
+        pixel_aspect = default,
+        drop_frame = default,
+        resolution = default,
+        start_timecode = default,
+        shutter_angle = default,
+        shutter_phase = default,
+        samples_per_frame = default,
+        adaptive_sample_limit = default,
+        preserve_frame_rate = default,
+        preserve_resolution = default,
+        renderer = default,
+        label = default,
+    });
     type Output = CompOutput;
     const ID: &'static str = "comp.create";
     const TITLE: &'static str = "New Composition";
@@ -589,6 +611,7 @@ pub struct SetCompSwitchParams {
 
 impl Command for SetCompSwitch {
     type Params = SetCompSwitchParams;
+    bae_model::read_command_params!(SetCompSwitchParams { comp, switch, on, nested = default });
     type Output = ();
     const ID: &'static str = "comp.set_switch";
     const TITLE: &'static str = "Composition Switch";
@@ -693,6 +716,7 @@ pub struct SetPosterTimeParams {
 
 impl Command for SetPosterTime {
     type Params = SetPosterTimeParams;
+    bae_model::read_command_params!(SetPosterTimeParams { comp, time });
     type Output = ();
     const ID: &'static str = "comp.set_poster_time";
     const TITLE: &'static str = "Set Poster Time";
@@ -724,6 +748,7 @@ pub struct CropCompParams {
 
 impl Command for CropComp {
     type Params = CropCompParams;
+    bae_model::read_command_params!(CropCompParams { comp, rect });
     type Output = ();
     const ID: &'static str = "comp.crop";
     const TITLE: &'static str = "Crop Comp";
@@ -758,6 +783,7 @@ pub struct TrimCompParams {
 
 impl Command for TrimCompToWorkArea {
     type Params = TrimCompParams;
+    bae_model::read_command_params!(TrimCompParams { comp });
     type Output = ();
     const ID: &'static str = "comp.trim_to_work_area";
     const TITLE: &'static str = "Trim Comp to Work Area";
@@ -933,6 +959,7 @@ fn retarget_everywhere(
 
 impl Command for MoveItems {
     type Params = MoveItemsParams;
+    bae_model::read_command_params!(MoveItemsParams { items, folder = default });
     type Output = MoveItemsOutput;
     const ID: &'static str = "item.move";
     const TITLE: &'static str = "Move Items";
