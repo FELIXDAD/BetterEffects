@@ -1006,6 +1006,7 @@ impl<'a> Cutter<'a> {
     pub fn advance(
         &mut self,
         before: &wgpu::Buffer,
+        persistent_before: bool,
         field: &flow::Field,
         seeds: &wgpu::Buffer,
         count: u32,
@@ -1085,7 +1086,12 @@ impl<'a> Cutter<'a> {
         let (spans, forecast) = (self.space.spans.clone(), self.space.forecast.clone());
         let votes = self.space.votes[1].clone();
         let cells = self.space.levels[0].cells.clone();
-        let u = self.uniform(0, 0);
+        let mut u = self.uniform(0, 0);
+        // Decode the previous brush with its own format. Even the first
+        // exact dab on a legacy matte needs the new classification rules.
+        if !persistent_before {
+            u.u32(76, 0);
+        }
         self.run(
             "predict",
             &u,
