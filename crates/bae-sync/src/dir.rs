@@ -635,6 +635,8 @@ pub struct DirTransport {
     scanned: bool,
     poll_now: bool,
     last_poll: Option<Instant>,
+    /// Time to give pending appends after a slow desktop scan.
+    write_window: Duration,
     /// When the heartbeats were last looked at, with or without a scan.
     last_look: Option<Instant>,
     wake: Arc<AtomicBool>,
@@ -947,6 +949,7 @@ impl DirTransport {
             scanned: false,
             poll_now: true,
             last_poll: None,
+            write_window: Duration::ZERO,
             last_look: None,
             wake: Arc::new(AtomicBool::new(false)),
             heard: Arc::default(),
@@ -1277,6 +1280,7 @@ impl DirTransport {
     }
 
     fn poll(&mut self) {
+        let started = Instant::now();
         self.stats.polls += 1;
         #[cfg(feature = "watch")]
         self.watch_new_dirs();
@@ -1379,6 +1383,19 @@ impl DirTransport {
             self.inbox.push_back(self.hello());
         } else if self.scanned {
             self.maybe_cleanup();
+        }
+        self.finish_scan(started.elapsed());
+    }
+
+    fn finish_scan(&mut self, took: Duration) {
+        // A remote scan can outlast the poll interval. If it found even
+        // one heartbeat, the I/O thread calls recv again to drain it.
+        // Repeating the scan there can starve the outgoing queue forever.
+        self.write_window = Duration::ZERO;
+        if self.live.is_some() && took >= Duration::from_secs(1) {
+            self.last_poll = Some(Instant::now());
+            self.last_look = self.last_poll;
+            self.write_window = took.min(Duration::from_secs(30));
         }
     }
 
@@ -1695,6 +1712,7 @@ impl DirTransport {
         }
         let mut out = Vec::new();
         let is_log = src.kind == SourceKind::Log;
+        let mut read = Ok(());
         match src.kind {
             SourceKind::Base => {
                 let bytes = fs::read(path).map_err(SyncError::io(path))?;
@@ -1762,7 +1780,11 @@ impl DirTransport {
                 f.seek(SeekFrom::Start(src.offset))
                     .map_err(SyncError::io(path))?;
                 let mut buf = Vec::new();
-                transient(path, || f.read_to_end(&mut buf)).map_err(SyncError::io(path))?;
+                // A failed read can still have returned whole records before
+                // the cut. Deliver those and retry only the unverified suffix.
+                read = transient(path, || f.read_to_end(&mut buf))
+                    .map(|_| ())
+                    .map_err(SyncError::io(path));
                 let (payloads, consumed) = parse_records(&buf);
                 src.offset += consumed as u64;
                 src.proof.advance(&buf[..consumed]);
@@ -1771,10 +1793,13 @@ impl DirTransport {
                 // SMB client, #1242). Not data and not damage: read from
                 // there again on the next poll, even if the file looks the
                 // same then.
-                if consumed == buf.len() {
+                if read.is_ok() && consumed == buf.len() {
                     src.seen = Some(stamp);
+                } else {
+                    src.seen = None;
                 }
                 if let Some(live) = &self.live
+                    && read.is_ok()
                     && consumed != 0
                 {
                     live.log(path, f, src.offset);
@@ -1802,7 +1827,7 @@ impl DirTransport {
             }
             self.deliver(msg);
         }
-        Ok(())
+        read
     }
 
     /// Watch the logs `owner` wrote to last without waiting for the next scan:
@@ -2076,7 +2101,12 @@ impl DirTransport {
             .config
             .compact_min_bytes
             .max(own.compacted_len.saturating_mul(self.config.compact_ratio));
-        if own.len > threshold && own.len <= self.config.compact_max_bytes as u64 {
+        // On a slow share, replacing a growing log would force every peer
+        // catching up to start over. Repair and takeover are independent.
+        if self.write_window.is_zero()
+            && own.len > threshold
+            && own.len <= self.config.compact_max_bytes as u64
+        {
             self.request_snapshot(doc);
         }
         Ok(())
@@ -3656,8 +3686,11 @@ impl Transport for DirTransport {
             // meanwhile waits for it. While we drag, scan rarely, so that the
             // value we let go of goes out at once; what woke us is read then.
             let since = |t| now.saturating_duration_since(t);
-            let hold = self.live.as_ref().is_some_and(|l| l.drags(now))
-                && self.last_poll.is_some_and(|t| since(t) < WHILE_DRAGGING);
+            let hold = self.last_poll.is_some_and(|t| {
+                let age = since(t);
+                (age < WHILE_DRAGGING && self.live.as_ref().is_some_and(|l| l.drags(now)))
+                    || (age < self.write_window && (writing || age < Duration::from_secs(1)))
+            });
             let look = !hold && !writing && self.last_look.is_none_or(|t| since(t) >= every);
             // What somebody wrote is with their live file already.
             let heard =
@@ -5894,6 +5927,38 @@ mod tests {
             })
             .collect();
         assert_eq!(read, [lower.clone(), lower]);
+    }
+
+    #[test]
+    fn a_slow_scan_yields_to_writes_then_services_the_pending_wake() {
+        let tmp = tempfile::tempdir().unwrap();
+        let b = blobs();
+        let config = DirConfig {
+            compact_min_bytes: 1,
+            compact_ratio: 1,
+            poll_interval: Duration::from_secs(3600),
+            ..quick()
+        };
+        let mut t = transport(tmp.path(), "a", config);
+        let _front = t.start_live(Arc::new(|| {})).unwrap();
+        drain(&mut t);
+        let polls = t.stats().polls;
+        t.finish_scan(Duration::from_secs(45));
+        t.poll_soon();
+        assert!(t.recv().unwrap().is_none());
+        assert_eq!(t.stats().polls, polls);
+        t.send(updates(&b.v1, &b.snap1)).unwrap();
+        t.send(updates(&b.v2, &b.update)).unwrap();
+        assert!(t.inbox.is_empty(), "no optional rewrite during catch-up");
+        t.last_poll = Some(Instant::now() - Duration::from_secs(2));
+        assert!(t.recv().unwrap().is_none());
+        assert_eq!(t.stats().polls, polls);
+        t.last_poll = Some(Instant::now() - Duration::from_secs(31));
+        drain(&mut t);
+        assert_eq!(t.stats().polls, polls + 1);
+        t.finish_scan(Duration::from_millis(20));
+        t.send(updates(&b.v2, &b.update)).unwrap();
+        assert_eq!(requests(&mut t), 1);
     }
 
     #[test]
