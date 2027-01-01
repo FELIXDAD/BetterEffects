@@ -37,6 +37,20 @@ fn way(parts: &[&str]) -> String {
     parts.join(" > ")
 }
 
+/// Use the same host-defined destinations before and after installation.
+pub(crate) fn destination(listing: &bae_market::Listing) -> String {
+    let kind = listing.primary_kind();
+    match kind {
+        "panel" => of_kind(Kind::AeExtension),
+        "tool" => way(&["Preferences", "Previews", "Built-in Replacements"]),
+        "viewer-guide" => way(&["Grid and Guide Options"]),
+        "skin" if listing.shelves.first().and_then(|s| s.category()) == Some("motion") => {
+            way(&["Preferences", "Appearance", "Motion Packs"])
+        }
+        _ => data_place(kind).unwrap_or_else(|| of_kind(listing.kind)),
+    }
+}
+
 /// Where what is mainly a `kind` will be.
 pub(crate) fn of_kind(kind: Kind) -> String {
     match kind {
@@ -60,8 +74,10 @@ pub(crate) fn data_place(kind: &str) -> Option<String> {
         "output-preset" => &["Render Queue", "Output Module Templates"],
         "brush" => &["Brushes"],
         "lut" => &["Effect Controls", "Apply Color LUT"],
-        "essential-graphics" | "graphic" | "picture" | "video" | "sound-effect" | "music"
-        | "model" => &["Effects & Presets"],
+        "essential-graphics" => &["Effects & Presets"],
+        "graphic" | "picture" | "video" | "sound-effect" | "music" | "model" => {
+            &["Effects & Presets", "Footage"]
+        }
         "tutorial" => &["File", "New", "From Template"],
         "language" => &["Preferences", "Appearance", "Language / 语言"],
         "plugin-names" => &["Effect Controls", "Parameter Names"],
@@ -253,8 +269,10 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 bae_ui::action::ids::NEW_PROJECT,
                 json!({"template":file(&item.file)}),
             ),
-            "essential-graphics" | "graphic" | "picture" | "video" | "sound-effect" | "music"
-            | "model" => Invocation::search_in(EFFECTS, &title),
+            "essential-graphics" => &["Effects & Presets"],
+            "graphic" | "picture" | "video" | "sound-effect" | "music" | "model" => {
+                Invocation::search_in(EFFECTS, &title)
+            }
             _ => continue,
         };
         all.push(Place {

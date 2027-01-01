@@ -938,35 +938,80 @@
     "name": {
      "en": "Video",
      "zh-CN": "视频"
-    }
+    },
+    "categories": [
+     {
+      "id": "general",
+      "name": {
+       "en": "General",
+       "zh-CN": "通用"
+      }
+     }
+    ]
    },
    {
     "id": "picture",
     "name": {
      "en": "Pictures and textures",
      "zh-CN": "图片和纹理"
-    }
+    },
+    "categories": [
+     {
+      "id": "general",
+      "name": {
+       "en": "General",
+       "zh-CN": "通用"
+      }
+     }
+    ]
    },
    {
     "id": "sound-effect",
     "name": {
      "en": "Sound effect",
      "zh-CN": "音效"
-    }
+    },
+    "categories": [
+     {
+      "id": "general",
+      "name": {
+       "en": "General",
+       "zh-CN": "通用"
+      }
+     }
+    ]
    },
    {
     "id": "music",
     "name": {
      "en": "Music",
      "zh-CN": "音乐"
-    }
+    },
+    "categories": [
+     {
+      "id": "general",
+      "name": {
+       "en": "General",
+       "zh-CN": "通用"
+      }
+     }
+    ]
    },
    {
     "id": "model",
     "name": {
      "en": "3D models and environment lights",
      "zh-CN": "三维模型和环境光"
-    }
+    },
+    "categories": [
+     {
+      "id": "general",
+      "name": {
+       "en": "General",
+       "zh-CN": "通用"
+      }
+     }
+    ]
    }
   ]
  },
@@ -1469,6 +1514,13 @@
       "name": {
        "en": "Like another program",
        "zh-CN": "像别的软件"
+      }
+     },
+     {
+      "id": "motion",
+      "name": {
+       "en": "Motion",
+       "zh-CN": "响应动效"
       }
      }
     ]

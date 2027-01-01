@@ -22,6 +22,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Enable it in Installed to use it.",
         "要使用它，请在“已安装”中启用。",
     ),
+    ("Grid and Guide Options", "网格和参考线选项"),
+    ("Motion Packs", "响应动效"),
     ("Plug-in Market", "插件市场"),
     ("Plug-in Market...", "插件市场..."),
     ("All Plug-ins", "全部插件"),
