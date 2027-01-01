@@ -1,0 +1,125 @@
+name: Linux 018 verification
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info squashfs-tools > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          cache-on-failure: true
+          save-if: true
+      - name: First key in composition text
+        if: always()
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-ui-motion --lib -- wayland_enables_the_input_method_before_the_first_keystroke type_tool_takes_input_method_composition type_tool_click_and_type_makes_point_text type_tool_drag_makes_paragraph_text 2>&1 | tee results/after.txt
+          grep -q 'test result: ok. 4 passed' results/after.txt
+      - name: Isolate the installed Chinese fonts from each other
+        run: |
+          set -eo pipefail
+          sudo apt-get install -y -q fonts-wqy-microhei fontconfig >/dev/null
+          fonts="$RUNNER_TEMP/desktop-fonts"
+          mkdir -p "$fonts"/{noto,wen,han}
+          cp /usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold}.ttc "$fonts/noto"
+          cp /usr/share/fonts/truetype/wqy/wqy-microhei.ttc "$fonts/wen"
+          for style in Regular Bold; do
+            file="SourceHanSansSC-$style.otf"
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/2.005R/OTF/SimplifiedChinese/$file" -o "$fonts/han/$file"
+          done
+          for name in noto wen han; do
+            echo "<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><dir>$fonts/$name</dir><cachedir>$fonts/$name/cache</cachedir></fontconfig>" > "$fonts/$name.conf"
+            export FONTCONFIG_FILE="$fonts/$name.conf"
+            fc-list :lang=zh-cn family style | head -6
+            sha256sum "$fonts/$name"/*.* >> results/font-files.txt
+          done
+
+      - name: Measure glyphs with each desktop font
+        run: |
+          set -o pipefail
+          sed -i '/^#\[cfg(all(test, any(windows, target_os = "macos")))/s/^.*$/#[cfg(test)]/' crates/bae-ui/src/theme.rs
+          cat >> crates/bae-ui/src/theme/tests.rs <<'RUST'
+
+          #[cfg(target_os = "linux")]
+          #[test]
+          fn linux_mixed_labels() {
+              use egui::Color32;
+              let ctx=crate::testing::ctx_with_fonts();
+              for f in system_ui_fonts() {
+                  eprintln!("FACE {} = {} at {} origin {}", f.name, f.family, f.index, f.y_offset_factor*metrics::FONT_SIZE);
+              }
+              let mut failures=Vec::new();
+              for scale in [1.0,1.5] {
+                  let mut input=egui::RawInput::default();
+                  input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point=Some(scale);
+                  let mut rows=Vec::new();
+                  let mut out=ctx.run_ui(input,|ui|{
+                      let strong=bold(&ctx,12.5).unwrap_or_else(||font(12.5));
+                      for (f,t) in [
+                          (body(),"内存和 CPU"), (body(),"用 QQ 扫这个码"),(body(),"群号：1141870662"),
+                          (strong.clone(),"BAE 交流 1 群"),(strong,"BAE 交流 2 群"),(body(),"H中"),
+                          (body(),"CPU中"),(body(),"0中"),(body(),"QQ中"),(body(),"0群号"),
+                      ] {
+                          rows.push((t,ui.painter().layout_no_wrap(t.into(),f,Color32::WHITE)));
+                      }
+                  });
+                  out.textures_delta.clear();
+                  let atlas=ctx.fonts(|f| f.image());
+                  for (i,(t,g)) in rows.into_iter().enumerate() {
+                      let latin=ink(&g,&atlas,scale,|c|c.is_ascii_alphanumeric());
+                      let cjk=ink(&g,&atlas,scale,|c|!c.is_ascii() && c!='：');
+                      let diff=latin-cjk;
+                      let info=format!("MEASURE {scale}x {t}  Latin {latin:.2}, CJK {cjk:.2}, diff {diff:.2}");
+                      eprintln!("{info}");
+                      if i<5 && diff.abs()>0.5 { failures.push(info); }
+                  }
+              }
+              assert!(failures.is_empty(),"{}",failures.join("\n"));
+          }
+
+          RUST
+          failed=0
+          for name in noto wen han; do
+            export FONTCONFIG_FILE="$RUNNER_TEMP/desktop-fonts/$name.conf"
+            cargo test --locked -p bae-ui --lib -- linux_mixed_labels --nocapture 2>&1 | tee results/$name.txt || failed=1
+            grep -q '^MEASURE ' results/$name.txt || exit 1
+          done
+          export FONTCONFIG_FILE="$RUNNER_TEMP/desktop-fonts/noto.conf"
+          cargo test --locked -p bae-ui --lib -- preference_columns_align_across_groups_and_languages 2>&1 | tee results/settings.txt || failed=1
+          cargo test --locked -p bae-shell --lib -- linux_download_links_wrap_together every_button_of_the_page_does_what_it_says 2>&1 | tee results/about.txt || failed=1
+          grep -q 'test result: ok. 4 passed' results/after.txt || failed=1
+          exit "$failed"
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-018-results
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
