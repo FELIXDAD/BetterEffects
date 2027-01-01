@@ -4360,6 +4360,53 @@ impl Evaluator {
             .map(|(v, _)| v)
     }
 
+    /// Evaluate a series of comp times in order. A displayed expression curve
+    /// shares its compiled keyframes and its scope across all points, including
+    /// the two samples on either side of each speed point.
+    pub fn evaluate_attribute_samples(
+        &mut self,
+        stage: &Stage,
+        prim: &PrimPath,
+        attr: &str,
+        times: &[Time],
+    ) -> Result<Vec<Value>, EvalError> {
+        if self.frame_reads.is_none()
+            && let Some((layer, comp)) = enclosing_layer(stage, prim)
+            && let Ok(compiled) = self.compiled(stage, &comp)
+            && let Some((index, layer)) = compiled
+                .layers
+                .iter()
+                .enumerate()
+                .find(|(_, l)| l.path == layer)
+            && let Some(prop @ Prop::Expr(_)) = layer.find_prop(prim.as_str(), attr)
+        {
+            let (scope, id) = self.expression_scope(stage, &compiled);
+            let (samples, _) = expr::with_scope(scope, || {
+                expr::with_js(|ctx| {
+                    times
+                        .iter()
+                        .map(|&time| {
+                            let cx = Cx {
+                                comp: id,
+                                layer: index,
+                                ct: time,
+                                lt: layer.timing.layer_time(time),
+                                js: Some(ctx),
+                            };
+                            expr::from_the_far_end(ctx, || prop.sample(&cx))
+                                .unwrap_or_else(|| prop.sample(&cx))
+                        })
+                        .collect()
+                })
+            });
+            return Ok(samples);
+        }
+        times
+            .iter()
+            .map(|&time| self.evaluate_attribute(stage, prim, attr, time))
+            .collect()
+    }
+
     /// [`Evaluator::evaluate_attribute`] and what the value was read from: the
     /// attribute itself at `time` and, for an expression, every value it read
     /// (properties of this and other layers at the comp times read, layer

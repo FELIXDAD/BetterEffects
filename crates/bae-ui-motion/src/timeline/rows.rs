@@ -2133,11 +2133,37 @@ impl TimelinePanel {
             #[cfg(test)]
             self.last_lang
                 .push((path.clone(), attr.to_owned(), mr.center()));
+            let pair = (path.clone(), attr.to_owned());
+            let graphs = &mut self.graph.settings.post_expressions;
+            let on = graphs.contains(&pair);
+            let tip = tr("Show Post-Expression Graph");
+            let area = cell(50.0, 66.0);
+            let toggle = ui
+                .interact(area, id.with("post_graph"), Sense::click())
+                .labeled_toggle(
+                    egui::WidgetType::Checkbox,
+                    &bae_ui::a11y::context(&[&name, tip]),
+                    on,
+                );
+            icons::paint(
+                ui.painter(),
+                area.shrink(2.0),
+                Icon::GraphEditor,
+                if on { color::ACCENT } else { color::ICON },
+            );
+            if toggle.clicked() && !graphs.remove(&pair) {
+                graphs.insert(pair.clone());
+                let mut s = session.lock();
+                if !s.selected_props.contains(&pair) {
+                    s.selected_props.push(pair);
+                }
+            }
+            toggle.on_hover_text(tip);
             let error = session.lock().expression_error(stage, path, attr).cloned();
             if expr.enabled
                 && let Some(e) = error
             {
-                let wr = Rect::from_center_size(pos2(ix + SW * 3.5 + 6.0, cy), vec2(14.0, 14.0));
+                let wr = Rect::from_center_size(pos2(ix + 74.0, cy), vec2(14.0, 14.0));
                 crate::viewer::errors::warning(ui, cx, session, wr, &name, &e);
             }
         }

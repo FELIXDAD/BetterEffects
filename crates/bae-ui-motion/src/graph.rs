@@ -22,6 +22,8 @@
 //! Auto-Zoom Graph Height is on), so curves of different units stay editable together;
 //! the axis labels show the focused property's units.
 
+mod expression;
+
 use std::collections::{HashMap, HashSet};
 
 use bae_anim::{Curve, CurveKind, LayerTiming};
@@ -76,6 +78,7 @@ pub(crate) struct GraphSettings {
     pub show_markers: bool,
     pub show_tooltips: bool,
     pub show_expression_editor: bool,
+    pub post_expressions: HashSet<(PrimPath, String)>,
     pub allow_between_frames: bool,
     pub transform_box: bool,
     pub snap: bool,
@@ -95,6 +98,7 @@ impl Default for GraphSettings {
             show_markers: true,
             show_tooltips: true,
             show_expression_editor: false,
+            post_expressions: HashSet::new(),
             allow_between_frames: false,
             transform_box: true,
             snap: false,
@@ -190,7 +194,7 @@ pub(crate) struct GraphEditor {
     box_anchor: Option<(Vec<KeyRef>, egui::Vec2)>,
     /// Sampled graphs by (property, speed graph): reused while the keyframes and
     /// the view stay the same, so idle frames and drags resample only what changed.
-    cache: HashMap<RangeKey, CacheEntry>,
+    cache: HashMap<(RangeKey, bool), CacheEntry>,
     /// Last frame's geometry, for tests.
     #[cfg(test)]
     pub(crate) last: TestGeometry,
@@ -440,11 +444,23 @@ fn make_prop(
     index: usize,
 ) -> Option<Prop> {
     let spec = query::attr_spec(stage, path, attr)?.clone();
-    let first = spec.keyframes.values().next()?;
-    let n = comps(&first.value)?.len();
+    let fallback;
+    let first = if let Some(key) = spec.keyframes.values().next() {
+        &key.value
+    } else if spec.expression.as_ref().is_some_and(|e| e.enabled)
+        && settings
+            .post_expressions
+            .contains(&(path.clone(), attr.to_owned()))
+    {
+        fallback = query::static_value(&stage.prim(path)?, attr)?;
+        &fallback
+    } else {
+        return None;
+    };
+    let n = comps(first)?.len();
     let kind = bae_anim::schema::curve_kind(attr, &spec);
     let spatial = kind == CurveKind::Spatial;
-    let shared = matches!(first.value, Value::Color(_));
+    let shared = matches!(first, Value::Color(_));
     let three_d = crate::common::is_3d(stage, layer);
     let dims = if n == 3 && !three_d && (attr.starts_with("transform:") || attr == "animator:scale")
     {
@@ -492,6 +508,8 @@ pub(crate) struct Piece {
 #[derive(Debug, Default)]
 pub(crate) struct Sampled {
     pub pieces: Vec<Piece>,
+    /// Expression output in the same units. Only the original pieces are editable.
+    post: Vec<Piece>,
     key_vals: Vec<(Time, Vec<f64>)>,
     /// Speed graph: [`arriving_speeds`].
     arriving: Vec<(Time, Vec<f64>)>,
@@ -504,6 +522,7 @@ impl Sampled {
         let range = data_range(&pieces, std::iter::empty());
         Self {
             pieces,
+            post: Vec::new(),
             key_vals,
             arriving: Vec::new(),
             range,
@@ -521,6 +540,8 @@ impl Sampled {
 /// What a [`Sampled`] graph depends on besides the keyframes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Stamp {
+    expression: Option<(u64, u64)>,
+    sparse: bool,
     timing: LayerTiming,
     axis: (u32, u32, Time, Time),
     range: (u32, u32),
@@ -532,6 +553,9 @@ struct Stamp {
 
 struct CacheEntry {
     spec: AttrSpec,
+    overrides: Vec<bae_anim::AttrOverride>,
+    todo: Vec<expression::Point>,
+    elapsed: std::time::Duration,
     stamp: Stamp,
     data: std::rc::Rc<Sampled>,
     used: bool,
@@ -604,11 +628,14 @@ fn speed_at(
     }
     let a = value_at(curve, lo, p.dims);
     let b = value_at(curve, hi, p.dims);
-    let rate = p.rate();
+    speed_between(p, &a, &b, dt / p.rate())
+}
+
+fn speed_between(p: &Prop, a: &[f64], b: &[f64], dt: f64) -> Vec<f64> {
     if p.turn {
         let of = |v: &[f64]| [v[0], v[1], v[2]];
-        let turned = bae_anim::turn_angle(of(&a), of(&b));
-        vec![turned / dt * rate]
+        let turned = bae_anim::turn_angle(of(a), of(b));
+        vec![turned / dt]
     } else if p.spatial || p.shared {
         let d: f64 = (0..p.dims.min(a.len()))
             .map(|i| {
@@ -617,9 +644,9 @@ fn speed_at(
             })
             .sum::<f64>()
             .sqrt();
-        vec![d / dt * rate]
+        vec![d / dt]
     } else {
-        (0..p.dims).map(|i| (b[i] - a[i]) / dt * rate).collect()
+        (0..p.dims).map(|i| (b[i] - a[i]) / dt).collect()
     }
 }
 
@@ -1976,7 +2003,30 @@ impl GraphEditor {
             e.used = false;
         }
         let fit = self.settings.auto_zoom && self.drag.is_none();
-        let mut frame = self.geometry(props, axis, area, &selected, fit);
+        let enabled = !self.settings.post_expressions.is_empty()
+            && props
+                .iter()
+                .any(|p| self.settings.post_expressions.contains(&p.id()));
+        // A key drag uses the stored geometry to compute edits. Evaluate the
+        // overlay only for the preview that will actually be painted.
+        let preview = enabled
+            && pointer.is_some()
+            && matches!(
+                self.drag,
+                Some(GDrag::Keys { .. } | GDrag::Handle { .. } | GDrag::Scale { .. })
+            );
+        let expressions = || {
+            enabled.then(|| {
+                expression::Input::new(
+                    stage,
+                    info.frame_duration(),
+                    session.lock().live_overrides(stage),
+                    preview && !released,
+                )
+            })
+        };
+        let original = if preview { None } else { expressions() };
+        let mut frame = self.geometry(props, axis, area, &selected, fit, original.as_ref());
 
         // The transform box's anchor point follows the pointer (no edit).
         if let (Some(GDrag::Anchor { bounds, keys }), Some(ptr)) = (&self.drag, pointer) {
@@ -2000,7 +2050,7 @@ impl GraphEditor {
                 &snap_times,
             );
             (edits, vline, hline) = (e, v, h);
-            if !edits.is_empty() {
+            if !edits.is_empty() || preview {
                 let mut specs = Vec::new();
                 for p in &mut frame.props {
                     let mine: Vec<&KeyEdit> = edits
@@ -2009,7 +2059,7 @@ impl GraphEditor {
                         .collect();
                     if !mine.is_empty() {
                         p.spec = bae_motion::apply_key_edits(&p.attr, &p.spec, &mine).0;
-                        if live {
+                        if live || enabled {
                             specs.push(bae_anim::AttrOverride {
                                 prim: p.path.clone(),
                                 attr: p.attr.clone(),
@@ -2019,13 +2069,26 @@ impl GraphEditor {
                     }
                 }
                 // The comp follows the drag (#593).
-                if live {
+                let input = if live && !specs.is_empty() {
                     session.lock().key_preview = Some(crate::session::KeyPreview {
                         owner: "graph",
                         specs,
                         committed: None,
                     });
-                }
+                    expressions()
+                } else {
+                    // With Live Update off, only the graph follows the drag.
+                    let mut input = expressions();
+                    if let Some(local) = &mut input {
+                        for spec in specs {
+                            local
+                                .overrides
+                                .retain(|o| o.prim != spec.prim || o.attr != spec.attr);
+                            local.overrides.push(spec);
+                        }
+                    }
+                    input
+                };
                 let moved: Vec<KeyRef> = selected
                     .iter()
                     .map(|k| {
@@ -2038,7 +2101,7 @@ impl GraphEditor {
                             })
                     })
                     .collect();
-                frame = self.geometry(frame.props, axis, area, &moved, false);
+                frame = self.geometry(frame.props, axis, area, &moved, false, input.as_ref());
             }
         }
         // Remember the ranges (frozen while dragging and with Auto-Zoom off).
@@ -2048,6 +2111,9 @@ impl GraphEditor {
         let shown: HashSet<RangeKey> = frame.props.iter().map(Prop::range_key).collect();
         self.ranges.retain(|k, _| shown.contains(k));
         self.cache.retain(|_, e| e.used);
+        if enabled && self.cache.values().any(|e| !e.todo.is_empty()) {
+            ui.ctx().request_repaint();
+        }
 
         let _markers = self.paint(ui, stage, &frame, axis, area, &selected, waveform);
         #[cfg(test)]
@@ -2490,6 +2556,22 @@ impl GraphEditor {
         out
     }
 
+    #[cfg(test)]
+    pub(crate) fn expression_progress(&self) -> (usize, usize, bool) {
+        let entry = self
+            .cache
+            .values()
+            .find(|e| e.stamp.expression.is_some())
+            .expect("post-expression graph");
+        let done = entry
+            .data
+            .post
+            .iter()
+            .map(|line| line.pts.len())
+            .sum::<usize>();
+        (done, done + entry.todo.len(), entry.stamp.sparse)
+    }
+
     /// The sampled graph of `p` (cached).
     fn sampled(
         &mut self,
@@ -2497,8 +2579,18 @@ impl GraphEditor {
         axis: &TimeAxis,
         area: Rect,
         speed: bool,
+        expression: Option<&expression::Input<'_>>,
     ) -> Option<std::rc::Rc<Sampled>> {
+        let overrides = expression.map_or(&[][..], |e| e.overrides.as_slice());
+        // A drag needs the stored curve as well as a mutable preview.
+        let key = (
+            (p.path.clone(), p.attr.clone(), speed),
+            expression.is_some(),
+        );
+        let sparse = expression.is_some_and(|input| input.sparse(self.cache.get(&key)));
         let stamp = Stamp {
+            sparse,
+            expression: expression.map(|e| (e.stage.instance_id(), e.stage.revision())),
             timing: p.timing,
             axis: (
                 axis.left.to_bits(),
@@ -2512,32 +2604,43 @@ impl GraphEditor {
             shared: p.shared,
             clamp: p.clamp,
         };
-        let key = (p.path.clone(), p.attr.clone(), speed);
         if let Some(e) = self.cache.get_mut(&key)
             && e.stamp == stamp
+            && e.overrides == overrides
             && e.spec == p.spec
         {
             e.used = true;
+            if let Some(input) = expression {
+                input.advance(p, e);
+            }
             return Some(e.data.clone());
         }
-        let curve = p.curve()?;
-        let mut data = Sampled::new(
-            sample(p, &curve, axis, area.left(), area.right(), speed),
-            key_values(p, &curve, speed),
-        );
-        if speed {
-            data.arriving = arriving_speeds(p, &curve);
+        let data = if let Some(curve) = p.curve() {
+            let mut original = Sampled::new(
+                sample(p, &curve, axis, area.left(), area.right(), speed),
+                key_values(p, &curve, speed),
+            );
+            if speed {
+                original.arriving = arriving_speeds(p, &curve);
+            }
+            original
+        } else {
+            expression?.constant(p, area)?
+        };
+        let mut entry = CacheEntry {
+            spec: p.spec.clone(),
+            overrides: overrides.to_vec(),
+            todo: expression.map_or_else(Vec::new, |e| e.plan(p, axis, area, sparse)),
+            elapsed: std::time::Duration::ZERO,
+            stamp,
+            data: std::rc::Rc::new(data),
+            used: true,
+        };
+        if let Some(input) = expression {
+            input.advance(p, &mut entry);
         }
-        let data = std::rc::Rc::new(data);
-        self.cache.insert(
-            key,
-            CacheEntry {
-                spec: p.spec.clone(),
-                stamp,
-                data: data.clone(),
-                used: true,
-            },
-        );
+        let data = entry.data.clone();
+        self.cache.insert(key, entry);
         Some(data)
     }
 
@@ -2549,6 +2652,7 @@ impl GraphEditor {
         area: Rect,
         selected: &[KeyRef],
         fit: bool,
+        expressions: Option<&expression::Input<'_>>,
     ) -> Frame {
         let mut f = Frame {
             vaxes: Vec::with_capacity(props.len()),
@@ -2561,14 +2665,18 @@ impl GraphEditor {
             box_anchor: Pos2::ZERO,
         };
         for (pi, p) in f.props.iter().enumerate() {
-            let Some(data) = self.sampled(p, axis, area, p.speed) else {
+            let expression = expressions.filter(|_| {
+                p.spec.expression.as_ref().is_some_and(|e| e.enabled)
+                    && self.settings.post_expressions.contains(&p.id())
+            });
+            let Some(data) = self.sampled(p, axis, area, p.speed, expression) else {
                 f.vaxes.push(VAxis::new((0.0, 1.0), area));
                 f.pieces.push(Default::default());
                 f.reference.push(None);
                 continue;
             };
             let reference = if self.settings.show_reference && !(p.shared && !p.speed) {
-                self.sampled(p, axis, area, !p.speed)
+                self.sampled(p, axis, area, !p.speed, None)
             } else {
                 None
             };
@@ -2740,7 +2848,15 @@ impl GraphEditor {
         }
         // Curves.
         for (pi, prop) in f.props.iter().enumerate() {
-            for piece in &f.pieces[pi].pieces {
+            let data = &f.pieces[pi];
+            for piece in &data.pieces {
+                let mut color = curve_color(prop, piece.dim);
+                if !data.post.is_empty() {
+                    color = color.gamma_multiply(0.45);
+                }
+                polyline(&p, piece, &f.vaxes[pi], Stroke::new(1.5, color));
+            }
+            for piece in &data.post {
                 polyline(
                     &p,
                     piece,
