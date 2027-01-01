@@ -3677,6 +3677,34 @@ unsafe extern "C" fn mouse(out: *mut ae::PF_Point) -> ae::PF_Err {
     ok()
 }
 
+/// Only opaque display pixels from the originating BAE window. Other
+/// applications and the desktop are outside the editor session.
+unsafe extern "C" fn screen_color(
+    point: *const ae::PF_Point,
+    size: ae::A_short,
+    mode: ae::PF_EyeDropperSampleMode,
+    color: *mut ae::PF_PixelFloat,
+) -> ae::PF_Err {
+    // SAFETY: the plug-in supplies a point and a writable pixel.
+    let (Some(at), Some(out)) = (unsafe { (point.as_ref(), fresh(color)) }) else {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as _);
+    };
+    if size >= 0
+        && (0..=2).contains(&mode)
+        && let Some([red, green, blue, alpha]) =
+            crate::host::dialog::sample([at.h, at.v], size.max(1) as u16)
+    {
+        *out = ae::PF_PixelFloat {
+            alpha,
+            red,
+            green,
+            blue,
+        };
+        return ok();
+    }
+    crate::gaps::refused_for(ae::PF_Err_INVALID_CALLBACK as _, "PF_GetColorAtGlobalPoint")
+}
+
 unsafe extern "C" fn local_to_global(
     local: *const ae::PF_Point,
     global: *mut ae::PF_Point,
@@ -3685,7 +3713,7 @@ unsafe extern "C" fn local_to_global(
     match unsafe { local.as_ref() } {
         Some(at) if !global.is_null() => {
             // SAFETY: not null.
-            unsafe { global.write(*at) };
+            unsafe { global.write(crate::host::dialog::global(*at)) };
             ok()
         }
         _ => bad(),
@@ -3712,6 +3740,12 @@ fn app_suite(version: i32) -> Option<*const c_void> {
     type Cursor = unsafe extern "C" fn(ae::PF_CursorType) -> ae::PF_Err;
     type Mouse = unsafe extern "C" fn(*mut ae::PF_Point) -> ae::PF_Err;
     type ToGlobal = unsafe extern "C" fn(*const ae::PF_Point, *mut ae::PF_Point) -> ae::PF_Err;
+    type Screen = unsafe extern "C" fn(
+        *const ae::PF_Point,
+        ae::A_short,
+        ae::PF_EyeDropperSampleMode,
+        *mut ae::PF_PixelFloat,
+    ) -> ae::PF_Err;
     type Font = unsafe extern "C" fn(
         ae::PF_FontStyleSheet,
         *mut ae::PF_FontName,
@@ -3742,6 +3776,7 @@ fn app_suite(version: i32) -> Option<*const c_void> {
             ("PF_SetCursor", slot!(set_cursor, Cursor)),
             ("PF_GetMouse", slot!(mouse, Mouse)),
             ("PF_ConvertLocalToGlobal", slot!(local_to_global, ToGlobal)),
+            ("PF_GetColorAtGlobalPoint", slot!(screen_color, Screen)),
             ("PF_GetFontStyleSheet", slot!(dialogs::font, Font)),
             (
                 "PF_CreateNewAppProgressDialog",
@@ -3790,6 +3825,33 @@ unsafe extern "C" fn app_language(tag: *mut std::ffi::c_char) -> ae::PF_Err {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_sample_needs_a_point_and_clears_an_unavailable_colour() {
+        let suite = app_suite(ae::kPFAppSuiteVersion6 as i32).unwrap();
+        let point = ae::PF_Point { h: -8, v: 19 };
+        let mut color = ae::PF_PixelFloat {
+            alpha: 1.0,
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+        };
+        // SAFETY: the matching suite and initialized arguments, no active editor.
+        unsafe {
+            let read = (*suite.cast::<ae::PFAppSuite6>())
+                .PF_GetColorAtGlobalPoint
+                .unwrap();
+            assert_eq!(
+                read(std::ptr::null(), 1, 0, &mut color),
+                ae::PF_Err_BAD_CALLBACK_PARAM as i32
+            );
+            assert_eq!(
+                read(&point, 1, 0, &mut color),
+                ae::PF_Err_INVALID_CALLBACK as i32
+            );
+            assert_eq!([color.red, color.green, color.blue, color.alpha], [0.0; 4]);
+        }
+    }
     use bae_aex_host::ipc::{FrameTime, IDENTITY, LayerInfo};
 
     /// A layer whose time 0 is at 1 s, shown from 2 s to 5 s, stretched

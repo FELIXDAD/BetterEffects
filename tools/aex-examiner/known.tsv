@@ -1,7 +1,7 @@
 # Where BAE answers the examiner otherwise than After Effects 26.2.1, looked at and left so: a pattern for "whose<space>what<space>[command]" and why. `run.py diff` counts them apart.
 PF AE Adv Time Suite PF_FormatTimeActiveItem .*\[(SMART_|SEQUENCE_|USER_)	AE asks the comp that is open in its window; BAE's runner knows the one the effect is in
 PF AE App Suite PF_GetFontStyleSheet 	the program's own font
-PF AE App Suite PF_GetColorAtGlobalPoint 	BAE does not read the screen
+PF AE App Suite PF_GetColorAtGlobalPoint 	BAE reads only its own window during a control event, never the desktop
 AEGP Utility Suite AEGP_GetLastErrorMessage 	AE's own words, in its language
 AEGP Utility Suite AEGP_(PaintPal|CharPal)	AE has no panels without a window, and says black; BAE says what they show
 AEGP Utility Suite AEGP_GetSuppressInteractiveUI 	AE ran without a window
