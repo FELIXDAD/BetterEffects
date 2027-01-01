@@ -128,7 +128,10 @@ pub fn read(kind: &str, path: &Path, bytes: &[u8]) -> Result<Payload, String> {
             bae_script::prepare_module(&module, 64 << 20, std::iter::once("expression"))?;
             Ok(Arc::new(source.to_owned()))
         }
-        _ => Err(format!("unsupported data kind {kind}")),
+        _ => {
+            crate::footage_data::check(kind, path, bytes)?;
+            Ok(Arc::new(()))
+        }
     }
 }
 
