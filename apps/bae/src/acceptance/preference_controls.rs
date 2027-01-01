@@ -183,6 +183,11 @@ fn panel_coachmarks_can_be_dismissed_and_reset() {
     let open_appearance = |h: &mut Ui| {
         h.state_mut().workspace.show_settings(Some("appearance"));
         settle(h);
+        // Opening Appearance requests the skin gallery independently of Reset.
+        assert_eq!(
+            h.state_mut().workspace.take_settings_requests(),
+            [crate::shell::skin_files::LOAD_CARDS]
+        );
     };
     open_appearance(&mut h);
     h.get_by_label("Show Coachmarks").click();
