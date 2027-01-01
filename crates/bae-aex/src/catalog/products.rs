@@ -96,12 +96,16 @@ impl Files {
             } else {
                 continue;
             };
-            let selected = view.prefer_market.get(name).copied().unwrap_or(current);
+            let selected = view
+                .prefer_market
+                .get(name.as_str())
+                .copied()
+                .unwrap_or(current);
             if selected != current {
                 std::mem::swap(active, other);
             }
             self.pairs.insert(
-                active.descriptor.match_name.clone(),
+                active.descriptor.match_name.as_str().to_owned(),
                 (id, selected.then(|| other.clone())),
             );
         }
@@ -326,7 +330,7 @@ impl Index {
         let mut by_path = BTreeMap::new();
         let pairs = std::mem::take(&mut files.pairs);
         for item in found {
-            let pair = pairs.get(&item.descriptor.match_name);
+            let pair = pairs.get(item.descriptor.match_name.as_str());
             let i = pair
                 .and_then(|(_, external)| external.as_ref())
                 .unwrap_or(item);

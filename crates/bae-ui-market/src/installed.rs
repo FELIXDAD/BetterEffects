@@ -350,7 +350,8 @@ impl MarketPanel {
                 service.go_back(id);
             }
         }
-        let other = self.ae.snapshot.counterpart(id);
+        let products = self.ae.snapshot.clone();
+        let other = products.counterpart(id);
         if let Some(p) = other {
             crate::scanned::update_ae(&mut row, service, p);
         }
