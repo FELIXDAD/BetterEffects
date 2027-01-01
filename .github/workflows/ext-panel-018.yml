@@ -1,0 +1,48 @@
+name: Panel API 1.2 query and storage latency
+on:
+  push:
+    branches: [tmp/ext-panel-018-latency1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "false"
+  RUST_BACKTRACE: "1"
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 37
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ext-panel-018
+          save-if: false
+      - name: System libraries
+        run: |
+          mkdir -p reports
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core libasound2-dev libudev-dev pkg-config
+      - name: Measure host latency including JSON and transaction commit
+        run: |
+          { uname -sm; lscpu |grep -E 'Model name|CPU\(s\):'; } | tee reports/latency.log
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' \
+            --config 'profile.dev.package.bae-model.opt-level=2' --config 'profile.dev.package.bae-script.opt-level=2' \
+            --config 'profile.dev.package.bae-motion.opt-level=2' --config 'profile.dev.package.serde_json.opt-level=2' \
+            --config 'profile.dev.package.bae-anim.opt-level=2' --config 'profile.dev.package.serde_core.opt-level=2' \
+            --config 'profile.dev.package.loro.opt-level=2' --config 'profile.dev.package.loro-internal.opt-level=2' \
+            run --locked -p bae-script --example panel_latency 2>&1 | tee -a reports/latency.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: panel-latency
+          path: reports
+          retention-days: 3
