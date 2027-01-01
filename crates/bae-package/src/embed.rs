@@ -232,7 +232,7 @@ impl Footage {
         cancel: Option<&AtomicBool>,
     ) -> Result<Preparation, PackageError> {
         if !is_baez(target) {
-            return Ok(self.moved(target));
+            return self.moved(target, cancel);
         }
         let location = self.location.as_deref();
         let locator = AssetLocator::for_location(location, self.mappings.clone())?;
@@ -240,30 +240,38 @@ impl Footage {
     }
 
     /// The project, one that does not carry its footage, goes to another
-    /// folder or gets its first: its footage as it is named from there. No
-    /// footage is looked for.
-    pub fn moved(&self, target: &Path) -> Preparation {
+    /// folder or gets its first. Ordinary links are rebased, managed files
+    /// are copied before any of the new references can be applied.
+    fn moved(
+        &self,
+        target: &Path,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Preparation, PackageError> {
         let from = self.location.as_deref();
         if from.is_some_and(|l| bae_model::project::same_file(l, target)) {
-            return Preparation::default();
+            return Ok(Preparation::default());
         }
         let base = from.and_then(bae_model::project::base_dir);
         let place = Place::of(target);
-        let changes = self.assets().filter_map(|(asset, was)| {
+        let mut prepared = Preparation::default();
+        for (asset, was) in self.assets() {
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                return Err(PackageError::Cancelled);
+            }
             let mut file = was.clone();
             // Known only from where the project was.
             if !file.is_embedded()
-                && !is_absolute(&file.original)
                 && let (Some(base), Some(relative)) = (base, &file.relative)
+                && (!is_absolute(&file.original) || crate::footage::beside(relative))
             {
                 file.original = to_slash(&join_relative(base, relative));
             }
-            self.change(asset, was, file.stored_at(&place))
-        });
-        Preparation {
-            changes: changes.collect(),
-            ..Preparation::default()
+            crate::footage::relocate(&mut file, bae_model::project::folder_of(target))?;
+            prepared
+                .changes
+                .extend(self.change(asset, was, file.stored_at(&place)));
         }
+        Ok(prepared)
     }
 
     fn take_in(

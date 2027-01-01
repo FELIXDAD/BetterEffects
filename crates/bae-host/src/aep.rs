@@ -640,6 +640,27 @@ fn made(
         export::export(stage, &options),
         source.map(|s| (&s.model, &s.bytes[..])),
     );
+    // AEP bypasses native save preparation. Change only the outgoing model.
+    let parent = bae_model::project::folder_of(path);
+    for asset in &mut model.assets {
+        if let Some(file) = &mut asset.path_absolute
+            && let Some(copy) = bae_package::footage::copy_beside(Path::new(file), parent)?
+        {
+            let name = bae_model::asset::name_of(&asset.prim);
+            let item = model
+                .prims
+                .iter_mut()
+                .find(|t| t.name == "assets")
+                .and_then(|assets| assets.children.iter_mut().find(|t| t.name == name))
+                .context("missing exported footage")?;
+            *file = bae_model::asset::to_slash(&copy.canonicalize()?);
+            asset.missing = false;
+            item.spec.attrs.insert(
+                "file:original".into(),
+                bae_model::AttrSpec::with_value(bae_model::Value::String(file.clone())),
+            );
+        }
+    }
     let name_fonts = |model: &mut Interchange| {
         let fonts = bae_text::system_fonts();
         let mut fonts = fonts.lock();
@@ -1410,6 +1431,41 @@ fn style_name(english: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn market_footage_follows_an_aep_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("grid.png");
+        std::fs::write(&original, b"grid").unwrap();
+        let staged = bae_package::footage::keep(&original, &dir.path().join("data")).unwrap();
+        let mut project = Project::new();
+        let mut commands = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        commands
+            .execute(
+                &mut project.stage,
+                &bae_model::AuthorId::system(),
+                "item.import",
+                serde_json::json!({"files":[{"path":staged,"name":"Grid"}]}),
+            )
+            .unwrap();
+        let film = dir.path().join("share/Film.aep");
+        std::fs::create_dir(film.parent().unwrap()).unwrap();
+        save_ae(&project, &mut None, &film).unwrap();
+        let copy = film
+            .with_file_name("BAE Footage")
+            .join(staged.file_name().unwrap());
+        assert!(copy.is_file(), "the AEP did not take its staged footage");
+        std::fs::remove_file(staged).unwrap();
+        let (opened, _) = load_ae(&film, &|_| None).unwrap();
+        let stage = &opened.project.stage;
+        let path = &stage.prims_of(&bae_model::PrimType::ASSET)[0];
+        let file = bae_model::AssetFile::from_prim(&stage.prim(path).unwrap()).unwrap();
+        assert_eq!(
+            file.original,
+            bae_model::asset::to_slash(&copy.canonicalize().unwrap())
+        );
+    }
 
     #[test]
     fn a_new_effect_must_not_claim_to_have_kept_private_data() {
