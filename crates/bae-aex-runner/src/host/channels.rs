@@ -144,8 +144,32 @@ unsafe extern "C" fn checkout(
             return BAD;
         };
         let (id, index) = (h.opaque[0] as u32, h.opaque[1] as usize);
-        let t = frame.is_now(time, scale);
-        let q = Question::Channels(id, t, frame.when.scale, Some((index, ty)));
+        let now = frame.is_now(time, scale);
+        let sequence = || {
+            frame
+                .slot(id)?
+                .facts
+                .as_ref()?
+                .source
+                .as_ref()?
+                .footage
+                .as_ref()?
+                .exr
+                .as_ref()?
+                .frame
+        };
+        let q =
+            if !now && sequence().is_some() && std::env::var_os("BAE_AEX_CHANNEL_TIME").is_some() {
+                let at = frame.when.layer.to_comp(f64::from(time) / f64::from(scale));
+                // Ask the renderer to evaluate expressions, time remapping and loop bounds.
+                // A missing second must not silently return the current EXR.
+                if frame.then_at(at, "PF_CheckoutLayerChannel", id).is_none() {
+                    return UNSUPPORTED;
+                }
+                Question::ChannelsAt(id, at, frame.when.scale, index, ty)
+            } else {
+                Question::Channels(id, now, frame.when.scale, Some((index, ty)))
+            };
         let Some((list, Some(map))) = crate::general::channels(q) else {
             return crate::gaps::refused(UNSUPPORTED);
         };
