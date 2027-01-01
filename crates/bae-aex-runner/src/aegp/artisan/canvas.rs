@@ -503,6 +503,84 @@ mod tests {
     use super::*;
     use bae_aex_host::canvas::Bin;
 
+    #[test]
+    fn retired_view_tokens_are_rejected_by_every_interactive_slot() {
+        let _alone = crate::gaps::alone();
+        let r = token();
+        let q = token();
+        Context {
+            r,
+            q,
+            ..Default::default()
+        }
+        .enter(ok);
+        // SAFETY: the two tables match the public versions. The tokens are
+        // stale, but all the pointers have the declared type and lifetime.
+        unsafe {
+            let c = &*suite(ae::kAEGPCanvasSuiteVersion8 as i32)
+                .unwrap()
+                .cast::<ae::AEGP_CanvasSuite8>();
+            let query = &*query::suite(4).unwrap().cast::<ae::AEGP_QueryXformSuite2>();
+            let (mut window, mut world, mut data) = (
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            let (mut x, mut y, mut a, mut b, mut w, mut h, mut on) = (0, 0, 0., 0., 0, 0, 0);
+            let mut rect = std::mem::zeroed();
+            let mut origin = std::mem::zeroed();
+            let mut scale = std::mem::zeroed();
+            let mut callbacks = std::mem::zeroed();
+            let mut color = std::mem::zeroed();
+            let mut other = std::mem::zeroed();
+            macro_rules! rejects {
+                ($table:ident.$method:ident, $($arg:expr),+) => {
+                    assert_eq!($table.$method.unwrap()($($arg),+),ae::A_Err_PARAMETER as i32,stringify!($method))
+                };
+            }
+            rejects!(c.AEGP_GetPlatformWindowRef, r, &mut window);
+            rejects!(c.AEGP_GetViewportScale, r, &mut a, &mut b);
+            rejects!(c.AEGP_GetViewportOrigin, r, &mut x, &mut y);
+            rejects!(c.AEGP_GetViewportRect, r, &mut rect);
+            rejects!(c.AEGP_GetFallowColor, r, &mut color);
+            rejects!(c.AEGP_GetInteractiveBuffer, r, &mut world);
+            rejects!(c.AEGP_GetInteractiveCachedBuffer, r, &mut world);
+            rejects!(c.AEGP_GetInteractiveCheckerboard, r, &mut on);
+            rejects!(
+                c.AEGP_GetInteractiveCheckerboardColors,
+                r,
+                &mut color,
+                &mut other
+            );
+            rejects!(c.AEGP_GetInteractiveCheckerboardSize, r, &mut w, &mut h);
+            rejects!(c.AEGP_GetInteractiveDisplayChannel, r, &mut x);
+            rejects!(c.AEGP_GetInteractiveExposure, r, &mut a);
+            rejects!(
+                c.AEGP_GetColorTransform,
+                r,
+                &mut on,
+                &mut w,
+                std::ptr::null_mut()
+            );
+            rejects!(query.AEGP_QueryWindowRef, q, &mut window);
+            rejects!(query.AEGP_QueryWindowClear, q, &mut window, &mut rect);
+            rejects!(query.AEGP_QueryFrozenProxy, q, &mut on);
+            rejects!(query.AEGP_QuerySwapBuffer, q, &mut window, &mut world);
+            rejects!(query.AEGP_QueryDrawProcs, q, &mut callbacks);
+            rejects!(
+                query.AEGP_QueryPrepareForLineDrawing,
+                q,
+                &mut window,
+                &mut rect,
+                &mut origin,
+                &mut scale
+            );
+            rejects!(query.AEGP_QueryUnprepareForLineDrawing, q, &mut window);
+            rejects!(query.AEGP_QueryGetData, q, 0, &mut data);
+            rejects!(query.AEGP_QuerySetData, q, 0, data);
+        }
+    }
+
     fn sample() -> Scene {
         Scene {
             bins: vec![

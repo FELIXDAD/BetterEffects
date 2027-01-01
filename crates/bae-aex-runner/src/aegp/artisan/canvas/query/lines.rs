@@ -1,13 +1,13 @@
 //! Only the runner invokes the renderer's drawing functions. They are
 //! borrowed for one group of overlays, between prepare and unprepare.
 
-use super::{ACTIVE, Bounds, CURRENT, Query, Session, Window, ae, bad, ok, with_query};
+use super::{Bounds, CURRENT, Query, Session, Window, ae, bad, is_query, ok, with_query};
 use bae_aex_host::canvas::Mark;
 
 type Procs = ae::PR_InteractiveDrawProcs;
 
 pub(super) unsafe extern "C" fn draw_procs(q: Query, table: *mut Procs) -> i32 {
-    if ACTIVE.get().kind != ae::PR_QueryType_INTERACTIVE_DRAW_PROCS as _ || table.is_null() {
+    if !is_query(ae::PR_QueryType_INTERACTIVE_DRAW_PROCS as _) || table.is_null() {
         return bad();
     }
     with_query(q, |c| {
@@ -28,7 +28,7 @@ pub(super) unsafe extern "C" fn prepare_lines(
     origin: *mut ae::A_LPoint,
     scale: *mut ae::A_FloatPoint,
 ) -> i32 {
-    if ACTIVE.get().kind != ae::PR_QueryType_PREPARE_FOR_LINE_DRAWING as _
+    if !is_query(ae::PR_QueryType_PREPARE_FOR_LINE_DRAWING as _)
         || window.is_null()
         || viewport.is_null()
         || origin.is_null()
@@ -61,7 +61,7 @@ pub(super) unsafe extern "C" fn prepare_lines(
 }
 
 pub(super) unsafe extern "C" fn unprepare_lines(q: Query, window: *mut Window) -> i32 {
-    if ACTIVE.get().kind != ae::PR_QueryType_UNPREPARE_FOR_LINE_DRAWING as _ {
+    if !is_query(ae::PR_QueryType_UNPREPARE_FOR_LINE_DRAWING as _) {
         return bad();
     }
     // SAFETY: identical window slot to the ordinary window query.

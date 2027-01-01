@@ -536,35 +536,35 @@
 接口函数	AEGP Proj Suite	8 9	AEGP_OpenProjectFromPath	做了		aegp/project.rs:218		
 接口函数	AEGP Proj Suite	8 9	AEGP_GetProjectBitDepth	做了		aegp/project.rs:144	有	量过
 接口函数	AEGP Proj Suite	8 9	AEGP_SetProjectBitDepth	做了		aegp/project.rs:181	有	量过
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetSrcType	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:98	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetDstType	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:98	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetLayer	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:121	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetComp	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:112	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetTransformTime	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:135	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetViewTime	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:135	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetCamera	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:121	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetXform	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:146	有	
-接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformSetXform	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:151	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QueryWindowRef	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:169	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QueryWindowClear	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:183	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QueryFrozenProxy	一半	按交互中的自适应预览状态返回。待核对 AE 冻结代理的触发条件。	aegp/artisan/canvas/query.rs:206	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QuerySwapBuffer	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:221	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetSrcType	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:102	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetDstType	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:102	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetLayer	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:125	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetComp	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:116	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetTransformTime	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:139	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetViewTime	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:139	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetCamera	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:125	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformGetXform	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:150	有	
+接口函数	AEGP QueryXform Suite	1 4	AEGP_QueryXformSetXform	一半	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。	aegp/artisan/canvas/query.rs:155	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QueryWindowRef	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:173	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QueryWindowClear	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:187	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QueryFrozenProxy	一半	按交互中的自适应预览状态返回。待核对 AE 冻结代理的触发条件。	aegp/artisan/canvas/query.rs:210	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QuerySwapBuffer	一半	交互时按窗口查询提供清空范围、冻结状态和换图目标。私有指针随实例释放。触发顺序和索引待 AE 核对。	aegp/artisan/canvas/query.rs:225	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryDrawProcs	一半	在查询期间复制插件提供的绘制函数表，用于本次相机和灯光控件。待 AE 对照。	aegp/artisan/canvas/query/lines.rs:9	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryPrepareForLineDrawing	一半	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。	aegp/artisan/canvas/query/lines.rs:24	有	
 接口函数	AEGP QueryXform Suite	4	AEGP_QueryUnprepareForLineDrawing	一半	将查看器相机和灯光控件投影交给插件画线，准备和结束配对。待核对 AE 画笔和窗口顺序。	aegp/artisan/canvas/query/lines.rs:63	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	一半	按实例和非负索引取回插件私有指针，未设时为空。待 AE 对照。	aegp/artisan/canvas/query.rs:242	有	
-接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	一半	只在进程内按实例和非负索引保存插件私有指针，空值清除。待 AE 对照。	aegp/artisan/canvas/query.rs:259	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QueryGetData	一半	按实例和非负索引取回插件私有指针，未设时为空。待 AE 对照。	aegp/artisan/canvas/query.rs:245	有	
+接口函数	AEGP QueryXform Suite	4	AEGP_QuerySetData	一半	只在进程内按实例和非负索引保存插件私有指针，空值清除。待 AE 对照。	aegp/artisan/canvas/query.rs:262	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:130	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件的会叫；效果自己登记的不叫（日志说一次）	aegp/menus.rs:153	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
 接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
 接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:54		
-接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	一半	可在合成设置和脚本选择，分组绘制三维层，错误会中止导出。登记顺序和同名版本待 AE 对照。	aegp/register.rs:104	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	一半	可在合成设置和脚本选择，分组绘制三维层，错误会中止导出。登记顺序和同名版本待 AE 对照。	aegp/register.rs:95	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	假装成功	收下，跟踪器不出现（日志写一句）	aegp/register.rs:98		
-接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	一半	查看器可选同插件的交互入口或独立交互渲染器。配对规则和平台窗口待 AE 对照。	aegp/register.rs:104	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	一半	查看器可选同插件的交互入口或独立交互渲染器。配对规则和平台窗口待 AE 对照。	aegp/register.rs:95	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	做了	不用做事：收下不用；只影响“关于”里的文字和预设的译名	aegp/register.rs:114		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/dynamic.rs:26		
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	当场画好再给，不是先给旧的	aegp/render.rs:505	有	

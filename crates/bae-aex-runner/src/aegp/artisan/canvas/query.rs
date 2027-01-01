@@ -77,6 +77,10 @@ impl Session {
     }
 }
 
+fn is_query(kind: ae::PR_QueryType) -> bool {
+    ACTIVE.get().kind == kind
+}
+
 fn with_query(q: Query, mut visit: impl FnMut(&mut Canvas) -> i32) -> i32 {
     super::access(q.cast(), ACTIVE.get().q.cast(), &mut visit)
 }
@@ -181,7 +185,7 @@ unsafe extern "C" fn window_ref(q: Query, out: *mut Window) -> i32 {
 }
 
 unsafe extern "C" fn clear(q: Query, window: *mut Window, area: *mut Bounds) -> i32 {
-    if ACTIVE.get().kind != ae::PR_QueryType_INTERACTIVE_WINDOW_CLEAR as _
+    if !is_query(ae::PR_QueryType_INTERACTIVE_WINDOW_CLEAR as _)
         || window.is_null()
         || area.is_null()
     {
@@ -210,7 +214,7 @@ unsafe extern "C" fn frozen(q: Query, out: *mut u8) -> i32 {
     };
     with_query(q, |c| {
         let Some(v) = &c.scene.view else { return bad() };
-        if ACTIVE.get().kind != ae::PR_QueryType_INTERACTIVE_WINDOW_FROZEN_PROXY as _ {
+        if !is_query(ae::PR_QueryType_INTERACTIVE_WINDOW_FROZEN_PROXY as _) {
             return bad();
         }
         *out = v.frozen.into();
@@ -224,8 +228,7 @@ unsafe extern "C" fn swap(q: Query, window: *mut Window, dst: *mut super::World)
         return bad();
     };
     with_query(q, |c| {
-        if c.window.is_null() || ACTIVE.get().kind != ae::PR_QueryType_INTERACTIVE_SWAP_BUFFER as _
-        {
+        if c.window.is_null() || !is_query(ae::PR_QueryType_INTERACTIVE_SWAP_BUFFER as _) {
             return bad();
         }
         let Some(p) = &mut c.pictures else {
