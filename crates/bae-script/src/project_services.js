@@ -889,7 +889,8 @@
   g.app.quit = function () { host("quit"); };
   function row(id) {
     var data=host("queueItems").find(function (r) {return r.id === id;});
-    if (!data) throw Error("render queue item was removed");return data;
+    if (!data) __lib.invalid();
+    return data;
   }
   function RenderQueue() {}
   function RQItemCollection() {}
@@ -1059,7 +1060,9 @@
     return set;
   }
 
-  function RenderQueueItem(id) { Object.defineProperty(this, "_id", {value:id}); }
+  function RenderQueueItem(id) {
+    Object.defineProperties(this, {_id:{value:id}, _modules:{value:[]}});
+  }
   RenderQueueItem.prototype = {
     constructor: RenderQueueItem,
     _row:function () {return row(this._id);},
@@ -1091,7 +1094,8 @@
       var count = this.numOutputModules;
       if (!Number.isInteger(i) || i < 1 || i > count)
         fail("Unable to call \u201coutputModule\u201d because of parameter 1. Value " + i + " out of range 1 to " + count + ".");
-      return new OutputModule(this._id, i - 1);
+      var n = i - 1;
+      return this._modules[n] || (this._modules[n] = new OutputModule(this._id, n));
     },
     get outputModules() {
       var item = this;
@@ -1103,15 +1107,21 @@
     // Called when a render the script waits for leaves the item otherwise.
     get onStatusChanged() {return watchers[this._id];},
     set onStatusChanged(f) {watchers[this._id] = f;},
-    remove:function () {host("queueRemove",{id:this._id});}
+    remove:function () {
+      host("queueRemove",{id:this._id});
+      entries.delete(this._id);
+      delete watchers[this._id];
+      this._modules.forEach(function (output) { if (output) __lib.retire(output); });
+      __lib.retire(this);
+    }
   };
   shared(RenderQueueItem.prototype, RENDER_SETTINGS, "render");
-  function OutputModule(id, index) { Object.defineProperties(this, {_id:{value:id}, _index:{value:index}}); }
+  function OutputModule(id, index) { Object.defineProperties(this, {_id:{value:id}, _index:{value:index,writable:true}}); }
   OutputModule.prototype = {
     constructor: OutputModule,
     _row:function () {
       var out = row(this._id).outputs[this._index];
-      if (!out) throw Error("output module was removed");
+      if (!out) __lib.invalid();
       return out;
     },
     _set:function (values) {host("queueSet",{id:this._id,module:this._index,set:values});},
@@ -1124,7 +1134,14 @@
     get postRenderAction() {return 3612 + this._row().settings["Post-Render Action"];},
     set postRenderAction(v) {this._set({"Post-Render Action":enumValue("postRenderAction",3612,4,v)});},
     saveAsTemplate:function (name) {host("queueSaveTemplate",{id:this._id,module:this._index,name:String(name)});},
-    remove:function () {this._set({remove:true});}
+    remove:function () {
+      this._set({remove:true});
+      // Numbers shift. Existing references follow their own output.
+      var modules = queueItem(this._id)._modules;
+      modules.splice(this._index, 1);
+      for (var i = this._index; i < modules.length; i++) if (modules[i]) modules[i]._index = i;
+      __lib.retire(this);
+    }
   };
   shared(OutputModule.prototype, OUTPUT_SETTINGS, "output");
   g.RenderQueue = RenderQueue;
@@ -1139,7 +1156,11 @@
   __lib.named(OMCollection.prototype, "OMCollection");
   // By item: what a script has called when its status changes.
   var watchers = {};
-  function queueItem(id) { return new RenderQueueItem(id); }
+  var entries = new Map();
+  function queueItem(id) {
+    if (!entries.has(id)) entries.set(id, new RenderQueueItem(id));
+    return entries.get(id);
+  }
   var queue = {
     get rendering() {return host("queueRunning");},
     render:function () {
