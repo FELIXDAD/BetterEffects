@@ -15,7 +15,7 @@ pub(crate) mod auto_reload;
 mod decoder;
 pub(crate) mod locate;
 mod recent;
-mod svg;
+pub(crate) mod svg;
 mod verify;
 pub(crate) use decoder::Decoder;
 pub use decoder::DecoderDialog;

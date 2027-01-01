@@ -48,6 +48,7 @@ mod expr;
 mod expr_menu;
 mod flowchart;
 pub mod fonts_used;
+mod footage_data;
 pub mod footage_panel;
 mod footage_status;
 mod frame_cost;

@@ -110,7 +110,7 @@ pub use meta::{
     MatrixCoefficients, MediaInfo, MediaKind, PixelAspect, SampleType, SequenceInfo,
     TransferFunction, VideoInfo,
 };
-pub use mp4::picture_size;
+pub use mp4::{picture_size, portable_movie};
 pub use orientation::Orientation;
 pub use sequence::{ImageSequence, ImageSequenceSource, detect_sequence};
 pub use source::{MediaError, MediaFormat, MediaFormats, MediaSource, OpenOptions, SequenceMode};

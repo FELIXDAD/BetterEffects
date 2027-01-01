@@ -12,6 +12,7 @@ pub mod area;
 pub mod extrude;
 pub(crate) mod fbx;
 mod gltf;
+pub use gltf::check_glb;
 pub mod motion;
 mod obj;
 pub mod shapes;

@@ -20,6 +20,19 @@ type Result<T> = std::result::Result<T, &'static str>;
 type Node<'a> = roxmltree::Node<'a, 'a>;
 type Style<'a> = HashMap<&'a str, &'a str>;
 
+pub(crate) fn check(bytes: &[u8]) -> std::result::Result<(), String> {
+    let mut skipped = BTreeSet::new();
+    parse(
+        std::str::from_utf8(bytes).map_err(|_| BAD)?,
+        "SVG",
+        &mut skipped,
+    )?;
+    if !skipped.is_empty() {
+        return Err(SKIP.into());
+    }
+    Ok(())
+}
+
 pub(super) fn import(cx: &mut PanelContext<'_>, paths: Vec<&PathBuf>) {
     let mut doc = AiDocument {
         name: "SVG".into(),
