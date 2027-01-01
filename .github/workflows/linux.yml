@@ -100,6 +100,8 @@ jobs:
             libxkbcommon-x11-0 fonts-noto-cjk desktop-file-utils shared-mime-info libglib2.0-bin ffmpeg xz-utils locales
           sudo locale-gen zh_CN.UTF-8
       - name: Install and start it
+        env:
+          BAE_CHECK_DECODER_FIRST: ${{ matrix.os == 'ubuntu-24.04' && 'website' || 'github' }}
         run: |
           packages="$(dirname "$(find package -name SHA256SUMS-linux.txt -print -quit)")"
           (cd "$packages" && sha256sum -c SHA256SUMS-linux.txt)

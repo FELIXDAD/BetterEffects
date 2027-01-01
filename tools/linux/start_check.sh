@@ -76,9 +76,14 @@ if compgen -G "$BAE_HOME/logs/crashes/crash-*" >/dev/null; then exit 1; fi
 echo "== an offline decoder, media, scripts, MCP and the CLI"
 archive=ffmpeg-n8.1.3-1018-g945159fc5b-linux64-lgpl-shared-8.1.tar.xz
 digest=179ac9ed630bb93420b17fd21a4c790cf32e10e6a171ea40decff096d103f727
-for site in https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45 https://rimlight.studio/bae/decoders; do
+github=https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45
+website=https://rimlight.studio/bae/decoders
+sites=("$github" "$website")
+if [[ "${BAE_CHECK_DECODER_FIRST:-}" == website ]]; then sites=("$website" "$github"); fi
+for site in "${sites[@]}"; do
   if curl -q --proto '=https' --proto-redir '=https' -fsSL --max-time 180 "$site/$archive" -o "$work/decoder.tar.xz" &&
      echo "$digest  $work/decoder.tar.xz" | sha256sum -c; then
+    printf 'Verified decoder from %s (%s bytes)\n' "$site" "$(stat -c %s "$work/decoder.tar.xz")"
     break
   fi
 done
