@@ -1,0 +1,46 @@
+name: Draw Agent Companions at fixed 60 Hz
+on:
+  push:
+    branches: [tmp/agents-frames-019-2]
+permissions:
+  contents: read
+jobs:
+  film:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      BAE_GPU_VALIDATION: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+      - name: Compile the development build with the temporary acceptance sequence
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+          cargo build --locked -p bae
+      - name: Run the real workbench with the published motion skin
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          python -m pip install --quiet --only-binary=:all: imageio-ffmpeg==0.6.0
+          curl --retry 2 -fsSL "https://raw.githubusercontent.com/FELIXDAD/BetterEffects/market-catalog/catalog.signed" -o "$RUNNER_TEMP/market"
+          grep -q '"sha256":"e5c9084edb2c68d5032a8c5034d55e8e1d509eaead5dfdf8d7c37c34315e866d","size":842730' "$RUNNER_TEMP/market"
+          python -u tools/ci/actor_frames.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: agent-companions-frames
+          path: ${{ runner.temp }}/companions/evidence
+          retention-days: 3
+          if-no-files-found: warn

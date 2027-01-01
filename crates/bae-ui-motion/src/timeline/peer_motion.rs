@@ -21,7 +21,7 @@ pub(crate) struct AgentEdits {
 
 impl AgentEdits {
     pub(super) fn active(&self) -> bool {
-        self.last.elapsed() < Duration::from_secs(3)
+        crate::presence::frame_time().saturating_duration_since(self.last) < Duration::from_secs(3)
     }
 }
 
@@ -29,7 +29,7 @@ impl crate::Session {
     /// Record one local agent dispatch on the UI thread, including reads
     /// that precede an edit. A quiet session needs no geometry collection.
     pub fn agent_batch(&mut self, before: u64, after: u64) {
-        let now = Instant::now();
+        let now = crate::presence::frame_time();
         let edits = self.agent_edits.get_or_insert_with(|| {
             Box::new(AgentEdits {
                 batches: Vec::new(),
@@ -181,6 +181,15 @@ impl Motion {
             row.velocity = [Vec2::ZERO; 2];
             target
         };
+        eprintln!(
+            "TRACE019 bar {} {:.4} {:.4} {:.4} {:.4} {:.4}",
+            path.as_str(),
+            shown.left(),
+            shown.right(),
+            target.left(),
+            target.right(),
+            shown.top()
+        );
         row.bar = Some(shown);
         shown
     }
@@ -228,6 +237,14 @@ impl Motion {
             }
             *ink = theme::lerp(*ink, edit.tint, edit.amount);
         }
+        eprintln!(
+            "TRACE019 key {} {} {:.4} {:.4} {:.4}",
+            key.path.as_str(),
+            index,
+            center.x,
+            target.x,
+            center.y
+        );
         row.keys.push(Key {
             index,
             shown: *center,

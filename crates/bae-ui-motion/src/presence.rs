@@ -17,6 +17,19 @@
 //! merges (CRDT); the marks and the notice only say so.
 
 use std::sync::Arc;
+thread_local! {
+    static FRAME_CLOCK: std::cell::Cell<std::time::Instant> = std::cell::Cell::new(std::time::Instant::now());
+}
+
+pub fn set_frame_time(frame: u32) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let zero = *START.get_or_init(std::time::Instant::now);
+    FRAME_CLOCK.set(zero + std::time::Duration::from_secs_f64(f64::from(frame) / 60.));
+}
+
+pub fn frame_time() -> std::time::Instant {
+    FRAME_CLOCK.get()
+}
 
 use bae_model::{PrimPath, PrimType, Stage};
 use bae_motion::query;
@@ -791,7 +804,7 @@ pub(crate) fn row_pointers(
         .collect();
     let id = egui::Id::new(("pointer_trail", cx.panel.0.as_str()));
     let mut trail: Trail = ui.ctx().data_mut(|d| d.remove_temp(id)).unwrap_or_default();
-    let now = std::time::Instant::now();
+    let now = frame_time();
     let (drawn, busy) = if targets.is_empty() || !bae_ui::pointers::actors_active() {
         trail.update(now, &targets)
     } else {
