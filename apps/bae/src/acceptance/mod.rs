@@ -77,6 +77,7 @@ mod preview_preferences;
 mod preview_properties;
 mod preview_switches;
 mod project_keys;
+mod project_memory;
 mod project_playback;
 mod project_preferences;
 mod quick_apply;

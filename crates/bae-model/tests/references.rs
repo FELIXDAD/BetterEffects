@@ -117,6 +117,21 @@ fn a_reading_copy_is_the_project_as_it_was() {
     assert_ne!(all(&s), before);
 }
 
+#[test]
+fn shared_readers_expire_on_edit_and_on_close() {
+    let reg = CommandRegistry::with_builtins();
+    let mut stage = scene(&reg);
+    let first = stage.shared_reading_copy();
+    assert!(Arc::ptr_eq(&first, &stage.shared_reading_copy()));
+    create(&reg, &mut stage, "/new", "Layer");
+    let next = stage.shared_reading_copy();
+    assert!(first.prim(&p("/new")).is_none());
+    assert!(next.prim(&p("/new")).is_some());
+    assert_eq!(Arc::strong_count(&first), 1);
+    drop(stage);
+    assert_eq!(Arc::strong_count(&next), 1);
+}
+
 /// [`Stage::prims_with`] finds what composing every prim finds: through
 /// references, in a sublayer above, and not what is only an `over`.
 #[test]

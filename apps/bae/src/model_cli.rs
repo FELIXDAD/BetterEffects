@@ -124,7 +124,7 @@ impl AppModule for ModelCliModule {
 fn size() -> CliSubcommand {
     CliSubcommand::new(
         "size",
-        "Report stored and uncompressed property bytes by type, including the ten largest items",
+        "Report anonymous counts and sizes for an AE project or stored and uncompressed property bytes for a BAE project",
     )
     .with_args(|cmd| {
         cmd.arg(
@@ -132,14 +132,20 @@ fn size() -> CliSubcommand {
                 .value_name("PROJECT")
                 .required(true)
                 .value_parser(clap::value_parser!(PathBuf))
-                .help("The saved project file (.bae or .baez)"),
+                .help("The saved project file (.bae, .baez or .aep)"),
         )
     })
     .with_run(|ctx| {
         let path = ctx.matches.get_one::<PathBuf>("project").expect("required");
-        let report = bae_sync::size::measure(path)
-            .ok_or_else(|| anyhow::anyhow!("{}", crate::i18n::tr("Could not open the project.")))?;
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        let failed = || anyhow::anyhow!("{}", crate::i18n::tr("Could not open the project."));
+        let json = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("aep")) {
+            let bytes = std::fs::read(path).map_err(|_| failed())?;
+            let report = bae_interop_ae::aep::Inventory::measure(&bytes).ok_or_else(failed)?;
+            serde_json::to_string_pretty(&report)?
+        } else {
+            serde_json::to_string_pretty(&bae_sync::size::measure(path).ok_or_else(failed)?)?
+        };
+        println!("{json}");
         Ok(ExitCode::SUCCESS)
     })
 }

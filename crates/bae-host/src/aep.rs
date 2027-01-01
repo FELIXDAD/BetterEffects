@@ -152,7 +152,8 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
     let bytes = std::fs::read(path).with_context(context)?;
     let input = bae_interop_ae::read_project_bytes(path, &bytes).with_context(context)?;
     let mut project = Project::new();
-    let report = bae_interop_ae::open_document_into(&input, path, &mut project.stage, effects)
+    let found = aep::FoundFootage::record(&input);
+    let report = bae_interop_ae::open_document_into(input, path, &mut project.stage, effects)
         .with_context(context)?;
     let mut model = export::export(&project.stage, &Default::default());
     // As it is saved again (`write_aep`): their files are there.
@@ -166,7 +167,7 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
         path: path.to_owned(),
         older: aep::older(&bytes),
         saved_25: None,
-        found: aep::FoundFootage::of(&input, &model),
+        found: found(&model),
         bytes,
         model,
     };

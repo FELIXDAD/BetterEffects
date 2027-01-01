@@ -4,8 +4,9 @@
 use super::{Picture, Slot, Spares};
 use bae_gpu::transfer::{self, ImageData, TextureRegion};
 use bae_gpu::{GpuContext, GpuError, viewport::ViewportTextureRegistry, wgpu};
+use bae_media::memory::PREVIEW_RELEASING as FREEING;
 use bae_render::{GpuImage, IRect, ImageAlpha, OutputTarget};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -13,13 +14,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// takes Windows milliseconds for each 4K frame, and a smaller budget drops
 /// a hundred at once, which stopped the window for 0.4 s.
 pub(super) struct Pixels(Option<Arc<ImageData>>);
-
-/// Bytes dropped and not given back yet.
-static FREEING: AtomicU64 = AtomicU64::new(0);
-
-pub(super) fn freeing() -> u64 {
-    FREEING.load(Ordering::Relaxed)
-}
 
 impl Pixels {
     fn new(image: ImageData) -> Self {

@@ -2,8 +2,8 @@
 
 use std::any::{Any, TypeId};
 use std::collections::VecDeque;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -107,6 +107,7 @@ const JOURNAL_CHANGES: usize = 4096;
 pub struct Stage {
     instance_id: u64,
     revision: u64,
+    shared_reader: OnceLock<Arc<Self>>,
     changes: OnceLock<VecDeque<(u64, StageEvent)>>,
     pub(crate) sublayers: FxHashMap<SublayerId, Sublayer>,
     /// Strongest first.
@@ -185,7 +186,20 @@ impl Stage {
     /// Notes that this stage, built from the mirrors of one that was at `revision` (and with the
     /// same projects attached), is what that one was.
     pub fn is_copy_of(&mut self, revision: u64) {
+        self.shared_reader.take();
         self.revision = revision;
+    }
+
+    /// Share a read-only mirror between consumers of the same revision.
+    /// Dropping or editing the source releases its reference. In-progress
+    /// transactions cannot be shared because they still have the old revision.
+    pub fn shared_reading_copy(&self) -> Arc<Self> {
+        if self.in_step {
+            return Arc::new(self.reading_copy());
+        }
+        self.shared_reader
+            .get_or_init(|| Arc::new(self.reading_copy()))
+            .clone()
     }
 
     /// Pin this composed stage, including linked projects. Call the returned
@@ -289,6 +303,7 @@ impl Stage {
         }
         let instance_id = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
         Ok(Stage {
+            shared_reader: OnceLock::new(),
             changes: OnceLock::new(),
             instance_id,
             revision: instance_id,
@@ -528,6 +543,7 @@ impl Stage {
                 }
             }
         }
+        self.shared_reader.take();
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
         for (_, f) in &mut self.subscribers {
             f(&event);

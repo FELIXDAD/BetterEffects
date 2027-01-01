@@ -97,7 +97,7 @@ pub(super) type Wanted = Latest<Job, Option<Made>>;
 
 pub(crate) struct Job {
     item: PrimPath,
-    stage: Box<dyn FnOnce() -> bae_model::Result<Stage> + Send>,
+    stage: Arc<Stage>,
     files: Arc<HashMap<PrimPath, PathBuf>>,
     library: Arc<MediaLibrary>,
     /// `None`: the picture there is still holds, or none is to be shown.
@@ -121,7 +121,7 @@ impl Job {
     ) -> Option<Self> {
         Some(Self {
             item: item.clone(),
-            stage: cx.stage.snapshot_reader(),
+            stage: cx.stage.shared_reading_copy(),
             files: files.files.clone(),
             library: crate::media_library::shared(cx.resources)?,
             renderer: match drawn {
@@ -147,10 +147,7 @@ pub(super) fn comp(
     if !wanted() {
         return None;
     }
-    let stage = (job.stage)().ok()?;
-    if !wanted() {
-        return None;
-    }
+    let stage = job.stage;
     let of = shown_in(&stage, &job.item);
     if of
         .iter()
@@ -451,7 +448,7 @@ pub(super) fn make(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
 }
 
 fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
-    let mut stage = (job.stage)().ok()?;
+    let stage = job.stage;
     if !wanted() {
         return None;
     }
@@ -494,9 +491,16 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
         (Some(Media::Solid(_) | Media::Data | Media::Placeholder), _) => None,
         (Some(_), _) if file.is_none() => None,
         (media, Some(renderer)) => {
-            let comp = match media {
-                None => Some(job.item.clone()),
-                Some(_) => comp_of(&mut stage, &job.item),
+            // Only a footage preview needs its own temporary composition.
+            // Build it here on the worker, never in the common mirror.
+            let mut footage;
+            let (stage, comp) = match media {
+                None => (&*stage, Some(job.item.clone())),
+                Some(_) => {
+                    footage = stage.reading_copy();
+                    let comp = comp_of(&mut footage, &job.item);
+                    (&footage, comp)
+                }
             };
             // Someone else may draw with it (a freeze takes minutes): later.
             let mut renderer = renderer.try_lock().ok()?;
@@ -512,7 +516,7 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
             evaluator.set_preview_files(job.files.clone());
             let drawn = comp.map(|comp| {
                 let evaluator = &mut evaluator;
-                frame(&mut renderer, evaluator, &stage, &comp, job.size, wanted)
+                frame(&mut renderer, evaluator, stage, &comp, job.size, wanted)
             });
             match drawn {
                 Some(Ok(image)) => Some(Picture::Image(image)),
@@ -581,6 +585,16 @@ fn comp_of(stage: &mut Stage, item: &PrimPath) -> Option<PrimPath> {
     let author = bae_model::AuthorId::new("user:thumbnail").ok()?;
     let mut commands = bae_model::CommandRegistry::with_builtins();
     bae_motion::register_commands(&mut commands);
+    // The source layers are mirrors. All temporary edits belong to a fresh
+    // sublayer with a real backing document, never to the mirror itself.
+    let id = (0..)
+        .map(|i| bae_model::SublayerId::new(&format!("thumbnail{i}")).unwrap())
+        .find(|id| stage.sublayer_sharing_files(id).is_none())?;
+    for command in ["sublayer.create", "sublayer.set_edit_target"] {
+        commands
+            .execute(stage, &author, command, json!({"id": id}))
+            .ok()?;
+    }
     let before: HashSet<PrimPath> = query::comps(stage).into_iter().collect();
     let made = commands.execute(stage, &author, "comp.create", comp);
     made.inspect_err(|e| tracing::debug!("no comp for a picture: {e}"))
@@ -694,6 +708,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn thumbnail_comp_writes_only_to_its_own_sublayer() {
+        let mut commands = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let imported = commands.execute(&mut stage, &author, "item.import", json!({
+            "files": [{"path":"test.mov", "attrs":{"width": Value::Int(640), "height": Value::Int(360)}}]
+        })).unwrap();
+        let item = PrimPath::new(imported.output["items"][0].as_str().unwrap()).unwrap();
+        let mut copy = stage.reading_copy();
+        let comp = comp_of(&mut copy, &item).unwrap();
+        assert!(query::comp_info(&copy, &comp).is_some());
+        assert_ne!(copy.edit_target(), stage.edit_target());
+        assert!(!stage.has_prim(&comp));
+        assert!(
+            copy.sublayer(stage.edit_target())
+                .unwrap()
+                .spec(&comp)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn a_composition_preview_uses_its_poster_and_survives_without_a_renderer() {
         // A default Linux build has no wgpu backend. CI enables bae-gpu/vulkan.
         if bae_gpu::wgpu::Instance::enabled_backend_features().is_empty()
@@ -735,7 +772,7 @@ mod tests {
         let store = super::super::store::Store::in_cache(dir.path()).unwrap();
         let job = |stage: &Stage, renderer| Job {
             item: item.clone(),
-            stage: stage.snapshot_reader(),
+            stage: Arc::new(stage.reading_copy()),
             files: Arc::default(),
             library: bae_import::own_library(),
             renderer,
@@ -812,7 +849,7 @@ mod tests {
             let item = PrimPath::new(made.output["items"][i].as_str().unwrap()).unwrap();
             let job = Job {
                 item: item.clone(),
-                stage: stage.snapshot_reader(),
+                stage: Arc::new(stage.reading_copy()),
                 files: Arc::new([(item, at(name))].into()),
                 library: library.clone(),
                 renderer: None,
