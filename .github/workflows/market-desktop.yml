@@ -1,0 +1,49 @@
+name: Docked market on a real Windows desktop
+on: { push: { branches: ['tmp/market019-desktop-c'] } }
+permissions: { contents: read, actions: read }
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  docked:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with:
+          name: market-programs
+          path: programs
+          run-id: 53163915968
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: market-bytes
+          path: receipts
+          run-id: 53163915968
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          ref: 9d18dd8dbc51755c2a9d9c3a86bcca523f5e5bca
+          path: catalog4
+          persist-credentials: false
+          sparse-checkout: |
+            pictures
+      - run: python -m pip install comtypes pillow
+      - name: Ensure Chinese fonts are present
+        shell: powershell
+        run: |
+          if (!(Test-Path "$env:WINDIR\Fonts\msyh.ttc")) {
+            Add-WindowsCapability -Online -Name 'Language.Fonts.Hans~~~und-HANS~0.0.1.0' | Out-String
+          }
+      - run: python -u tools/windows/narrow_desktop.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: market-desktop
+          path: |
+            proof/*.png
+            proof/*.json
+          retention-days: 7
+          if-no-files-found: warn
