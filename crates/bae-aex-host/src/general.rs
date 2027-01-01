@@ -28,6 +28,8 @@ pub enum Question {
     View(Vec<[u32; 4]>),
     /// A change to a host panel outside a custom control's event.
     Panel(crate::windows::Panel),
+    /// Layer id, current-time flag, scale and optionally channel index + requested sample type.
+    Channels(u32, bool, f64, Option<(usize, i32)>),
     /// Progress of a long command in the runner.
     Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
@@ -55,13 +57,20 @@ impl Question {
         match self {
             Question::Workspace(..) => Answer::Workspace(None),
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
-            Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+            Question::Channels(..)
+            | Question::View(_)
+            | Question::Progress(_)
+            | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
             Question::Offered => Answer::Noted,
             Question::Effects { .. } => Answer::Effects(Vec::new()),
         }
     }
 }
+
+/// A layer channel's name, semantic and sample type codes, component count and size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Channel(pub String, pub i32, pub i32, pub i32, pub [u32; 2]);
 
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,6 +81,8 @@ pub enum Answer {
     Tool(Option<u8>),
     /// Current display transform key and the corresponding converted batch.
     View(u64, Vec<[u32; 4]>),
+    /// Channel descriptions or one interleaved plane in a separate mapping.
+    Channels(Vec<Channel>, Option<bae_ipc::shm::ShmSpec>),
     /// The user asked this particular operation to stop.
     Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
@@ -162,7 +173,10 @@ impl General {
         match question {
             Question::Workspace(..) => Answer::Workspace(None),
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
-            Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+            Question::Channels(..)
+            | Question::View(_)
+            | Question::Progress(_)
+            | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
             }
