@@ -113,6 +113,29 @@ impl Desk {
     }
 }
 
+/// The interactive AE host has Array.indexOf. Like strict equality it
+/// compares the wrappers, even if loose equality compares the stream.
+#[test]
+fn property_identity_in_interactive_scripts() {
+    let mut desk = Desk::new(false);
+    let source = r#"
+        var c = app.project.items.addComp("C", 64, 64, 1, 1, 24);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1);
+        function check(a, b, same) {
+            if (!(a == b) || a != b || (a === b) !== same || [a].indexOf(b) !== (same ? 0 : -1))
+                throw Error("wrong identity for " + a.name);
+        }
+        check(c, app.project.itemByID(c.id), true);
+        check(l.source, l.source, true);
+        check(l, c.layer(1), true);
+        check(l.transform, l.transform, false);
+        check(l.opacity, l.opacity, false);
+        if ([l, c, l].indexOf(l, -2) !== 2) throw Error("wrong start");
+        1"#;
+    let result = desk.run(json!({"source": source, "interactive": true}));
+    assert_eq!(result.error, None);
+}
+
 /// As panels are written: all of it in a function's variables.
 const PANEL: &str = r#"(function (thisObj) {
     function build(host) {

@@ -177,6 +177,54 @@ fn collection_loops_ask_the_host_a_few_times_and_refresh_after_edits() {
     );
 }
 
+/// AE 26.2.1: a property read twice denotes the same stream but is a new
+/// wrapper. Renaming or moving it does not change the stream.
+#[test]
+fn property_identity_survives_renaming_and_reordering() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 100, 100, 1, 2, 25);
+        var l = c.layers.addSolid([1,1,1], "Card", 10, 10, 1), f = l.source;
+        var old = l.transform, p = old.property("ADBE Opacity"), other = c.layers.add(f);
+        var mask = l.mask.addProperty("ADBE Mask Atom"), path = mask.property(1);
+        var e = l.effect.addProperty("ADBE Gaussian Blur 2"), child = e.property(1);
+        var copy = l.effect.addProperty("ADBE Gaussian Blur 2");
+        function same(a, b) { return a == b && !(a != b) && a !== b; }
+        var result = [same(p, p.parentProperty.property(p.propertyIndex)), same(old, l.transform),
+                      same(mask, l.mask(1)), same(path, l.mask(1).property(1)), e != copy, child != copy.property(1),
+                      old != other.transform, p != other.opacity, p != l.position, {} != {}];
+        l.name = "Renamed"; l.moveToBeginning(); e.name = "Dial"; e.moveTo(2);
+        var folder = app.project.items.addFolder("Folder");
+        f.parentFolder = folder; f.name = "Source"; c.name = "Parent";
+        result.concat([l === c.layer(1), f === l.source, c === app.project.itemByID(c.id),
+                       same(e, l.effect("Dial")), same(child, l.effect(2).property(1)),
+                       same(p, c.layer(1).opacity), same(old, c.layer(1).transform)])
+    "#);
+    assert_eq!(out, json!(vec![true; 17]));
+}
+
+#[test]
+fn property_identity_loop_needs_no_host_queries() {
+    let out = Fx::new().ok(r#"
+        var c = app.project.items.addComp("C", 64, 64, 1, 1, 24), l = c.layers.addNull();
+        var a = l.opacity, b = l.transform.property(a.propertyIndex), x = l.transform, y = l.transform;
+        var bridge = typeof __hostValue === "function" ? "__hostValue" : "__host", host = $.global[bridge], calls = 0;
+        $.global[bridge] = function(k, args) { calls++; return host(k, args); };
+        function time(one, two) {
+            var t = $.hiresTimer, found;
+            for (var i = 0; i < 10000; ++i) found = one == two;
+            return [$.hiresTimer, found];
+        }
+        var p = time(a, b), group = time(x, y), ordinary = time({}, {});
+        $.global[bridge] = host;
+        [p, group, ordinary, calls]
+    "#);
+    eprintln!("10,000 comparisons in us (property, group, plain, calls): {out}");
+    assert_eq!(out[3], 0.0);
+    assert_eq!(out[2][1], false);
+    assert_eq!(out[1][1], true);
+    assert_eq!(out[0][1], true);
+}
+
 /// A script asks where the controls of its window are and how large (AE 26.2.1): there is no size
 /// before the first layout, one that is set holds, `notify` clicks as a user does.
 #[test]
