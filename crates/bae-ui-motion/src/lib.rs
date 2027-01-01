@@ -127,10 +127,12 @@ mod tracker;
 #[cfg(windows)]
 pub use tracker::prepare_distribution;
 pub use tracker::{alone as alone_for_tracking, project_opened as end_tracking};
+pub mod transmit;
 mod viewer;
 mod vr_editor;
 pub mod why;
 mod workspaces;
+mod zoom_input;
 
 use bae_app::{AppBuilder, AppModule};
 use bae_ui::{ActionHandler, ActionInfo, KeymapBindings, MenuItemSpec, PanelKind, tr};

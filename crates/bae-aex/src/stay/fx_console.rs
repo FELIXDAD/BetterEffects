@@ -265,6 +265,12 @@ mod tests {
         assert_eq!(keys(chosen(1, &none)), is([0, 1, 0, 0], "Space"));
         assert_eq!(keys(chosen(2, &none)), is([1, 0, 0, 0], "Tab"));
         assert_eq!(keys(chosen(3, &none)), is([0, 1, 0, 0], "Tab"));
+        let slash = if cfg!(windows) { 0xbf } else { 44 };
+        let keypad = if cfg!(windows) { 0x61 } else { 83 };
+        for (code, key) in [(slash, "Slash"), (keypad, "Pad1")] {
+            let custom = [(KEY, code), (CTRL, 1), (SHIFT, 1)];
+            assert_eq!(keys(chosen(4, &custom)), is([1, 1, 0, 0], key));
+        }
         let g = keys::number("G").unwrap();
         let own = [(KEY, g), (CTRL, 1), (ALT, 1), (SHIFT, 0), (COMMAND, 0)];
         assert_eq!(keys(chosen(4, &own)), is([1, 0, 1, 0], "G"));

@@ -242,6 +242,17 @@ impl Updates {
         self.next_look
     }
 
+    /// A teammate supplies only a release number. Keep the installation's
+    /// own sources, signed packages, restart checks and replacement prompt.
+    pub(crate) fn offer_team_release(&mut self, version: &str) -> bool {
+        if self.news.is_some() || self.place.is_err() || !self.updater.offer_release(version) {
+            return false;
+        }
+        self.asked = true;
+        self.closed = None;
+        true
+    }
+
     /// The user wants to know.
     pub fn check(&mut self) {
         self.asked = true;
@@ -780,7 +791,7 @@ mod tests {
 
     use super::*;
 
-    const NEW: Version = Version(0, 2, 7);
+    const NEW: Version = Version::new(0, 2, 7);
 
     struct Shown {
         updates: Updates,

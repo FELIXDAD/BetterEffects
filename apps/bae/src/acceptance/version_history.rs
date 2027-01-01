@@ -467,3 +467,63 @@ fn one_conflict_keeps_the_other_side_in_the_merge_dialog() {
     settle(&mut h);
     assert_eq!(name_of(&h, &comp), "Main cut");
 }
+
+#[test]
+fn teams_open_the_manual_connection_dialog() {
+    let mut h = gui();
+    assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+    settle(&mut h);
+    assert!(find_text(&h, "Teams").is_some());
+    let button = find_text(&h, "Connect Manually...").expect("manual connection");
+    click_at(&mut h, button.center());
+    settle(&mut h);
+    for label in [
+        "Connect Manually",
+        "Address:",
+        "Project:",
+        "Token:",
+        "Shared Folder...",
+    ] {
+        assert!(find_text(&h, label).is_some(), "no {label}");
+    }
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert!(find_text(&h, "Connect Manually").is_none());
+}
+
+#[test]
+fn team_invitation_review_requires_an_explicit_click() {
+    let mut h = gui();
+    assert!(h.state_mut().menu("shell.file.collaborate.teams"));
+    settle(&mut h);
+    let paste = find_text(&h, "Paste Invitation...").expect("paste button");
+    click_at(&mut h, paste.center());
+    settle(&mut h);
+    let field = find_text(&h, "Invitation link or six-digit code").expect("link entry");
+    let link = format!(
+        "https://rimlight.studio/join#v=1&project=film&fp={}&ticket={}&via=studio.test:443",
+        "a".repeat(64),
+        "b".repeat(64)
+    );
+    assert!(bae_platform::invitation::Invitation::parse(&link).is_some());
+    send(&mut h, Event::Paste(link));
+    settle(&mut h);
+    assert!(find_text(&h, "Invitation link or six-digit code").is_none());
+    // The workspace switcher also has a Review button above the dialog.
+    let review = find_texts(&h, |t| t == "Review")
+        .into_iter()
+        .find(|r| r.top() >= field.bottom())
+        .expect("review button below the invitation field");
+    click_at(&mut h, review.center());
+    settle(&mut h);
+    assert!(find_text(&h, "studio.test:443").is_some());
+    assert!(find_text(&h, "film").is_some());
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    assert!(find_text(&h, "Join").is_some());
+    assert!(find_text(&h, "Connecting…").is_none());
+    assert!(h.state().doc.sharing().is_none());
+    key(&mut h, Modifiers::NONE, Key::Escape);
+    settle(&mut h);
+    assert!(find_text(&h, "Join Project").is_none());
+}

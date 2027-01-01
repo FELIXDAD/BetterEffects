@@ -6708,6 +6708,39 @@ fn mask_parameters_at_their_default_pick_the_effects_default_mask() {
     assert_fresh_aep_round_trip("t35");
 }
 
+/// A layer control distinguishes an omitted source (use the default) from
+/// explicitly choosing None. This applies to every effect, including Caustics.
+#[test]
+fn explicit_no_layer_is_valid_only_for_a_layer_control() {
+    use bae_interop_ae::param_value;
+    let none = Value::String(String::new());
+    let layer = Value::PrimRef(PrimPath::new("/comp/layers/L").unwrap());
+    for valid in [&none, &layer] {
+        assert_eq!(param_value(&ParamKind::Layer, valid).as_ref(), Some(valid));
+    }
+    for bad in [
+        Value::String(" ".into()),
+        Value::String("L".into()),
+        Value::Int(0),
+    ] {
+        assert_eq!(param_value(&ParamKind::Layer, &bad), None);
+    }
+    assert_eq!(param_value(&ParamKind::Path, &none), None);
+    assert_eq!(param_value(&ParamKind::Checkbox, &none), None);
+
+    // AE's Set Matte in t36 is explicitly set to None instead of the host layer.
+    let mut r = Run::new();
+    let report = import_aep(&mut r, "t36");
+    let at = format!("{}/layers/controls/effects/matte", report.comps[0]);
+    assert_eq!(r.value(&at, "param:0001"), Some(none));
+    assert!(
+        !report
+            .of(EntryKind::Property)
+            .any(|e| e.what.contains("Take Matte From Layer")),
+        "{report:?}"
+    );
+}
+
 /// build_t36.jsx: AE does not write effect parameters left at their default.
 /// They come in at the value the project's own definition gives, points on
 /// the layer, a layer parameter on the effect's own layer (None where the

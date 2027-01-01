@@ -5,7 +5,7 @@
 
 use bae_model::{PrimTree, Value};
 
-use super::path_names::{body_end, without};
+use super::path_names::{body_end, list_range};
 use super::write::string;
 use crate::Interchange;
 
@@ -39,8 +39,15 @@ const USUAL: [&str; 17] = [
 
 /// The packet of `file`, if something in it is not After Effects' own.
 fn read(file: &[u8]) -> Option<String> {
-    let file = without(file.to_vec());
-    let packet = std::str::from_utf8(&file[body_end(&file)?..]).ok()?;
+    // A project may be hundreds of MiB. Only the trailer can contain XMP.
+    let packet = std::str::from_utf8(&file[body_end(file)?..]).ok()?;
+    let stripped;
+    let packet = if let Some((start, end)) = list_range(packet) {
+        stripped = [&packet[..start], &packet[end..]].concat();
+        &stripped
+    } else {
+        packet
+    };
     let packet = packet.trim_end_matches('\0');
     let mut spaces = packet.split(" xmlns:").skip(1).filter_map(|s| {
         let quoted = s.split_once('=')?.1;
@@ -88,6 +95,11 @@ mod tests {
         assert_eq!(read(&file("")), None);
         assert_eq!(read(b"RIFX"), None);
         let script = ae.replace("@@", " xmlns:my=\"http://example.com/my/\"");
+        let with_paths = script.replace(
+            "<xmp:CreatorTool>",
+            "<bae:paths>[]</bae:paths><xmp:CreatorTool>",
+        );
+        assert_eq!(read(&file(&with_paths)), Some(script.clone()));
         assert_eq!(read(&file(&script)), Some(script));
     }
 }

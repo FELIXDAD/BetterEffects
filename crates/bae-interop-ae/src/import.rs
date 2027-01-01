@@ -97,7 +97,7 @@ pub fn plan_import(
         &Destination::of(stage),
         effects,
         options,
-        &mut Inputs::default(),
+        &mut Inputs::for_stage(stage),
     )
 }
 
@@ -134,8 +134,18 @@ impl Destination {
 pub(crate) struct Inputs {
     pub files: Option<Vec<Option<bae_model::asset::AssetFile>>>,
     tables: HashMap<String, Result<String, String>>,
+    saved: std::sync::Arc<bae_model::effect::stabilizer::saved::Cache>,
     styles: HashMap<PrimPath, BTreeMap<u32, Value>>,
     luts: HashMap<String, Option<AttrSpec>>,
+}
+
+impl Inputs {
+    pub(crate) fn for_stage(stage: &Stage) -> Self {
+        Self {
+            saved: stage.saved_stabilization().clone(),
+            ..Self::default()
+        }
+    }
 }
 
 pub(crate) fn plan_for(
@@ -177,6 +187,7 @@ pub(crate) fn plan_for(
         file,
         psd_layers: HashMap::new(),
         psd: None,
+        saved: &inputs.saved,
         styles: &mut inputs.styles,
         luts: &mut inputs.luts,
         effects,
@@ -405,13 +416,14 @@ pub fn open_project_into(
     effects: EffectLookup<'_>,
 ) -> Result<ImportReport, crate::Error> {
     let doc = crate::read_project(file)?;
-    open_document_into(&doc, file, stage, effects)
+    open_document_into(doc, file, stage, effects)
 }
 
 /// Open an already decoded project so the caller can retain the same source
 /// bytes for incremental saves without a second read of a changing file.
+/// Pass it by value to release the decoded trees before populating the stage.
 pub fn open_document_into(
-    doc: &Interchange,
+    doc: impl std::borrow::Borrow<Interchange>,
     file: &Path,
     stage: &mut Stage,
     effects: EffectLookup<'_>,
@@ -426,7 +438,8 @@ pub fn open_document_into(
         settings,
         definitions,
         ..
-    } = plan_import(doc, file, stage, effects, &options)?;
+    } = plan_import(doc.borrow(), file, stage, effects, &options)?;
+    drop(doc);
     let root = PrimPath::root();
     stage.transact(
         &bae_model::AuthorId::system(),
@@ -568,6 +581,7 @@ impl LayerClock {
 }
 
 struct Importer<'a> {
+    saved: &'a bae_model::effect::stabilizer::saved::Cache,
     doc: &'a Interchange,
     /// The file it is from.
     file: &'a Path,
@@ -836,6 +850,25 @@ impl Importer<'_> {
         }
         if let Some(m) = &effect {
             crate::aep::arbitrary_map::show(m, &mut attrs);
+            use bae_model::effect::{
+                STATE_ATTR,
+                stabilizer::{MATCH_NAME, saved},
+            };
+            // Both Open Project and Import Project prepare this on a worker.
+            if m == MATCH_NAME
+                && let Some(state) = attrs.get(STATE_ATTR).and_then(|a| a.value.as_ref())
+                && self.saved.frame(state, bae_model::Time::ZERO).is_some()
+            {
+                let smooth = attrs
+                    .get("param:0020")
+                    .and_then(|a| a.value.as_ref())
+                    .and_then(Value::as_f64)
+                    .unwrap_or(50.);
+                attrs.insert(
+                    saved::ORIGINAL.into(),
+                    AttrSpec::with_value(Value::Float(smooth)),
+                );
+            }
             self.report.counts.effects += 1;
             if def.is_none() && bae_model::effect::left_out(m).is_none() {
                 self.report.add(
@@ -1540,6 +1573,8 @@ pub fn param_value(kind: &ParamKind, v: &Value) -> Option<Value> {
     }
     let n = v.as_f64();
     Some(match (kind, v) {
+        // Explicit None overrides an effect's default reference to its own layer.
+        (ParamKind::Layer, Value::String(s)) if s.is_empty() => v.clone(),
         (ParamKind::Checkbox, _) => Value::Bool(n? != 0.0),
         (ParamKind::Popup { .. }, _) | (ParamKind::Slider { integer: true, .. }, _) => {
             Value::Int(n?.round() as i64)

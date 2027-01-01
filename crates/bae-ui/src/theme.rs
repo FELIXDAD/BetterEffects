@@ -858,6 +858,50 @@ fn find_system_ui_fonts() -> Found {
     fonts
 }
 
+#[cfg(target_os = "linux")]
+fn desktop_font() -> Option<String> {
+    // GTK uses a Pango description, KDE a comma-delimited QFont.
+    fn family(text: &str) -> Option<String> {
+        let name = text.trim().trim_matches(['\'', '"']);
+        let name = name.split(',').next()?.trim();
+        let name = match name.rsplit_once(' ') {
+            Some((name, size)) if size.parse::<f32>().is_ok() => name.trim_end(),
+            _ => name,
+        };
+        (!name.is_empty()).then(|| name.to_owned())
+    }
+
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase();
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|d| d.join(".config")));
+    let setting = |file: &str, key: &str| {
+        let contents = std::fs::read_to_string(config.as_ref()?.join(file)).ok()?;
+        contents.lines().find_map(|line| {
+            let (field, value) = line.split_once('=')?;
+            (field.trim() == key).then(|| family(value)).flatten()
+        })
+    };
+    if desktop.contains("kde")
+        && let Some(name) = setting("kdeglobals", "font")
+    {
+        return Some(name);
+    }
+    if (desktop.contains("gnome") || desktop.contains("unity"))
+        && let Ok(result) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "font-name"])
+            .output()
+        && result.status.success()
+        && let Some(name) = family(&String::from_utf8_lossy(&result.stdout))
+    {
+        return Some(name);
+    }
+    setting("gtk-4.0/settings.ini", "gtk-font-name")
+        .or_else(|| setting("gtk-3.0/settings.ini", "gtk-font-name"))
+}
+
 fn find_system_ui_fonts_uncached() -> Found {
     use fontique::{
         Collection, CollectionOptions, FallbackKey, FamilyId, GenericFamily, Language, Script,
@@ -884,12 +928,36 @@ fn find_system_ui_fonts_uncached() -> Found {
         .first()
         .copied()
         .or_else(|| named(&mut collection, &["SF Pro", "Helvetica Neue", "Segoe UI"]));
+    #[cfg(target_os = "linux")]
+    let ui = desktop_font()
+        .and_then(|family| named(&mut collection, &[&family]))
+        .or_else(|| {
+            named(
+                &mut collection,
+                &["Inter", "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans"],
+            )
+        })
+        .or(ui);
     let cjk = cjk.first().copied().or_else(|| {
         named(
             &mut collection,
             &["PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei"],
         )
     });
+    #[cfg(target_os = "linux")]
+    let cjk = named(
+        &mut collection,
+        &[
+            "Noto Sans CJK SC",
+            "Noto Sans SC",
+            "Source Han Sans SC",
+            "Source Han Sans CN",
+            "思源黑体",
+            "WenQuanYi Micro Hei",
+            "WenQuanYi Zen Hei",
+        ],
+    )
+    .or(cjk);
     let ja_locale = Language::parse("ja").ok();
     let japanese: Vec<FamilyId> = collection
         .fallback_families(FallbackKey::new(
@@ -958,6 +1026,9 @@ fn find_system_ui_fonts_uncached() -> Found {
     // static Semibold / Bold face (Segoe UI Semibold, PingFang SC Semibold,
     // Hiragino Sans GB W6, Microsoft YaHei UI Bold), or the variable font at
     // wght 600 (SF Pro). The Chinese fallback may lack one (Heiti SC).
+    #[cfg(target_os = "linux")]
+    let bold_cjk = cjk;
+    #[cfg(not(target_os = "linux"))]
     let bold_cjk = named(
         &mut collection,
         &[
@@ -1178,6 +1249,10 @@ fn ui_fonts(faces: &[SystemFont]) -> FontDefinitions {
             data.tweak.y_offset_factor = latin_origin / metrics::FONT_SIZE;
             data.baseline_shift_factor = font.y_offset_factor - data.tweak.y_offset_factor;
         }
+        #[cfg(windows)]
+        if matches!(font.name, CJK_TEXT | BOLD_CJK) {
+            data.snap_small_glyphs = true;
+        }
         if let Some(w) = font.weight {
             data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", w)]);
         }
@@ -1278,7 +1353,12 @@ pub fn apply(ctx: &Context) {
     });
 }
 
-#[cfg(all(test, any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::mixed_label;
+
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
 mod tests;
 
 #[cfg(test)]

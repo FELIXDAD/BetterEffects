@@ -666,6 +666,8 @@ pub struct Session {
     pub(crate) loading_lut: Option<crate::effects::lut::Load>,
     /// Automatically key animatable UI value edits.
     pub auto_key: bool,
+    /// The timeline's Live Update switch also governs new masks in the viewer.
+    pub(crate) defer_mask_preview: bool,
     /// A live drag on the time ruler, distinct from a property scrub.
     pub(crate) dragging_time: bool,
     pub(crate) held_viewer_time: Option<(PrimPath, Time)>,
@@ -1044,6 +1046,7 @@ impl Session {
             locating: _,
             loading_lut: _,
             auto_key: _,
+            defer_mask_preview: _,
             dragging_time: _,
             held_viewer_time: _,
             follow_view: _,
@@ -1544,6 +1547,33 @@ impl Session {
         self.selected_keys.clear();
         self.selected_props.clear();
         self.selected_effects = effects;
+    }
+
+    /// AE highlights the parent effect of a selected parameter. Keep this
+    /// separate from selecting the entire effect for Copy and Delete.
+    pub(crate) fn parameter_effects(&self) -> impl Iterator<Item = &PrimPath> {
+        self.selected_props
+            .iter()
+            .filter_map(|(path, attr)| attr.starts_with("param:").then_some(path))
+    }
+
+    /// Scrubbing a point or activating its picker targets that property.
+    pub(crate) fn select_effect_point(&mut self, effect: &PrimPath, attr: &str) {
+        // A selected property may already be part of a multi-property edit.
+        if self
+            .selected_props
+            .iter()
+            .any(|(p, a)| p == effect && a == attr)
+        {
+            return;
+        }
+        if let Some(layer) = bae_motion::effect::layer_of_effect(effect)
+            && !self.selected_layers.contains(&layer)
+        {
+            self.selected_layers = vec![layer];
+        }
+        self.select_effects(Vec::new());
+        self.selected_props.push((effect.clone(), attr.to_owned()));
     }
 
     /// What a control in the header of `effect` acts on: every selected effect when it is

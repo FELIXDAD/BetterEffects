@@ -2,6 +2,26 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn video_devices_survive_a_restart_and_switching_output_off() {
+    let mut p = Preferences::default();
+    assert!(!p.bool(keys::TRANSMIT));
+    assert!(p.bool(keys::TRANSMIT_BACKGROUND));
+    assert!(p.video_devices().next().is_none());
+    p.set(keys::TRANSMIT, true);
+    for id in ["one", "two", "one"] {
+        p.set_video_device(id, true);
+    }
+    p.set(keys::TRANSMIT, false);
+    let (mut p, fixed) = Preferences::from_json(&p.to_json());
+    assert!(fixed.is_empty());
+    assert_eq!(p.video_devices().collect::<Vec<_>>(), ["one", "two"]);
+    p.set_video_device("two", false);
+    assert_eq!(p.video_devices().next(), Some("one"));
+    p.set_video_device("one", false);
+    assert_eq!(p, Preferences::default());
+}
+
+#[test]
 fn startup_choices_can_be_reopened_after_the_notice_is_gone() {
     let folders = PAGES.iter().find(|p| p.id == "folders").unwrap();
     assert!(

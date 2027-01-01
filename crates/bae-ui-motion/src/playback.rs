@@ -15,6 +15,7 @@ use bae_gpu::{
     viewport::{ViewportTextureId, ViewportTextureRegistry},
     wgpu,
 };
+use bae_media::memory::{PreviewLimit, preview_limit};
 use bae_model::{FrameRate, PrimPath, Stage, Time, TimeRange};
 use bae_render::cache::{FrameCache, FrameKey};
 use bae_render::{AnimEvaluator, IRect, OutputTarget, RenderPurpose};
@@ -280,6 +281,7 @@ impl Spares {
 
     fn give(&mut self, target: OutputTarget) {
         if self.targets.len() < MAX_SPARES
+            && preview_limit() < PreviewLimit::SmallParts
             && self.fits(&target)
             && let Some(charge) =
                 bae_render::cache::RetainedGpuBytes::claim(self.bytes(target.size()))
@@ -314,7 +316,7 @@ impl Spares {
         bae_render::cache::RetainedGpuBytes,
     )> {
         let size = self.size?;
-        if self.targets.len() >= PREALLOC_SPARES {
+        if self.targets.len() >= PREALLOC_SPARES || preview_limit() != PreviewLimit::Normal {
             return None;
         }
         let charge = bae_render::cache::RetainedGpuBytes::claim(self.bytes(size))?;
@@ -326,7 +328,10 @@ impl Spares {
         let ready = Instant::now()
             .checked_sub(REUSE_AFTER)
             .unwrap_or_else(Instant::now);
-        if self.targets.len() < MAX_SPARES && self.fits(&target) {
+        if self.targets.len() < MAX_SPARES
+            && preview_limit() < PreviewLimit::SmallParts
+            && self.fits(&target)
+        {
             self.targets.push_back((ready, target, charge));
         }
     }
@@ -397,7 +402,7 @@ impl Demand {
     /// The times to look at for what playback shows within a second of
     /// `time` ([`landmarks`]).
     fn soon(&self, time: Time) -> Vec<Time> {
-        if self.stands_still() {
+        if self.stands_still() || preview_limit() >= PreviewLimit::OneFrame {
             return Vec::new();
         }
         let frame = |t| self.rate.time_to_frame(t);
@@ -955,13 +960,24 @@ impl Mailbox {
             || self.uploading.contains(&time)
     }
 
+    fn has_room(&self, limit: PreviewLimit) -> bool {
+        self.queued.len()
+            < if limit >= PreviewLimit::OneFrame {
+                1
+            } else {
+                DEPTH
+            }
+    }
+
     /// The next frame to draw, in the order they are played; with [`DEPTH`]
     /// of them on their way, the next to prepare for later.
-    fn next_frame(&mut self) -> Work {
-        if self.queued.len() < DEPTH {
+    fn next_frame(&mut self, limit: PreviewLimit) -> Work {
+        // Changing the number of evaluation lanes alone still leaves DEPTH
+        // full frames in the GPU and readback queues.
+        if self.has_room(limit) {
             return self.next_wanted(false);
         }
-        if self.lanes < 2 || self.ahead.len() >= self.lanes {
+        if limit >= PreviewLimit::OneFrame || self.lanes < 2 || self.ahead.len() >= self.lanes {
             return Work::Wait;
         }
         match self.next_wanted(true) {
@@ -1016,7 +1032,7 @@ impl Mailbox {
         let Some(plan) = d.idle else {
             return self.next_missing(false);
         };
-        if d.idle_allowance == 0 {
+        if d.idle_allowance == 0 || preview_limit() != PreviewLimit::Normal {
             return Work::Wait;
         }
         let stats = self.cache.ram.stats();
@@ -3414,7 +3430,7 @@ fn memory_sample(reserve: u64) -> (MemorySample, Option<u64>) {
     static SAID: Mutex<Option<SystemSaid>> = Mutex::new(None);
     // Those being given back too: they are not other programs' memory.
     let ram = bae_media::memory::preview_ram();
-    let cached = ram.bytes() + bae_media::pictures::bytes() + ram::freeing();
+    let cached = bae_media::memory::cached_preview_bytes();
     let helpers = bae_platform::memory::helpers();
     let free = bae_platform::memory::available_bytes();
     let mut said = SAID.lock().unwrap();
@@ -3616,6 +3632,19 @@ fn ram_budget_now(shared: &Shared, reserved_gb: i64, explicit: bool) -> u64 {
         pressure,
         Instant::now(),
     );
+    // Resident pages of drivers and other processes are invisible to the
+    // frame cache. Give back the missing headroom even on a discrete GPU.
+    let budget = match free {
+        Some(free) if preview_limit() != PreviewLimit::Normal => {
+            let reserve = bae_media::memory::preview_headroom(installed) + (512 << 20);
+            budget.min(
+                (sample.cached + free)
+                    .saturating_sub(reserve)
+                    .max(RAM_FLOOR),
+            )
+        }
+        _ => budget,
+    };
     static AWAY: Mutex<Away> = Mutex::new(Away(None));
     // (Tests are never behind.)
     let here = cfg!(test)
@@ -3889,6 +3918,25 @@ const RAM_FLOOR: u64 = 512 << 20;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_frame_applies_to_the_queue_even_before_the_lanes_retire() {
+        use super::{DEPTH, Mailbox, PreviewLimit::*, Time, Work};
+        let mut mailbox = Mailbox {
+            lanes: 3,
+            ..Default::default()
+        };
+        assert!(mailbox.has_room(SmallParts));
+        mailbox.queued.push(Time::ZERO);
+        assert!(mailbox.has_room(Normal));
+        assert!(mailbox.has_room(NoIdle));
+        assert!(!mailbox.has_room(OneFrame));
+        assert!(matches!(mailbox.next_frame(OneFrame), Work::Wait));
+        mailbox.queued.resize(DEPTH, Time::ZERO);
+        assert!(!mailbox.has_room(Normal));
+        mailbox.queued.clear();
+        assert!(mailbox.has_room(OneFrame));
+    }
+
     #[test]
     fn the_frames_playback_needs_last_go_first_either_way() {
         use super::{FrameRate, PlayOrder, TimeRange};

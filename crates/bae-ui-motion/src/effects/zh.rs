@@ -126,6 +126,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Swap Colors", "交换颜色"),
     ("Missing effect", "缺失效果"),
+    #[cfg(target_os = "linux")]
+    (
+        "Linux cannot run AE plug-ins. The effect and its settings are preserved.",
+        "Linux 无法运行 AE 插件，已保留效果和参数。",
+    ),
     (
         "Why: see Preferences > Plug-in & Script Folders",
         "原因见“首选项 > 插件和脚本文件夹”",
@@ -162,6 +167,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Alphabetical", "按字母顺序"),
     ("Explorer Folders", "资源管理器文件夹"),
     ("Finder Folders", "查找程序文件夹"),
+    #[cfg(not(any(target_os = "macos", windows)))]
+    ("Folders", "文件夹"),
     ("Category", "类别"),
     ("Version", "版本"),
     ("Effect Manager", "效果管理器"),

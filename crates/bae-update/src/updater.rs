@@ -377,6 +377,21 @@ impl Updater {
         )
     }
 
+    /// Offer an explicitly requested release through the usual confirmation
+    /// and signed package flow. A remote version must not start a download,
+    /// select a URL, replace a custom build or displace a pending update.
+    pub fn offer_release(&self, requested: &str) -> bool {
+        let Some(version) = Version::parse(requested) else {
+            return false;
+        };
+        if version <= self.product.version || version.to_string() != requested || self.busy() {
+            return false;
+        }
+        self.official.store(false, Ordering::Relaxed);
+        self.set(Status::Found(version));
+        true
+    }
+
     /// Looks for a new version. When the user `asked`, they hear also that there is none or
     /// that it cannot be told; otherwise only the log does. `install`: it is downloaded at
     /// once, without asking.
@@ -557,7 +572,7 @@ mod tests {
         for n in 0..=100 {
             updater.set_at(
                 Status::Downloading {
-                    version: Version(0, 2, 17),
+                    version: Version::new(0, 2, 17),
                     progress: Progress {
                         bytes: n * 100,
                         per_second: n * 1000,
@@ -569,5 +584,46 @@ mod tests {
             );
         }
         assert!((10..=12).contains(&count.load(Ordering::Relaxed)));
+    }
+}
+
+#[cfg(test)]
+mod team_versions {
+    use super::*;
+
+    #[test]
+    fn a_team_offers_its_exact_release_without_downloading_or_downgrading() {
+        let folder = tempfile::tempdir().unwrap();
+        let dirs = bae_platform::AppDirs::under_root(folder.path());
+        let build = Product::bae("0.2.18");
+        let updater = Updater::new(build, folder.path().join("bae"), &dirs, || {});
+        let next = Version(0, 2, 19);
+        let latest = Version(0, 2, 20);
+        for invalid in [
+            "0.2.17",
+            "0.2.18",
+            "0.2.19-rc1",
+            "00.2.19",
+            "0.2.19/file",
+            "latest",
+        ] {
+            assert!(!updater.offer_release(invalid));
+            assert_eq!(updater.status(), Status::Idle);
+        }
+        updater.set(Status::Found(latest));
+        updater.official.store(true, Ordering::Relaxed);
+        assert!(updater.offer_release("0.2.19"));
+        assert_eq!(updater.status(), Status::Found(next));
+        assert!(!updater.official.load(Ordering::Relaxed));
+        for busy in [
+            Status::Looking,
+            Status::Checking(latest),
+            Status::Ready(latest),
+        ] {
+            updater.set(busy.clone());
+            assert!(!updater.offer_release("0.2.19"));
+            assert_eq!(updater.status(), busy);
+        }
+        assert!(!dirs.cache.join("updates").exists());
     }
 }

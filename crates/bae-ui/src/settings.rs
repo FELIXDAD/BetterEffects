@@ -31,6 +31,7 @@ use crate::widgets;
 
 /// Action id that opens the dialog; parameter `{"page": "<page id>"}`.
 pub const ACTION: &str = "app.settings";
+pub const TRANSMIT_ACTION: &str = "motion.view.mercury_transmit";
 
 /// The window's content in points, inside its title bar and margins (AE 26.2.1
 /// on macOS: a 932 × 829 window).
@@ -86,6 +87,10 @@ pub fn register(app: &mut bae_app::AppBuilder) {
         .collect();
     crate::i18n::register(&new);
     crate::i18n::register_table!(&[
+        ("Toggle Mercury Transmit", "切换 Mercury Transmit"),
+        ("No second display", "没有第二块屏幕"),
+        ("Main window", "主窗口"),
+        ("Monitor", "显示器"),
         ("System Default", "系统默认值"),
         ("Output device unavailable", "输出设备不可用"),
         ("Current device buffer", "当前设备缓冲区"),
@@ -96,6 +101,11 @@ pub fn register(app: &mut bae_app::AppBuilder) {
     if !actions.snapshot().contains(ACTION) {
         let _ = actions.register(owner.clone(), ACTION, crate::ActionInfo::new(title()));
     }
+    let _ = actions.register(
+        owner.clone(),
+        TRANSMIT_ACTION,
+        crate::ActionInfo::new("Toggle Mercury Transmit"),
+    );
     // One named variant per page ("Preferences: Project"), as the Keyboard
     // Shortcuts window and the menus list them.
     let zh_title = zh(title());
@@ -400,6 +410,15 @@ pub struct Levels {
     pub details: fn(&str) -> Vec<(&'static str, Value)>,
 }
 
+/// One physical display, in system order. Names need not be unique.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoDevice {
+    pub id: String,
+    pub name: String,
+    pub size: [u32; 2],
+    pub main: bool,
+}
+
 /// The Preferences window.
 #[derive(Default)]
 pub struct SettingsDialog {
@@ -422,6 +441,7 @@ pub struct SettingsDialog {
     listed: Option<usize>,
     draft: Preferences,
     requests: Vec<Request>,
+    pub video_devices: Vec<VideoDevice>,
     audio_device: String,
     pen_choices: Vec<(String, String)>,
     pen_index: usize,
@@ -460,10 +480,9 @@ pub struct SettingsDialog {
     /// Width of the current group's label column (0: labels stand before
     /// their fields).
     column: f32,
-    /// Shared label edge, dropdown width and whether this group uses them.
-    grid: f32,
+    /// Labels wider than 40% of the page have their own line.
+    above: Vec<&'static str>,
     choice: f32,
-    shared: bool,
     /// The same for the second fields of its rows of two.
     second: f32,
     /// The color a picker opened on, to go back to on Cancel.
@@ -673,6 +692,20 @@ impl SettingsDialog {
         &self.draft
     }
 
+    /// A shortcut can select a first monitor while the dialog is open.
+    pub fn preview_video(&mut self, prefs: &Preferences) {
+        self.set(
+            bae_prefs::keys::TRANSMIT,
+            prefs.bool(bae_prefs::keys::TRANSMIT),
+        );
+        for id in prefs.video_devices() {
+            if !self.draft.video_devices().any(|d| d == id) {
+                self.draft.set_video_device(id, true);
+                self.display_changed = true;
+            }
+        }
+    }
+
     /// Sets a draft value (host answers to Choose…, tests).
     pub fn set(&mut self, key: &str, value: impl Into<Value>) {
         self.skin_chosen |= key == bae_prefs::keys::SKIN;
@@ -878,7 +911,17 @@ impl SettingsDialog {
             child.set_clip_rect(rect.expand(1.0).intersect(ui.clip_rect()));
             child
         };
-        let list = egui::Rect::from_min_size(all.min, vec2(LIST_W, height));
+        let list_w = LIST_W;
+        #[cfg(target_os = "linux")]
+        let list_w = PAGES.iter().fold(list_w, |width, page| {
+            let title = ui.painter().layout_no_wrap(
+                tr(page.title).to_owned(),
+                crate::theme::body(),
+                color::TEXT,
+            );
+            width.max(title.size().x.ceil() + 22.0)
+        });
+        let list = egui::Rect::from_min_size(all.min, vec2(list_w, height));
         ui.painter().rect(
             list,
             4.0,
@@ -886,15 +929,16 @@ impl SettingsDialog {
             egui::Stroke::new(1.0, color::FIELD_BORDER),
             egui::StrokeKind::Inside,
         );
-        let mut pages = part(ui, 1.0, LIST_W - 2.0);
+        let mut pages = part(ui, 1.0, list_w - 2.0);
         pages.spacing_mut().item_spacing.y = 0.0;
         pages.add_space(2.0);
         egui::ScrollArea::vertical()
             .id_salt("pages")
             .auto_shrink([false, false])
             .show(&mut pages, |ui| self.page_list(ui));
-        let content_w = SIZE.x - CONTENT_X - CONTENT_GAP - button_w;
-        let mut page = part(ui, CONTENT_X, content_w);
+        let content_x = CONTENT_X + (list_w - LIST_W);
+        let content_w = SIZE.x - content_x - CONTENT_GAP - button_w;
+        let mut page = part(ui, content_x, content_w);
         egui::ScrollArea::vertical()
             .id_salt(PAGES[self.page].id)
             .auto_shrink([false, false])
@@ -946,17 +990,25 @@ impl SettingsDialog {
             if let Some(fill) = fill {
                 ui.painter().rect_filled(rect, 0.0, fill);
             }
-            ui.painter().text(
-                rect.left_center() + vec2(6.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                title,
-                crate::theme::body(),
-                if selected {
-                    color::TEXT_STRONG
-                } else {
-                    color::TEXT
-                },
-            );
+            let ink = if selected {
+                color::TEXT_STRONG
+            } else {
+                color::TEXT
+            };
+            let at = rect.left_center() + vec2(6.0, 0.0);
+            let anchor = egui::Align2::LEFT_CENTER;
+            #[cfg(target_os = "linux")]
+            {
+                let label =
+                    ui.painter()
+                        .layout_no_wrap(title.to_owned(), crate::theme::body(), ink);
+                let label = crate::theme::mixed_label(ui.ctx(), label);
+                ui.painter()
+                    .galley(anchor.anchor_size(at, label.size()).min, label, ink);
+            }
+            #[cfg(not(target_os = "linux"))]
+            ui.painter()
+                .text(at, anchor, title, crate::theme::body(), ink);
             // In a low window the list is longer than its room.
             if selected && self.listed != Some(i) {
                 self.listed = Some(i);
@@ -968,29 +1020,18 @@ impl SettingsDialog {
         }
     }
 
-    /// One right edge in page coordinates, including the inset of group boxes.
-    /// The fields of unrelated AE groups retain their own columns.
+    /// A page shares one field edge, including the fields in closed folds.
     fn page_columns(&mut self, ui: &Ui, items: &'static [Item]) {
-        let page = self.page();
-        let mut width = 0.0_f32;
-        for item in items.iter().filter(|item| shared_row(page, item)) {
-            let rows = match item {
-                Item::Group(_, rows) => *rows,
-                item => std::slice::from_ref(item),
-            };
-            width = width.max(widest(ui, rows, column_label));
-        }
-        self.grid = if width > 0.0 {
-            ui.max_rect().left() + 10.0 + width
-        } else {
-            0.0
-        };
-        if page == "memory_cpu" {
+        self.column = 0.0;
+        self.second = 0.0;
+        self.above.clear();
+        self.measure_columns(ui, items, 0.0);
+        if self.page() == "memory_cpu" {
             // Reserve room for the longest note before fitting the card name.
             let notes = dialog::widest(ui, &[tr("Previews and speed only"), tr("After a restart")]);
             let room = ui.available_width()
-                - 20.0
-                - width
+                - 10.0
+                - self.column
                 - 2.0 * ui.spacing().item_spacing.x
                 - 10.0
                 - notes;
@@ -1006,56 +1047,99 @@ impl SettingsDialog {
         }
     }
 
-    /// `items` with the labels of their fields right-aligned in one column.
-    fn aligned(&mut self, ui: &mut Ui, items: &'static [Item]) {
-        let outer = (self.column, self.second);
-        if !self.shared {
-            self.column = widest(ui, items, column_label);
-            self.second = widest(ui, items, second_label);
+    fn measure_columns(&mut self, ui: &Ui, items: &'static [Item], inset: f32) {
+        for item in items {
+            match item {
+                Item::Group(_, rows) => self.measure_columns(ui, rows, inset + 10.0),
+                Item::Fold(_, rows) => self.measure_columns(ui, rows, inset),
+                Item::Cols(cols) => {
+                    for rows in *cols {
+                        self.measure_columns(ui, rows, inset);
+                    }
+                }
+                _ => {
+                    if let Some(label) = second_label(item) {
+                        self.second = self.second.max(dialog::widest(ui, &[label]));
+                    }
+                    let (label, width) = if let Some(label) = checkbox_label(item) {
+                        (label, widgets::checkbox_width(ui, label).ceil())
+                    } else if let Some(label) = column_label(item) {
+                        (label, dialog::widest(ui, &[label]))
+                    } else {
+                        continue;
+                    };
+                    if width > ui.available_width() * 0.4 {
+                        self.above.push(label);
+                    } else {
+                        self.column = self.column.max(inset + width);
+                    }
+                }
+            }
         }
-        self.items(ui, items);
-        (self.column, self.second) = outer;
     }
 
-    /// A field's label: at the end of the group's label column, or where the
-    /// field stands in a row after other controls just before it.
+    /// Keep a full-width label above its control out of the column calculation.
     fn label(&self, ui: &mut Ui, label: &str) {
         if label.is_empty() {
-        } else if self.column > 0.0 {
-            crate::form::label_to(ui, self.column, label);
-        } else {
+            return;
+        }
+        let above = self.above.contains(&label);
+        if self.column > 0.0 {
+            let size = vec2(self.column, ui.spacing().interact_size.y);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+            if !above {
+                if ui.is_rect_visible(rect) {
+                    let ink = if ui.is_enabled() {
+                        color::TEXT
+                    } else {
+                        widgets::DISABLED_INK
+                    };
+                    widgets::unfaded(ui).text(
+                        rect.left_center(),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        crate::theme::body(),
+                        ink,
+                    );
+                }
+                response.labeled(egui::WidgetType::Label, label);
+            }
+        } else if !above {
             ui.label(label);
         }
     }
 
     fn items(&mut self, ui: &mut Ui, items: &'static [Item]) {
-        let outer = (self.column, self.shared);
         for item in items {
-            self.shared = outer.1 || self.grid > 0.0 && shared_row(self.page(), item);
-            if self.shared {
-                self.column = self.grid - ui.max_rect().left();
-                // A row without a label starts at the same edge as its neighbours' fields.
-                if column_label(item).is_none() && !matches!(item, Item::Group(..) | Item::Fold(..))
-                {
-                    let mut area = ui.available_rect_before_wrap();
-                    area.min.x = self.grid + ui.spacing().item_spacing.x;
-                    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(area));
-                    self.item(&mut row, item);
-                    ui.advance_cursor_after_rect(row.min_rect());
-                    self.column = outer.0;
-                    continue;
-                }
+            if !self.above.is_empty()
+                && let Some(label) = column_label(item)
+                && self.above.contains(&label)
+            {
+                ui.add(egui::Label::new(label).wrap());
             }
             self.item(ui, item);
-            self.column = outer.0;
         }
-        self.shared = outer.1;
     }
 
     fn item(&mut self, ui: &mut Ui, item: &'static Item) {
         match item {
             Item::P(p) => self.pref(ui, p),
             Item::Row(list) => {
+                if let Some(label) = checkbox_label(item) {
+                    let above = self.above.contains(&label);
+                    if above {
+                        self.item(ui, &list[0]);
+                    }
+                    line(ui, is_tall(&list[1]), |ui| {
+                        if !above {
+                            self.item(ui, &list[0]);
+                        }
+                        let value_x = self.column + ui.spacing().item_spacing.x;
+                        dialog::at_x(ui, value_x);
+                        self.item(ui, &list[1]);
+                    });
+                    return;
+                }
                 let dropdowns = list
                     .iter()
                     .filter(|item| {
@@ -1092,7 +1176,7 @@ impl SettingsDialog {
                         }
                         // Only the row's first label is in the column.
                         self.column = 0.0;
-                        if !self.shared || i + 1 < list.len() {
+                        if i + 1 < list.len() {
                             ui.add_space(10.0);
                         }
                     }
@@ -1103,13 +1187,19 @@ impl SettingsDialog {
             Item::Cols(cols) => {
                 ui.columns(cols.len(), |uis| {
                     for (ui, col) in uis.iter_mut().zip(cols.iter()) {
-                        self.aligned(ui, col);
+                        self.items(ui, col);
                     }
                 });
             }
             Item::Group(title, list) => {
                 dialog::enabled_ui(ui, !Item::unsupported(list), |ui| {
-                    dialog::group(ui, tr(title), |ui| self.aligned(ui, list));
+                    let left = ui.max_rect().left();
+                    let outer = self.column;
+                    dialog::group(ui, tr(title), |ui| {
+                        self.column = (outer - (ui.max_rect().left() - left)).max(0.0);
+                        self.items(ui, list);
+                    });
+                    self.column = outer;
                 });
                 ui.add_space(8.0);
             }
@@ -1117,7 +1207,6 @@ impl SettingsDialog {
                 let mut open = self.open_folds.contains(title);
                 let shut = !open;
                 ui.horizontal(|ui| {
-                    ui.add_space(self.column + ui.spacing().item_spacing.x);
                     let text = ui.label(tr(title));
                     let text = ui.interact(text.rect, text.id.with("open"), egui::Sense::click());
                     widgets::disclosure(ui, &mut open);
@@ -1211,6 +1300,10 @@ impl SettingsDialog {
                     }
                 });
             }
+            Item::Table(label @ "Video Device:", columns) => {
+                ui.label(tr(label));
+                self.video_table(ui, columns);
+            }
             Item::Table(label, columns) if self.tables.iter().any(|(l, _)| l == label) => {
                 ui.label(tr(label));
                 self.table(ui, label, columns);
@@ -1281,6 +1374,51 @@ impl SettingsDialog {
                 }
             }
         }
+    }
+
+    fn video_table(&mut self, ui: &mut Ui, columns: &[&str]) {
+        let stream = tr(columns[1]);
+        egui::Frame::new()
+            .fill(color::FIELD)
+            .inner_margin(6)
+            .show(ui, |ui| {
+                let check = ui.available_width() - dialog::widest(ui, &[stream]).max(88.0);
+                dialog::line(ui, 22.0, |ui| {
+                    ui.label(RichText::new(tr(columns[0])).color(color::TEXT_DIM));
+                    dialog::at_x(ui, check);
+                    ui.label(RichText::new(stream).color(color::TEXT_DIM));
+                });
+                for device in &self.video_devices {
+                    let [w, h] = device.size;
+                    let mut on = self.draft.video_devices().any(|id| id == device.id);
+                    dialog::line(ui, 24.0, |ui| {
+                        let name = if device.main {
+                            format!("{} · {}", device.name, tr("Main window"))
+                        } else {
+                            device.name.clone()
+                        };
+                        ui.allocate_ui(vec2(check - 122.0, 22.0), |ui| {
+                            ui.add(egui::Label::new(&name).truncate())
+                        })
+                        .inner
+                        .on_hover_text(name);
+                        dialog::at_x(ui, check - 114.0);
+                        ui.label(format!("{w} × {h}"));
+                        dialog::at_x(ui, check);
+                        // Never cover the editor. A saved main screen can still be deselected.
+                        dialog::enabled_ui(ui, !device.main || on, |ui| {
+                            let label = format!("{stream} · {}", device.name);
+                            if widgets::checkbox_named(ui, &mut on, "", &label, 0.0).changed() {
+                                self.draft.set_video_device(&device.id, on);
+                                self.display_changed = true;
+                            }
+                        });
+                    });
+                }
+                if self.video_devices.iter().all(|d| d.main) {
+                    ui.label(tr("No second display"));
+                }
+            });
     }
 
     /// A table with the host's rows; a click chooses one. The first column takes what the
@@ -1390,12 +1528,7 @@ impl SettingsDialog {
         let enabled = !p.unsupported && self.draft.enabled(p) && adobe;
         let row = ui.scope(|ui| {
             dialog::enabled_ui(ui, enabled, |ui| {
-                line(ui, tall_kind(&p.kind), |ui| {
-                    if p.indent && !self.shared {
-                        ui.add_space(18.0);
-                    }
-                    self.control(ui, p)
-                });
+                line(ui, tall_kind(&p.kind), |ui| self.control(ui, p));
             });
         });
         if !p.hint.is_empty() {
@@ -1410,9 +1543,7 @@ impl SettingsDialog {
         let draft = &self.draft;
         match p.kind {
             Kind::Bool => {
-                // A setting BAE does not support shows AE's default (greyed;
-                // Mercury Transmit: off), whatever a preferences file saved for
-                // it; the saved value stays.
+                // An unsupported setting shows AE's default but retains the saved value.
                 let mut v = if p.unsupported {
                     matches!(p.default, bae_prefs::DefaultValue::Bool(true))
                 } else {
@@ -1439,6 +1570,7 @@ impl SettingsDialog {
                 let digits = if v.fract() == 0. { 0 } else { 2 };
                 let r = ui.add(
                     widgets::HotNumber::new(&mut v)
+                        .flush_left()
                         .decimals(digits)
                         .range(min as f64..=max as f64)
                         .label(a11y_name(p))
@@ -1454,6 +1586,7 @@ impl SettingsDialog {
                 let mut v = draft.float(p.key);
                 let r = ui.add(
                     widgets::HotNumber::new(&mut v)
+                        .flush_left()
                         .range(min..=max)
                         .decimals(decimals as usize)
                         .label(a11y_name(p))
@@ -1520,9 +1653,12 @@ impl SettingsDialog {
             Kind::GraphicsCard => {
                 self.label(ui, shown);
                 let current = draft.str(p.key);
-                let automatic = match current.is_empty() {
-                    true => format!("{} - {}", tr("Automatic"), self.graphics_card),
-                    false => tr("Automatic").to_owned(),
+                let automatic = if current.is_empty()
+                    && (!cfg!(target_os = "linux") || !self.graphics_card.is_empty())
+                {
+                    format!("{} - {}", tr("Automatic"), self.graphics_card)
+                } else {
+                    tr("Automatic").to_owned()
                 };
                 let mut names = vec![""];
                 names.extend(self.graphics_cards.iter().map(String::as_str));
@@ -1617,6 +1753,17 @@ impl SettingsDialog {
                             ),
                             None => name("auto").to_owned(),
                         };
+                        // Preserve the actual level even when a wide desktop font leaves
+                        // little room between the aligned labels and the preview note.
+                        #[cfg(target_os = "linux")]
+                        let automatic = match self.levels {
+                            Some(levels)
+                                if crate::form::dropdown_width(ui, &[&automatic]) > self.choice =>
+                            {
+                                format!("{} ({})", name("auto"), name(levels.automatic))
+                            }
+                            _ => automatic,
+                        };
                         // (Custom is what it becomes, not what one chooses.)
                         let shown: Vec<_> = (options.iter())
                             .filter(|option| option.value != "custom" || current == "custom")
@@ -1632,6 +1779,13 @@ impl SettingsDialog {
                         let r = tall(ui, |ui| {
                             widgets::dropdown(ui, p.key, &mut selected, &names, self.choice)
                         });
+                        #[cfg(target_os = "linux")]
+                        if r.hovered()
+                            && crate::form::dropdown_width(ui, &names[selected..=selected])
+                                > self.choice
+                        {
+                            r.clone().on_hover_text(names[selected]);
+                        }
                         if r.changed() {
                             self.set(p.key, shown[selected].value);
                         }
@@ -1677,7 +1831,7 @@ impl SettingsDialog {
                         // As wide as its longest choice (AE), not less than a
                         // short one unless several share the row.
                         let fit = crate::form::dropdown_width(ui, &names);
-                        let width = if self.shared && self.page() == "memory_cpu" {
+                        let width = if self.page() == "memory_cpu" {
                             self.choice
                         } else if self.fit_dropdowns {
                             fit
@@ -1779,7 +1933,13 @@ impl SettingsDialog {
                     // ("Solids" → "纯色"), as BAE names the folder (#206).
                     s = tr(d).to_owned();
                 }
-                let r = ui.add(dialog::text_edit(&mut s, 144.0).hint_text(a11y_name(p)));
+                // The hint repeats the label in an empty field. Keep it legible
+                // without resizing the editor when the user types.
+                let width = self
+                    .column
+                    .max(144.0)
+                    .min((ui.available_width() - 16.0).max(0.0));
+                let r = ui.add(dialog::text_edit(&mut s, width).hint_text(a11y_name(p)));
                 if r.changed() {
                     self.set(p.key, s);
                 }
@@ -1830,53 +1990,27 @@ impl SettingsDialog {
 }
 
 fn visual_setting(key: &str) -> bool {
-    key.starts_with("grids_guides.")
+    key.starts_with("video.")
+        || key.starts_with("grids_guides.")
         || key.starts_with("appearance.")
         || key.starts_with("labels.")
         || key.starts_with("scripting_expressions.expr_")
 }
 
-/// BAE additions and the groups that share the same fields with them.
-fn shared_row(page: &str, item: &Item) -> bool {
-    matches!(page, "memory_cpu" | "updates" | "folders")
-        || matches!(
-            item,
-            Item::Group(
-                "Collaboration" | "Version History" | "File Association" | "Built-in Replacements",
-                _
-            ) | Item::Button("startup_repair.import_from_ae", _)
-                | Item::P(Pref {
-                    key: "appearance.language"
-                        | "appearance.floating_panels_are_windows"
-                        | "appearance.skin"
-                        | "appearance.show_effect_dictionary_tips",
-                    ..
-                })
-        )
-}
-
-fn widest(
-    ui: &Ui,
-    items: &'static [Item],
-    label: fn(&'static Item) -> Option<&'static str>,
-) -> f32 {
-    // Folded fields count even when closed so the column never jumps.
-    let all = items.iter().flat_map(|item| match item {
-        Item::Fold(_, inside) => inside.iter(),
-        item => std::slice::from_ref(item).iter(),
-    });
-    all.filter_map(label).fold(0.0_f32, |width, text| {
-        let galley =
-            ui.painter()
-                .layout_no_wrap(text.to_owned(), crate::theme::body(), color::TEXT);
-        width.max(galley.size().x.ceil())
-    })
+/// A checkbox can itself label a number, as in Segment Output.
+fn checkbox_label(item: &'static Item) -> Option<&'static str> {
+    match item {
+        Item::Row([Item::P(check), Item::P(value)]) if check.kind == Kind::Bool && value.quiet => {
+            Some(tr(check.label))
+        }
+        _ => None,
+    }
 }
 
 /// The label `item` puts in its group's label column.
 fn column_label(item: &'static Item) -> Option<&'static str> {
     let label = match item {
-        Item::P(p) if p.quiet || p.indent => return None,
+        Item::P(p) if p.quiet => return None,
         Item::P(p) => match p.kind {
             Kind::Bool
             | Kind::Path

@@ -797,6 +797,22 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn team_release(&mut self, requested: &str) {
+        let Some(version) = bae_update::Version::parse(requested) else {
+            return;
+        };
+        if version.to_string() == requested
+            && !self
+                .updates
+                .as_mut()
+                .is_some_and(|u| u.offer_team_release(requested))
+        {
+            // An older version is never installed over this one automatically.
+            let page = crate::this_product().page_of(Some(version));
+            bae_platform::open(std::path::Path::new(&page));
+        }
+    }
+
     pub fn cache_free_space(&mut self, dir: &std::path::Path, free: u64) {
         self.settings.set_cache_free_space(dir, free);
     }
@@ -816,7 +832,7 @@ impl Workspace {
         self.settings.set(key, value);
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(test, windows, target_os = "macos"))]
     pub fn dock_mut(&mut self) -> &mut bae_ui::dock::Dock {
         self.workbench.dock_mut()
     }
@@ -1528,11 +1544,7 @@ impl Workspace {
                 found
             });
             let rows = rows.get().map_or(&[][..], Vec::as_slice);
-            let screen = ui.ctx().content_rect();
-            let area = egui::Rect::from_min_max(
-                egui::pos2(screen.left(), screen.top() + bae_ui::titlebar::height()),
-                screen.max,
-            );
+            let area = home_area(ui);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
@@ -1566,6 +1578,7 @@ impl Workspace {
                         serde_json::json!({ "path": path }),
                     )),
                     Choice::PluginMarket => out.push(Invocation::plugin_market()),
+                    Choice::Teams => out.push(Invocation::new(bae_ui_collab::ids::TEAMS)),
                     Choice::Close => {}
                 }
                 if !stays {
@@ -1573,7 +1586,7 @@ impl Workspace {
                 }
             }
             if over_page {
-                let corner = screen.left_bottom() + egui::vec2(8.0, -28.0);
+                let corner = area.left_bottom() + egui::vec2(8.0, -28.0);
                 let notice = egui::Area::new(egui::Id::new("bae-notice-over-home"))
                     .order(egui::Order::Tooltip)
                     .pivot(egui::Align2::LEFT_BOTTOM)
@@ -2042,6 +2055,49 @@ impl Panel for CompositionViewer {
                 });
             }
         }
+    }
+}
+
+/// Home covers the workbench, leaving the title bar and any in-window menu visible.
+fn home_area(ui: &egui::Ui) -> egui::Rect {
+    let mut screen = ui.ctx().content_rect();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    screen.set_top(ui.max_rect().top());
+    screen.set_top(screen.top() + bae_ui::titlebar::height());
+    screen
+}
+
+#[test]
+fn home_keeps_the_native_window_rect_and_clears_the_linux_menu() {
+    let ctx = egui::Context::default();
+    for scale in [1.0, 1.5] {
+        ctx.set_pixels_per_point(scale);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(12.0, 4.0),
+                egui::vec2(1280.0, 800.0) / scale,
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let screen = ui.ctx().content_rect();
+            assert_eq!(screen.top(), ui.max_rect().top());
+            let height = bae_ui::titlebar::height();
+            let old = egui::Rect::from_min_max(
+                egui::pos2(screen.left(), screen.top() + height),
+                screen.max,
+            );
+            assert_eq!(home_area(ui), old);
+            #[cfg(target_os = "linux")]
+            {
+                let (bar, below) = bae_ui::menu_bar::row(ui);
+                let mut expected = old;
+                expected.set_top(bar.bottom() + height);
+                assert!(expected.top() > old.top());
+                assert_eq!(home_area(&below), expected);
+            }
+        });
+        out.textures_delta.clear();
     }
 }
 

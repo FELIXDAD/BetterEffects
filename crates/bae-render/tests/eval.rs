@@ -467,3 +467,88 @@ fn beyond_costs() {
         println!("{name}: median {:.3} ms", times[times.len() / 2]);
     }
 }
+
+#[test]
+fn saved_stabilization_uses_media_time_before_proxy_conversion() {
+    use bae_model::effect::{
+        STATE_ATTR,
+        stabilizer::{MATCH_NAME, saved},
+    };
+    let mut scene = SceneBuilder::new();
+    let rate = FrameRate::FPS_24;
+    let frame = |n| rate.frame_to_time(n);
+    let comp = scene.comp("main", 640, 360, rate, t(3.)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut asset = |name, file: &str, fps, size| {
+        let path = dir.path().join(file);
+        // Evaluating the frame references does not decode their pictures.
+        std::fs::write(&path, b"fixture").unwrap();
+        let item = scene.footage_asset(name, &path, None, Some(size)).unwrap();
+        scene
+            .set(&item, "kind", Value::Enum("sequence".into()))
+            .unwrap();
+        scene
+            .set(&item, "frame_rate", Value::FrameRate(fps))
+            .unwrap();
+        scene.set(&item, "duration", Value::Time(t(3.))).unwrap();
+        item
+    };
+    let clip = asset("clip", "picture.png", rate, [640, 360]);
+    let proxy = asset("clip/proxy", "proxy.png", FrameRate::FPS_30, [320, 180]);
+    let layer = scene.layer(&comp, "image", "footage", Some(&clip)).unwrap();
+    scene.prim(&format!("{layer}/effects"), "Folder").unwrap();
+    let fx = scene
+        .prim(&format!("{layer}/effects/warp"), "Effect")
+        .unwrap();
+    scene
+        .set(&fx, "match_name", Value::String(MATCH_NAME.into()))
+        .unwrap();
+    let blob = Value::Bytes(vec![1, 2, 3].into());
+    scene.set(&fx, STATE_ATTR, blob.clone()).unwrap();
+    scene.set(&fx, saved::ORIGINAL, Value::Float(50.)).unwrap();
+    scene
+        .set(&layer, "start_time", Value::Time(-frame(6)))
+        .unwrap();
+    let check = |scene: &SceneBuilder, time, source, proxy_on| {
+        let mut eval = AnimEvaluator::new(None);
+        if proxy_on {
+            eval.set_proxy_use(bae_render::ProxyUse::All);
+        }
+        let picture = eval.evaluate(scene.stage(), &comp, time).unwrap();
+        let first = &picture.layers[0];
+        let effect = &first.effects[0];
+        // A corrupt saved block cannot reach the shader.
+        assert!(effect.param(saved::STATE).is_none());
+        assert_eq!(effect.param(saved::SOURCE_TIME), Some(&Value::Time(source)));
+        if proxy_on {
+            let LayerContent::Footage(f) = &first.content else {
+                panic!("no proxy")
+            };
+            assert_eq!(f.asset, proxy);
+        }
+    };
+    check(&scene, frame(0), frame(6), false);
+    scene.set(&layer, "stretch", Value::Float(200.)).unwrap();
+    check(&scene, frame(6), frame(6), false);
+    scene
+        .set(&layer, "time_remap_enabled", Value::Bool(true))
+        .unwrap();
+    scene
+        .set(&layer, "time_remap", Value::Time(frame(18)))
+        .unwrap();
+    check(&scene, frame(6), frame(18), true);
+    // Recording a local analysis supersedes the saved solution without erasing its bytes.
+    scene.set(&fx, "param:9002", Value::Int(1)).unwrap();
+    let picture = AnimEvaluator::new(None)
+        .evaluate(scene.stage(), &comp, frame(6))
+        .unwrap();
+    assert!(
+        picture.layers[0].effects[0]
+            .param(saved::SOURCE_TIME)
+            .is_none()
+    );
+    assert_eq!(
+        scene.stage().prim(&fx).unwrap().value(STATE_ATTR),
+        Some(&blob)
+    );
+}

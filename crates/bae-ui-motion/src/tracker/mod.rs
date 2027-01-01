@@ -6,6 +6,9 @@ use bae_track::gpu;
 pub use bae_track::gpu::prepare_distribution;
 mod menu;
 pub(crate) use menu::{track_this_property, trackable_selection};
+#[cfg(test)]
+#[path = "tests/layout.rs"]
+mod layout;
 pub(crate) mod overlay;
 pub(crate) mod stabilizer;
 #[cfg(test)]
@@ -202,10 +205,58 @@ pub(crate) fn analyze_for_test(
     move |frame| found.send(worker::Update::Frame(frame)).unwrap()
 }
 
-/// The panel and the width its form took last (the dock keeps it that wide).
+/// Measured once per language and scale. Selections only choose a field width.
+struct Columns {
+    key: (bae_ui::Lang, f32),
+    minimum: Form,
+    track: f32,
+    mask: f32,
+}
+
+impl Columns {
+    fn measure(ui: &Ui, key: (bae_ui::Lang, f32)) -> Self {
+        let spec = Spec {
+            labels: &[
+                "Motion Source:",
+                "Current Track:",
+                "Track Type:",
+                "Motion Target:",
+                "Analyze:",
+                "Method:",
+            ]
+            .map(tr),
+            label_width: 76.0,
+            // Keep the four 16 pt analysis icons separate.
+            control_width: 16.0 * ANALYZE.len() as f32,
+            buttons: &[
+                "Track Camera",
+                "Warp Stabilizer",
+                "Track Motion",
+                "Stabilize Motion",
+                "Edit Target...",
+                "Options...",
+                "Reset",
+                "Apply",
+            ]
+            .map(tr),
+        };
+        let checks = ["Position", "Rotation", "Scale"].map(tr);
+        let minimum = Form::compact(ui, spec, &checks);
+        let track = TRACK_TYPES.map(|(_, name)| tr(name));
+        let mask = worker::mask::MaskMethod::ALL.map(|(_, name)| tr(name));
+        // AE 26's standard field is 113 pt. Grow it for longer translations.
+        Self {
+            key,
+            minimum,
+            track: form::dropdown_width(ui, &track).max(113.0),
+            mask: form::dropdown_width(ui, &mask).max(113.0),
+        }
+    }
+}
+
 #[derive(Default)]
 struct TrackerPanel {
-    width: f32,
+    columns: Option<Columns>,
 }
 #[cfg(test)]
 pub(crate) fn panel_for_test(resources: &mut Resources) -> impl Panel + use<> {
@@ -219,6 +270,10 @@ pub(crate) fn register(app: &mut AppBuilder) {
         ("Analyzing", "正在分析"),
         ("Analyzing in background", "正在后台分析"),
         ("Analysis cancelled", "分析已取消"),
+        (
+            "BAE reanalyzed this effect. Results may differ from After Effects.",
+            "这个效果重新跟踪过，可能和 AE 不完全一样。",
+        ),
         ("Analyze", "分析"),
         // Track Mask (AE 26's Chinese Tracker panel).
         ("Method:", "方法:"),
@@ -482,16 +537,13 @@ fn create_for(
     cx.open_panel("tracker");
 }
 
-/// The Tracker panel's labels and side-by-side buttons (AE 26: labels end 86 pt
-/// from the panel's edge, dropdowns are 113 wide).
-fn form_spec<'a>(labels: &'a [&'a str], buttons: &'a [&'a str]) -> Spec<'a> {
-    Spec {
-        labels,
-        label_width: 76.0,
-        control_width: 113.0,
-        buttons,
-    }
-}
+const TRACK_TYPES: [(&str, &str); 5] = [
+    ("stabilize", "Stabilize"),
+    ("transform", "Transform"),
+    ("parallel", "Parallel corner pin"),
+    ("perspective", "Perspective corner pin"),
+    ("raw", "Raw"),
+];
 
 /// The Analyze buttons of the panel's two modes: icon, direction, one frame.
 const ANALYZE: [(Icon, i32, bool); 4] = [
@@ -534,39 +586,43 @@ fn analyze_row(
 
 impl Panel for TrackerPanel {
     fn tab(&self, _: &PanelContext<'_>) -> TabInfo {
-        TabInfo::new(tr("Tracker")).min_size(egui::vec2(self.width, 0.0))
+        TabInfo::new(tr("Tracker")).min_size(egui::vec2(
+            self.columns
+                .as_ref()
+                .map_or(0.0, |c| c.minimum.minimum_panel_width()),
+            0.0,
+        ))
     }
     fn menu(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         menu::show(ui, cx);
     }
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
-        let labels = [
-            tr("Motion Source:"),
-            tr("Current Track:"),
-            tr("Track Type:"),
-            tr("Motion Target:"),
-            tr("Analyze:"),
-            tr("Method:"),
-        ];
-        let buttons = [
-            tr("Track Camera"),
-            tr("Warp Stabilizer"),
-            tr("Track Motion"),
-            tr("Stabilize Motion"),
-            tr("Edit Target..."),
-            tr("Options..."),
-            tr("Reset"),
-            tr("Apply"),
-        ];
-        let spec = form_spec(&labels, &buttons);
-        self.width = Form::panel_width(ui, spec);
-        Form::show(ui, spec, |ui, form| controls(ui, cx, form));
+        let key = (bae_ui::i18n::lang(), ui.pixels_per_point());
+        let columns = match &self.columns {
+            Some(columns) if columns.key == key => columns,
+            _ => self.columns.insert(Columns::measure(ui, key)),
+        };
+        let session = common::session(cx.resources);
+        let masks = selected_masks(cx.stage, &session.lock());
+        let preferred = if masks.is_empty() {
+            columns.track
+        } else {
+            columns.mask
+        };
+        columns.minimum.show_fitting(ui, preferred, |ui, form| {
+            controls(ui, cx, form, &session, &masks)
+        });
     }
 }
 /// The panel's rows.
-fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
-    let session = common::session(cx.resources);
-    let info = common::active_comp(cx.stage, &session);
+fn controls(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    form: &Form,
+    session: &crate::SharedSession,
+    masks: &[PrimPath],
+) {
+    let info = common::active_comp(cx.stage, session);
     let layers = info
         .as_ref()
         .map(|c| query::comp_layers(cx.stage, &c.path))
@@ -619,7 +675,6 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
         return;
     }
     // A selected mask turns the panel to mask tracking (AE).
-    let masks = selected_masks(cx.stage, &session.lock());
     if !masks.is_empty() {
         let mut s = shared.lock().unwrap();
         form.row(ui, tr("Method:"), |ui| {
@@ -644,7 +699,7 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
             s.live_masks.clear();
             session.lock().stop();
             let method = s.mask_method;
-            match start_mask_track(cx, ui.ctx(), &masks, method, dir, single) {
+            match start_mask_track(cx, ui.ctx(), masks, method, dir, single) {
                 Ok(job) => s.job = Some(job),
                 Err(e) => s.message = e,
             }
@@ -716,13 +771,7 @@ fn controls(ui: &mut Ui, cx: &mut PanelContext<'_>, form: &Form) {
                 "track_type",
                 "Track Type:",
                 &mut mode,
-                &[
-                    ("stabilize", "Stabilize"),
-                    ("transform", "Transform"),
-                    ("parallel", "Parallel corner pin"),
-                    ("perspective", "Perspective corner pin"),
-                    ("raw", "Raw"),
-                ],
+                &TRACK_TYPES,
                 form.control,
             ) {
                 set(cx, &track, "track_type", Value::Enum(mode.clone()));
@@ -838,7 +887,10 @@ fn mask_method(ui: &mut Ui, method: &mut worker::mask::MaskMethod, width: f32) {
         .position(|(m, _)| m == method)
         .unwrap_or(0);
     let size = egui::vec2(width, form::ROW_H);
-    bae_ui::dialog::dropdown_sized(ui, "mask_method", &mut index, &items, size);
+    let current = tr(worker::mask::MaskMethod::ALL[index].1);
+    bae_ui::dialog::dropdown_sized(ui, "mask_method", &mut index, &items, size)
+        .on_hover_text(current)
+        .on_disabled_hover_text(current);
     if let Some((m, _)) = worker::mask::MaskMethod::ALL.get(index) {
         *method = *m;
     }

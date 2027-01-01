@@ -981,7 +981,7 @@ fn preferences_page(ui: &mut Ui, found: &mut Found, mine: &Preferences) {
         ui.add_space(8.0);
     }
     let without = tr(
-        "Mercury Transmit; buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
+        "Mercury Transmit hardware settings, buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
     );
     dialog::group(ui, tr("In After Effects, Not in BAE"), |ui| {
         listed(ui, "without", without);

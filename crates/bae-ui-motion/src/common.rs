@@ -1649,7 +1649,7 @@ pub(crate) fn edit_peers(
             out.extend(
                 s.selected_props
                     .iter()
-                    .filter(|(p, a)| a == attr && same_owner(stage, path, p))
+                    .filter(|(p, a)| a == attr && p != path && same_owner(stage, path, p))
                     .map(|(p, _)| p.clone()),
             );
         }
@@ -2398,7 +2398,8 @@ pub(crate) use bae_ui::native_menu::context_menu;
 
 /// `egui::Popup::menu(resp).show(add)`; scrolling as [`context_menu`].
 pub(crate) fn popup_menu(resp: &egui::Response, add: &mut dyn FnMut(&mut Ui)) {
-    bae_ui::native_menu::show_popup(egui::Popup::menu(resp), add);
+    use bae_ui::native_menu::{on_press, show_popup};
+    show_popup(on_press(resp, egui::Popup::menu(resp)), add);
 }
 
 /// `widgets::menu_button(ui, title, add)` (a submenu inside a menu).

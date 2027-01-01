@@ -2201,15 +2201,31 @@ impl GraphEditor {
         // Wheel: Alt = time zoom; with Auto-Zoom off, plain = vertical pan and
         // Cmd/Ctrl = vertical zoom.
         if resp.hovered() {
-            let trackpad = cfg!(target_os = "macos") && ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } if delta.y != 0.0)));
-            let dy = if trackpad {
+            let trackpad = cfg!(target_os = "macos")
+                && ui.input(|i| {
+                    i.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                ..
+                            }
+                        )
+                    })
+                });
+            // Alt+wheel is already routed by the Timeline. For vertical
+            // zoom, read raw Cmd+wheel instead of egui's smoothed pinch.
+            let manual_zoom = cfg!(target_os = "macos") && mods.command && !mods.alt;
+            let dy = if manual_zoom {
+                crate::viewer::wheel(ui, crate::viewer::Magnification::default()).notches * 40.
+            } else if trackpad {
                 crate::viewer::wheel(ui, crate::viewer::Magnification::default())
                     .pan
                     .y
             } else {
                 ui.input(|i| i.smooth_scroll_delta.y)
             };
-            if trackpad && dy != 0.0 && !mods.alt {
+            if trackpad && dy != 0.0 && !mods.alt && !manual_zoom {
                 self.settings.auto_zoom = false;
             }
             if dy != 0.0 {

@@ -88,6 +88,79 @@ fn middle(pos: Pos2, pressed: bool) -> Event {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_wheel_and_precise_zoom_in_timeline_and_graph() {
+    for graph in [false, true] {
+        let mut h = H::new();
+        h.keys(ROT, &[(1., float(0.)), (4., float(300.))]);
+        let mut tl = if graph { h.graph() } else { h.bars() };
+        let span = |tl: &TimelinePanel| tl.last_axis.unwrap().span.0 as f64;
+        let at = pos2(x_of(&tl, 5.), 240.);
+        h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        let full = span(&tl);
+        for (event, mods) in crate::zoom_input::pan_then_zoom(alt()) {
+            h.frame(&mut tl, vec![event], mods);
+        }
+        assert_eq!(span(&tl), full);
+        let mut turn = |unit, amount, phase| {
+            let before = span(&tl);
+            h.frame(
+                &mut tl,
+                vec![Event::MouseWheel {
+                    unit,
+                    delta: vec2(0., amount),
+                    phase,
+                    modifiers: alt(),
+                }],
+                alt(),
+            );
+            h.frame(&mut tl, vec![], Modifiers::NONE);
+            before / span(&tl)
+        };
+        for (unit, delta, phase, steps) in crate::zoom_input::gestures() {
+            let factor = turn(unit, delta, phase);
+            assert!(
+                (factor - 1.25_f64.powf(f64::from(steps))).abs() < 0.0001,
+                "graph={graph}, {delta}: {factor}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_wheel_command_changes_only_the_manual_graph_range() {
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(0.)), (4., float(300.))]);
+    let mut tl = h.graph();
+    tl.graph_editor().settings.auto_zoom = false;
+    let va = vaxis(&mut tl, ROT);
+    let at = pos2(x_of(&tl, 3.), (va.top + va.bottom) / 2.);
+    h.frame(&mut tl, vec![Event::PointerMoved(at)], Modifiers::NONE);
+    let time = tl.last_axis.unwrap().span;
+    for (unit, delta, phase, steps) in crate::zoom_input::gestures() {
+        let before = vaxis(&mut tl, ROT).per_point();
+        h.frame(
+            &mut tl,
+            vec![Event::MouseWheel {
+                unit,
+                delta: vec2(0., delta),
+                phase,
+                modifiers: Modifiers::COMMAND,
+            }],
+            Modifiers::COMMAND,
+        );
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let changed = vaxis(&mut tl, ROT).per_point() / before;
+        assert!(
+            (changed - (1. - 0.12 * f64::from(steps))).abs() < 0.0001,
+            "ratio: {changed} for {delta}"
+        );
+        assert_eq!(time, tl.last_axis.unwrap().span);
+    }
+}
+
 #[test]
 fn alt_wheel_zooms_time_around_the_pointer_and_a_middle_drag_pans() {
     let mut h = H::new();

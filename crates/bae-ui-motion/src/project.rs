@@ -2577,7 +2577,8 @@ impl Panel for ProjectPanel {
                 crate::import::drop_paths(cx, &files, folder, None);
             }
         }
-        // Unlike a click, a drop creates a folder at the project root.
+        // A drop groups siblings in place. Items from different folders
+        // meet at the project root, as do the hidden model containers.
         let on_new_folder = pointer.is_some_and(|p| new_folder_button.rect.contains(p));
         if on_new_folder
             && let Some(drag) = egui::DragAndDrop::payload::<ItemDrag>(ui.ctx())
@@ -2586,7 +2587,12 @@ impl Panel for ProjectPanel {
             crate::drag_feedback::accept(ui.ctx());
             light_up(new_folder_button.rect.expand(2.0));
             if ui.input(|i| i.pointer.primary_released()) {
-                crate::actions::create_folder(cx, &session, None, &drag.0);
+                let parent = drag.0[0].parent().filter(|p| {
+                    !p.is_root()
+                        && !is_container(p)
+                        && drag.0[1..].iter().all(|i| i.parent().as_ref() == Some(p))
+                });
+                crate::actions::create_folder(cx, &session, parent, &drag.0);
             }
         }
         // Footage and comps dragged onto New Composition: New Comp from
@@ -2937,6 +2943,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Reveal Project in Finder", "在 Finder 中显示项目"),
     ("Reveal Project in Explorer", "在资源管理器中显示项目"),
+    #[cfg(not(any(target_os = "macos", windows)))]
+    ("Show Project in Folder", "在文件夹中显示项目"),
     ("New Comp from Selection", "基于所选项新建合成"),
     ("Replace with Precomp", "替换为预合成"),
     ("Reveal in Composition", "在合成中显示"),

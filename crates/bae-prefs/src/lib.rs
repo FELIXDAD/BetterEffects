@@ -141,6 +141,35 @@ pub fn format_color(c: [u8; 3]) -> String {
 }
 
 impl Preferences {
+    /// Stable system IDs. Keep disconnected devices selected until explicitly removed.
+    pub fn video_devices(&self) -> impl Iterator<Item = &str> {
+        self.extra
+            .get("video.devices")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+    }
+
+    pub fn set_video_device(&mut self, id: &str, enabled: bool) {
+        if enabled == self.video_devices().any(|s| s == id) {
+            return;
+        }
+        let mut ids: Vec<_> = self
+            .video_devices()
+            .filter(|s| *s != id)
+            .map(Value::from)
+            .collect();
+        if enabled {
+            ids.push(id.into());
+        }
+        if ids.is_empty() {
+            self.extra.remove("video.devices");
+        } else {
+            self.extra.insert("video.devices".into(), Value::Array(ids));
+        }
+    }
+
     /// Values from a JSON object (the file's `data`); anything invalid falls back
     /// to its default. Returns the keys that were replaced.
     pub fn from_json(data: &Map<String, Value>) -> (Self, Vec<String>) {
@@ -474,6 +503,8 @@ impl Preferences {
 
 /// Keys features read (the schema has them all).
 pub mod keys {
+    pub const TRANSMIT: &str = "video.enable_mercury_transmit";
+    pub const TRANSMIT_BACKGROUND: &str = "video.disable_video_output_when_in_background";
     pub const CACHE_FRAMES_WHEN_IDLE: &str = "previews.cache_frames_when_idle";
     pub const TRANSPARENCY_PRESET: &str = "grids_guides.transparency_grid_colors_preset";
     pub const TRANSPARENCY_FIRST: &str = "grids_guides.transparency_grid_color_1";

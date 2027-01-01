@@ -19,7 +19,8 @@ pub(crate) fn label_popup(
     if swatch.clicked() {
         select();
     }
-    common::popup_menu(&swatch, &mut |ui| {
+    // A drag on this swatch reorders the row underneath.
+    bae_ui::native_menu::show_popup(egui::Popup::menu(&swatch), &mut |ui| {
         if let Some(Node::Submenu(sub)) = catalog_entry("Edit", "Label") {
             for node in sub.children {
                 match node {
@@ -583,7 +584,7 @@ pub(super) fn modes_in(nodes: &[Node]) -> Vec<(&'static str, String)> {
 /// AE's title of a catalog item on this platform.
 pub(crate) fn menu_title(title: &'static str) -> &'static str {
     match title {
-        "Reveal in Explorer" if cfg!(target_os = "macos") => "Reveal in Finder",
+        "Reveal in Explorer" => catalog::shown_title(title),
         t => t,
     }
 }
@@ -690,7 +691,7 @@ fn catalog_item(
             bae_ui::widgets::paint_check(ui.painter(), mark, color);
         }
     }
-    if line.clicked() {
+    if bae_ui::native_menu::picked(&line) {
         let params = if it.params.is_empty() {
             json!({})
         } else {

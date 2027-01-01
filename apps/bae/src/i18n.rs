@@ -94,8 +94,8 @@ const ZH: &[(&str, &str)] = &[
     ("The Same in Both ({n})", "一样的（{n}）"),
     ("In After Effects, Not in BAE", "AE 里有、BAE 没有的"),
     (
-        "Mercury Transmit; buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
-        "Mercury Transmit、声音硬件的缓冲区、采样率和时钟源、自动切换到高级 3D 渲染器，还有插件和脚本自己存的（里面可能有授权信息，不读）",
+        "Mercury Transmit hardware settings, buffer, sample rate and clock of the sound hardware; switching to the Advanced 3D renderer; what plug-ins and scripts keep for themselves, as licenses can be in it",
+        "Mercury Transmit 设备设置、声音硬件的缓冲区、采样率和时钟源、自动切换到高级 3D 渲染器，还有插件和脚本自己存的（里面可能有授权信息，不读）",
     ),
     ("Automatic", "自动"),
     ("{n} changed", "改了 {n} 项"),
@@ -377,10 +377,15 @@ const ZH: &[(&str, &str)] = &[
     ("Less than {b} GB of memory", "内存不到 {b} GB"),
     ("{a} to {b} GB", "{a} 到 {b} GB"),
     ("{a} GB and more", "{a} GB 以上"),
+    (
+        "The previous BAE instance is still saving. Please try again shortly.",
+        "上一个 BAE 还在保存，请稍后再开。",
+    ),
     ("No graphics card was found", "没有找到显卡"),
     ("{card}, {n} GB", "{card}，{n} GB"),
     ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
     ("Drawn layers", "画好的图层"),
+    ("Current budget at {n}%", "当前预算（设置为 {n}%）"),
     ("Decoded footage", "解码好的素材"),
     ("Most: {program}", "最多的是 {program}"),
     ("Other programs", "其他程序"),
@@ -407,6 +412,10 @@ const ZH: &[(&str, &str)] = &[
     (
         crate::shell::NO_CARD,
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
+    ),
+    (
+        "System memory is low, so BAE has paused idle caching and reduced preview memory use.",
+        "可用内存不足，已暂停空闲缓存并减少预览占用。",
     ),
     (
         "Not enough graphics memory: BAE draws with less at a time, which is slower, and leaves out what it cannot draw. Your project is safe and can be saved.",
@@ -482,11 +491,17 @@ const ZH: &[(&str, &str)] = &[
         "命名版本和分支已能读取，并已随项目一起保存。",
     ),
     // CEP extension panels (`crate::cep`): AE's signature rule.
+    #[cfg(target_os = "linux")]
+    (
+        "Chinese fonts are missing. Install Noto Sans CJK (Ubuntu: fonts-noto-cjk) and restart BAE.",
+        "缺少中文字体，请安装 Noto Sans CJK（Ubuntu 上为 fonts-noto-cjk）后重启 BAE。",
+    ),
     ("Checking the extension’s signature…", "正在检查扩展的签名…"),
     (
         "This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.",
         "此扩展的签名不符（{}），因此未加载。After Effects 只在打开 PlayerDebugMode 时加载它。",
     ),
+    ("Save in subfolder", "保存到子文件夹"),
     // File > Import > File: the options of the import dialog (AE 26's terms).
     ("{} Sequence", "{} 序列"),
     ("Sequence not available", "序列不可用"),
@@ -981,8 +996,28 @@ pub fn init_from_env() {
 /// Switches to the language Preferences > Appearance > Language picks
 /// (`system`, `zh-CN`, `en`); the UI follows on the next frame.
 pub fn apply_setting(value: &str) {
+    #[cfg(target_os = "linux")]
+    if i18n::lang_for_setting(value) == Lang::Zh && !chinese_fonts() {
+        set(Lang::En);
+        return;
+    }
     bae_ui::data::set_language(value);
     bae_motion::names::set_chinese(i18n::lang() == Lang::Zh);
+}
+
+/// Fontconfig may return a Latin face for a missing fallback family.
+#[cfg(target_os = "linux")]
+pub(crate) fn chinese_fonts() -> bool {
+    use skrifa::MetadataProvider as _;
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        bae_ui::theme::system_ui_fonts().iter().any(|font| {
+            skrifa::FontRef::from_index(font.data, font.index).is_ok_and(|face| {
+                let map = face.charmap();
+                "中文".chars().all(|c| map.map(c).is_some())
+            })
+        })
+    })
 }
 
 fn set(lang: Lang) {

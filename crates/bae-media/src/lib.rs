@@ -50,7 +50,7 @@ pub mod audio;
 mod audio_fx;
 #[cfg(any(windows, test))]
 mod avi;
-#[cfg(all(test, any(windows, target_vendor = "apple")))]
+#[cfg(all(test, any(windows, target_vendor = "apple", feature = "movie-tests")))]
 mod bitrate_encoding_tests;
 mod cache;
 mod compact;
@@ -62,6 +62,8 @@ mod gif;
 mod gpu;
 mod item_sound;
 mod library;
+#[cfg(target_os = "linux")]
+mod linux_ffmpeg;
 #[cfg(windows)]
 pub mod media_foundation;
 pub mod memory;
@@ -160,7 +162,18 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
     encoders.push(Arc::new(media_foundation::MfWriterFormat));
     #[cfg(any(windows, test))]
     encoders.push(Arc::new(avi::Avi));
+    #[cfg(target_os = "linux")]
+    encoders.push(Arc::new(linux_ffmpeg::FfmpegWriterFormat));
     encoders
+}
+
+/// What is missing on this computer to write `codec`, in English: only Linux
+/// writes movies with a program that may not be installed. Cheap enough to ask
+/// in every frame. The first call schedules detection and returns no warning.
+/// The worker calls `redraw` when its answer is ready.
+#[cfg(target_os = "linux")]
+pub fn missing_encoder(codec: VideoCodec, redraw: fn()) -> Option<&'static str> {
+    linux_ffmpeg::missing(codec, redraw)
 }
 
 /// The trimmers compiled into this crate for the current platform.
@@ -173,5 +186,7 @@ pub fn builtin_trimmers() -> Vec<Arc<dyn Trimmer>> {
     trimmers.push(Arc::new(apple::AvTrimmer));
     #[cfg(windows)]
     trimmers.push(Arc::new(media_foundation::MfTrimmer));
+    #[cfg(target_os = "linux")]
+    trimmers.push(Arc::new(linux_ffmpeg::FfmpegTrimmer));
     trimmers
 }

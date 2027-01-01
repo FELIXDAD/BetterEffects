@@ -7,6 +7,32 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_about_names_the_installed_version_and_platform() {
+    let mut h = gui();
+    h.state_mut().invoke(Invocation::new(ids::ABOUT));
+    settle(&mut h);
+    assert!(h.state().workspace.preferences_open());
+    assert!(find_text(&h, bae_platform::VERSION).is_some());
+    assert!(find_text(&h, "Linux · macOS · Windows").is_some());
+    assert!(
+        find_text(
+            &h,
+            "Free, open-source software for motion graphics and compositing."
+        )
+        .is_some()
+    );
+    assert!(
+        find_text(
+            &h,
+            "Open .aep projects. Native AE plug-ins cannot run on Linux."
+        )
+        .is_some()
+    );
+    assert!(bae_aex::unused(None).is_empty());
+}
+
 fn open_general(h: &mut Ui) {
     key(h, Modifiers::COMMAND | Modifiers::ALT, Key::Semicolon);
     settle(h);

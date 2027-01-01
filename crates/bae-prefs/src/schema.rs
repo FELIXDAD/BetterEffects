@@ -93,7 +93,7 @@ impl Os {
         match self {
             Os::Both => true,
             Os::Mac => cfg!(target_os = "macos"),
-            Os::Windows => !cfg!(target_os = "macos"),
+            Os::Windows => cfg!(windows),
         }
     }
 }
@@ -514,7 +514,7 @@ mod unsupported_tests {
                 _ => None,
             })
             .collect();
-        assert!(groups.contains(&("Mercury Transmit", true)));
+        assert!(groups.contains(&("Mercury Transmit", false)));
         assert!(groups.contains(&("Memory", false)));
         let mut greyed = Vec::new();
         for page in PAGES {

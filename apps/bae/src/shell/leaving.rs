@@ -4,7 +4,7 @@
 //! new version. Until this was so BAE's window stood there as a picture of itself, and neither
 //! went away nor became the new version.
 //!
-//! Each step says what it is and how long it may take ([`step`]). A thread of its own looks: a step
+//! Cleanup steps share one deadline ([`step`]). A thread of its own looks: a step
 //! that takes longer is written into the log, what is left to do is done all the same (the new
 //! version goes in place), and the process ends. What is still written of a project is waited for
 //! whatever happens ([`writes`], [`puts_away`]).
@@ -20,6 +20,8 @@ type Rest = Box<dyn FnOnce() + Send>;
 
 /// How often the thread looks.
 const LOOK: Duration = Duration::from_millis(50);
+/// Leave time for the last poll, the log flush and the OS to reclaim the process.
+pub(super) const CLEANUP: Duration = Duration::from_millis(2400);
 /// A step that took longer than this is in the log.
 const SLOW: Duration = Duration::from_millis(500);
 /// How long the new version's program may take to start. (A virus scanner looks at it first, and
@@ -38,6 +40,27 @@ struct Step {
 }
 
 impl Step {
+    fn next(
+        previous: Option<&Self>,
+        name: &'static str,
+        began: Instant,
+        mut within: Option<Duration>,
+    ) -> Self {
+        // Only consecutive cleanup steps share time. Waiting for a save or
+        // starting a new version is independent of taking the old one down.
+        if within == Some(CLEANUP)
+            && let Some(step) = previous
+            && let Some(left) = step.within.filter(|d| *d <= CLEANUP)
+        {
+            within = Some(left.saturating_sub(began.saturating_duration_since(step.began)));
+        }
+        Self {
+            name,
+            began,
+            within,
+        }
+    }
+
     fn is_over(&self, now: Instant) -> bool {
         (self.within).is_some_and(|within| now.saturating_duration_since(self.began) > within)
     }
@@ -51,11 +74,11 @@ static ENDS: AtomicBool = AtomicBool::new(false);
 
 fn enter(name: &'static str, within: Option<Duration>) {
     let began = Instant::now();
-    let before = NOW.lock().unwrap().replace(Step {
-        name,
-        began,
-        within,
-    });
+    let before = {
+        let mut current = NOW.lock().unwrap();
+        let step = Step::next(current.as_ref(), name, began, within);
+        current.replace(step)
+    };
     if ENDS.load(Ordering::Acquire) {
         // (It came back after all, while the process ends.)
         loop {
@@ -95,9 +118,13 @@ pub(super) fn begins(rest: Option<Rest>) {
                 std::thread::sleep(LOOK);
                 let stands = (NOW.lock().unwrap().as_ref())
                     .filter(|step| step.is_over(Instant::now()))
-                    .map(|step| (step.name, step.began.elapsed()));
+                    .map(|step| {
+                        // Claim exit under NOW. A concurrent writes() must either
+                        // be visible here or see ENDS before taking the writer.
+                        ENDS.store(true, Ordering::Release);
+                        (step.name, step.began.elapsed())
+                    });
                 if let Some((name, since)) = stands {
-                    ENDS.store(true, Ordering::Release);
                     tracing::error!(
                         "quitting stands still at {name} since {since:.1?}: BAE ends without it"
                     );
@@ -219,6 +246,23 @@ pub(super) fn off_the_screen(window: windows::Win32::Foundation::HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_shares_one_deadline_but_saves_are_unlimited() {
+        let start = Instant::now();
+        let step = Step::next(None, "gpu", start, Some(CLEANUP));
+        let next = Step::next(
+            Some(&step),
+            "workspace",
+            start + Duration::from_secs(2),
+            Some(CLEANUP),
+        );
+        assert!(next.is_over(start + Duration::from_millis(2500)));
+        let saving = Step::next(Some(&next), "saving", start + CLEANUP, None);
+        assert!(!saving.is_over(start + Duration::from_secs(3600)));
+        let update = Step::next(Some(&next), "update", start + CLEANUP, Some(STARTS_WITHIN));
+        assert_eq!(update.within, Some(STARTS_WITHIN));
+    }
 
     #[test]
     fn a_step_stands_still_once_its_time_is_over() {

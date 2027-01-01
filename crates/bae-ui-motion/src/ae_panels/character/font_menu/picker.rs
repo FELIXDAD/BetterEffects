@@ -378,7 +378,8 @@ fn field(
     width: f32,
     catalog: Option<&Catalog>,
 ) {
-    let active = catalog.and_then(|c| c.lookup(font).map(|(i, _)| &c.families[i]));
+    let index = catalog.and_then(|c| c.lookup(font).map(|(i, _)| i));
+    let active = catalog.and_then(|c| index.map(|i| &c.families[i]));
     let prefs = crate::prefs::current(cx.resources);
     let english = prefs.bool(bae_prefs::keys::SHOW_ENGLISH_FONT_NAMES);
     let missing = character::missing_label(catalog.is_some(), active.is_none(), font);
@@ -395,6 +396,16 @@ fn field(
         }
         let response = character::combo(ui, shown, width, label);
         bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
+        let steps = character::font_steps(&response, id);
+        if steps != 0
+            && let (Some(fonts), Some(i)) = (catalog, index)
+        {
+            let next = i.saturating_add_signed(steps).min(fonts.families.len() - 1);
+            if next != i {
+                let family = &fonts.families[next];
+                Selection::read(cx).apply(cx, json!({"font": family.default_face()}));
+            }
+        }
         if response.clicked() {
             let picker = Picker {
                 text: shown.to_owned(),
@@ -638,6 +649,128 @@ mod tests {
         picker.query = "sans2".into();
         picker.rebuild(&fonts, &[]);
         assert!(picker.rows.is_empty());
+    }
+
+    #[test]
+    fn font_picker_wheel_changes_one_family_or_style_and_undo_restores_the_text() {
+        let fonts = fixture(3);
+        let mut regular = fonts.families[0].faces()[0].clone();
+        regular.postscript_name = "SourceHanSans0-Regular".into();
+        regular.weight = 400.;
+        let faces = [regular, fonts.families[0].faces()[0].clone()];
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let panel = bae_ui::PanelId::new("character");
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let mut stage = bae_model::Stage::new();
+        let mut commands = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        let comp = commands
+            .execute(&mut stage, &author, "comp.create", json!({}))
+            .unwrap()
+            .output;
+        let result = commands
+            .execute(
+                &mut stage,
+                &author,
+                "text.create",
+                json!({"comp":comp["path"], "text":"Aa", "position":[10., 50.]}),
+            )
+            .unwrap();
+        let layer: bae_model::PrimPath =
+            serde_json::from_value(result.output["path"].clone()).unwrap();
+        let mut resources = bae_app::Resources::new();
+        let session = crate::SharedSession::default();
+        resources.insert(session.clone());
+        resources.insert(crate::SharedDialogs::default());
+        let family = fonts.families[0].name.as_str();
+        commands
+            .execute(
+                &mut stage,
+                &author,
+                "text.set_style",
+                json!({"layers":[layer], "style":{"font":family}}),
+            )
+            .unwrap();
+        session.lock().selected_layers = vec![layer.clone()];
+        let field_frame = |stage: &bae_model::Stage, style: bool, delta: f32| {
+            let mut requests = bae_ui::PanelRequests::default();
+            let mut cx = PanelContext::new(
+                &panel,
+                "character",
+                stage,
+                &author,
+                &resources,
+                &mut requests,
+            );
+            let selected = Selection::read(&cx);
+            let font = selected.doc.style_at(0).font.clone();
+            let mut events = vec![egui::Event::PointerMoved(pos2(45., 15.))];
+            if delta != 0. {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: vec2(0., delta),
+                    modifiers: Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                });
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(240., 80.))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let id = Id::new(("font wheel", style));
+                    if style {
+                        let resp = character::combo(ui, "Regular", 122., "Font style");
+                        let mut change = json!({});
+                        character::style_menu(
+                            &resp,
+                            id,
+                            &cx,
+                            &faces,
+                            "Regular",
+                            family,
+                            &mut change,
+                        );
+                        if change["font"].is_string() {
+                            selected.apply(&mut cx, change);
+                        }
+                    } else {
+                        field(ui, id, &mut cx, &font, 122., Some(&fonts));
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            (font, requests.invocations)
+        };
+        for (style, expected) in [
+            (false, fonts.families[1].default_face()),
+            (true, "SourceHanSans0-Bold"),
+        ] {
+            assert_eq!(field_frame(&stage, style, 0.).0, family);
+            let (_, asked) = field_frame(&stage, style, -1.);
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].id, "text.set_style");
+            commands
+                .execute(&mut stage, &author, &asked[0].id, asked[0].params.clone())
+                .unwrap();
+            assert_eq!(field_frame(&stage, style, 0.).0, expected);
+            stage.undo(&author).unwrap();
+            assert_eq!(field_frame(&stage, style, 0.).0, family);
+        }
+        session.lock().selected_layers.clear();
+        session.lock().text_defaults = Some(bae_model::TextDocument::new("Aa", family, 24.));
+        field_frame(&stage, false, 0.);
+        assert!(field_frame(&stage, false, -1.).1.is_empty());
+        assert_eq!(
+            field_frame(&stage, false, 0.).0,
+            fonts.families[1].default_face()
+        );
+        assert!(field_frame(&stage, false, 1.).1.is_empty());
+        assert_eq!(field_frame(&stage, false, 0.).0, family);
+        session.lock().selected_layers = vec![layer];
+        assert_eq!(field_frame(&stage, false, 0.).0, family);
     }
 
     #[test]

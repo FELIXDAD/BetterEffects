@@ -25,6 +25,7 @@ pub mod clipboard;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(target_os = "macos", path = "code_page_mac.rs")]
 pub mod code_page;
+pub mod connections;
 pub mod console;
 pub mod crash;
 pub mod curl;
@@ -32,12 +33,14 @@ pub mod dirs;
 pub mod discovered;
 pub mod disk;
 pub mod download;
+pub mod invitation;
 pub mod links;
 pub mod logging;
 pub mod memory;
 pub mod plain_temp;
 pub mod process;
 pub mod registry;
+mod render_sound;
 pub mod settings;
 pub mod single_instance;
 pub mod sound;
@@ -50,6 +53,7 @@ pub use awake::{KeepAwake, at_work};
 
 pub use cli::{CliSubcommand, GlobalOptions, Invocation};
 pub use dirs::{AppDirs, OwnFolder, PluginDir, PluginScope};
+pub use render_sound::RenderSound;
 pub use settings::{SettingsFile, VersionedSettings};
 pub use single_instance::SingleInstance;
 pub use time::{day_of, today};
@@ -67,8 +71,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub enum Launch {
     Open(std::path::PathBuf),
     Reveal(std::path::PathBuf),
-    /// The system's alert sound ([`alert_sound`]).
-    Sound,
+    /// The system event requested at the end of a render.
+    Sound(RenderSound),
 }
 
 static RECORDED: std::sync::Mutex<Option<Vec<Launch>>> = std::sync::Mutex::new(None);
@@ -209,37 +213,6 @@ pub fn reveal_nearest(path: std::path::PathBuf) {
         tracing::warn!("nothing revealed: {error}");
     }
 }
-
-/// Plays the system's alert sound (Export ▸ Play Sound When Render
-/// Finishes).
-pub fn alert_sound() {
-    if !recorded(Launch::Sound) {
-        beep();
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn beep() {
-    #[link(name = "AppKit", kind = "framework")]
-    unsafe extern "C" {
-        fn NSBeep();
-    }
-    // SAFETY: AppKit's NSBeep takes no arguments and may be called from
-    // any thread.
-    unsafe { NSBeep() };
-}
-
-#[cfg(windows)]
-fn beep() {
-    use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
-    use windows_sys::Win32::UI::WindowsAndMessaging::MB_OK;
-    // SAFETY: MessageBeep only queues the sound.
-    unsafe { MessageBeep(MB_OK) };
-}
-
-/// Other systems have none.
-#[cfg(not(any(target_os = "macos", windows)))]
-fn beep() {}
 
 /// explorer.exe's argument selecting `path`: `/select,"<path>"`.
 #[cfg_attr(not(windows), allow(dead_code))]

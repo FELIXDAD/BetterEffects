@@ -318,6 +318,7 @@ impl TimelinePanel {
         };
         // AE 26: the time in blue, 15 pt, the frames under it in dark blue.
         let tc = Rect::from_min_size(head.min + vec2(13.0, 0.0), vec2(84.0, head.height() - 1.0));
+        let mut time_right = tc.right();
         // AE: a click on the time makes it a field; Enter goes to the typed
         // time ("+20" frames on, "300" = 3:00, "013417" = 1:34:17).
         if let Some(buf) = &mut self.time_edit {
@@ -338,22 +339,24 @@ impl TimelinePanel {
                 self.time_edit = None;
             }
         } else {
-            p.text(
+            let painted = p.text(
                 pos2(tc.left(), head.top() + if show_both { 7.5 } else { 15.0 }),
                 Align2::LEFT_CENTER,
                 &primary,
                 theme::font(15.0),
                 color::ACCENT,
             );
+            time_right = time_right.max(painted.right());
         }
         if show_both {
-            p.text(
+            let painted = p.text(
                 pos2(tc.left() - 2.0, head.top() + 22.0),
                 Align2::LEFT_CENTER,
                 format!("{alternate} ({:.2} fps)", info.frame_rate.as_f64()),
                 theme::small(),
                 color::ACCENT_DARK,
             );
+            time_right = time_right.max(painted.right());
         }
         // The line under the header.
         p.hline(
@@ -385,7 +388,7 @@ impl TimelinePanel {
 
         // Search field, between the current time and the comp switches
         // (AE 26: from 100 pt to 374 pt, 18 pt high).
-        self.search_ui(ui, head, cols);
+        self.search_ui(ui, head, cols, time_right);
 
         // Graph Editor switch (AE's comp button; Shift+F3).
         let ge = comp_switch(head, cols, 0);

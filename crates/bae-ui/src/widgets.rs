@@ -53,6 +53,7 @@ pub struct HotNumber<'a> {
     display: Option<&'a dyn Fn(f64) -> String>,
     parse: Option<ParseText<'a>>,
     edit_now: bool,
+    text_inset: f32,
     /// [`HotNumber::typed_from`].
     own: Option<f64>,
 }
@@ -74,6 +75,7 @@ impl<'a> HotNumber<'a> {
             display: None,
             parse: None,
             edit_now: false,
+            text_inset: 1.5,
             own: None,
         }
     }
@@ -141,6 +143,12 @@ impl<'a> HotNumber<'a> {
 
     pub fn range(mut self, range: RangeInclusive<f64>) -> Self {
         self.range = range;
+        self
+    }
+
+    /// Start the number at the column edge without shrinking the hit target.
+    pub(crate) fn flush_left(mut self) -> Self {
+        self.text_inset = 0.0;
         self
     }
 
@@ -500,7 +508,10 @@ impl Widget for HotNumber<'_> {
                 if !enabled {
                     p.set_opacity(1.0);
                 }
-                let galley_pos = pos2(rect.left() + 1.5, rect.center().y - galley.size().y / 2.0);
+                let galley_pos = pos2(
+                    rect.left() + self.text_inset,
+                    rect.center().y - galley.size().y / 2.0,
+                );
                 p.galley(galley_pos, galley, color::ACCENT);
                 if self.width.is_some() {
                     let y = rect.bottom() - 0.5;
@@ -700,7 +711,11 @@ fn open_menu_button(
     add_contents: &mut dyn FnMut(&mut Ui),
 ) -> Response {
     use egui::containers::menu;
-    let add_contents = |ui: &mut Ui| crate::native_menu::scroll_within_window(ui, add_contents);
+    let parent = ui.layer_id().id;
+    let add_contents = |ui: &mut Ui| {
+        crate::native_menu::inherit_press(ui, parent);
+        crate::native_menu::scroll_within_window(ui, add_contents)
+    };
     if menu::is_in_menu(ui) {
         menu::SubMenuButton::from_button(egui::Button::new(title).right_text(SUBMENU_ARROW))
             .ui(ui, add_contents)
@@ -1332,8 +1347,7 @@ fn choice_dropdown(
         let mut picked = None;
         let below = resp.rect.left_bottom();
         crate::motion::show_menu(
-            egui::Popup::menu(&resp)
-                .id(id)
+            crate::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(id))
                 .width(field.bounds.width().max(DROPDOWN_MENU_WIDTH)),
             |ui| {
                 let lines = || {
@@ -1376,7 +1390,8 @@ fn choice_dropdown(
                             if let Some(class) = source(i) {
                                 crate::a11y::value_source(&response, class);
                             }
-                            if response.clicked() {
+                            if crate::native_menu::picked(&response) {
+                                ui.close();
                                 picked = Some(i);
                             }
                         }
@@ -1687,8 +1702,7 @@ fn line_dropdown(
         let mut picked = None;
         let below = resp.rect.left_bottom();
         crate::motion::show_menu(
-            egui::Popup::menu(&resp)
-                .id(id)
+            crate::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(id))
                 .width(field.bounds.width().max(DROPDOWN_MENU_WIDTH)),
             |ui| {
                 picked = line_menu(ui, id, below, items, selected);
@@ -1752,7 +1766,8 @@ fn line_menu(
                 Some(at) => ui.selectable_label(at == i, text),
                 None => ui.button(text),
             };
-            if ui.add_enabled_ui((items.enabled)(i), line).inner.clicked() {
+            if crate::native_menu::picked(&ui.add_enabled_ui((items.enabled)(i), line).inner) {
+                ui.close();
                 picked = Some(i);
             }
         }
@@ -1766,7 +1781,7 @@ fn line_menu(
 fn dropdown_field(ui: &mut Ui, field: FieldSlot, text: &str, label: &str) -> Response {
     let (rect, resp) = (field.allocate)(ui, field.bounds, DROPDOWN.get().min_height);
     let height = rect.height();
-    let resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
+    let mut resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
     if ui.is_rect_visible(rect) {
         let p = &unfaded(ui);
         let ink = field_frame(p, rect, resp.hovered(), ui.is_enabled());
@@ -1776,14 +1791,16 @@ fn dropdown_field(ui: &mut Ui, field: FieldSlot, text: &str, label: &str) -> Res
         } else {
             (7.0, 10.0)
         };
-        clipped_text(
+        if paint_clipped_text(
             p,
             pos2(rect.left() + text_x, rect.center().y),
             text,
             theme::body(),
             ink,
             rect.width() - text_x - arrow_x - 7.0,
-        );
+        ) {
+            resp = resp.on_hover_text(text).on_disabled_hover_text(text);
+        }
         let at = pos2(rect.right() - arrow_x, rect.center().y);
         if height > 18.0 {
             crate::dialog::chevron(p, at, ink);
@@ -1977,25 +1994,30 @@ pub fn workspace_bar(
                 pos2(x + text_w + GAP + MENU_W, rect.top() + 32.5),
             );
             ui.painter().rect_filled(ul, 1.0, color::TAB_ACTIVE);
-            crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
-                ui.set_min_width(220.0);
-                if ui
-                    .button(crate::i18n::tr("Reset to Saved Layout"))
-                    .clicked()
-                {
-                    event = Some(WorkspaceEvent::Reset);
-                }
-                if ui
-                    .button(crate::i18n::tr("Save Changes to this Workspace"))
-                    .clicked()
-                {
-                    event = Some(WorkspaceEvent::Save);
-                }
-                ui.separator();
-                if ui.button(crate::i18n::tr("Edit Workspaces...")).clicked() {
-                    event = Some(WorkspaceEvent::Edit);
-                }
-            });
+            crate::native_menu::show_popup(
+                crate::native_menu::on_press(&resp, egui::Popup::menu(&resp)),
+                &mut |ui| {
+                    ui.set_min_width(220.0);
+                    if crate::native_menu::picked(
+                        &ui.button(crate::i18n::tr("Reset to Saved Layout")),
+                    ) {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Reset);
+                    }
+                    if crate::native_menu::picked(
+                        &ui.button(crate::i18n::tr("Save Changes to this Workspace")),
+                    ) {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Save);
+                    }
+                    ui.separator();
+                    if crate::native_menu::picked(&ui.button(crate::i18n::tr("Edit Workspaces...")))
+                    {
+                        ui.close();
+                        event = Some(WorkspaceEvent::Edit);
+                    }
+                },
+            );
         } else if resp.clicked() {
             event = Some(WorkspaceEvent::Switch(i));
         }
@@ -2014,13 +2036,17 @@ pub fn workspace_bar(
         color::TAB_INACTIVE
     };
     icons::paint(ui.painter(), r, Icon::ChevronDoubleRight, c);
-    crate::native_menu::show_popup(egui::Popup::menu(&resp), &mut |ui| {
-        for &i in &hidden {
-            if ui.button(names[i]).clicked() {
-                event = Some(WorkspaceEvent::Switch(i));
+    crate::native_menu::show_popup(
+        crate::native_menu::on_press(&resp, egui::Popup::menu(&resp)),
+        &mut |ui| {
+            for &i in &hidden {
+                if crate::native_menu::picked(&ui.button(names[i])) {
+                    ui.close();
+                    event = Some(WorkspaceEvent::Switch(i));
+                }
             }
-        }
-    });
+        },
+    );
     event
 }
 
@@ -2198,13 +2224,26 @@ pub fn clipped_text(
     color: Color32,
     max_w: f32,
 ) {
+    paint_clipped_text(p, pos, text, font, color, max_w);
+}
+
+fn paint_clipped_text(
+    p: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> bool {
     let mut job = LayoutJob::single_section(text.to_owned(), TextFormat::simple(font, color));
     job.wrap.max_width = max_w;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = p.layout_job(job);
+    let elided = galley.elided;
     p.galley(pos - vec2(0.0, galley.size().y / 2.0), galley, color);
+    elided
 }
 
 /// Paint a name beside its value in no more than `max_w`: what does not fit goes for an

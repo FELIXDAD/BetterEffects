@@ -12,6 +12,9 @@ pub enum Kind {
     Folder,
     /// A Mac's `BAE.app`: as a whole.
     Bundle,
+    /// A Linux AppImage, exchanged as a single file.
+    #[cfg(target_os = "linux")]
+    AppImage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +30,8 @@ pub struct Place {
 pub(crate) fn program_in(kind: Kind, root: &Path, program: &str) -> PathBuf {
     match kind {
         Kind::Folder => root.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)),
+        #[cfg(target_os = "linux")]
+        Kind::AppImage => root.to_owned(),
         Kind::Bundle => root.join("Contents/MacOS").join(program),
     }
 }
@@ -35,6 +40,12 @@ impl Place {
     /// The installation `exe` is the program of.
     pub fn of(product: &Product, exe: &Path) -> Result<Self, Problem> {
         let exe = bae_platform::process::real_path(exe).unwrap_or_else(|| exe.to_owned());
+        #[cfg(target_os = "linux")]
+        if product.package.ends_with(".AppImage")
+            && std::env::current_exe().ok().as_ref() == Some(&exe)
+        {
+            return crate::appimage::running().ok_or(Problem::NotAPackage);
+        }
         let folder = exe.parent().ok_or(Problem::NotAPackage)?;
         let bundle = exe
             .ancestors()
@@ -95,6 +106,8 @@ impl Place {
     /// The new version's root in [`Self::new`].
     pub(crate) fn new_root(&self) -> PathBuf {
         match self.kind {
+            #[cfg(target_os = "linux")]
+            Kind::AppImage => self.fresh().join(crate::appimage::FILE),
             Kind::Folder => self.fresh(),
             Kind::Bundle => self.fresh().join(self.root.file_name().unwrap_or_default()),
         }
@@ -108,6 +121,8 @@ impl Place {
             Kind::Folder => {
                 std::fs::write(&in_root, b"").and_then(|()| std::fs::remove_file(&in_root))
             }
+            #[cfg(target_os = "linux")]
+            Kind::AppImage => Ok(()),
             Kind::Bundle => Ok(()),
         });
         tried.map_err(|error| {
@@ -115,7 +130,7 @@ impl Place {
                 &error,
                 self.root
                     .parent()
-                    .filter(|_| self.kind == Kind::Bundle)
+                    .filter(|_| self.kind != Kind::Folder)
                     .unwrap_or(&self.root),
             )
         })

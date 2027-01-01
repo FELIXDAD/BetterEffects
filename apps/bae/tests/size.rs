@@ -5,6 +5,44 @@ use bae_model::{AuthorId, CommandRegistry, Keyframe, Project, Value};
 use serde_json::{Value as Json, json};
 
 #[test]
+fn size_of_an_ae_project_discloses_only_counts_and_sizes() {
+    fn chunk(tag: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
+        let mut chunk = tag.to_vec();
+        chunk.extend((bytes.len() as u32).to_be_bytes());
+        chunk.extend(bytes);
+        if bytes.len() % 2 == 1 {
+            chunk.push(0);
+        }
+        chunk
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("PrivateFile.aep");
+    let mut layer = b"Layr".to_vec();
+    layer.extend(chunk(b"sdat", b"Private"));
+    layer.extend(chunk(b"pnta", &[0; 4]));
+    let mut body = b"Egg!".to_vec();
+    body.extend(chunk(b"LIST", &layer));
+    let bytes = chunk(b"RIFX", &body);
+    std::fs::write(&path, &bytes).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_bae"))
+        .env("BAE_HOME", dir.path().join("prefs"))
+        .arg("size")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    let r: Json = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["layers"], 1);
+    assert_eq!(r["strokes"], 1);
+    assert_eq!(r["effect_state_bytes"], 7);
+    assert!(r.as_object().unwrap().values().all(Json::is_u64));
+    for stream in [&out.stdout, &out.stderr] {
+        assert!(!String::from_utf8_lossy(stream).contains("Private"));
+    }
+}
+
+#[test]
 fn size_reports_bytes_even_for_deleted_items_without_disclosing_the_project() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("PrivateFile.bae");

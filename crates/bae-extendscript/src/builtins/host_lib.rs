@@ -23,6 +23,14 @@ pub struct HostLib {
     /// Who is asked for what the objects with this prototype do not have (`__lib.missing`): so
     /// few that looking for one costs a script's other objects nothing.
     pub asked: Vec<(Obj, Value)>,
+    identities: Vec<Identity>,
+}
+
+struct Identity {
+    prototype: Value,
+    member: Key,
+    path: Key,
+    parent: Option<Key>,
 }
 
 impl HostLib {
@@ -33,6 +41,72 @@ impl HostLib {
         all.find(|(n, _)| *n == name).map(|(_, v)| v)
     }
 
+    // A few host classes return a fresh wrapper at every lookup. Compare
+    // their own data slots, never getters, names in the UI or host queries.
+    pub fn same_reference(&self, vm: &Vm, mut x: Obj, mut y: Obj) -> bool {
+        fn field(o: &Object, key: Key) -> Option<&Value> {
+            o.props
+                .get(key)
+                .filter(|p| p.flags & ACCESSOR == 0)
+                .map(|p| &p.value)
+                .filter(|v| !matches!(v, Value::Undefined | Value::Null | Value::Hole))
+        }
+        // An effect may serve fresh wrappers sharing one parameter record.
+        // Look through that one indirection, without walking user prototypes.
+        fn record(vm: &Vm, object: Obj) -> &Object {
+            let view = vm.heap.get(object);
+            if let Some(proto) = view.proto
+                && proto != vm.realm.object_proto
+                && !vm.heap.get(proto).registered
+            {
+                return vm.heap.get(proto);
+            }
+            view
+        }
+        // A script can form a cycle by writing a private field.
+        for _ in 0..MAX_NESTED {
+            let (left, right) = (record(vm, x), record(vm, y));
+            let Some(proto) = left.proto else {
+                return false;
+            };
+            if left.proto != right.proto || !vm.heap.get(proto).registered {
+                return false;
+            }
+            let Some(rule) = self
+                .identities
+                .iter()
+                .find(|r| r.prototype.as_object() == Some(proto))
+            else {
+                return false;
+            };
+            let (Some(a), Some(b)) = (field(left, rule.member), field(right, rule.member)) else {
+                return false;
+            };
+            if !vm.strict_equals(a, b) {
+                return false;
+            }
+            match (field(left, rule.path), field(right, rule.path)) {
+                (Some(a), Some(b)) => return vm.strict_equals(a, b),
+                (None, None) => {}
+                _ => return false,
+            }
+            // A fixed group has no path. Its member ID is local to its parent.
+            let Some(key) = rule.parent else {
+                return false;
+            };
+            let (Some(Value::Object(a)), Some(Value::Object(b))) =
+                (field(left, key), field(right, key))
+            else {
+                return false;
+            };
+            if a == b {
+                return true;
+            }
+            (x, y) = (*a, *b);
+        }
+        false
+    }
+
     pub fn values(&self) -> impl Iterator<Item = &Value> {
         let asked = self.asked.iter().map(|(_, f)| f);
         self.globals
@@ -40,6 +114,7 @@ impl HostLib {
             .map(|(_, v)| v)
             .chain(self.members.values())
             .chain(asked)
+            .chain(self.identities.iter().map(|r| &r.prototype))
     }
 }
 
@@ -96,6 +171,19 @@ pub fn install(vm: &mut Vm) {
             Err(e) => vm.throw(ErrorKind::Syntax, &e),
         }
     });
+    // Host prototypes include non-enumerable accessors. Retirement must
+    // cover these too, without invoking any getter or exposing new JS APIs.
+    method(vm, lib, "memberNames", 1, |vm, c| {
+        let o = vm.to_object(&c.arg(0))?;
+        let keys = vm
+            .heap
+            .get(o)
+            .props
+            .iter()
+            .map(|(k, _)| vm.key_value(k))
+            .collect();
+        Ok(Value::Object(vm.new_array(keys)))
+    });
     // What scripts are told the class is of the objects with this prototype.
     method(vm, lib, "named", 2, |vm, c| {
         let (Value::Object(prototype), Value::String(name)) = (c.arg(0), c.arg(1)) else {
@@ -106,6 +194,25 @@ pub fn install(vm: &mut Vm) {
             .members
             .insert((prototype, class), Value::String(name));
         vm.heap.get_mut(prototype).registered = true;
+        Ok(Value::Undefined)
+    });
+    method(vm, lib, "identity", 4, |vm, c| {
+        let member = vm.to_key(&c.arg(1))?;
+        let path = vm.to_key(&c.arg(2))?;
+        let parent = if c.arg(3).is_undefined() {
+            None
+        } else {
+            Some(vm.to_key(&c.arg(3))?)
+        };
+        if let Value::Object(proto) = c.arg(0) {
+            vm.heap.get_mut(proto).host_reference = true;
+        }
+        vm.host_lib.identities.push(Identity {
+            prototype: c.arg(0),
+            member,
+            path,
+            parent,
+        });
         Ok(Value::Undefined)
     });
     hidden_global(vm, "__lib", Value::Object(lib));
@@ -230,9 +337,7 @@ pub fn install(vm: &mut Vm) {
             Value::Null => None,
             _ => return vm.throw(ErrorKind::Type, "Object.create needs an object or null"),
         };
-        let o = vm
-            .heap
-            .alloc(Object::new(proto, Class::Object, Kind::Ordinary));
+        let o = vm.with_prototype(proto);
         if let Value::Object(props) = c.arg(1) {
             for k in vm.enumerable_own_keys(props) {
                 let key = vm.to_key(&k)?;

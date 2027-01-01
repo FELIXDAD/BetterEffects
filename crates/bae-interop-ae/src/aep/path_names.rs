@@ -437,20 +437,23 @@ pub(super) fn without(mut file: Vec<u8>) -> Vec<u8> {
     let Some(body) = body_end(&file) else {
         return file;
     };
-    let cut = std::str::from_utf8(&file[body..]).ok().and_then(|xmp| {
-        let (open, close) = (xmp.find(OPEN)?, xmp.find(CLOSE)? + CLOSE.len());
-        // (With what it stands in, when it is alone there, as BAE writes it.)
-        let (before, after) = (&xmp[..open], &xmp[close..]);
-        let alone = format!("<rdf:Description rdf:about=\"\" xmlns:bae=\"{NAMESPACE}\">");
-        match before.ends_with(&alone) && after.starts_with("</rdf:Description>") {
-            true => Some((open - alone.len(), close + "</rdf:Description>".len())),
-            false => Some((open, close)),
-        }
-    });
-    if let Some((from, to)) = cut {
+    if let Some((from, to)) = std::str::from_utf8(&file[body..]).ok().and_then(list_range) {
         file.drain(body + from..body + to);
     }
     file
+}
+
+/// The list in the XMP trailer, with its wrapper when BAE wrote it.
+pub(super) fn list_range(xmp: &str) -> Option<(usize, usize)> {
+    let open = xmp.find(OPEN)?;
+    let close = open + xmp[open..].find(CLOSE)? + CLOSE.len();
+    // (With what it stands in, when it is alone there, as BAE writes it.)
+    let (before, after) = (&xmp[..open], &xmp[close..]);
+    let alone = format!("<rdf:Description rdf:about=\"\" xmlns:bae=\"{NAMESPACE}\">");
+    match before.ends_with(&alone) && after.starts_with("</rdf:Description>") {
+        true => Some((open - alone.len(), close + "</rdf:Description>".len())),
+        false => Some((open, close)),
+    }
 }
 
 /// `file` with the list `json`.

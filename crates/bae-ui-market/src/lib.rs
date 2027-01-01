@@ -28,6 +28,9 @@ pub use service::{Changed, Service, State};
 /// The panel's id.
 pub const PANEL: &str = bae_ui::PLUGIN_MARKET;
 
+/// Shown both in the market and inside a panel that needs a system WebView.
+pub const PANEL_UNAVAILABLE: &str = "Extension panels are not yet supported on Linux.";
+
 /// Registers the panel, and that a package dropped onto the window is installed. The app makes the
 /// [`Service`] with [`Service::start`] once it has its folders.
 pub struct MarketUiModule;

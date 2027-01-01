@@ -318,12 +318,21 @@ impl Named {
 }
 
 /// Where a project is shared.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SharedPlace {
     /// Where it is, a file or a `.bae` folder (on a NAS or any disk).
     Folder(PathBuf),
     /// A project on a hub (`services/bae-hub`): `host:port` and the ID.
     Hub { address: String, project: String },
+}
+
+impl std::fmt::Debug for SharedPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Folder(_) => "Folder(..)",
+            Self::Hub { .. } => "Hub(..)",
+        })
+    }
 }
 
 impl SharedPlace {
@@ -378,6 +387,10 @@ struct Placing {
 /// A shared project's link to its folder or hub.
 pub struct Sharing {
     pub place: SharedPlace,
+    pub remember_team: bool,
+    pub team_media: Option<Arc<bae_model::asset::LocalMedia>>,
+    pub setup_pending: bool,
+    pub peer: Option<bae_platform::connections::Peer>,
     /// What [`Sharing::place`] is connected through (a hub's token too).
     target: Target,
     /// `None` while working offline (File ▸ Collaborate ▸ Work Offline).
@@ -451,6 +464,13 @@ pub struct Sharing {
 }
 
 impl Sharing {
+    pub fn ready_for_setup(&self) -> bool {
+        self.setup_pending
+            && self.layout.followed.is_some()
+            && self.behind_since.is_none()
+            && self.online
+    }
+
     /// The link to the folder, unless working offline.
     pub fn connection(&self) -> Option<&Connection> {
         self.connection.as_ref()
@@ -513,7 +533,7 @@ fn import_budget(
 
 /// The link to a shared folder or hub; others see `author` online.
 fn connect(
-    target: &Target,
+    (target, peer): (&Target, Option<&bae_platform::connections::Peer>),
     client: ClientId,
     wake: Arc<dyn Fn() + Send + Sync>,
     author: &AuthorId,
@@ -522,6 +542,12 @@ fn connect(
     first: bool,
 ) -> Connection {
     let mut config = ConnectionConfig::new(client.clone(), wake);
+    if let Some(peer) = peer
+        && let Target::Hub { url, .. } = target
+    {
+        let project = url.rsplit('/').next().unwrap_or_default().to_owned();
+        config.hub_dialer = Some(crate::team_link::dialer(peer.clone(), project));
+    }
     if matches!(target, Target::Folder(_)) {
         config.folder.live = true;
         let mut session = target.session_config(client);
@@ -585,30 +611,9 @@ fn current_layout(project: &Project) -> bae_sync::Layout {
     }
 }
 
-/// The port `bae-hub` listens on unless told otherwise (its
-/// `config::DEFAULT_PORT`; `deploy/README.md`).
-pub const HUB_PORT: u16 = 7341;
-
-/// A hub's address as typed in the dialog, as `host:port`: without a port
-/// the hub's own ([`HUB_PORT`]; ws:// would mean 80). Spaces, a `ws://` in
-/// front and a `/` after are dropped; a bare IPv6 address gets brackets.
-pub fn hub_address(typed: &str) -> String {
-    let a = typed.trim();
-    let a = a.strip_prefix("ws://").unwrap_or(a).trim_end_matches('/');
-    if let Some(rest) = a.strip_prefix('[') {
-        // [v6] or [v6]:port
-        return match rest.split_once(']') {
-            Some((_, port)) if port.starts_with(':') => a.to_owned(),
-            _ => format!("{a}:{HUB_PORT}"),
-        };
-    }
-    match a.matches(':').count() {
-        0 => format!("{a}:{HUB_PORT}"),
-        1 => a.to_owned(),
-        // A bare IPv6 address (no brackets, so no port).
-        _ => format!("[{a}]:{HUB_PORT}"),
-    }
-}
+#[cfg(test)]
+use bae_platform::connections::HUB_PORT;
+pub use bae_platform::connections::hub_address;
 
 /// What one [`Document::pump_sync`] brought.
 pub struct SyncPump {
@@ -2070,9 +2075,12 @@ impl Document {
     /// Adopt the exact bytes and model loaded by the Open Project worker.
     pub fn replace_from_ae(&mut self, opened: impl Into<ReadProject>, source: AepSource) {
         self.replace(opened);
+        // Saving back to AE does not need a native history. For a large
+        // effect payload let the first native save or auto-save encode it.
+        if !source.defer_native_encoding {
+            self.project.encode_ahead();
+        }
         self.aep = Some(source.into());
-        // Every layer is a new operation to encode: do it before the user saves.
-        self.project.encode_ahead();
     }
 
     /// Which project is open, counted: another one after Open or New Project.
@@ -2447,12 +2455,12 @@ impl Document {
             return Ok(());
         }
         let target = Target::Folder(location.clone());
-        self.start_sharing(SharedPlace::Folder(location), target, client, wake);
+        self.start_sharing(SharedPlace::Folder(location), target, client, wake, None);
         Ok(())
     }
 
     /// Share the project as `project` on the hub at `address` (`host:port`,
-    /// over ws://; without a port the hub's own, [`HUB_PORT`]): the hub gets
+    /// over ws://; without a port the hub's own): the hub gets
     /// what it does not have, and everyone on that project gets the edits as
     /// they happen. In a new project this joins it. `token`: the hub's, if
     /// it asks for one.
@@ -2474,7 +2482,7 @@ impl Document {
             address: address.to_owned(),
             project: project.to_owned(),
         };
-        self.start_sharing(place, target, client, wake);
+        self.start_sharing(place, target, client, wake, None);
     }
 
     /// Join the hub's project `project` at `address` from a new project
@@ -2496,15 +2504,50 @@ impl Document {
         }
     }
 
+    pub fn secure_hub(
+        &mut self,
+        peer: bae_platform::connections::Peer,
+        project: String,
+        token: Option<String>,
+        client: ClientId,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        join: bool,
+    ) {
+        if !peer.valid() {
+            return;
+        }
+        self.stop_sharing();
+        let address = peer.addresses[0].clone();
+        let target = Target::Hub {
+            url: format!("ws://{address}/projects/{project}"),
+            token,
+        };
+        self.start_sharing(
+            SharedPlace::Hub { address, project },
+            target,
+            client,
+            wake,
+            Some(peer),
+        );
+        if let Some(sharing) = &mut self.sharing {
+            sharing.layout.adopt = join;
+            if join {
+                sharing.team_media = Some(bae_model::asset::LocalMedia::begin());
+                sharing.setup_pending = true;
+            }
+        }
+    }
+
     fn start_sharing(
         &mut self,
         place: SharedPlace,
         target: Target,
         client: ClientId,
         wake: Arc<dyn Fn() + Send + Sync>,
+        peer: Option<bae_platform::connections::Peer>,
     ) {
         let connection = connect(
-            &target,
+            (&target, peer.as_ref()),
             client.clone(),
             wake.clone(),
             &self.author,
@@ -2521,6 +2564,10 @@ impl Document {
             ..Placing::default()
         };
         self.sharing = Some(Sharing {
+            peer,
+            remember_team: matches!(place, SharedPlace::Hub { .. }),
+            team_media: None,
+            setup_pending: false,
             place,
             target,
             connection: Some(connection),
@@ -2601,7 +2648,7 @@ impl Document {
         {
             sharing.paused = false;
             sharing.connection = Some(connect(
-                &sharing.target,
+                (&sharing.target, sharing.peer.as_ref()),
                 sharing.client.clone(),
                 sharing.wake.clone(),
                 &author,

@@ -16,10 +16,15 @@
 //!
 //! See `docs/spec/app-shell.md`.
 
+#[cfg(target_os = "linux")]
+use bae_update::restart_program;
+#[cfg(not(target_os = "linux"))]
+use std::env::current_exe as restart_program;
+
 mod aex_dialog;
 pub(crate) mod builtin_scripts;
-#[cfg(any(target_os = "macos", windows))]
 mod caps_lock;
+#[cfg(any(target_os = "macos", windows))]
 mod cep_cut;
 #[cfg(any(target_os = "macos", windows))]
 mod cep_views;
@@ -44,6 +49,8 @@ mod native_menus;
 mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
+#[cfg(not(any(target_os = "macos", windows)))]
+mod plain_menu;
 mod play_report;
 mod pointer_size;
 mod project_read;
@@ -57,6 +64,7 @@ mod seen;
 pub(crate) mod skin_files;
 pub(crate) mod system_color;
 mod template;
+mod transmit;
 mod upkeep;
 #[cfg(windows)]
 mod win_close;
@@ -78,6 +86,8 @@ mod window_state;
 
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) use dialogs::in_a_window;
+#[cfg(not(any(target_os = "macos", windows)))]
+use plain_menu as muda;
 
 // The menu acceptance tests check the same labels as the native menu.
 #[cfg(all(test, any(target_os = "macos", windows)))]
@@ -146,7 +156,8 @@ const SHOW_SAVE_AFTER: Duration = Duration::from_millis(300);
 /// The alert after a failed GPU allocation.
 pub(crate) const GPU_LOST_NOTICE: &str = "The graphics card stopped responding. BAE reconnected to it; your project is unchanged and cached frames were dropped.";
 /// `BAE_DEBUG_LOSE_CARD=<file>`: once the file is there the device is removed as by the
-/// system; while `gone` is in it no other is found. For `tools/windows/card_gone.py`.
+/// system; while `gone` is in it no other is found. A .simulate marker instead
+/// exercises recoverable device loss without removing the Windows adapter.
 const DEBUG_LOSE_CARD: &str = "BAE_DEBUG_LOSE_CARD";
 /// BAE ends: the card was lost and cannot be had again. What became of the open project,
 /// or that there was none.
@@ -319,6 +330,7 @@ enum UserEvent {
     /// see `open_documents`) or a later launch of BAE (Explorer, the command
     /// line), which hands them over and exits. Empty: just come forward.
     OpenFiles(Vec<std::path::PathBuf>),
+    Invitation(Option<bae_platform::invitation::Invitation>),
     #[cfg(target_os = "macos")]
     Render(bae_ui_motion::render_queue::RenderEvent),
     /// macOS wants BAE to quit, and there is something to ask ([`mac_quit`]).
@@ -342,6 +354,7 @@ enum UserEvent {
     AexDialog(Box<Result<bae_aex::effect::dialog::Changes, String>>),
     /// An AE plug-in waits for a script to be run ([`bae_aex::effect::scripts`]): that is
     /// done with the idle time after every event.
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     AexScript,
     /// An AE plug-in's answer to a change of the user's, and the undo step of it.
     AexAnswer(
@@ -493,10 +506,8 @@ const MAX_DEVICE_RECOVERIES: u32 = 3;
 /// The single-instance lock and channel of the GUI.
 const INSTANCE: &str = "bae-gui";
 
-/// How long each thing that is taken down when BAE is quit may take ([`leaving`]).
-const TAKEN_DOWN_WITHIN: Duration = Duration::from_secs(5);
-/// And all that is left of it: with a large project a lot of memory.
-const ALL_WITHIN: Duration = Duration::from_secs(20);
+/// All non-writing teardown steps share this deadline.
+use leaving::CLEANUP;
 const ALL_IT_HAD: &str = "what BAE had open";
 const OTHER_STARTS: &str = "other starts of BAE";
 const NEW_VERSION: &str = "the new version";
@@ -510,36 +521,56 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
 
     // One GUI per user, except for smoke tests (CI, or next to a running instance).
     let mut instance = match (&dirs, global.smoke_test) {
-        (Some(dirs), None) => match SingleInstance::acquire(&dirs.state, INSTANCE) {
-            Ok(guard) => Some(guard),
-            Err(SingleInstanceError::AlreadyRunning { pid }) => {
-                // AE's single instance: the running one opens the projects
-                // (asking about its unsaved changes) and comes forward.
-                let forwarded = global
-                    .open
-                    .iter()
-                    .map(std::path::absolute)
-                    .collect::<std::io::Result<Vec<_>>>()
-                    .and_then(|paths| {
-                        bae_platform::single_instance::forward(&dirs.state, INSTANCE, &paths)
-                    });
-                return match forwarded {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(error) => {
-                        let pid = pid.map(|p| format!(" (pid {p})")).unwrap_or_default();
-                        eprintln!(
-                            "{} is already running{pid} and did not answer: {error}",
-                            bae_platform::APP_NAME
-                        );
-                        ExitCode::FAILURE
+        (Some(dirs), None) => {
+            let paths = match global
+                .open
+                .iter()
+                .map(|path| {
+                    if bae_platform::invitation::custom_url(path) {
+                        Ok(path.clone())
+                    } else {
+                        std::path::absolute(path)
                     }
-                };
+                })
+                .collect::<std::io::Result<Vec<_>>>()
+            {
+                Ok(paths) => paths,
+                Err(error) => {
+                    eprintln!("cannot resolve the project path: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match SingleInstance::acquire_or_forward(
+                &dirs.state,
+                INSTANCE,
+                &paths,
+                Duration::from_secs(10),
+            ) {
+                Ok(Some(guard)) => {
+                    tracing::info!("GUI instance acquired");
+                    Some(guard)
+                }
+                Ok(None) => {
+                    tracing::info!("launch forwarded to the running instance");
+                    return ExitCode::SUCCESS;
+                }
+                Err(SingleInstanceError::AlreadyRunning { pid }) => {
+                    tracing::warn!(?pid, "previous instance still holds the lock");
+                    let message =
+                        tr("The previous BAE instance is still saving. Please try again shortly.");
+                    eprintln!("{message}");
+                    rfd::MessageDialog::new()
+                        .set_title(bae_platform::APP_NAME)
+                        .set_description(message)
+                        .show();
+                    return ExitCode::FAILURE;
+                }
+                Err(error) => {
+                    tracing::warn!("single-instance check skipped: {error}");
+                    None
+                }
             }
-            Err(error) => {
-                tracing::warn!("single-instance check skipped: {error}");
-                None
-            }
-        },
+        }
         _ => None,
     };
 
@@ -561,6 +592,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
     };
     let proxy = event_loop.create_proxy();
+    #[cfg(any(target_os = "macos", windows))]
     {
         let proxy = proxy.clone();
         muda::MenuEvent::set_event_handler(Some(move |event| {
@@ -594,7 +626,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         let proxy = std::sync::Mutex::new(proxy.clone());
         let served = instance.serve(move |paths| {
             let proxy = proxy.lock().unwrap();
-            let _ = proxy.send_event(UserEvent::OpenFiles(paths));
+            let event = match bae_platform::invitation::incoming(&paths) {
+                Some(invite) => UserEvent::Invitation(invite),
+                None => UserEvent::OpenFiles(paths),
+            };
+            let _ = proxy.send_event(event);
         });
         if let Err(error) = served {
             tracing::warn!("projects opened while BAE runs cannot reach it: {error}");
@@ -618,7 +654,11 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         let proxy = std::sync::Mutex::new(proxy.clone());
         open_documents::install(move |paths| {
             let proxy = proxy.lock().unwrap();
-            let _ = proxy.send_event(UserEvent::OpenFiles(paths));
+            let event = match bae_platform::invitation::incoming(&paths) {
+                Some(invite) => UserEvent::Invitation(invite),
+                None => UserEvent::OpenFiles(paths),
+            };
+            let _ = proxy.send_event(event);
         });
     }
 
@@ -675,19 +715,25 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // `bae <project>`: open it now. One project at a time, like AE.
     let mut startup_error = None;
     let settings = prefs.current();
-    let startup = global.open.first().map(|p| p.as_path()).or_else(|| {
-        if global.safe_mode {
-            None
-        } else {
-            files::template_path(&settings)
-        }
-    });
+    let incoming = bae_platform::invitation::incoming(&global.open);
+    let startup = global
+        .open
+        .first()
+        .map(|p| p.as_path())
+        .or_else(|| {
+            if global.safe_mode {
+                None
+            } else {
+                files::template_path(&settings)
+            }
+        })
+        .filter(|_| incoming.is_none());
     // `bae Film.aep` (and double-clicking one): read like File > Open
     // Project, on a worker once the window is up.
     let startup_ae = global
         .open
         .first()
-        .filter(|p| files::opens_as_ae(p))
+        .filter(|p| incoming.is_none() && files::opens_as_ae(p))
         .map(|p| open_files_invocation(std::slice::from_ref(p)));
     // The smoke test needs a synchronous exit code. Normal startup presents
     // an empty project before attempting the preferred template.
@@ -802,7 +848,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         crash_copy.clone_from(&crash.copy);
         workspace.offer_crash_repair(crash.copy, crash.card);
     }
-    if startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
+    if incoming.is_none() && startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
     }
     if global.smoke_test.is_none() && !global.safe_mode && starts_for_its_user() {
@@ -831,6 +877,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     let mut shell = Shell {
         loading_skins: false,
         skin_notice,
+        instance,
         aex_dialog: false,
         aex_added: Default::default(),
         folders,
@@ -856,6 +903,8 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         pressed_in: None,
         dragging: false,
         native_menus: Vec::new(),
+        #[cfg(not(any(target_os = "macos", windows)))]
+        menu_bar: Default::default(),
         native_menu_shown: None,
         repaint_at: None,
         heard: None,
@@ -957,7 +1006,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             let autosave = std::mem::take(&mut shell.autosave);
             shell.autosave = autosave.noted_in(note, crash_copy, ended_badly);
         }
-        if let Some(path) = global.open.first() {
+        if let Some(invite) = incoming {
+            bae_ui_collab::present_invitation(shell.app.resources(), invite);
+        } else if let Some(path) = global.open.first() {
             shell.opened(path);
         }
         crate::file_association::register_open_with();
@@ -974,47 +1025,50 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         tracing::error!("event loop error: {error}");
         return ExitCode::FAILURE;
     }
+    #[cfg(any(target_os = "macos", windows))]
     muda::MenuEvent::set_event_handler(None::<fn(muda::MenuEvent)>);
     #[cfg(windows)]
     {
-        leaving::step("the windows", TAKEN_DOWN_WITHIN);
+        leaving::step("the windows", CLEANUP);
         leaving::windows_end();
     }
-    leaving::step("the list of recent files", TAKEN_DOWN_WITHIN);
+    leaving::step("the list of recent files", CLEANUP);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    bae_platform::process::end_without_clean_up();
     crate::recent::finish();
+    let instance = shell.instance.take();
     let exit_code = shell.exit_code;
     let updates = shell.workspace.updates.take();
     if shell.restart_updated
         && let Some(updates) = updates.as_ref().filter(|u| u.waits())
     {
         let project = shell.document.location().map(std::path::Path::to_owned);
-        leaving::step(ALL_IT_HAD, ALL_WITHIN);
-        drop(shell);
+        release_shell(shell);
+        leaving::wait_put_away();
         // (It waits until this process has ended, with all it still writes.)
         leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
         drop(leaving::rest());
         if let Err(problem) = updates.finish(true, project.clone()) {
             // (The BAE that opens again says why, in its box, and offers it again.)
             tracing::error!("the new version is not installed: {problem:?}");
-            leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
+            leaving::step(OTHER_STARTS, CLEANUP);
             drop(instance);
-            let again = std::env::current_exe()
+            let again = restart_program()
                 .and_then(|exe| std::process::Command::new(exe).args(project).spawn());
             if let Err(error) = again {
                 tracing::error!("cannot start again: {error}");
             }
         }
-        leaving::wait_put_away();
         return ExitCode::from(exit_code);
     }
     if shell.restart || shell.restart_safe {
         let safe = shell.restart_safe;
         let project = shell.document.location().map(std::path::Path::to_owned);
-        leaving::step(ALL_IT_HAD, ALL_WITHIN);
-        drop(shell);
-        leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
+        release_shell(shell);
+        leaving::wait_put_away();
+        leaving::step(OTHER_STARTS, CLEANUP);
         drop(instance);
-        let launched = std::env::current_exe().and_then(|exe| {
+        let launched = restart_program().and_then(|exe| {
             let mut command = std::process::Command::new(exe);
             if safe {
                 command.arg("--safe-mode");
@@ -1034,18 +1088,12 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                 .show();
             return ExitCode::FAILURE;
         }
-        leaving::wait_put_away();
         return ExitCode::from(exit_code);
     }
-    // The windows are gone and BAE can be started again; the edits still go
-    // into the project's file, so it holds all of them wherever it is copied
-    // to. (A process ended before that leaves them next to the file, for the
-    // next one to open it.)
+    // Keep exclusive access through all resource drops and pending edits.
     let last_words = shell.last_words.take();
-    leaving::step(ALL_IT_HAD, ALL_WITHIN);
-    drop(shell);
-    leaving::step(OTHER_STARTS, TAKEN_DOWN_WITHIN);
-    drop(instance);
+    release_shell(shell);
+    leaving::wait_put_away();
     if let Some(words) = last_words {
         leaving::writes("the user reads why");
         rfd::MessageDialog::new()
@@ -1054,11 +1102,27 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             .set_description(words)
             .show();
     }
-    leaving::wait_put_away();
     leaving::step(NEW_VERSION, leaving::STARTS_WITHIN);
     drop(leaving::rest());
     install_waiting(updates);
+    // Detached cache and recent-project workers can still be finishing.
+    // The OS releases this lock together with the process, even on a crash.
+    if let Some(instance) = instance {
+        instance.hold_until_exit();
+    }
     ExitCode::from(exit_code)
+}
+
+/// Keep the usual field order, but tell a blocked driver or plug-in from
+/// the time it takes to release the project itself.
+fn release_shell(shell: Shell) {
+    leaving::step("application resources and plug-ins", CLEANUP);
+    drop(shell.app);
+    leaving::step("workspace and preview workers", CLEANUP);
+    drop(shell.workspace);
+    leaving::step("the open project", CLEANUP);
+    drop(shell.document);
+    leaving::step(ALL_IT_HAD, CLEANUP);
 }
 
 /// BAE is closed: the new version that waits is there at the next start.
@@ -1116,6 +1180,7 @@ impl SmokeTest {
 struct Shell {
     loading_skins: bool,
     skin_notice: Option<String>,
+    instance: Option<SingleInstance>,
     aex_dialog: bool,
     aex_added: aex_dialog::Added,
     /// Preferences ▸ Plug-in & Script Folders.
@@ -1214,6 +1279,9 @@ struct Shell {
     /// System menus asked for in the last frame by popups too big for their
     /// floating panel window (`bae_ui::native_menu`), shown in `about_to_wait`.
     native_menus: Vec<bae_ui::native_menu::Request>,
+    /// The menu bar drawn in the window.
+    #[cfg(not(any(target_os = "macos", windows)))]
+    menu_bar: bae_ui::menu_bar::MenuBar,
     /// The popup whose system menu was shown, its viewport and the paths of
     /// the menu's lines by id number, until its menu event comes.
     native_menu_shown: Option<(egui::Id, egui::ViewportId, Vec<Vec<usize>>)>,
@@ -1288,6 +1356,7 @@ struct Shell {
 
 /// Everything tied to the window and the current GPU device.
 struct WindowView {
+    video: transmit::Video,
     window: Arc<Window>,
     #[cfg(target_os = "macos")]
     control_click: bool,
@@ -1438,7 +1507,9 @@ impl Shell {
             desktop.use_gpu(&gpu);
         }
         #[cfg(windows)]
-        crate::view_state::prepare_project_effects(&self.app, &self.document);
+        crate::view_state::prepare_project_effects(&self.app, || {
+            self.document.stage().shared_reading_copy()
+        });
         if let Some(frames) = self.app.resource::<Arc<crate::agent_render::GpuFrames>>() {
             frames.set_gpu(gpu.clone());
         }
@@ -1593,6 +1664,7 @@ impl Shell {
             ..StatusInfo::default()
         };
         Ok(WindowView {
+            video: transmit::Video::new(&self.prefs.current()),
             #[cfg(target_os = "macos")]
             control_click: false,
             window,
@@ -1676,6 +1748,16 @@ impl Shell {
                 return;
             }
             ids::ABOUT => self.workspace.show_about(),
+            crate::updates::CHECK if inv.params.as_bool() == Some(true) => {
+                if let Some(version) = self
+                    .document
+                    .sharing()
+                    .and_then(|shared| shared.peer.as_ref())
+                    .and_then(|peer| peer.version.as_deref())
+                {
+                    self.workspace.team_release(version);
+                }
+            }
             crate::updates::CHECK => self.workspace.check_for_updates(),
             ids::REVEAL_PROJECT => {
                 if let Some(path) = self.document.location() {
@@ -1687,6 +1769,7 @@ impl Shell {
                     self.pending.extend(crate::recent::open_most_recent(dirs));
                 }
             }
+            bae_ui::settings::TRANSMIT_ACTION => self.toggle_video(),
             bae_ui::settings::ACTION => self
                 .workspace
                 .show_settings(inv.params.get("page").and_then(|p| p.as_str())),
@@ -1899,6 +1982,7 @@ impl Shell {
         let preferred = files::template_path(&prefs);
         let defer = inv.id == ids::NEW_PROJECT
             && inv.params.get("script_window").is_none()
+            && inv.params.get("join_hub").is_none()
             && inv.params.get("template").is_none();
         // Saves record the open comps; another project restores its own.
         let outcome = self.with_dialogs(inv, |shell, dialogs| {
@@ -1908,7 +1992,7 @@ impl Shell {
                 &mut shell.workspace,
                 dialogs,
                 inv,
-                preferred.filter(|_| !defer),
+                preferred.filter(|_| !defer && inv.params.get("join_hub").is_none()),
             )
         });
         if outcome == Some(files::FileOutcome::Replaced) {
@@ -1926,8 +2010,7 @@ impl Shell {
         if let (Some(files::FileOutcome::Replaced), Some(hub)) =
             (&outcome, inv.params.get("join_hub"))
         {
-            let text = |key: &str| hub[key].as_str().unwrap_or("").to_owned();
-            self.start_hub(&text("address"), &text("project"), true);
+            self.start_hub(hub, true);
         }
         // A cancelled or failed save, or Save a Copy, changes nothing.
         let placed = inv.id != ids::SAVE_A_COPY
@@ -2270,10 +2353,18 @@ impl Shell {
             // Open Project, then sharing once the project is read (the
             // parameter survives the unsaved-changes question's rerun).
             crate::collab::ids::JOIN => {
-                self.run_file_command(&Invocation::with_params(
-                    ids::OPEN_PROJECT,
-                    serde_json::json!({ "join": true }),
-                ));
+                let mut params = serde_json::json!({"join":true});
+                if !inv.params.is_null() {
+                    let Some((bae_platform::connections::Place::Folder(folder), project, _)) = self
+                        .app
+                        .resource::<Arc<bae_ui_collab::HubLogin>>()
+                        .and_then(|l| l.take(&inv.params))
+                    else {
+                        return;
+                    };
+                    params["path"] = serde_json::json!(folder.join(project));
+                }
+                self.run_file_command(&Invocation::with_params(ids::OPEN_PROJECT, params));
             }
             crate::collab::ids::STOP => {
                 let shared = self.document.sharing().is_some();
@@ -2296,12 +2387,18 @@ impl Shell {
                 }
             }
             bae_ui_collab::ids::SHARE_HUB => {
-                let text = |key: &str| inv.params[key].as_str().unwrap_or("").to_owned();
-                self.start_hub(&text("address"), &text("project"), false);
+                self.start_hub(&inv.params, false);
             }
             // A new project first (after the unsaved-changes question),
             // which joins the hub's once it is open (`run_file_command`).
             bae_ui_collab::ids::JOIN_HUB => {
+                if !self
+                    .app
+                    .resource::<Arc<bae_ui_collab::HubLogin>>()
+                    .is_some_and(|l| l.is_hub_request(&inv.params))
+                {
+                    return;
+                }
                 self.run_file_command(&Invocation::with_params(
                     ids::NEW_PROJECT,
                     serde_json::json!({ "join_hub": inv.params }),
@@ -2335,22 +2432,29 @@ impl Shell {
         (client, wake)
     }
 
-    /// Share the open project as `project` on the hub at `address`, or
-    /// (`join`: in the new project of Join Hub Project…) join it, taking the
-    /// stack the hub's project was published with; with the token the
-    /// dialog left.
-    fn start_hub(&mut self, address: &str, project: &str, join: bool) {
-        let (client, wake) = self.link_parts();
-        let token = self
+    /// Connection details never travel through the command stream, even
+    /// when the save prompt defers the New Project command.
+    fn start_hub(&mut self, request: &serde_json::Value, join: bool) {
+        use bae_platform::connections::Place;
+        let Some((place, project, token)) = self
             .app
             .resource::<Arc<bae_ui_collab::HubLogin>>()
-            .and_then(|l| l.take_token());
-        if join {
-            self.document
-                .join_hub(address, project, token, client, wake);
-        } else {
-            self.document
-                .share_hub(address, project, token, client, wake);
+            .and_then(|l| l.take(request))
+        else {
+            return;
+        };
+        let (client, wake) = self.link_parts();
+        match place {
+            Place::Secure(peer) => self
+                .document
+                .secure_hub(peer, project, token, client, wake, join),
+            Place::Hub(address) if join => self
+                .document
+                .join_hub(&address, &project, token, client, wake),
+            Place::Hub(address) => self
+                .document
+                .share_hub(&address, &project, token, client, wake),
+            Place::Folder(_) => return,
         }
         self.forget_presence();
         self.publish_collaborators();
@@ -2376,7 +2480,7 @@ impl Shell {
     fn start_sharing(&mut self) {
         let (client, wake) = self.link_parts();
         if let Err(error) = self.document.share(client, wake) {
-            tracing::warn!("editing together: {error:#}");
+            tracing::warn!("could not share the open project");
             self.set_notice(format!("{error:#}"));
         }
         self.forget_presence();
@@ -2399,7 +2503,7 @@ impl Shell {
                 self.publish_collaborators();
             }
             Ok(false) => {}
-            Err(error) => tracing::warn!("editing together: {error:#}"),
+            Err(_) => tracing::warn!("could not join the shared folder"),
         }
         self.publish_sync();
     }
@@ -2420,7 +2524,7 @@ impl Shell {
         let notices = self.document.take_sharing_notices();
         for notice in &notices {
             let text = crate::collab::notice_text(notice, &self.document.display_name());
-            tracing::info!("editing together: {text}");
+            tracing::info!("shared project changed");
             if let crate::document::SharingNotice::Renamed { .. } = notice {
                 self.project_renamed();
             }
@@ -2436,6 +2540,59 @@ impl Shell {
             self.publish_collaborators();
             self.publish_sync();
             self.request_redraw();
+        }
+    }
+
+    /// Only a live session earns a place in Teams. In particular a rejected
+    /// token must not replace the last known working one.
+    fn remember_team(&mut self) {
+        use crate::document::SharedPlace;
+        use bae_platform::connections::Place;
+        let Some(shared) = self.document.sharing_mut() else {
+            return;
+        };
+        if !shared.remember_team || !shared.connection().is_some_and(|link| link.is_online()) {
+            return;
+        }
+        shared.remember_team = false;
+        let (place, project, token) = match &shared.place {
+            SharedPlace::Hub { address, project } => {
+                let Some(bae_sync::Target::Hub { token, .. }) =
+                    shared.connection().map(|link| link.target())
+                else {
+                    return;
+                };
+                let place = shared
+                    .peer
+                    .clone()
+                    .map_or_else(|| Place::Hub(address.clone()), Place::Secure);
+                (place, project.clone(), token.clone())
+            }
+            SharedPlace::Folder(path) => {
+                let (Some(folder), Some(file)) =
+                    (path.parent(), path.file_name().and_then(|n| n.to_str()))
+                else {
+                    return;
+                };
+                (Place::Folder(folder.to_owned()), file.to_owned(), None)
+            }
+        };
+        if let (Some(login), Some(dirs)) = (
+            self.app.resource::<Arc<bae_ui_collab::HubLogin>>(),
+            self.app.resource::<AppDirs>(),
+        ) {
+            let proxy = self.proxy.clone();
+            login.remember(
+                dirs.clone(),
+                place,
+                project,
+                token,
+                Arc::new(move || {
+                    let _ = proxy.send_event(UserEvent::Repaint {
+                        delay: Duration::ZERO,
+                    });
+                }),
+            );
         }
     }
 
@@ -2457,6 +2614,16 @@ impl Shell {
         let Some(pumped) = self.document.pump_sync() else {
             return;
         };
+        self.remember_team();
+        if self.document.sharing().is_some_and(|s| s.ready_for_setup())
+            && let Some(setup) = crate::team_setup::for_join(self.app.resources(), &self.document)
+            && bae_ui_collab::present_setup(self.app.resources(), setup)
+        {
+            if let Some(sharing) = self.document.sharing_mut() {
+                sharing.setup_pending = false;
+            }
+            self.request_redraw();
+        }
         if !pumped.outcome.events.is_empty() {
             self.to_show = Some((Instant::now(), Duration::ZERO));
         }
@@ -2508,7 +2675,7 @@ impl Shell {
             if matches!(error, bae_sync::SyncError::MessageTooLarge { .. }) {
                 tracing::warn!("sync: {error}");
             } else {
-                tracing::debug!("sync: {error}");
+                tracing::debug!("sync link error");
             }
         }
         if !outcome.events.is_empty()
@@ -2759,6 +2926,11 @@ impl Shell {
     /// project edited alone.
     fn publish_sync(&self) {
         let read_only = self.document.read_only();
+        if self.document.sharing().is_none()
+            && let Some(login) = self.app.resource::<Arc<bae_ui_collab::HubLogin>>()
+        {
+            login.disconnected();
+        }
         if let Some(flag) = self.app.resource::<bae_ui::ProjectReadOnly>() {
             flag.set(read_only);
         }
@@ -2819,6 +2991,7 @@ impl Shell {
             mac_panels::system_shortcuts(standard);
         }
         if let Some(view) = &mut self.view {
+            view.video.enabled = prefs.bool(bae_prefs::keys::TRANSMIT);
             view.surface.set_color(surface_color(&prefs));
             self.floats.borrow_mut().set_color(surface_color(&prefs));
             follow_displays(view, &self.floats.borrow());
@@ -3594,6 +3767,9 @@ impl Shell {
     /// A GPU allocation failed (once per run): caches already gave memory
     /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
+        if bae_media::memory::take_low_ram() {
+            self.set_notice(tr("System memory is low, so BAE has paused idle caching and reduced preview memory use.").to_owned());
+        }
         let out = bae_media::memory::take_notice();
         let borrowed = bae_media::memory::take_borrowed();
         if out {
@@ -3704,6 +3880,13 @@ impl Shell {
         self.redraws.asked(std::panic::Location::caller());
         if let Some(view) = &self.view {
             view.window.request_redraw();
+            if view.video.running()
+                && (self.hidden.is_some_and(|(_, h)| h)
+                    || view.hidden
+                    || view.window.is_minimized() == Some(true))
+            {
+                view.video.request_redraw();
+            }
             // Floating windows on: a covered or minimized window may not be
             // asked to draw, a floating panel window asks for the frame.
             if view.native
@@ -4494,6 +4677,11 @@ impl Shell {
                 } else {
                     self.join_team();
                 }
+                if (join || self.solo_on_network)
+                    && let Some(shared) = self.document.sharing_mut()
+                {
+                    shared.remember_team = true;
+                }
                 if self
                     .document
                     .location()
@@ -4617,6 +4805,7 @@ impl Shell {
                 )
             });
             if go == files::Discard::Saving {
+                tracing::info!("quitting: waiting for the project save");
                 self.save_begun(inv);
             }
             if go != files::Discard::Go {
@@ -4719,6 +4908,17 @@ impl Shell {
             self.view = Some(view);
             end_as_it_is(&reason);
         }
+        self.app.remove_resource::<bae_ui_motion::transmit::Feed>();
+        // sync_viewports runs before panels can notice the replacement device.
+        // Old views (including inactive tabs) cannot be bound on the new GPU.
+        if self
+            .app
+            .resource::<Arc<ViewportTextureRegistry>>()
+            .is_some()
+        {
+            self.app
+                .insert_resource(Arc::new(ViewportTextureRegistry::new()));
+        }
         self.recoveries += 1;
         let info = view.gpu.lost_info();
         tracing::warn!(
@@ -4747,6 +4947,12 @@ impl Shell {
         let mut view = view;
         let accesskit = view.egui_state.accesskit.take();
         drop(view); // Release every resource of the dead device first.
+        // DXGI allows just one flip chain per HWND. Retire completed submissions
+        // that still hold its back buffers, without waiting for any presenter.
+        #[cfg(windows)]
+        if let Some(old) = self.app.resource::<Arc<GpuContext>>() {
+            old.poll();
+        }
         let gone = self.debug_lose_card.as_ref().is_some_and(|file| {
             std::fs::read_to_string(file).is_ok_and(|text| text.contains("gone"))
         });
@@ -4852,7 +5058,7 @@ impl Shell {
         false
     }
 
-    /// Whether nobody sees any of BAE's windows ([`seen`]): then they are not drawn.
+    /// Whether nobody sees the editor or its floating panels ([`seen`]).
     fn is_hidden(&mut self, now: Instant) -> bool {
         // (Those count the pictures that come to the screen.)
         let Some(view) = &self.view else {
@@ -4860,7 +5066,7 @@ impl Shell {
         };
         // (Windows shows a window empty that has not been drawn yet.)
         let empty = cfg!(windows) && self.last_present.is_none();
-        if self.smoke.is_some() || self.play_report.is_some() || empty {
+        if self.smoke.is_some() || (self.play_report.is_some() && !view.video.running()) || empty {
             return false;
         }
         let fresh = |at: Instant| now.saturating_duration_since(at) < seen::LOOK;
@@ -4876,13 +5082,19 @@ impl Shell {
     /// Where nobody sees the windows: the interface has no other pass before this.
     fn next_hidden_pass(&self) -> Option<Instant> {
         self.hidden.filter(|(_, hidden)| *hidden)?;
+        if self.view.as_ref().is_some_and(|v| v.video.running()) {
+            return None;
+        }
         Some(self.passed? + seen::PACE)
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
-        if self.view.as_ref().is_some_and(|v| v.native)
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|v| v.native || v.video.running())
             && std::mem::replace(&mut self.redrawn, true)
         {
             return;
@@ -4890,7 +5102,10 @@ impl Shell {
         // Nobody sees it: what goes on in the interface goes on, a few times a second and
         // without a picture. (A command may wait for the pass, `CommitGate`.)
         let now = Instant::now();
-        let hidden = self.is_hidden(now);
+        let editor_hidden = self.is_hidden(now);
+        // Keep painting the viewer when the only visible window is video.
+        // With no editor surface to present, the preview follows its timer.
+        let hidden = editor_hidden && !self.view.as_ref().is_some_and(|v| v.video.running());
         if hidden
             && !self.gate.is_waiting()
             && let Some(at) = self.next_hidden_pass().filter(|at| now < *at)
@@ -4904,7 +5119,7 @@ impl Shell {
         }
         (self.passed, self.owed) = (Some(now), hidden);
         if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
-            session.lock().set_window_seen(!hidden);
+            session.lock().set_window_seen(!editor_hidden);
         }
         if let Some(locks) = self.app.resource::<bae_ui::keylocks::KeyLocks>() {
             locks.set_caps_lock(caps_lock::on());
@@ -4999,7 +5214,11 @@ impl Shell {
             let refresh = if ordered {
                 view.surface
                     .set_present_mode(PresentModePreference::Ordered);
-                view.refresh_rate()
+                if editor_hidden {
+                    None
+                } else {
+                    view.refresh_rate()
+                }
             } else {
                 view.surface
                     .set_present_mode(PresentModePreference::LowLatency);
@@ -5012,6 +5231,15 @@ impl Shell {
         let document = &self.document;
         let resources = self.app.resources();
         let mut invocations = Vec::new();
+        // Not during a full-screen preview, as on Windows.
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let (mut menu_bar, mut chosen) = {
+            let preview = resources
+                .get::<bae_ui_motion::SharedSession>()
+                .is_some_and(|session| session.lock().fullscreen_preview());
+            let menu = self.menu.as_ref().filter(|_| !preview);
+            (menu.map(|menu| (menu, &mut self.menu_bar)), None)
+        };
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
         let events = input.events.len();
         // What a command can be done to changes with a click or a key, not with a move.
@@ -5035,7 +5263,21 @@ impl Shell {
             frame.begin();
         }
         let mut output = view.egui_ctx.run_ui(input, |ui| {
-            invocations = workspace.ui(ui, status, document, resources);
+            #[cfg(not(any(target_os = "macos", windows)))]
+            if let Some((menu, bar)) = &mut menu_bar {
+                let (strip, mut below) = bae_ui::menu_bar::row(ui);
+                let shown = bar.show(ui, strip, *menu);
+                chosen = chosen.take().or(shown.chosen);
+                invocations = bar.rest(&ui.ctx().clone(), || {
+                    workspace.ui(&mut below, status, document, resources)
+                });
+            } else {
+                invocations = workspace.ui(ui, status, document, resources);
+            }
+            #[cfg(any(target_os = "macos", windows))]
+            {
+                invocations = workspace.ui(ui, status, document, resources);
+            }
             // A project dropped where no panel took it opens (#866).
             if let Some(path) = bae_ui_motion::import::untaken_project_drop(ui.ctx()) {
                 invocations.extend(open_files_invocation(&[path]));
@@ -5048,6 +5290,15 @@ impl Shell {
             }
             bae_ui::motion::finish(ui.ctx());
         });
+        #[cfg(not(any(target_os = "macos", windows)))]
+        if let Some(id) = chosen {
+            let id = muda::MenuId::new(id);
+            let event = UserEvent::Menu(muda::MenuEvent { id }, None);
+            menu::picked();
+            if self.proxy.send_event(event).is_err() {
+                menu::arrived();
+            }
+        }
         self.ui_passes += 1;
         let ui_took = before_ui.elapsed();
         let causes = view.egui_ctx.repaint_causes();
@@ -5074,7 +5325,7 @@ impl Shell {
         }
         self.native_menus
             .extend(bae_ui::native_menu::take_requests(&view.egui_ctx));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             menu::sync_title_theme(&view.window);
             for window in self.floats.borrow().windows() {
@@ -5284,7 +5535,7 @@ impl Shell {
         // is not relied on: if the one that ends it did not come, the old
         // picture would stay for good (#1160).
         let before = Instant::now();
-        let frame = if hidden {
+        let frame = if editor_hidden {
             Ok(None)
         } else {
             view.surface.acquire()
@@ -5372,6 +5623,12 @@ impl Shell {
                         .apply_textures(&view.gpu, ui_output.textures_delta);
                 }
             }
+        }
+        if !device_lost
+            && view.video.running()
+            && let Some(feed) = self.app.resource::<bae_ui_motion::transmit::Feed>()
+        {
+            view.video.submit(feed);
         }
         // (No frame of the main window's: covered, or behind.)
         #[cfg(any(target_os = "macos", windows))]
@@ -5503,7 +5760,11 @@ impl Shell {
             && let Some(file) = &self.debug_lose_card
             && file.exists()
         {
-            view.gpu.remove_device();
+            if file.extension().is_some_and(|ext| ext == "simulate") {
+                view.gpu.simulate_device_loss();
+            } else {
+                view.gpu.remove_device();
+            }
         }
         if presented && let Some(smoke) = &mut self.smoke {
             smoke.rendered += 1;
@@ -5935,11 +6196,26 @@ fn feed_event(
 /// (`bae_ui::dock::set_screens`); on Windows in those of the main window, whose
 /// scale is `main` (`floating::desktop_unit`).
 fn screens(event_loop: &ActiveEventLoop, main: f64, zoom: f32) -> Vec<egui::Rect> {
-    let scale = |own| if cfg!(windows) { main } else { own };
-    event_loop
-        .available_monitors()
-        .map(|m| screen_rect(m.position(), m.size(), scale(m.scale_factor()), zoom))
-        .collect()
+    let monitors = event_loop.available_monitors();
+    #[cfg(windows)]
+    return monitors
+        .filter_map(|m| {
+            let r = win_dpi::monitor_info(&m)?.monitorInfo.rcMonitor;
+            Some(screen_rect(
+                winit::dpi::PhysicalPosition::new(r.left, r.top),
+                winit::dpi::PhysicalSize::new((r.right - r.left) as u32, (r.bottom - r.top) as u32),
+                main,
+                zoom,
+            ))
+        })
+        .collect();
+    #[cfg(not(windows))]
+    {
+        let _ = main;
+        monitors
+            .map(|m| screen_rect(m.position(), m.size(), m.scale_factor(), zoom))
+            .collect()
+    }
 }
 
 /// A monitor's area in egui points: its pixels at its own scale, as winit
@@ -6175,7 +6451,8 @@ fn with_exe_icon(attributes: winit::window::WindowAttributes) -> winit::window::
 
 impl ApplicationHandler<UserEvent> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.view.is_some() {
+        if let Some(view) = &mut self.view {
+            view.video.resumed();
             return;
         }
         let window = match self.create_window(event_loop) {
@@ -6212,6 +6489,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 if let Some(text) = self.skin_notice.take() {
                     self.set_notice(text);
                 }
+                #[cfg(target_os = "linux")]
+                if self.smoke.is_none() && !crate::i18n::chinese_fonts() {
+                    self.set_notice(tr("Chinese fonts are missing. Install Noto Sans CJK (Ubuntu: fonts-noto-cjk) and restart BAE.").to_owned());
+                }
                 if self.menu.is_none() {
                     self.menu_lang = bae_ui::i18n::lang();
                     self.build_menu(false);
@@ -6245,6 +6526,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.video_event(event_loop, id, &event) {
+            return;
+        }
         if matches!(event, WindowEvent::Focused(true)) {
             pointer_size::read();
             if let Some(market) = self.app.resource::<Arc<bae_ui_market::Service>>() {
@@ -6392,7 +6676,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                 view.surface.resize(size.width, size.height);
                 view.window.request_redraw();
             }
-            WindowEvent::Occluded(covered) if view.native => {
+            WindowEvent::Occluded(covered) if view.native || view.video.running() => {
                 view.hidden = covered;
                 view.window.request_redraw();
             }
@@ -6549,7 +6833,10 @@ impl ApplicationHandler<UserEvent> for Shell {
                 let mut floats = floats.borrow_mut();
                 let typing_float = floats.focused().filter(|f| f.typing);
                 if let Some(view) = self.view.as_mut()
-                    && menu::field_takes(&inv.id, bae_ui::keymap::repeats_lines(&view.egui_ctx))
+                    && menu::field_takes(
+                        &inv.id,
+                        keys.is_some() && bae_ui::keymap::repeats_lines(&view.egui_ctx),
+                    )
                     && (view.egui_ctx.text_edit_focused() || typing_float.is_some())
                 {
                     let event = menu::text_edit_event(&inv.id, || {
@@ -6573,7 +6860,11 @@ impl ApplicationHandler<UserEvent> for Shell {
                 drop(floats);
                 // Queued behind the edits the last frame produced (about_to_wait
                 // runs them in order), not ahead of them.
-                self.pending.push(inv);
+                self.pending.push(if keys.is_none() {
+                    bae_ui_motion::menus::clicked(inv, self.view.as_ref().map(|v| &v.egui_ctx))
+                } else {
+                    inv
+                });
             }
             UserEvent::AexDialog(result) => self.finish_aex_dialog(event_loop, *result),
             UserEvent::AexAnswer(result, step) => self.apply_aex_answer(*result, step),
@@ -6596,6 +6887,15 @@ impl ApplicationHandler<UserEvent> for Shell {
                     view.window.focus_window();
                 }
                 self.pending.push(Invocation::new(ids::QUIT));
+            }
+            UserEvent::Invitation(invite) => {
+                if let Some(view) = &self.view {
+                    view.window.set_minimized(false);
+                    dialogs::to_front(&view.window);
+                }
+                self.workspace.project_opening();
+                bae_ui_collab::present_invitation(self.app.resources(), invite);
+                self.request_redraw();
             }
             UserEvent::OpenFiles(paths) => {
                 if let Some(view) = &self.view {
@@ -6740,7 +7040,8 @@ impl ApplicationHandler<UserEvent> for Shell {
         // Sleep until the earliest pending deadline (egui repaint, end of live
         // resize); with none pending, sleep until the next event.
         let now = Instant::now();
-        let mut deadline: Option<Instant> = self.look_at_displays(now);
+        let video = self.sync_video(event_loop, now);
+        let mut deadline = self.look_at_displays(now).into_iter().chain(video).min();
         if let Some(at) = self
             .template
             .as_ref()
@@ -6838,6 +7139,9 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(instance) = &mut self.instance {
+            instance.stop_serving();
+        }
         #[cfg(any(target_os = "macos", windows))]
         bae_aex::effect::scripts::shutdown();
         self.save_window_state();
@@ -6847,7 +7151,20 @@ impl ApplicationHandler<UserEvent> for Shell {
         // (Quit closed the link and asked already; this is every other way
         // out). Links quitting waited for are not waited for again.
         leaving::writes("the project's edits");
-        self.autosave.settle(&self.document);
+        // Ordinary Quit already waits in confirm_quit. Also protect a save
+        // when the OS ends the event loop by another route.
+        if self.document.is_saving() {
+            tracing::info!("quitting: waiting for the project save");
+            while let Some(done) = self.document.wait_save() {
+                if let Err(error) = done.result {
+                    tracing::error!("project save on exit: {error:#}");
+                }
+            }
+        }
+        self.autosave.finish(&self.document);
+        if self.document.has_closing_links() || self.document.is_putting_away() {
+            tracing::info!("quitting: waiting for project edits to reach their files");
+        }
         self.document.close_project_links();
         let deadline = Instant::now() + files::LINK_WAIT;
         self.document.wait_own_link(deadline);
@@ -6863,14 +7180,14 @@ impl ApplicationHandler<UserEvent> for Shell {
         }
         leaving::puts_away(self.document.take_put_away());
         crate::session::end();
-        leaving::step("the agents' connections", TAKEN_DOWN_WITHIN);
+        leaving::step("the agents' connections", CLEANUP);
         if let Some(service) = &self.agents {
             service.shutdown();
         }
-        leaving::step("the connection to Illustrator", TAKEN_DOWN_WITHIN);
+        leaving::step("the connection to Illustrator", CLEANUP);
         self.illustrator = None;
         // Drop GPU objects while the window still exists.
-        leaving::step("the graphics card", TAKEN_DOWN_WITHIN);
+        leaving::step("the graphics card", CLEANUP);
         self.view = None;
         // From the Dock: nothing after the event loop runs, so what is done there is done here.
         #[cfg(target_os = "macos")]
@@ -6904,7 +7221,13 @@ fn follow_displays(view: &mut WindowView, floats: &floating::Floats) {
         .filter(|(_, space)| extended_display(*space).is_some());
     let first = extended.next();
     let windows = usize::from(first.is_some()) + extended.count();
-    let (format, space) = first.unwrap_or(main);
+    let (format, space) = first
+        .or_else(|| {
+            view.video
+                .formats()
+                .find(|(_, space)| extended_display(*space).is_some())
+        })
+        .unwrap_or(main);
     view.renderer.set_output(&view.gpu, format, space);
     view.renderer.set_windows(windows);
     if bae_ui_motion::set_extended_display(extended_display(space)) {

@@ -3099,7 +3099,22 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             let out = s.invoke("folder.create", params)?;
             Ok(out.get("path").cloned().unwrap_or(Json::Null))
         }
-        "deleteItem" => s.invoke("item.delete", json!({ "paths": [path(args, "path")?] })),
+        "deleteItem" => {
+            // The same command removes layers using this item, including
+            // footage inside the folder. Reuse its edits instead of doing a
+            // second project-wide search for those layers.
+            let mark = s.tx.changes().len();
+            s.invoke("item.delete", json!({ "paths": [path(args, "path")?] }))?;
+            Ok(Json::Array(
+                s.tx.changes()[mark..]
+                    .iter()
+                    .filter_map(|change| match change {
+                        Change::PrimRemoved { path } => Some(json!(path)),
+                        _ => None,
+                    })
+                    .collect(),
+            ))
+        }
         "deleteLayer" => {
             let layer = path(args, "path")?;
             let time = flicks(s.now(&layer));

@@ -35,6 +35,43 @@ fn trackpad_pinch_keeps_the_pointer_fixed() {
     assert!(h.screen(200.0, 150.0).distance(at) < 0.5);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_wheel_and_precise_zoom_in_the_viewer() {
+    let mut h = H::new();
+    h.viewer.zoom = Some(1.);
+    let at = h.screen(320., 180.);
+    let mut expected = 1.;
+    for (event, mods) in crate::zoom_input::pan_then_zoom(Modifiers::COMMAND) {
+        h.move_to(at, mods, vec![event]);
+    }
+    assert_eq!(h.viewer.zoom, Some(1.));
+    for (unit, delta, phase, steps) in crate::zoom_input::gestures() {
+        let modifiers = if unit == egui::MouseWheelUnit::Point {
+            Modifiers::COMMAND
+        } else {
+            Modifiers::NONE
+        };
+        h.move_to(
+            at,
+            modifiers,
+            vec![Event::MouseWheel {
+                unit,
+                delta: vec2(0., delta),
+                phase,
+                modifiers,
+            }],
+        );
+        h.frame(Vec::new(), Modifiers::NONE);
+        expected *= (1. + 0.125 * steps.signum()).powf(steps.abs());
+        let got = h.viewer.last_view.unwrap().scale * h.ctx.pixels_per_point();
+        assert!(
+            (got / expected - 1.).abs() < 0.0001,
+            "{phase:?} {delta}: {got} vs {expected}"
+        );
+    }
+}
+
 #[test]
 fn mouse_wheel_zooms_around_the_pointer_and_trackpads_pan() {
     let mut h = H::new();

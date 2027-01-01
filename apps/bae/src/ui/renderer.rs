@@ -471,7 +471,9 @@ impl egui_wgpu::CallbackTrait for InUi {
     }
 }
 
-const MESH_SHADER: &str = r"
+const MESH_SHADER: &str = concat!(
+    include_str!("display.wgsl"),
+    r"
 override display_p3: bool = false;
 
 struct Screen { size: vec2<f32>, white: f32, _pad: f32 }
@@ -516,28 +518,17 @@ fn fs_cut(in: Out) -> @location(0) vec4<f32> {
 @fragment
 fn fs_plain(in: Out) -> @location(0) vec4<f32> {
     let c = textureSample(frame, frame_sampler, in.uv);
-    if (c.a <= 0.0) {
-        return vec4<f32>(0.0);
-    }
+    if (c.a <= 0.0) { return vec4<f32>(0.0); }
     var rgb = c.rgb / c.a;
-    if (display_p3) {
-        // sRGB-encoded Display P3 to linear BT.709.
-        let e = clamp(rgb, vec3<f32>(0.0), vec3<f32>(8.0));
-        let linear = select(pow((e + 0.055) / 1.055, vec3<f32>(2.4)), e / 12.92, e <= vec3<f32>(0.04045));
-        let from_p3 = mat3x3<f32>(
-            vec3<f32>(1.2249, -0.0420, -0.0197),
-            vec3<f32>(-0.2247, 1.0419, -0.0786),
-            vec3<f32>(0.0, 0.0, 1.0979),
-        );
-        rgb = from_p3 * linear;
-    }
-    rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    rgb = select(1.055 * pow(rgb, vec3<f32>(1.0 / 2.4)) - 0.055, rgb * 12.92, rgb <= vec3<f32>(0.0031308));
-    return vec4<f32>(rgb * c.a, c.a) * in.color;
+    if (display_p3) { rgb = from_p3(rgb); }
+    return vec4<f32>(to_sdr(rgb) * c.a, c.a) * in.color;
 }
-";
+"
+);
 
-const HDR_SHADER: &str = r"
+const HDR_SHADER: &str = concat!(
+    include_str!("display.wgsl"),
+    r"
 @group(0) @binding(0) var ui: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> white: vec4<f32>;
 
@@ -549,34 +540,16 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 
-fn decode(c: vec3<f32>) -> vec3<f32> {
-    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
-}
-
-fn encode(c: vec3<f32>) -> vec3<f32> {
-    let a = abs(c);
-    return sign(c) * select(1.055 * pow(a, vec3<f32>(1.0 / 2.4)) - 0.055, a * 12.92, a <= vec3<f32>(0.0031308));
-}
-
 @fragment
 fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let c = textureLoad(ui, vec2<i32>(p.xy), 0);
-    if (c.a <= 0.0) {
-        return vec4<f32>(0.0);
-    }
+    if (c.a <= 0.0) { return vec4<f32>(0.0); }
     var rgb = decode(c.rgb / c.a);
-    if (display_p3) {
-        // Linear BT.709 to linear Display P3, sRGB-encoded.
-        let to_p3 = mat3x3<f32>(
-            vec3<f32>(0.8225, 0.0332, 0.0171),
-            vec3<f32>(0.1774, 0.9669, 0.0724),
-            vec3<f32>(0.0, 0.0, 0.9108),
-        );
-        rgb = encode(to_p3 * rgb);
-    }
+    if (display_p3) { rgb = to_p3(rgb); }
     return vec4<f32>(rgb * c.a * white.x, c.a);
 }
-";
+"
+);
 
 impl HdrOutput {
     fn new(

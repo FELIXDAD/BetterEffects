@@ -795,9 +795,15 @@ pub(crate) fn show(
                 if bae_model::effect::left_out(&match_name).is_none() {
                     ui.horizontal(|ui| {
                         ui.add_space(24.0);
+                        #[cfg(not(target_os = "linux"))]
                         let hint = tr("Why: see Preferences > Plug-in & Script Folders");
+                        #[cfg(target_os = "linux")]
+                        let hint = tr("Linux cannot run AE plug-ins. The effect and its settings are preserved.");
                         let text = egui::RichText::new(hint).color(color::TEXT_DISABLED);
+                        #[cfg(not(target_os = "linux"))]
                         ui.add(egui::Label::new(text).truncate());
+                        #[cfg(target_os = "linux")]
+                        ui.add(egui::Label::new(text).wrap());
                     });
                 }
             }
@@ -955,7 +961,10 @@ fn header(
         .unwrap_or(true);
     let name = super::instance_name(stage, effect);
     let session = common::session(cx.resources);
-    let selected = session.lock().selected_effects.contains(effect);
+    let selected = {
+        let s = session.lock();
+        s.selected_effects.contains(effect) || s.parameter_effects().any(|e| e == effect)
+    };
     // AE 26: a lighter band, no rule; selected effects are lighter still
     // (their points show in the viewer).
     let left = ui.max_rect().left();
@@ -1899,6 +1908,11 @@ fn param_row(
             });
         }
     });
+    if matches!(edit, Edit::Live(_) | Edit::Commit(_))
+        && matches!(param.kind, ParamKind::Point | ParamKind::Point3d)
+    {
+        session.lock().select_effect_point(effect, &attr);
+    }
     if def.match_name == "ADBE Lumetri"
         && let Edit::Commit(Value::Color([r, g, b, a])) = &edit
         && let Some(curve) = bae_effects::LumetriCurve::from_param(param.id)
@@ -2349,12 +2363,14 @@ fn popup_well(
     let popup = id.with("popup");
     let below = rect.left_bottom();
     let selected = usize::try_from(current - 1).unwrap_or(usize::MAX);
-    egui::Popup::menu(&resp).id(popup).width(width).show(|ui| {
-        let lines = options.iter();
-        let lines = lines.map(|o| (!o.starts_with("(-")).then_some(o.as_str()));
-        let lines: Vec<Option<&str>> = lines.collect();
-        chosen = widgets::list_menu(ui, popup, below, &lines, Some(selected), |_| true);
-    });
+    bae_ui::native_menu::on_press(&resp, egui::Popup::menu(&resp).id(popup))
+        .width(width)
+        .show(|ui| {
+            let lines = options.iter();
+            let lines = lines.map(|o| (!o.starts_with("(-")).then_some(o.as_str()));
+            let lines: Vec<Option<&str>> = lines.collect();
+            chosen = widgets::list_menu(ui, popup, below, &lines, Some(selected), |_| true);
+        });
     (chosen.map(|i| i as i64 + 1), resp)
 }
 
@@ -2629,7 +2645,11 @@ fn point_button(ui: &mut Ui, cx: &PanelContext<'_>, effect: &PrimPath, id: u32, 
         ink,
     );
     if resp.clicked() {
-        session.lock().point_pick = (!on).then(|| (effect.clone(), id));
+        let mut s = session.lock();
+        if !on {
+            s.select_effect_point(effect, &param_attr(id));
+        }
+        s.point_pick = (!on).then(|| (effect.clone(), id));
     }
     ui.add_space(9.0);
 }
@@ -3016,6 +3036,47 @@ fn effect_menu_lines(match_name: &str, def: Option<&EffectDef>) -> Vec<bae_ui::n
 mod tests {
     use super::*;
     use egui::{Event, RawInput, Rect};
+
+    #[test]
+    fn popup_well_opens_on_press_and_waits_for_a_choice_after_a_tap() {
+        use egui::PointerButton;
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let id = egui::Id::new("ramp");
+        let at = pos2(20., 10.);
+        let frame = |events| {
+            let mut out = ctx.run_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let (picked, _) = popup_well(
+                        ui,
+                        id,
+                        "Ramp",
+                        "Linear",
+                        &["Linear".into(), "Radial".into()],
+                        1,
+                        120.,
+                    );
+                    assert_eq!(picked, None);
+                },
+            );
+            out.textures_delta.clear();
+            egui::Popup::is_id_open(&ctx, id.with("popup"))
+        };
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        assert!(!frame(vec![Event::PointerMoved(at)]));
+        assert!(frame(vec![button(true)]));
+        assert!(frame(vec![]));
+        assert!(frame(vec![button(false)]));
+        assert!(frame(vec![]));
+    }
 
     #[test]
     fn supervised_button_click_dispatches_once_with_disk_id_and_time() {

@@ -205,6 +205,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ),
     ("Allow and Install", "同意并安装"),
     ("Comes with BAE", "自带"),
+    #[cfg(target_os = "linux")]
+    (crate::PANEL_UNAVAILABLE, "Linux 版暂不支持扩展面板"),
     ("Will be in {place}", "装好以后在 {place}"),
     ("Add to Layer", "加到图层"),
     ("What Is in It", "里面有什么"),

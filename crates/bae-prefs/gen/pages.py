@@ -59,7 +59,7 @@ BAE_ITEMS = {
         'Item::Preview("graphics_memory"), '
         'Item::Fold("Details", &['
         'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory:", 80, 20, 95).unit("%")'
-        '.hint("How much of the graphics card\'s memory previews may take")), '
+        '.hint("The bar shows actual use, while the preview budget depends on available graphics memory and the performance level.")), '
         'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache:", 512, 0, 32768).unit("MB")'
         '.hint("Graphics memory kept for layers that are drawn already")), '
         'Item::P(choice("memory_cpu.play_size", "Size While Playing:", '
@@ -88,7 +88,7 @@ BAE_ITEMS = {
             "GPU Memory:": "显存:",
             "Details": "细项",
             "Maximum GPU Memory:": "最大显存占用:",
-            "How much of the graphics card's memory previews may take": "预览最多用多少显存，不影响成片",
+            "The bar shows actual use, while the preview budget depends on available graphics memory and the performance level.": "上方显示实际占用，预览预算还受可用显存和性能档位影响。",
             "GPU Preview Cache:": "显存预览缓存:",
             "Graphics memory kept for layers that are drawn already": "显存里至少留多少给画好的图层",
             "Size While Playing:": "播放时画面:",
@@ -248,7 +248,7 @@ BAE_GROUPS = {
         },
     ),
     "startup_repair": (
-        'Item::Group("File Association", &['
+        '#[cfg(any(windows, target_os = "macos"))] Item::Group("File Association", &['
         'Item::Info("Opens After Effects Projects (.aep):", "<AepDefaultApp>"), '
         'Item::Row(&[Item::Button("startup_repair.aep_set_bae", "Set to BAE"), '
         'Item::Button("startup_repair.aep_restore_ae", "Restore to After Effects")]), '
@@ -355,10 +355,8 @@ def opts(options):
 DEFAULTS = {"composition.use_system_shortcut_keys": True}
 # Settings BAE shows but does not do yet: the dialog draws them greyed.
 UNSUPPORTED = {"project.dynamic_link_highest_number"}
-UNSUPPORTED_GROUPS = {"Mercury Transmit"}
 # Labels naming AE's apps, in BAE's words (with their Chinese).
 LABELS = {"RAM Available for [AE/Pr/AME/Au]:": ("RAM Available for BAE:", "BAE 可用的 RAM:")}
-GROUP = None
 
 
 def pref(page, c):
@@ -421,7 +419,7 @@ def pref(page, c):
         e += ".indent()"
     if c.get("inlineWith") or t == "radio_group":
         e += ".quiet()"
-    if key in UNSUPPORTED or GROUP in UNSUPPORTED_GROUPS:
+    if key in UNSUPPORTED:
         e += ".unsupported()"
     return e + ae(c.get("preferencesKey"))
 
@@ -458,7 +456,12 @@ def item(page, c):
         if cid == "reveal_preferences_in_explorer":
             tr("Reveal Preferences in Finder", "在访达中显示首选项")
             mac = f"Item::Button({s(bid)}, {s('Reveal Preferences in Finder')})"
-            return f"Item::Only(Os::Windows, &{b}), Item::Only(Os::Mac, &{mac})"
+            tr("Show Preferences in Folder", "在文件夹中显示首选项")
+            folder = f"Item::Button({s(bid)}, {s('Show Preferences in Folder')})"
+            return (
+                f"Item::Only(Os::Windows, &{b}), Item::Only(Os::Mac, &{mac}), "
+                f'#[cfg(target_os = "linux")] {folder}'
+            )
         return b
     if t == "readonly_text":
         value = str(c.get("default", ""))
@@ -486,8 +489,6 @@ def item(page, c):
 
 
 def group_items(page, g):
-    global GROUP
-    GROUP = g["titleEn"]
     controls = g["controls"]
     rendered = {c["id"]: item(page, c) for c in controls}
     # Inline controls go on the line of the control they follow.
@@ -594,7 +595,11 @@ def main():
         "",
         "/// Chinese text of every English label in [`PAGES`] (AE's zh_CN UI).",
         "pub const ZH: &[(&str, &str)] = &[",
-        *[f"    ({s(en)}, {s(cn)})," for en, cn in sorted(zh.items())],
+        *[
+            ('    #[cfg(target_os = "linux")]\n' if en == "Show Preferences in Folder" else "")
+            + f"    ({s(en)}, {s(cn)}),"
+            for en, cn in sorted(zh.items())
+        ],
         "];",
         "",
         "/// Labels AE's Chinese UI shows in English (theme names, units, a few titles).",

@@ -15,8 +15,16 @@ pub const PAGE: &str = "memory_cpu";
 /// How often it is looked at.
 const EVERY: Duration = Duration::from_secs(1);
 
-/// What BAE holds and of how much, and who has the rest of a card with memory of its own.
-type Seen = (Option<(u64, u64)>, Option<Shares>);
+/// The active settings and their effective limit at the time of the sample.
+#[derive(Clone, Copy, Default)]
+struct Usage {
+    used: u64,
+    total: u64,
+    percent: u32,
+    limit: u64,
+}
+
+type Seen = (Option<Usage>, Option<Shares>);
 
 #[derive(Default)]
 pub struct CardMemory {
@@ -36,7 +44,15 @@ impl CardMemory {
             self.asked = Some(Instant::now());
             let (seen, ctx) = (self.seen.clone(), ctx.clone());
             let look = move || {
-                let own = bae_media::gpu_memory().map(|memory| (memory.used, memory.total));
+                let own = bae_media::gpu_memory().map(|memory| {
+                    let percent = bae_media::memory::max_percent();
+                    Usage {
+                        used: memory.used,
+                        total: memory.total,
+                        percent,
+                        limit: memory.share_now(percent),
+                    }
+                });
                 let shares = bae_media::memory::shares(&plug_ins());
                 *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some((own, shares));
                 ctx.request_repaint();
@@ -74,13 +90,23 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
         let gb = bytes as f64 / (1_u64 << 30) as f64;
         format!("{name}: {gb:.1} GB")
     };
-    let (used, total) = own.unwrap_or_default();
-    let of_bae = format!(
+    let Usage {
+        used,
+        total,
+        percent,
+        limit,
+    } = own.unwrap_or_default();
+    let mut of_bae = format!(
         "{}\n{}",
         gb(tr("Drawn layers"), rendered),
         gb(tr("Decoded footage"), footage)
     );
-    let bae = |bytes| (bae_platform::APP_NAME.to_owned(), bytes, of_bae.clone());
+    if total != 0 {
+        let label = tr("Current budget at {n}%").replace("{n}", &percent.to_string());
+        of_bae.push('\n');
+        of_bae.push_str(&gb(&label, limit));
+    }
+    let bae = |bytes| (bae_platform::APP_NAME.to_owned(), bytes, of_bae);
     let Some(shares) = shares else {
         // (Of the system's memory nobody says who has how much for graphics.)
         let parts = if total == 0 {
@@ -120,15 +146,38 @@ mod tests {
             most: Some(("chrome".into(), 6 * gib / 5)),
             free: 2 * gib,
         };
-        let seen = (Some((3 * gib, 8 * gib)), Some(shares));
+        let usage = Usage {
+            used: 3 * gib,
+            total: 8 * gib,
+            percent: 80,
+            limit: 9 * gib / 2,
+        };
+        let seen = (Some(usage), Some(shares));
         let whole = bar(seen, gib / 2, gib);
         assert_eq!(whole.total, 8 * gib);
         let bytes: Vec<u64> = whole.parts.iter().map(|part| part.1).collect();
         assert_eq!(bytes, [3 * gib, gib / 2, 5 * gib / 2]);
         assert_eq!(whole.free.map(|free| free.1), Some(2 * gib));
         assert!(whole.parts[0].2.contains("1.0 GB") && whole.parts[2].2.contains("chrome"));
+        // The configured share and the effective budget are different from
+        // the size and occupancy of the card. Only BAE has this setting.
+        assert!(whole.parts[0].2.contains("80%"));
+        assert!(whole.parts[0].2.contains("4.5 GB"));
+        assert!(!whole.parts[2].2.contains('%'));
         // A Mac's graphics memory is the system's; before the first look nothing is known.
-        let mac = bar((Some((4 * gib, 10 * gib)), None), 0, 0);
+        let mac = bar(
+            (
+                Some(Usage {
+                    used: 4 * gib,
+                    total: 10 * gib,
+                    ..usage
+                }),
+                None,
+            ),
+            0,
+            0,
+        );
+        assert!(mac.parts[0].2.contains("4.5 GB"));
         assert_eq!((mac.parts.len(), mac.free), (1, None));
         assert_eq!(bar((None, None), 0, 0), MemoryBar::default());
     }
