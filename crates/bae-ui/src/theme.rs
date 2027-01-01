@@ -405,6 +405,7 @@ pub fn set_skin(skin: Option<crate::skin::Skin>) {
         }
         return;
     }
+    let resources = skin.as_ref().map(|s| s.resources.clone());
     *current = skin.map(|skin| {
         std::sync::Arc::new(ActiveSkin {
             look: crate::skin::Look::new(&skin),
@@ -413,6 +414,7 @@ pub fn set_skin(skin: Option<crate::skin::Skin>) {
     });
     SKIN_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     drop(current);
+    crate::icons::bind(resources.as_deref());
     bind_style(style);
 }
 

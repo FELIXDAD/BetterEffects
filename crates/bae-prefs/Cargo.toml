@@ -13,10 +13,12 @@ publish.workspace = true
 # that only read preferences leave it off (no platform dependency).
 file = ["dep:bae-platform", "dep:serde", "dep:tracing"]
 # Only the workbench and the plug-in checker read skin files.
-skin = ["dep:toml"]
+skin = ["dep:toml", "dep:kurbo", "dep:roxmltree"]
 
 [dependencies]
 bae-platform = { workspace = true, optional = true }
+kurbo = { workspace = true, optional = true }
+roxmltree = { version = "0.21.2", optional = true }
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
 toml = { workspace = true, optional = true }
