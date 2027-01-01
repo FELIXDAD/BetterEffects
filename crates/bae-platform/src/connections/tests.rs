@@ -1,0 +1,145 @@
+use super::*;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Memory {
+    values: Mutex<BTreeMap<String, Vec<u8>>>,
+    locked: bool,
+}
+
+impl Keys for Memory {
+    fn insert(&self, id: &str, secret: &[u8]) -> Result<(), Error> {
+        if self.locked {
+            return Err(Error::Keychain);
+        }
+        let old = self
+            .values
+            .lock()
+            .unwrap()
+            .insert(id.into(), secret.to_vec());
+        assert!(old.is_none());
+        Ok(())
+    }
+
+    fn read(&self, id: &str) -> Result<Vec<u8>, Error> {
+        self.values
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or(Error::Keychain)
+    }
+
+    fn delete(&self, id: &str) -> Result<(), Error> {
+        self.values.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+
+fn server() -> Place {
+    Place::Hub("studio.test:7341".into())
+}
+
+#[test]
+fn remember_and_reopen_without_leaking_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let key = "private-test-password";
+    let id = book.remember("A", server(), "Film", Some(key)).unwrap();
+    book.rename(id, "Team A").unwrap();
+    book.pin(id, true).unwrap();
+    let folder = Place::Folder(dir.path().join("share"));
+    book.remember("B", folder, "First.bae", None).unwrap();
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    assert_eq!(book.entries().len(), 2);
+    assert_eq!(book.entries()[0].name, "Team A");
+    assert!(book.entries()[0].pinned);
+    assert_eq!(book.secret(id).unwrap().as_deref(), Some(key));
+    let bytes = std::fs::read_to_string(dirs.config_file("teams.json")).unwrap();
+    assert!(!bytes.contains(key));
+    assert!(!format!("{:?}", book.entries()).contains("studio.test"));
+    assert!(
+        keys.values
+            .lock()
+            .unwrap()
+            .keys()
+            .all(|k| !k.contains("studio.test"))
+    );
+    let next = book
+        .remember("ignored", server(), "Next", Some("next-key"))
+        .unwrap();
+    assert_eq!(next, id);
+    assert_eq!(book.entries()[0].project, "Next");
+    assert_eq!(book.entries()[0].name, "Team A");
+    assert_eq!(keys.values.lock().unwrap().len(), 1);
+    book.remove(id).unwrap();
+    assert!(keys.values.lock().unwrap().is_empty());
+    assert_eq!(Book::with_keys(&dirs, keys).unwrap().entries().len(), 1);
+}
+
+#[test]
+fn locked_keychain_never_falls_back_to_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let mut book = Book::with_keys(
+        &dirs,
+        Arc::new(Memory {
+            locked: true,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        book.remember("Team", server(), "Film", Some("secret")),
+        Err(Error::Keychain)
+    );
+    assert!(book.entries().is_empty());
+    assert!(!dirs.config_file("teams.json").exists());
+    book.remember("Team", server(), "Film", None).unwrap();
+}
+
+#[test]
+fn credentials_cannot_be_redirected_by_changing_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    let id = book
+        .remember("Team", server(), "Film", Some("secret"))
+        .unwrap();
+    let path = dirs.config_file("teams.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("studio.test", "another.test")).unwrap();
+    let changed = Book::with_keys(&dirs, keys).unwrap();
+    assert_eq!(changed.secret(id), Err(Error::Keychain));
+}
+
+#[test]
+fn invalid_authorities_and_uncommitted_secrets_are_discarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(dir.path());
+    let keys = Arc::new(Memory::default());
+    let mut book = Book::with_keys(&dirs, keys.clone()).unwrap();
+    for host in [
+        "a:b@host:7341",
+        "host:80/?token=test",
+        "host:7341#secret",
+        "a:0",
+        "127.0.0.1:99999",
+    ] {
+        assert_eq!(
+            book.remember("x", Place::Hub(host.into()), "Film", Some("key")),
+            Err(Error::Invalid)
+        );
+    }
+    std::fs::create_dir_all(dirs.config_file("teams.json")).unwrap();
+    assert_eq!(
+        book.remember("x", server(), "Film", Some("key")),
+        Err(Error::Settings)
+    );
+    assert!(book.entries().is_empty());
+    assert!(keys.values.lock().unwrap().is_empty());
+}

@@ -25,6 +25,7 @@ pub mod clipboard;
 #[cfg(any(windows, target_os = "macos"))]
 #[cfg_attr(target_os = "macos", path = "code_page_mac.rs")]
 pub mod code_page;
+pub mod connections;
 pub mod console;
 pub mod crash;
 pub mod curl;
