@@ -7,6 +7,8 @@ import zipfile
 
 def check(name, data):
     base = Path(name).name.lower()
+    if base.startswith("._") or base == ".ds_store":
+        raise SystemExit(f"Unexpected desktop metadata: {name}")
     if (base.endswith((".ttf", ".ttc", ".otf", ".otc", ".woff", ".woff2", ".dfont"))
             or base in ("ffmpeg", "ffprobe", "ffplay", "ffmpeg.exe")
             or base.startswith(("libavcodec.", "libavformat.", "libavutil.", "libswresample.",

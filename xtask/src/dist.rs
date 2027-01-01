@@ -511,9 +511,25 @@ fn package_linux(
     copy_market(ws, &stage)?;
     write_list(&stage, official)?;
     let archive = dist.join(format!("{name}.tar.gz"));
+    // The local macOS builder uses GNU tar (Homebrew gnu-tar), just like Linux.
+    // Avoid AppleDouble sidecars and extended attributes in the Linux payload.
+    let tar = if cfg!(target_os = "macos") {
+        "gtar"
+    } else {
+        "tar"
+    };
     util::run(
-        Command::new("tar")
-            .args(["--owner=0", "--group=0", "--numeric-owner", "-czf"])
+        Command::new(tar)
+            .env("COPYFILE_DISABLE", "1")
+            .args([
+                "--owner=0",
+                "--group=0",
+                "--numeric-owner",
+                "--no-xattrs",
+                "--exclude=._*",
+                "--exclude=.DS_Store",
+                "-czf",
+            ])
             .arg(&archive)
             .arg("-C")
             .arg(dist)
