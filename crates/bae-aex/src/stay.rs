@@ -1002,6 +1002,7 @@ mod tests {
         };
         let idle = |idle| {
             Ok(Stays {
+                trackers: Vec::new(),
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),

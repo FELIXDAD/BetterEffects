@@ -89,9 +89,19 @@ pub struct FileFormat {
     pub flags: [u32; 2],
 }
 
+/// A point tracker, identified within its plug-in by its stable match name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tracker {
+    pub name: String,
+    pub match_name: String,
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
+    /// Analysis has its own process and lifetime, independent of idle hooks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trackers: Vec<Tracker>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.

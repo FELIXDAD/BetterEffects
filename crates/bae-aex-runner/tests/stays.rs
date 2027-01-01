@@ -150,6 +150,42 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[test]
+fn a_registered_point_tracker_does_not_need_an_idle_loop() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert!(!stays.resident());
+    assert_eq!(stays.trackers.len(), 1);
+    let tracker = &stays.trackers[0];
+    assert_eq!(tracker.name, "BAE Test Tracker");
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(text.contains("AEGP_RegisterTracker\tv1\tstart\t0"));
+    assert!(!text.contains("setup\tallocate"));
+    let mut analysis = Runner::start(Path::new(RUNNER)).unwrap();
+    analysis
+        .open_tracker(&plugin, tracker.match_name.clone())
+        .unwrap();
+    analysis.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(
+        text.contains("AEGP_GetInstanceData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(
+        text.contains("AEGP_GetGlobalData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(!text.contains("prepare\tallocate"));
+}
+
 /// An effect can offer the same sort of menu item as a general plug-in.
 #[test]
 fn an_effect_registers_its_own_window_command() {

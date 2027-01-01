@@ -1727,6 +1727,12 @@ pub enum Request {
     },
     /// Dispose of one of this process's inputs.
     CloseFile(usize),
+    /// One analysis in a dedicated general plug-in runner.
+    OpenTracker {
+        plugin: PathBuf,
+        match_name: String,
+    },
+    CloseTracker,
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
         /// `.plugin` bundle or `.aex`.
@@ -3329,6 +3335,27 @@ impl Runner {
                 Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
                 other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
             };
+        }
+    }
+
+    pub fn open_tracker(&mut self, plugin: &Path, match_name: String) -> Result<(), RunnerError> {
+        match self.loads(&Request::OpenTracker {
+            plugin: plugin.to_owned(),
+            match_name,
+        })? {
+            Reply::Done => Ok(()),
+            other => Err(RunnerError::Failed(format!(
+                "unexpected tracker reply {other:?}"
+            ))),
+        }
+    }
+
+    pub fn close_tracker(&mut self) -> Result<(), RunnerError> {
+        match self.exchange(&Request::CloseTracker, self.load_timeout)? {
+            Reply::Done => Ok(()),
+            other => Err(RunnerError::Failed(format!(
+                "unexpected tracker reply {other:?}"
+            ))),
         }
     }
 
