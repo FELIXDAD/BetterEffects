@@ -53,7 +53,7 @@ pub struct Grant {
     pub name: Arc<str>,
     pub access: Access,
     #[cfg(feature = "team")]
-    pub(crate) revoked: Option<Arc<AtomicBool>>,
+    pub(crate) member: Option<(uuid::Uuid, Arc<AtomicBool>)>,
     projects: Option<Arc<[String]>>,
 }
 
@@ -66,10 +66,12 @@ impl Grant {
         revoked: Arc<AtomicBool>,
     ) -> Self {
         Self {
-            name: Arc::from(id.to_string()),
+            // Project summaries are visible to non-owners. Never publish
+            // the device ID alongside its client ID through that API.
+            name: Arc::from("member"),
             access,
             projects: Some(Arc::from([project.to_owned()])),
-            revoked: Some(revoked),
+            member: Some((id, revoked)),
         }
     }
 
@@ -135,7 +137,7 @@ impl Auth {
                     name: Arc::from(ANONYMOUS),
                     access,
                     #[cfg(feature = "team")]
-                    revoked: None,
+                    member: None,
                     projects: None,
                 })
                 .ok_or(AuthError::Missing);
@@ -153,7 +155,7 @@ impl Auth {
                 name: e.name.clone(),
                 access: e.access,
                 #[cfg(feature = "team")]
-                revoked: None,
+                member: None,
                 projects: e.projects.clone(),
             })
             .ok_or(AuthError::Invalid)

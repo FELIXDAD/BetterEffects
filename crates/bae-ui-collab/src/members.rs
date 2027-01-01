@@ -13,6 +13,7 @@ struct Member {
 pub(crate) struct List {
     rows: Vec<Member>,
     selected: Option<Uuid>,
+    revokes_invites: bool,
 }
 
 pub(crate) enum Action {
@@ -23,7 +24,7 @@ pub(crate) enum Action {
 
 impl List {
     #[cfg(any(windows, target_os = "macos", test))]
-    pub(crate) fn from_response(data: &serde_json::Value) -> Option<Self> {
+    pub(crate) fn from_response(data: &serde_json::Value, client: Option<&str>) -> Option<Self> {
         let values = data.get("members")?.as_array()?;
         if values.len() > 4096 {
             return None;
@@ -53,9 +54,16 @@ impl List {
             });
         }
         rows.sort_by(|a, b| b.online.cmp(&a.online).then(a.name.cmp(&b.name)));
+        // Old hubs omit the map. A missing, ambiguous or stale binding
+        // leaves the list open for manual selection, even for unique names.
+        let selected = client
+            .and_then(|key| data.get("clients")?.get(key)?.as_str())
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .filter(|id| rows.iter().any(|m| m.online && m.id == *id));
         Some(Self {
             rows,
-            selected: None,
+            selected,
+            revokes_invites: data["revokes_invites"] == true,
         })
     }
 
@@ -75,6 +83,11 @@ impl List {
             ui.label(tr(
                 "Its connection will close. Other devices keep their access.",
             ));
+            ui.label(tr(if self.revokes_invites {
+                "Unused invitation links will expire too. Create a new link to invite anyone else."
+            } else {
+                OLD_HUB
+            }));
             dialog::line(ui, 28., |ui| {
                 if dialog::button(ui, tr("Cancel"), 0.).clicked() {
                     self.selected = None;
@@ -140,7 +153,14 @@ impl List {
     }
 }
 
+pub(crate) const OLD_HUB: &str = "This server is older. Existing invitation links may still work.";
+
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (OLD_HUB, "服务器版本较旧，原来的邀请链接可能仍然有效。"),
+    (
+        "Unused invitation links will expire too. Create a new link to invite anyone else.",
+        "没用完的邀请链接也会失效，要再邀请别人请重新生成。",
+    ),
     ("Manage Members", "管理成员"),
     ("Device ID", "设备编号"),
     ("Online", "在线"),
@@ -170,6 +190,29 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn removal_needs_an_exact_live_binding_and_warns_about_older_hubs() {
+        let id = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut data = json!({"members":[
+            {"id":id,"name":"Editor","online":true,"access":"read"},
+            {"id":other,"name":"Editor","online":true,"access":"write"}
+        ]});
+        let read = |data: &serde_json::Value| List::from_response(data, Some("Editor")).unwrap();
+        let old = read(&data);
+        assert!(old.selected.is_none() && !old.revokes_invites);
+        data["revokes_invites"] = json!(true);
+        data["clients"] = json!({"editor":id, "Editor":null});
+        assert!(read(&data).selected.is_none());
+        data["clients"]["Editor"] = json!(other);
+        assert_eq!(read(&data).selected, Some(other));
+        assert!(read(&data).revokes_invites);
+        data["members"][1]["online"] = json!(false);
+        assert!(read(&data).selected.is_none());
+        data["clients"]["Editor"] = json!(Uuid::new_v4());
+        assert!(read(&data).selected.is_none());
+    }
+
+    #[test]
     fn membership_is_by_device_and_never_uses_the_display_name_as_an_id() {
         let id = Uuid::new_v4();
         let other = Uuid::new_v4();
@@ -177,16 +220,16 @@ mod tests {
             {"id":id,"name":"Editor","online":true,"access":"read"},
             {"id":other,"name":"Editor","online":false,"access":"write"}
         ]});
-        let mut list = List::from_response(&data).unwrap();
+        let mut list = List::from_response(&data, None).unwrap();
         list.removed(id);
         assert!(list.rows.len() == 1 && list.rows[0].id == other);
         data["members"][1]["id"] = json!(id);
-        assert!(List::from_response(&data).is_none());
+        assert!(List::from_response(&data, None).is_none());
         data["members"][1]["id"] = json!(other);
         data["members"][1]["access"] = json!("admin");
-        assert!(List::from_response(&data).is_none());
+        assert!(List::from_response(&data, None).is_none());
         data["members"][1]["access"] = json!("read");
         data["members"][1]["name"] = json!("line1\nline2");
-        assert!(List::from_response(&data).is_none());
+        assert!(List::from_response(&data, None).is_none());
     }
 }

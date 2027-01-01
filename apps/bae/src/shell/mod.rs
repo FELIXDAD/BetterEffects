@@ -2972,6 +2972,25 @@ impl Shell {
         if let Some(flag) = self.app.resource::<bae_ui::ProjectReadOnly>() {
             flag.set(read_only);
         }
+        if let Some(people) = self.app.resource::<bae_ui::presence::Collaborators>() {
+            use crate::document::SharedPlace;
+            use bae_ui::presence::MemberMenu;
+            let menu = match self.document.sharing() {
+                Some(s) if matches!(s.place, SharedPlace::Folder(_)) => MemberMenu::Folder,
+                Some(s)
+                    if !read_only
+                        && !s.remember_team
+                        && s.peer.as_ref().is_some_and(|p| p.hosted || p.managed)
+                        && s.connection().is_some_and(|c| {
+                            c.is_online() && c.access() == bae_sync::Access::Write
+                        }) =>
+                {
+                    MemberMenu::Owner(bae_ui_collab::HubLogin::manage_member)
+                }
+                _ => MemberMenu::Hidden,
+            };
+            people.set_member_menu(menu);
+        }
         let Some(shared) = self.app.resource::<crate::collab::SharedSync>() else {
             return;
         };

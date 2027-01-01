@@ -27,6 +27,25 @@ pub struct HubLogin {
 }
 
 impl HubLogin {
+    /// Only an authenticated team owner has a member list. The request
+    /// stays out of command history and never contains a credential.
+    pub fn manage_member(resources: &bae_app::Resources, client: &str) {
+        let Some(login) = resources.get::<Arc<Self>>() else {
+            return;
+        };
+        let active = login.active.lock().unwrap();
+        if let Some((Place::Secure(peer), project)) = &*active
+            && (peer.hosted || peer.managed)
+            && !bae_ui::ProjectReadOnly::of(resources)
+        {
+            login.queue_dialog(crate::invite::Form::manage(
+                peer.clone(),
+                project.clone(),
+                client,
+            ));
+        }
+    }
+
     pub(crate) fn queue_dialog(&self, form: crate::invite::Form) {
         self.dialog
             .lock()
