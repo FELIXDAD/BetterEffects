@@ -9,7 +9,7 @@ use bae_ui::theme::{self, color};
 use bae_ui::{Accessible as _, dialog, tr, widgets};
 use egui::{Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, vec2};
 
-use crate::cards::{Offer, TOO_SLOW, kind_title, offer, offer_button};
+use crate::cards::{Offer, TOO_SLOW, byline, offer, offer_button};
 use crate::panel::{MarketPanel, PAD};
 use crate::place;
 use crate::service::{Service, has_code};
@@ -62,7 +62,7 @@ impl MarketPanel {
                 ui.spacing_mut().item_spacing.y = 5.0;
                 let large = theme::bold(ui.ctx(), 20.0).unwrap_or_else(|| theme::font(20.0));
                 ui.label(RichText::new(name).font(large).color(color::TEXT_STRONG));
-                let by = format!("{} · {}", listing.author.name, kind_title(listing));
+                let by = byline(service, listing);
                 ui.label(RichText::new(by).color(color::TEXT_DIM));
             });
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {

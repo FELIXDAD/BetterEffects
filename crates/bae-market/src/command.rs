@@ -528,7 +528,7 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
         if let Some(site) = listing.website() {
             text.push(format!("{id}  {name}  {site}\n    {summary}"));
             json.push(
-                serde_json::json!({"id": id, "kind": listing.kind, "name": listing.name,
+                serde_json::json!({"id": id, "kind": listing.primary_kind(), "name": listing.name,
                 "summary": listing.summary, "author": listing.author.name, "site": site}),
             );
             continue;
@@ -546,7 +546,7 @@ fn search(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
         text.push(format!("{id}  {name} {version}{have}\n    {summary}"));
         let one = Fields(Map::new())
             .with("id", id.as_str())
-            .with("kind", as_json(&listing.kind))
+            .with("kind", listing.primary_kind())
             .with("name", as_json(&listing.name))
             .with("summary", as_json(&listing.summary))
             .with("author", listing.author.name.as_str())

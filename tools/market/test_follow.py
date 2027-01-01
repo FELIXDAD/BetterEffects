@@ -48,6 +48,24 @@ class Follow(unittest.TestCase):
         follow.write_json(self.options.served / "state.json", found["state"])
         return found["new"], found["state"]["com.a.glow"]
 
+    def test_no_follow_is_an_explicit_choice_for_a_new_github_release(self):
+        repo = "https://github.com/someone/glow"
+        release = version("1.0.0", package={"url": repo + "/releases/download/v1/glow.baeplugin", "sha256": "abc"})
+        plugin = entry("com.a.glow", release, repository=repo, author={"name": "A"}, cover={"url": "cover.jpg"})
+
+        def review(item, before=None):
+            f = checks.Findings()
+            checks.says(item, item["id"], [], before, f)
+            self.assertFalse(f.wrong)
+            return any("--no-follow" in reason for reason in f.look)
+
+        self.assertFalse(review(plugin))
+        plugin.pop("follow")
+        self.assertTrue(review(plugin))
+        self.assertFalse(review(plugin, plugin))
+        release["package"]["url"] = "packages/glow.baeplugin"
+        self.assertFalse(review(plugin))
+
     def test_a_new_release_is_found_once(self):
         end = "https://github.com/someone/glow/releases/tag/v1.1.0"
         note = {"id": "com.a.glow", "version": "1.1.0", "package": {"url": "com.a.glow-1.1.0.baeplugin"}}

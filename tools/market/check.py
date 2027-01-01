@@ -155,6 +155,10 @@ def says(entry, name, others, before, f):
     releases = f"https://github.com/{follow}/releases/download/".lower()
     if follow and entry.get("versions") and not entry["versions"][0]["package"]["url"].lower().startswith(releases):
         f.wrong.append(f"`follow` is {follow}, and the newest package is not in a release of it")
+    if not before and not follow and entry.get("versions"):
+        url = entry["versions"][0]["package"]["url"]
+        if re.fullmatch(r"https://github\.com/[^/]+/[^/]+/releases/download/.+", url, re.I):
+            f.look.append("No release tracking. Check that the author chose --no-follow before listing.")
     if before and before.get("follow") not in (None, follow):
         f.look.append(f"new versions were taken from {before['follow']}, now from {follow}")
     if before and before.get("repository") != entry.get("repository"):
