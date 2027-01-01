@@ -53,6 +53,7 @@ pub struct HotNumber<'a> {
     display: Option<&'a dyn Fn(f64) -> String>,
     parse: Option<ParseText<'a>>,
     edit_now: bool,
+    text_inset: f32,
     /// [`HotNumber::typed_from`].
     own: Option<f64>,
 }
@@ -74,6 +75,7 @@ impl<'a> HotNumber<'a> {
             display: None,
             parse: None,
             edit_now: false,
+            text_inset: 1.5,
             own: None,
         }
     }
@@ -141,6 +143,12 @@ impl<'a> HotNumber<'a> {
 
     pub fn range(mut self, range: RangeInclusive<f64>) -> Self {
         self.range = range;
+        self
+    }
+
+    /// Start the number at the column edge without shrinking the hit target.
+    pub(crate) fn flush_left(mut self) -> Self {
+        self.text_inset = 0.0;
         self
     }
 
@@ -500,7 +508,10 @@ impl Widget for HotNumber<'_> {
                 if !enabled {
                     p.set_opacity(1.0);
                 }
-                let galley_pos = pos2(rect.left() + 1.5, rect.center().y - galley.size().y / 2.0);
+                let galley_pos = pos2(
+                    rect.left() + self.text_inset,
+                    rect.center().y - galley.size().y / 2.0,
+                );
                 p.galley(galley_pos, galley, color::ACCENT);
                 if self.width.is_some() {
                     let y = rect.bottom() - 0.5;
