@@ -1300,3 +1300,69 @@ fn anchor_path_drag_in_layer_view_only_changes_the_second_anchor_key() {
     h.stage.undo(&h.author).unwrap();
     assert_eq!(at(&h, end), Value::Vec3([235.0, 165.0, 0.0]));
 }
+
+#[test]
+fn paint_preview_at_4k_changes_while_held_and_commits_once() {
+    use crate::tools::{SharedTools, Tool};
+    use serde_json::json;
+    use std::time::Instant;
+
+    let mut h = Harness::new();
+    let comp = h.run("comp.create", json!({"width":3840,"height":2160}))["path"].clone();
+    let solid = h.run("layer.create", json!({"comp":comp,"kind":"solid"}))["path"].clone();
+    let solid = PrimPath::new(solid.as_str().unwrap()).unwrap();
+    let tools = SharedTools::default();
+    h.resources.insert(tools.clone());
+    {
+        let session = h.session();
+        let mut s = session.lock();
+        s.open_comp(&PrimPath::new(comp.as_str().unwrap()).unwrap());
+        s.layer_panel = Some(solid.clone());
+    }
+    for (tool, expected) in [
+        (Tool::Brush, "brush"),
+        (Tool::CloneStamp, "clone"),
+        (Tool::Eraser, "eraser"),
+    ] {
+        tools.lock().set(tool);
+        tools.lock().options.paint.clone_offset = [45., -8.];
+        let mut panel = LayerPanel::new(None);
+        h.frame("layer", &mut panel, vec![]);
+        let start = Instant::now();
+        for n in 0..=32 {
+            let mut events = vec![];
+            super::pointer(
+                &mut events,
+                pos2(410. + n as f32 * 10., 320.),
+                match n {
+                    1 => Some(true),
+                    32 => Some(false),
+                    _ => None,
+                },
+            );
+            let r = h.frame("layer", &mut panel, events);
+            let edits = r
+                .invocations
+                .iter()
+                .filter(|i| i.id == "paint.add_stroke")
+                .count();
+            assert_eq!(edits, usize::from(n == 32));
+            if (3..32).contains(&n) {
+                let fx = panel.draft().expect("visible before mouse-up");
+                let strokes = bae_render::paint::strokes(&fx.children, Time::ZERO);
+                assert_eq!(fx.children[0].get("tool").unwrap().as_str(), Some(expected));
+                assert_eq!(strokes.len(), 1);
+                assert!(strokes[0].path.vertices.len() >= n - 1);
+                if tool == Tool::CloneStamp {
+                    assert_eq!(strokes[0].clone_offset.to_array(), [45., -8.]);
+                }
+                assert!(bae_motion::effect::effects_of(&h.stage, &solid).is_empty());
+            }
+        }
+        assert!(panel.draft().is_none());
+        eprintln!(
+            "{expected}: 33 input frames on a 4K layer in {:?}",
+            start.elapsed()
+        );
+    }
+}
