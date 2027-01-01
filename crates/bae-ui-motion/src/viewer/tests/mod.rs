@@ -526,6 +526,7 @@ impl H {
 
     /// Click the menu entry labeled `label`.
     fn choose(&mut self, label: &str) -> PanelRequests {
+        eprintln!("choosing {label}, found {:?}",self.access.as_ref().map(|u|u.nodes.iter().filter_map(|(_,n)|n.label()).collect::<Vec<_>>()));
         let p = self
             .labeled(label)
             .unwrap_or_else(|| panic!("no menu entry {label}"));

@@ -784,6 +784,7 @@ pub(crate) fn frame(
             [pos2(area.left(), s.y), pos2(area.right(), s.y)]
         }
     };
+    eprintln!("guide under={under:?} count={} pos={:?} events={:?} state={}", guides.len(), ui.input(|i|i.pointer.hover_pos()),ui.input(|i|i.events.clone()),state.menu.is_some());
     // The menu of the guide under the pointer, not that of what is below it.
     if let Some(i) = under
         && ui.input(|i| i.pointer.secondary_pressed())
@@ -795,7 +796,9 @@ pub(crate) fn frame(
     {
         let place = Rect::from_points(&line(&g)).expand(GRAB).intersect(area);
         let resp = ui.interact(place, ui.id().with("guide menu"), Sense::click());
-        common::context_menu(&resp, &mut |ui| super::guide_menu::show(ui, cx, item, &g));
+        eprintln!("before {resp:?} open={}",resp.context_menu_opened());
+        common::context_menu(&resp, &mut |ui| {eprintln!("showing guide"); super::guide_menu::show(ui, cx, item, &g)});
+        eprintln!("after open={}",resp.context_menu_opened());
         // (It opens when the button is let go, and stays while the pointer is in it.)
         let opening = resp.secondary_clicked() || ui.input(|i| i.pointer.secondary_down());
         if !opening && !resp.context_menu_opened() {

@@ -959,10 +959,10 @@ impl Panel for EffectsPanel {
                         }
                     });
                 }
-                if bae_ui::data::has_entries() {
+                eprintln!("WIDTH 0 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); if bae_ui::data::has_entries() {
                     self.footage(ui, cx, &query, &mut list);
                 }
-                for (shown, (category, mut effects)) in by_category {
+                eprintln!("WIDTH 1 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); for (shown, (category, mut effects)) in by_category {
                     if self.options.grouping != Grouping::Alphabetical {
                         let mut open = self.expanded(&category);
                         ui.horizontal(|ui| {
@@ -1019,7 +1019,7 @@ impl Panel for EffectsPanel {
                         });
                     }
                 }
-                for found in tools.iter().flatten() {
+                eprintln!("WIDTH 2 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); for found in tools.iter().flatten() {
                     if !found.find.to_lowercase().contains(&query) {
                         continue;
                     }
@@ -1043,10 +1043,10 @@ impl Panel for EffectsPanel {
                         ui.add(egui::Label::new(place).truncate());
                     });
                 }
-                // Not here: perhaps there.
+                eprintln!("WIDTH 3 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); // Not here: perhaps there.
                 if !query.is_empty() {
                     ui.add_space(8.0);
-                    market = widgets::link(ui, tr(MARKET)).clicked();
+                    eprintln!("WIDTH 4 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); market = widgets::link(ui, tr(MARKET)).clicked();
                 }
             });
         self.rows = list;
