@@ -652,6 +652,8 @@ pub struct TimelinePanel {
     bar_plan: Option<layer_bar::BarPlan>,
     /// The layer bars drawn this frame (a time-graph marquee selects them).
     bars: Vec<(Rect, PrimPath)>,
+    /// Keep visible key centers for the current frame's actor tips and labels.
+    actor_keys: bool,
     peer_motion: Option<Box<peer_motion::Motion>>,
     painted_revision: u64,
     fold_line: Option<f32>,
@@ -2324,6 +2326,8 @@ impl TimelinePanel {
             });
         let mut drop_slot = None;
         let mut last_row_bottom = body.top();
+        let pointers = bae_ui::pointers::Pointers::of(cx.resources);
+        self.actor_keys = pointers.iter().any(bae_ui::pointers::Pointer::has_actor);
         let mut key_rects: Vec<(Rect, KeyRef)> = Vec::new();
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
@@ -2770,6 +2774,7 @@ impl TimelinePanel {
                 }
             };
             let view = crate::presence::Placement {
+                pointers: &pointers,
                 place: &place,
                 grip: &grip,
                 blocked: &|tag| key_rects.iter().any(|(r, _)| r.intersects(tag)),

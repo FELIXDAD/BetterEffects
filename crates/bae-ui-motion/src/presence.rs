@@ -684,6 +684,7 @@ fn on_row(rows: &[(PrimPath, String, Rect)], path: &PrimPath, attr: &str) -> Opt
 pub(crate) type Locate<'a> = &'a dyn Fn(Pos2) -> Option<bae_ui::pointers::PointerAt>;
 /// Puts a pointer at a place of a panel ([`row_pointers`]).
 pub(crate) struct Placement<'a> {
+    pub pointers: &'a [bae_ui::pointers::Pointer],
     pub place: &'a dyn Fn(&bae_ui::pointers::Pointer) -> Option<Pos2>,
     pub grip: &'a dyn Fn(&bae_ui::pointers::Pointer, Pos2) -> Option<Pos2>,
     pub blocked: &'a dyn Fn(Rect) -> bool,
@@ -740,7 +741,13 @@ pub(crate) fn row_pointers(
             }
         }
     }
-    let all = Pointers::of(cx.resources);
+    let panel_pointers;
+    let all = if let Some(view) = &placement {
+        view.pointers
+    } else {
+        panel_pointers = Pointers::of(cx.resources);
+        &panel_pointers
+    };
     let targets: Vec<(Pos2, &bae_ui::pointers::Pointer)> = all
         .iter()
         .filter_map(|p| {

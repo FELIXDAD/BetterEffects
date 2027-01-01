@@ -397,6 +397,7 @@ impl TimelinePanel {
         let many = spec.keyframes.len() > MANY_KEYS;
         // A box selects all it covers, seen or not.
         let boxed = matches!(self.drag, Some(Drag::Marquee { .. }));
+        let collect = boxed || self.actor_keys;
         let pointer = ui.input(|i| i.pointer.latest_pos());
         let near = |c: Pos2| pointer.is_some_and(|p| (p - c).abs().max_elem() < 24.0);
         let menus = many && egui::Popup::is_any_open(ui.ctx());
@@ -435,7 +436,7 @@ impl TimelinePanel {
                 continue;
             }
             let kr = KeyRef::new(path.clone(), attr, *t);
-            if boxed {
+            if collect {
                 let hit = Rect::from_center_size(c, mark.hit);
                 key_rects.push((hit, kr.clone()));
             }
