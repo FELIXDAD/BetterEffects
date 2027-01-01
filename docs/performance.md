@@ -8,21 +8,6 @@
 
 ## 跑分
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-zh-dark.svg">
-  <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-zh-light.svg" alt="总分：BAE 0.2.4 是 302976，After Effects 26.2.1 是 28090。2D：3408 对 409；3D：4172 对 404；跟踪：1956 对 134" width="960">
-</picture>
-
-<details>
-<summary>English chart</summary>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-en-dark.svg">
-  <img src="https://cdn.jsdelivr.net/gh/FELIXDAD/BetterEffects@readme-pictures/score-en-light.svg" alt="Overall score: BAE 0.2.4 302,976, After Effects 26.2.1 28,090. 2D: 3,408 against 409; 3D: 4,172 against 404; tracking: 1,956 against 134" width="960">
-</picture>
-
-</details>
-
 | | AE 26.2.1 | BAE 0.2.4 | BAE 是 AE 的 |
 |---|---:|---:|---:|
 | **总分** | **28,090** | **302,976** | **10.8 倍** |
