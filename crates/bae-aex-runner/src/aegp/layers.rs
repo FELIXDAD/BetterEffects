@@ -1671,6 +1671,18 @@ pub(super) mod tests {
             origin: [0, 0],
             pixels: &mut pixels,
         };
+        // A pre-render can start with just the effect layer and no comp slots.
+        Call::running_frame(when, &mut input, &mut [], &[], true, |call| {
+            let layer = std::ptr::from_mut(&mut call.frame.as_mut().unwrap().when).cast();
+            let mut active = 1;
+            // SAFETY: the effect layer and a local out value.
+            assert_ne!(unsafe { video_really_on(layer, &mut active) }, ok());
+            assert_eq!(active, 0);
+            assert_eq!(
+                call.frame.as_ref().unwrap().layers_wanted,
+                Some(LayerDetail::Facts)
+            );
+        });
         let comp = comp_layers();
         Call::running_frame(when, &mut input, &mut [], &comp, true, |call| {
             let frame = call.frame.as_mut().unwrap();
