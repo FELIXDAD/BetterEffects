@@ -1714,3 +1714,56 @@ fn post_expression_graph_can_animate_a_constant_without_inventing_keys() {
         assert!(tl.graph.last.handles.is_empty());
     }
 }
+
+/// Measure the visible line while a deliberately expensive expression is active.
+#[test]
+#[ignore = "benchmark"]
+fn graph_expression_budget_under_repeated_value_at_time() {
+    use std::time::Instant;
+    let mut h = H::new();
+    h.keys(ROT, &[(1., float(10.)), (4., float(100.))]);
+    h.run("attr.set_expression", json!({
+        "path":h.layer,"attr":ROT,
+        "source":"var sum=0; for(var i=0;i<800;i++) sum += valueAtTime(time-i*0.00001); sum/800;"
+    }));
+    let mut tl = h.graph();
+    let pair = (h.layer.clone(), ROT.to_owned());
+    h.session().lock().selected_props = vec![pair.clone()];
+    tl.graph.settings.post_expressions.insert(pair);
+    let render = |h: &mut H, tl: &mut TimelinePanel, events| {
+        let start = Instant::now();
+        let r = h.frame(tl, events, Modifiers::NONE);
+        let ms = start.elapsed().as_secs_f64() * 1000.;
+        let (done, total, sparse) = tl.graph.expression_progress();
+        eprintln!("EXPR BUDGET {done}/{total} points, sparse={sparse}, {ms:.3} ms");
+        (r, done, total, sparse)
+    };
+    let finish = |h: &mut H, tl: &mut TimelinePanel| {
+        for frames in 1..=250 {
+            let (_, done, total, sparse) = render(h, tl, vec![]);
+            assert!(!sparse);
+            if done == total {
+                return (frames, total);
+            }
+        }
+        panic!("expression overlay did not finish")
+    };
+    let (frames, full) = finish(&mut h, &mut tl);
+    assert!(frames > 1 && full > 20);
+    let start = key_pos(&mut tl, &h.key(ROT, 1.), 0);
+    render(&mut h, &mut tl, vec![Event::PointerMoved(start)]);
+    render(&mut h, &mut tl, vec![button(start, true, Modifiers::NONE)]);
+    let end = start - vec2(0., 32.);
+    render(
+        &mut h,
+        &mut tl,
+        vec![Event::PointerMoved(start - vec2(0., 8.))],
+    );
+    let (_, done, coarse, sparse) = render(&mut h, &mut tl, vec![Event::PointerMoved(end)]);
+    assert!(sparse && done > 0 && coarse < full);
+    let (r, _, total, sparse) = render(&mut h, &mut tl, vec![button(end, false, Modifiers::NONE)]);
+    assert!(!sparse && total == full);
+    h.apply(&r);
+    let (_, final_points) = finish(&mut h, &mut tl);
+    assert_eq!(final_points, full);
+}
