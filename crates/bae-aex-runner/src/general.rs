@@ -147,6 +147,18 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
         && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
 }
 
+/// The menu process owns all native panel handles.
+pub(crate) fn workspace(name: String, toggle: bool) -> Option<[bool; 2]> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_WORKSPACE").is_some()) {
+        return None;
+    }
+    match ask(Question::Workspace(name, toggle))? {
+        Answer::Workspace(state) => state,
+        _ => None,
+    }
+}
+
 /// Outside a custom control's event, go directly to the live toolbar.
 pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
