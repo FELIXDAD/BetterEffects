@@ -135,14 +135,16 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         added,
         prefs.current().str(bae_prefs::keys::AE_VERSION),
     );
+    let mut withdrawn = Vec::new();
     if !global.safe_mode && cli::loads_plugins(&invocation, &registry) {
         if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
-            bae_market::Store::new(&dirs).prepare_scan(runtime);
+            let market = bae_market::Market::new(&dirs, bae_market::Source::bae());
+            withdrawn = market.before_loading(runtime);
         }
         bae_plugin::load_installed(&app);
-        // (Before anything looks for the fonts, for what is rendered without a window, too.)
         if let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>() {
             bae_text::set_plugged_fonts(runtime.fonts());
+            bae_aex::set_plugged_folders(runtime.ae_plugins());
         }
         let reading = match cli::asks_for_plugins(&invocation, &registry) {
             true => bae_aex::Reading::AsAsked,
@@ -159,7 +161,6 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
             crate::skins::from_plug_ins(runtime, &prefs);
         }
         let skins = (runtime.clone(), prefs.clone());
-        let fonts = runtime.clone();
         let scripts = runtime.clone();
         let menus = app
             .resource::<bae_ui_motion::scripts::ScriptMenus>()
@@ -189,6 +190,9 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
             }
         };
         update_extensions();
+        let fonts = runtime.clone();
+        let brought = runtime.clone();
+        let again = app.resource::<bae_aex::Again>().cloned();
         let market =
             bae_ui_market::Service::start(&dirs, bae_market::Source::bae(), runtime, move |what| {
                 if what == bae_ui_market::Changed::PlugIns {
@@ -198,14 +202,24 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                     {
                         bae_ui_motion::installed_fonts_changed();
                     }
+                    update_extensions();
+                    update_scripts();
                     if let (Some(runtime), prefs) = &skins {
                         crate::skins::from_plug_ins(runtime, prefs);
                     }
-                    update_scripts();
-                    update_extensions();
+                    if let Some(runtime) = &brought
+                        && bae_aex::set_plugged_folders(runtime.ae_plugins())
+                        && let Some(again) = again.clone()
+                    {
+                        let thread = std::thread::Builder::new().name("bae-plugged".into());
+                        if let Err(error) = thread.spawn(move || again.search()) {
+                            tracing::warn!("could not refresh installed AE plug-ins: {error}");
+                        }
+                    }
                 }
                 bae_gpu::warm_up::request_redraw();
             });
+        market.show_withdrawn(&withdrawn);
         app.insert_resource(market);
     }
     let packages = app

@@ -2,6 +2,14 @@
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("{name} {version} can:", "{name} {version} 能够："),
+    (
+        "Only install trusted plug-ins and enable them in Installed when ready.",
+        "请只安装信任的插件，需要时在“已安装”中启用。",
+    ),
+    (
+        "Enable it in Installed to use it.",
+        "要使用它，请在“已安装”中启用。",
+    ),
     ("Plug-in Market", "插件市场"),
     ("Plug-in Market...", "插件市场..."),
     ("All Plug-ins", "全部插件"),
@@ -41,13 +49,25 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("New Project from It", "用它新建工程"),
     ("Install from File...", "从文件安装..."),
     ("Install Plug-in", "安装插件"),
+    ("Website or Release Page", "官网或发布页"),
+    (
+        "{name} {version} includes an AE plug-in. It could:",
+        "{name} {version} 带有 AE 插件。它能做这些事：",
+    ),
+    (
+        "It includes an AE plug-in. You are asked before it is installed.",
+        "它带有 AE 插件，安装前会请你确认。",
+    ),
     ("BAE plug-in", "BAE 插件"),
     ("Effect", "效果"),
     ("Animation Presets", "动画预设"),
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
-    ("AE Extension Panel", "AE 扩展面板"),
+    ("AE Plug-in", "AE 插件"),
+    ("Source Not Public", "源码不公开"),
+    ("Show", "显示"),
     ("AE Script", "AE 脚本"),
+    ("AE Extension Panel", "AE 扩展面板"),
     ("Font", "字体"),
     ("Font List", "字体列表"),
     ("Open Character Panel", "打开字符面板"),

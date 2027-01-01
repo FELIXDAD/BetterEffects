@@ -421,6 +421,12 @@ fn files(package: &Package) -> Vec<Option<Advice>> {
             "Not every system can have a file of this name: {names}. Name it differently.",
         ),
     ];
+    let names: Vec<String> = all.iter().map(|(name, _)| name.clone()).collect();
+    let empty = crate::ae_plugin::empty(manifest, &names).into_iter();
+    advice.push(say(
+        empty.map(str::to_owned).collect(),
+        "There is no plug-in for After Effects in this folder: {names}. Put the .aex files for Windows there, or the .plugin folders for the Mac.",
+    ));
     if let Some(market) = &package.manifest.market {
         let pictures: Vec<&String> = market.cover.iter().chain(&market.screenshots).collect();
         advice.push(say(
@@ -588,6 +594,10 @@ const ZH: &[(&str, &str)] = &[
     (
         "Not every system can have a file of this name: {names}. Name it differently.",
         "这样的文件名在有的系统上不能用：{names}。换一个名字。",
+    ),
+    (
+        "There is no plug-in for After Effects in this folder: {names}. Put the .aex files for Windows there, or the .plugin folders for the Mac.",
+        "这个文件夹里没有 AE 插件：{names}。Windows 的放 .aex 文件，Mac 的放 .plugin 文件夹。",
     ),
     (
         "The market takes pictures of up to 400 KB. Make these smaller: {names}.",
