@@ -8,6 +8,8 @@
 
 ### 新增
 
+- Linux 来了。0.2.18 起提供 x86_64 安装包和 AppImage，最低 Ubuntu 22.04，需要 Vulkan 显卡。详见[安装说明](docs/user/install.md#linux)。
+
 - GitHub 连不上或长时间没有响应时，BAE 会从官网检查和下载更新。“关于 BAE”和更新失败的提示里也可以打开官网下载页。
 
 ### 变更
