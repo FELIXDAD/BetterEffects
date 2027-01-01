@@ -657,14 +657,20 @@ unsafe extern "C" fn draw(
         event(role, "Render", 0, format!("{} {}", number(i), number(r)));
         // Only the isolated runner tests supply these private option blocks.
         // Never inject a fault when a real application hosts this probe.
-        // A Windows plug-in sees the host's compatibility path from
-        // current_exe(). Use the test runner's actual invocation there.
-        #[cfg(windows)]
+        // A plug-in sees the compatibility path from current_exe() on
+        // Windows and macOS. Check the real invocation and runner marker.
+        #[cfg(any(windows, target_os = "macos"))]
         let program = std::env::args_os()
             .next()
             .map(std::path::PathBuf::from)
-            .filter(|_| std::env::var_os("BAE_AEX_ENDS_WITH").is_some());
-        #[cfg(not(windows))]
+            .filter(|_| {
+                #[cfg(windows)]
+                let marker = "BAE_AEX_ENDS_WITH";
+                #[cfg(target_os = "macos")]
+                let marker = "BAE_AEX_PROGRESS";
+                std::env::var_os(marker).is_some()
+            });
+        #[cfg(not(any(windows, target_os = "macos")))]
         let program = std::env::current_exe().ok();
         if program
             .is_some_and(|path| path.file_stem() == Some(std::ffi::OsStr::new("bae-aex-runner")))
