@@ -1130,6 +1130,7 @@ dependencies = [
  "bae-motion",
  "bae-platform",
  "bae-plugin-sdk",
+ "bae-prefs",
  "bae-render",
  "bae-script",
  "cc",
@@ -1167,6 +1168,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
  "tracing",
 ]
 

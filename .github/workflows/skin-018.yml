@@ -1,0 +1,79 @@
+name: Skin accept1
+on:
+  push:
+    branches: [tmp/skin-018-accept1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Record acceptance release bytes
+        run: |
+          git checkout --detach "$GITHUB_SHA~1"
+          cargo xtask size --json size.json
+          echo "release $RUNNER_OS $(git rev-parse HEAD) $(jq -r .bytes size.json)"
+      - name: Classic capture pairs and input replay
+        if: runner.os == 'Windows'
+        env:
+          BAE_SMOKE_DEMO: "1"
+          BAE_SMOKE_FIXED_TIME: "1"
+          BAE_GPU_VALIDATION: "0"
+          BAE_SMOKE_SKIN: adobe
+        run: |
+          mkdir -p snapshots
+          for variant in parent format; do
+            if [[ "$variant" = format ]]; then
+              git checkout --detach "$GITHUB_SHA"
+              cargo build --locked --release -p bae
+            fi
+            for mode in darkest dark light; do
+              for scale in 1 2; do
+                path="snapshots/$variant-$mode-$scale.bmp"
+                BAE_SMOKE_APPEARANCE="$mode" BAE_SMOKE_SCALE="$scale" BAE_SMOKE_SCREENSHOT="$path" target/release/bae.exe --headless --smoke-test 12
+                test -s "$path"
+              done
+            done
+            cargo test --release --locked -p bae-shell --lib ui_frame_times_on_a_600_layer_project -- --ignored --nocapture | tee "snapshots/$variant.log"
+            grep -q 'skin_frame_ns properties' "snapshots/$variant.log"
+          done
+          python - <<'PY'
+          from pathlib import Path
+          import struct
+          for parent in sorted(Path('snapshots').glob('parent-*.bmp')):
+            candidate=parent.with_name(parent.name.replace('parent','format'))
+            a,b=parent.read_bytes(),candidate.read_bytes()
+            assert len(a)==len(b)
+            header=struct.unpack_from('<I',a,10)[0]
+            print(parent,len(a)-header,"pixel bytes","identical",a[header:]==b[header:])
+            assert a[header:]==b[header:]
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: classic-pairs
+          path: snapshots
+          retention-days: 7
