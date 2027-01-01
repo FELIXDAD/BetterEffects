@@ -183,10 +183,17 @@ impl Drawn {
             return false;
         };
         if w.owner.as_ref() == Some(panel)
-            && let Some(alert) = w.alert.take()
+            && w.answer.is_none()
+            && let Some(alert) = w.alert.as_ref()
         {
+            let id = egui::Id::new("bae.alert");
+            // egui only measures a new window on its first pass. Paint it
+            // before the WebView exposes the hole, even on an idle desktop.
+            if ctx.memory(|m| m.area_rect(id).is_none()) {
+                ctx.request_discard("measure the first extension alert");
+            }
             w.shown = true;
-            w.answer = bae_ui::dialog::alert(ctx, egui::Id::new("bae.alert"), &alert);
+            w.answer = bae_ui::dialog::alert(ctx, id, alert);
         }
         true
     }
@@ -1564,6 +1571,24 @@ pub fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_page_warning_already_paints_its_message() {
+        let ctx = bae_ui::testing::ctx_with_fonts();
+        let frame = Frame::default();
+        let panel = PanelId::new("cep.a");
+        let alert = bae_ui::dialog::Alert::ok(bae_ui::dialog::AlertKind::Warning, "Panel notice");
+        // A floating viewport can measure and paint in one outer frame.
+        frame.begin_warning(Some(&panel), &alert);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            assert!(frame.drawn.lock().unwrap().warning_over(ui.ctx(), &panel));
+        });
+        out.textures_delta.clear();
+        assert_eq!(frame.end_warning(), Some((true, None)));
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == alert.message)
+        }));
+    }
 
     /// Frames that nobody took what they drew from, as while an edge of the window is dragged: only
     /// the last one's places are there, and what was chosen in any of them.
