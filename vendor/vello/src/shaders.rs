@@ -88,7 +88,7 @@ pub(crate) fn full_shaders(
                 } else {
                     $cpu
                 },
-            )
+            )?
         }};
         ($name:ident, $bindings:expr, $cpu:expr) => {{ add_shader!($name, stringify!($name), $bindings, $cpu) }};
         ($name:ident, $bindings:expr) => {

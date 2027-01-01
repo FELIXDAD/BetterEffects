@@ -164,7 +164,7 @@ impl WgpuEngine {
         &mut self,
         device: &Device,
         num_threads: Option<std::num::NonZeroUsize>,
-    ) {
+    ) -> Result<()> {
         use std::num::NonZeroUsize;
 
         if let Some(mut new_shaders) = self.shaders_to_initialise.take() {
@@ -181,7 +181,7 @@ impl WgpuEngine {
                 .min(new_shaders.len());
             log::info!("Initialising shader modules in parallel using {num_threads} threads");
             let remainder = new_shaders.split_off(num_threads);
-            let (tx, rx) = std::sync::mpsc::channel::<(ShaderId, WgpuShader)>();
+            let (tx, rx) = std::sync::mpsc::channel::<(ShaderId, Result<WgpuShader>)>();
 
             // We expect each initialisation to take much longer than acquiring a lock, so we just
             // use a mutex for our work queue
@@ -197,33 +197,20 @@ impl WgpuEngine {
                         std::thread::Builder::new()
                             .name("Vello shader initialisation worker thread".into())
                             .spawn_scoped(scope, move || {
-                                let shader = Self::create_compute_pipeline(
-                                    device,
-                                    it.label,
-                                    it.wgsl,
-                                    it.entries,
-                                    pipeline_cache,
-                                );
-                                // We know the rx can only be closed if all the tx references are dropped
-                                tx.send((it.shader_id, shader)).unwrap();
-                                while let Ok(mut guard) = work_queue.lock() {
-                                    if let Some(value) = guard.next() {
-                                        drop(guard);
-                                        let shader = Self::create_compute_pipeline(
-                                            device,
-                                            value.label,
-                                            value.wgsl,
-                                            value.entries,
-                                            pipeline_cache,
-                                        );
-                                        tx.send((value.shader_id, shader)).unwrap();
-                                    } else {
+                                let pending = std::iter::from_fn(|| work_queue.lock().ok()?.next());
+                                for job in std::iter::once(it).chain(pending) {
+                                    let shader = Self::create_compute_pipeline(
+                                        device,
+                                        job.label,
+                                        job.wgsl,
+                                        job.entries,
+                                        pipeline_cache,
+                                    );
+                                    // A different worker may already have returned an error.
+                                    if tx.send((job.shader_id, shader)).is_err() {
                                         break;
                                     }
                                 }
-                                // Another thread panicked or we finished.
-                                // If another thread panicked, we ignore that here and finish our processing
-                                drop(tx);
                             })
                             .expect("failed to spawn thread");
                     })
@@ -231,11 +218,13 @@ impl WgpuEngine {
                 // Drop the initial sender, to mean that there will be no more senders if and only if all other threads have finished
                 drop(tx);
 
-                while let Ok((id, value)) = rx.recv() {
-                    self.shaders[id.0].wgpu = Some(value);
+                for (id, value) in rx {
+                    self.shaders[id.0].wgpu = Some(value?);
                 }
-            });
+                Ok::<_, Error>(())
+            })?;
         }
+        Ok(())
     }
 
     /// Add a shader.
@@ -252,11 +241,11 @@ impl WgpuEngine {
         wgsl: Cow<'static, str>,
         layout: &[BindType],
         cpu_shader: CpuShaderType,
-    ) -> ShaderId {
+    ) -> Result<ShaderId> {
         let mut add = |shader| {
             let id = self.shaders.len();
             self.shaders.push(shader);
-            ShaderId(id)
+            Ok(ShaderId(id))
         };
 
         if self.use_cpu {
@@ -290,14 +279,14 @@ impl WgpuEngine {
                 label,
                 wgpu: None,
                 cpu: None,
-            });
+            })?;
             uninit.push(UninitialisedShader {
                 wgsl,
                 label,
                 entries,
                 shader_id: id,
             });
-            return id;
+            return Ok(id);
         }
         let wgpu = Self::create_compute_pipeline(
             device,
@@ -305,7 +294,7 @@ impl WgpuEngine {
             wgsl,
             entries,
             self.pipeline_cache.as_ref(),
-        );
+        )?;
         add(Shader {
             wgpu: Some(wgpu),
             cpu: None,
@@ -842,7 +831,7 @@ impl WgpuEngine {
         wgsl: Cow<'_, str>,
         entries: Vec<wgpu::BindGroupLayoutEntry>,
         cache: Option<&PipelineCache>,
-    ) -> WgpuShader {
+    ) -> Result<WgpuShader> {
         // SAFETY: We only call this with trusted shaders (written by Vello developers)
         let shader_module = unsafe {
             device.create_shader_module_trusted(
@@ -863,7 +852,7 @@ impl WgpuEngine {
                 bind_group_layouts: &[Some(&bind_group_layout)],
                 immediate_size: 0,
             });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let desc = wgpu::ComputePipelineDescriptor {
             label: Some(label),
             layout: Some(&compute_pipeline_layout),
             module: &shader_module,
@@ -873,11 +862,16 @@ impl WgpuEngine {
                 ..Default::default()
             },
             cache,
-        });
-        WgpuShader {
+        };
+        #[cfg(target_os = "macos")]
+        let pipeline =
+            crate::util::compile_metal_pipeline(device, || device.create_compute_pipeline(&desc))?;
+        #[cfg(not(target_os = "macos"))]
+        let pipeline = device.create_compute_pipeline(&desc);
+        Ok(WgpuShader {
             pipeline: PipelineState::Compute(pipeline),
             bind_group_layout,
-        }
+        })
     }
 }
 
