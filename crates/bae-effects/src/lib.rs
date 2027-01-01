@@ -63,6 +63,33 @@ pub mod registries;
 /// Only an active, unfrozen effect requesting the model can trigger the offer.
 pub static ROTO_MODEL_NEEDED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Keep the model only while a painted, unfrozen effect in this project needs it.
+/// Check the last owner first so unrelated edits do not walk the whole stage.
+pub fn roto_model_owner(
+    stage: &bae_model::Stage,
+    previous: Option<&bae_model::PrimPath>,
+) -> Option<bae_model::PrimPath> {
+    use bae_model::effect::param_attr;
+    use bae_vision::{FROZEN, ROTO, ROTO_MODEL, STROKES, segments};
+    let generation = param_attr(ROTO_MODEL);
+    let live = |path: &bae_model::PrimPath| {
+        stage.prim(path).is_some_and(|p| {
+            p.prim_type() == Some(&bae_model::PrimType::EFFECT)
+                && matches!(p.value(&generation), Some(Value::Int(1)))
+                && p.value("match_name").and_then(Value::as_str) == Some(ROTO)
+                && p.value("enabled") != Some(&Value::Bool(false))
+                && p.value(&param_attr(FROZEN)).is_none()
+                && !segments(p.value(&param_attr(STROKES))).is_empty()
+        })
+    };
+    if let Some(path) = previous
+        && live(path)
+    {
+        return Some(path.clone());
+    }
+    stage.prims_with(&generation).into_iter().find(live)
+}
 mod target;
 #[cfg(test)]
 mod target_tests;

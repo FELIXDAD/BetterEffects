@@ -26,6 +26,8 @@ pub enum Action {
 pub enum State {
     Ask,
     Missing,
+    /// Valid on disk. Neither Inspect nor Download retains a model.
+    Installed,
     /// Hand these bytes to the renderer. Never reopen the path after verification.
     Ready(Vec<u8>),
 }
@@ -53,13 +55,22 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>, Problem> {
     Ok(bytes)
 }
 
-fn load(dir: &Path, product: &Product) -> Result<State, Problem> {
+fn load(dir: &Path, product: &Product, action: Action) -> Result<State, Problem> {
     let signature = read(&dir.join("model.sig"), 2048)?;
     let s = signed(
         std::str::from_utf8(&signature).map_err(|_| Problem::NotSigned)?,
         product,
     )?;
-    let bytes = read(&dir.join("model.zip"), s.size)?;
+    let path = dir.join("model.zip");
+    if action != Action::Use {
+        let io = |e| Problem::of(&e, &path);
+        return if fs::metadata(&path).map_err(io)?.len() == s.size && s.is_of(&path).map_err(io)? {
+            Ok(State::Installed)
+        } else {
+            Err(Problem::Damaged)
+        };
+    }
+    let bytes = read(&path, s.size)?;
     if bytes.len() as u64 != s.size || to_hex(&Sha256::digest(&bytes)) != s.sha256 {
         return Err(Problem::Damaged);
     }
@@ -99,7 +110,7 @@ pub fn run(
     let asked = root.join("asked");
     if matches!(action, Action::Use | Action::Inspect) {
         if dir.exists() {
-            return load(&dir, product);
+            return load(&dir, product, action);
         }
         if action == Action::Inspect {
             return Ok(State::Missing);
@@ -119,7 +130,7 @@ pub fn run(
         return Ok(State::Missing);
     }
     if dir.exists()
-        && let Ok(model) = load(&dir, product)
+        && let Ok(model) = load(&dir, product, action)
     {
         return Ok(model);
     }
@@ -147,8 +158,7 @@ pub fn run(
         return Err(Problem::Stopped);
     }
     fs::write(partial.join("model.sig"), text).map_err(io)?;
-    let model = load(&partial, product)?;
     clear(&dir)?;
     fs::rename(partial, dir).map_err(io)?;
-    Ok(model)
+    Ok(State::Installed)
 }

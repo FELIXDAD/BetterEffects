@@ -1200,7 +1200,7 @@ impl Workspace {
         doc: &Document,
         resources: &Resources,
     ) -> Vec<Invocation> {
-        if let Some(offer) = self.roto.tick(ui.ctx(), &mut self.settings) {
+        if let Some(offer) = self.roto.tick(ui.ctx(), &mut self.settings, doc.stage()) {
             self.alert(offer);
         }
         let answered = self

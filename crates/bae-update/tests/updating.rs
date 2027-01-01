@@ -1618,7 +1618,9 @@ fn roto_model_is_optional_resumes_and_rechecks_the_exact_bytes() {
     let partial = data.join("roto/1.0.0.part");
     std::fs::create_dir_all(&partial).unwrap();
     std::fs::write(partial.join("model.zip"), &bytes[..512]).unwrap();
-    assert!(matches!(run(Download), Ok(Ready(b)) if b == bytes));
+    assert!(matches!(run(Download), Ok(Installed)));
+    assert!(matches!(run(Inspect), Ok(Installed)));
+    assert!(matches!(run(Download), Ok(Installed)));
     assert!([&first, &other].iter().any(|server| {
         server
             .asked
@@ -1629,6 +1631,7 @@ fn roto_model_is_optional_resumes_and_rechecks_the_exact_bytes() {
     }));
     assert!(matches!(run(Use), Ok(Ready(b)) if b == bytes));
     std::fs::write(data.join("roto/1.0.0/model.zip"), vec![1; bytes.len()]).unwrap();
+    assert!(matches!(run(Inspect), Err(Problem::Damaged)));
     assert!(matches!(run(Use), Err(Problem::Damaged)));
     assert!(matches!(run(Remove), Ok(Missing)));
     assert!(matches!(run(Use), Ok(Missing)));
