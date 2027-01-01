@@ -20,14 +20,30 @@ impl Generated {
     // Prefer a standalone fill when both representations are present.
     fn solid_data(layer: &LayerRecord) -> Option<&[u8]> {
         let mut wrapped = None;
+        let mut style = None;
         for block in &layer.blocks {
             match &block.key {
                 b"SoCo" => return Some(&block.data),
                 b"vscg" if wrapped.is_none() => wrapped = block.data.strip_prefix(b"SoCo"),
+                b"vstk" if style.is_none() => style = Some(block.data.as_slice()),
                 _ => {}
             }
         }
-        wrapped
+        let fill = wrapped?;
+        // AE 26.2.1 retains a stroke even after removing the layer mask.
+        // A flat source would lose the outline or paint a hollow center.
+        if let Some(data) = style {
+            let (style, _) = VersionedDescriptor::parse_prefix(data).ok()?;
+            if !matches!(style.descriptor.get("fillEnabled"), Some(D::Boolean(true)))
+                || !matches!(
+                    style.descriptor.get("strokeEnabled"),
+                    Some(D::Boolean(false))
+                )
+            {
+                return None;
+            }
+        }
+        Some(fill)
     }
 
     // AE-PRJ-343: both layered AEP import modes use the full solid fill,
