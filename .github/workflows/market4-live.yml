@@ -1,0 +1,51 @@
+name: Check the published catalog 4 on the released BAE binaries
+on:
+  push:
+    branches: [tmp/market4-live-018]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-2025, macos-15]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        name: Open the Windows release on an isolated desktop
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet Pillow comtypes
+          python -u audit4/desktop.py
+      - if: runner.os == 'macOS'
+        name: Open the Mac release under the input guard
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          clang -fobjc-arc -framework AppKit -framework Carbon -framework ApplicationServices audit4/mt.m -o mt
+          clang -fobjc-arc -framework AppKit -framework ApplicationServices audit4/mbar.m -o mbar
+          bash audit4/guard.sh --wait 30 --max-hold 300 -- python3 -u audit4/desktop.py
+      - name: Read the signed catalog and render the market on 0.2.17 through 0.2.7
+        if: always() && !cancelled()
+        run: python -u audit4/check_catalog.py --out proof/older
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: market4-${{ runner.os }}
+          retention-days: 3
+          path: |
+            proof/**/*.png
+            proof/**/*.bmp
+            proof/**/*.json
+            proof/**/*.log
+            proof/**/bae.txt
