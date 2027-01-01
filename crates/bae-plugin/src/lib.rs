@@ -33,18 +33,15 @@
 #![warn(missing_docs)]
 
 pub mod advice;
-mod ae_plugin;
+use bae_plugin_manifest::ae_plugin;
+pub use bae_plugin_manifest::{diag, expr, id, manifest};
 pub mod contents;
 pub mod declarative;
-pub mod diag;
 pub mod effect_def;
-pub mod expr;
 pub mod extension;
 pub mod host;
-pub mod id;
 pub mod locale;
 mod loops;
-pub mod manifest;
 pub mod module;
 pub mod native;
 pub mod package;

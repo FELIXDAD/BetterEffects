@@ -93,6 +93,8 @@ bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
 bae-plugin = { path = "crates/bae-plugin" }
+bae-plugin-expr = { path = "crates/bae-plugin-expr" }
+bae-plugin-manifest = { path = "crates/bae-plugin-manifest" }
 bae-extendscript = { path = "crates/bae-extendscript" }
 bae-plugin-sdk = { path = "crates/bae-plugin-sdk" }
 bae-aex = { path = "crates/bae-aex" }
@@ -547,7 +549,10 @@ opt-level = "s"
 # `png` stays at opt-level 3: it is the per-frame PNG encoder of `bae render` / the render
 # queue (adaptive filtering is ~3.5× slower at "s": 13.8 vs 4.3 ms per 1080p frame) and
 # decodes PNG-sequence footage per frame. No measurable size change (docs/perf.md).
-# Plugin manifests (bae-plugin, read once per plugin load): TOML parser and semver.
+# Only read at discovery and installation. Frame expressions and native pixel conversion stay at 3.
+[profile.release.package.bae-plugin-manifest]
+opt-level = "s"
+# Plug-in manifest dependencies: TOML parser and semver.
 [profile.release.package.toml]
 opt-level = "s"
 [profile.release.package.toml_parser]

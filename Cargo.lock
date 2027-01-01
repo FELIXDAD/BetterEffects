@@ -1131,6 +1131,7 @@ dependencies = [
  "bae-model",
  "bae-motion",
  "bae-platform",
+ "bae-plugin-manifest",
  "bae-plugin-sdk",
  "bae-prefs",
  "bae-render",
@@ -1156,6 +1157,24 @@ dependencies = [
  "tracing",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bae-plugin-expr"
+version = "0.2.17"
+
+[[package]]
+name = "bae-plugin-manifest"
+version = "0.2.17"
+dependencies = [
+ "bae-platform",
+ "bae-plugin-expr",
+ "bae-plugin-sdk",
+ "bae-script",
+ "semver",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

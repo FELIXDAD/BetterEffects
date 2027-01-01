@@ -4,7 +4,7 @@
 //! unknown keys (with line and column). [`PluginManifest::validate`] then checks
 //! the rules that serde cannot express: id syntax, uniqueness, ranges, form
 //! specific keys, pass/texture consistency and expression syntax. Shader
-//! compilation is a separate step ([`crate::wgsl`]).
+//! compilation is a separate step (`bae_plugin::wgsl`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -170,7 +170,7 @@ const TRANSITION: &str = "Transition";
 
 /// The id of a category of the Effect menu: `Blur & Sharpen` is `blur-sharpen`.
 fn category_id(category: &str) -> Option<String> {
-    let known = crate::advice::EFFECT_CATEGORIES.contains(&category);
+    let known = crate::EFFECT_CATEGORIES.contains(&category);
     let words = category.split([' ', '&']).filter(|word| !word.is_empty());
     known.then(|| words.collect::<Vec<_>>().join("-").to_lowercase())
 }
@@ -846,7 +846,7 @@ impl ParamDecl {
 }
 
 /// Numbers of a TOML scalar or array (integers become floats).
-pub(crate) fn numbers(v: &toml::Value) -> Option<Vec<f64>> {
+pub fn numbers(v: &toml::Value) -> Option<Vec<f64>> {
     let one = |v: &toml::Value| match v {
         toml::Value::Integer(i) => Some(*i as f64),
         toml::Value::Float(f) => Some(*f),
@@ -1253,7 +1253,7 @@ impl PluginManifest {
     }
 
     /// Validates everything serde cannot (spec §5.4). File existence and shader
-    /// compilation are checked by [`crate::package::Package::load`].
+    /// compilation are checked by `bae_plugin::Package::load`.
     pub fn validate(&self) -> Vec<Diagnostic> {
         let mut v = Validator::default();
         v.manifest(self);
@@ -1420,7 +1420,7 @@ pub enum Misfit {
 }
 
 /// 1-based line and column of byte `offset` in `text`.
-pub(crate) fn line_col(text: &str, offset: usize) -> (u32, u32) {
+pub fn line_col(text: &str, offset: usize) -> (u32, u32) {
     let offset = offset.min(text.len());
     let prefix = &text[..offset];
     let line = prefix.matches('\n').count() + 1;
@@ -1580,7 +1580,7 @@ impl Validator {
                     }
                     _ => {}
                 }
-                for tag in f.languages.iter().filter(|tag| !crate::locale::is_tag(tag)) {
+                for tag in f.languages.iter().filter(|tag| !crate::is_tag(tag)) {
                     self.err(format!(
                         "`{tag}` is no code of a language, as \"en\", \"zh-CN\" or \"ja\""
                     ));
@@ -1671,12 +1671,12 @@ impl Validator {
             self.err("native plug-ins are of api = \"1.0\"");
         }
         for effect in &m.effects {
-            if !crate::advice::EFFECT_CATEGORIES.contains(&effect.category.as_str()) {
+            if !crate::EFFECT_CATEGORIES.contains(&effect.category.as_str()) {
                 self.context = format!("effect \"{}\"", effect.id);
                 self.err(format!(
                     "unknown category `{}`, expected one of {}",
                     effect.category,
-                    crate::advice::EFFECT_CATEGORIES.join(", ")
+                    crate::EFFECT_CATEGORIES.join(", ")
                 ));
             }
         }
@@ -2273,7 +2273,7 @@ impl Validator {
 }
 
 /// `true` for a plain WGSL identifier (ASCII subset).
-pub(crate) fn is_wgsl_ident(s: &str) -> bool {
+pub fn is_wgsl_ident(s: &str) -> bool {
     let mut chars = s.chars();
     chars
         .next()

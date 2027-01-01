@@ -12,29 +12,7 @@ use crate::contents;
 use crate::manifest::EffectDecl;
 use crate::package::{EffectPackage, Package};
 
-/// The categories of the Effect menu that effects of plug-ins can be in. (Those of single makers and
-/// that of what is out of date are not among them.)
-pub const EFFECT_CATEGORIES: &[&str] = &[
-    "3D Channel",
-    "Audio",
-    "Blur & Sharpen",
-    "Channel",
-    "Color Correction",
-    "Distort",
-    "Expression Controls",
-    "Generate",
-    "Immersive Video",
-    "Keying",
-    "Matte",
-    "Noise & Grain",
-    "Perspective",
-    "Simulation",
-    "Stylize",
-    "Text",
-    "Time",
-    "Transition",
-    "Utility",
-];
+pub use bae_plugin_manifest::EFFECT_CATEGORIES;
 
 /// Pictures of the market are looked at in a list of many.
 pub const LARGEST_PICTURE: u64 = 400_000;

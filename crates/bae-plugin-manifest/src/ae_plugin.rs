@@ -34,7 +34,7 @@ fn below<'a>(folder: &str, path: &'a str) -> Option<&'a str> {
 }
 
 /// Whether one of `manifest` can have the file `path`.
-pub(crate) fn has(manifest: &PluginManifest, path: &str) -> bool {
+pub fn has(manifest: &PluginManifest, path: &str) -> bool {
     let mut folders = manifest.ae_plugins.iter().flat_map(FileDecl::folders);
     let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
     let never = name
@@ -44,7 +44,7 @@ pub(crate) fn has(manifest: &PluginManifest, path: &str) -> bool {
 }
 
 /// The folders of `manifest` in which there is no plug-in among the files `names`.
-pub(crate) fn empty<'a>(manifest: &'a PluginManifest, names: &[String]) -> Vec<&'a str> {
+pub fn empty<'a>(manifest: &'a PluginManifest, names: &[String]) -> Vec<&'a str> {
     let folders = manifest.ae_plugins.iter().flat_map(FileDecl::folders);
     let nothing = |os: &str, folder: &str| {
         !names.iter().any(|name| {
