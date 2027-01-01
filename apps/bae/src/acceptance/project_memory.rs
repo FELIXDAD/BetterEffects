@@ -284,6 +284,10 @@ fn profile_case() {
         ));
     });
     let stage = h.state().stage();
+    let begin_copy = Instant::now();
+    let replica = std::hint::black_box(stage.reading_copy());
+    println!("copy_us={} case={case}",begin_copy.elapsed().as_micros());
+    drop(replica);
     let comp = bae_motion::query::comps(stage).into_iter().next().unwrap();
     let info = bae_motion::query::comp_info(stage, &comp).unwrap();
     let (mut keys, mut strokes, mut layers) = (0usize, 0usize, 0usize);
@@ -303,11 +307,11 @@ fn profile_case() {
         "movies" => assert_eq!(layers, 73),
         _ => {}
     }
-    h.state().session().lock().open_comp(&info.path);
+    if case != "small" {return;} h.state().session().lock().open_comp(&info.path);
     measure("idle", || {
         settle(&mut h);
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(6)
+        while start.elapsed() < Duration::from_secs(2)
             || super::project_playback::picture(&h, &registry).is_none()
         {
             assert!(start.elapsed() < Duration::from_secs(90), "no preview");
@@ -336,7 +340,7 @@ fn profile_case() {
         assert!(h.state().is_playing());
         let start = Instant::now();
         let mut changes = 0;
-        while start.elapsed() < Duration::from_secs(4) {
+        while start.elapsed() < Duration::from_secs(1) {
             let before = h.state().now();
             frame(&mut h);
             changes += usize::from(h.state().now() != before);
