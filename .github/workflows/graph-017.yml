@@ -1,0 +1,84 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check formatting and lints
+        run: |
+          cargo fmt -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Test the affected interactions and incomplete previews
+        if: always()
+        run: |
+          cargo test --release --locked -p bae-ui-motion --lib -- remap_edit_value_ partial_preview_keeps_matching_key_points_ time_remap_row_scrubs speed_box_leaves_room_for_flat
+      - name: Measure both final graphs
+        if: always()
+        run: |
+          cargo test --release --locked -p bae-ui-motion --lib graph_speed_frame_cost_600 -- --ignored --nocapture
+          cargo test --release --locked -p bae-ui-motion --lib graph_remap_frame_cost_600 -- --ignored --nocapture
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked-win
+          cache-all-crates: true
+          cache-on-failure: true
+      - run: cargo xtask size --json size.json
+      - name: SendInput and readback
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python tools/windows/graph_endpoint.py (Get-Content size.json | ConvertFrom-Json).binary shots/rotation
+      - name: Read back retiming and playback rate
+        if: always()
+        run: python tools/windows/graph_remap.py (Get-Content size.json | ConvertFrom-Json).binary shots/remap
+      - name: Measure the graph pair alone
+        if: always()
+        run: |
+          git restore --source=HEAD~1 -- crates/bae-script/src/host.rs
+          cargo xtask size --json graph-only.json
+          git restore --source=HEAD -- crates/bae-script/src/host.rs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graph-window
+          path: |
+            shots/*/*.png
+            graph-only.json
+            size.json
+          retention-days: 7
