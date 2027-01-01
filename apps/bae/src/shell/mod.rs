@@ -291,6 +291,7 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 /// Events delivered to the event loop from other threads.
 #[derive(Debug)]
 enum UserEvent {
+    SkinFile(skin_files::Loaded),
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -812,6 +813,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         aex_questions: Default::default(),
         app,
         proxy: Proxy::new(proxy),
+        skin_watch: None,
         smoke: global.smoke_test.map(SmokeTest::new),
         play_report: play_report::PlayReport::from_env(),
         window_file,
@@ -1151,6 +1153,7 @@ struct Shell {
     emergency: Option<crate::emergency::Emergency>,
     app: App,
     proxy: Proxy,
+    skin_watch: Option<skin_files::Watch>,
     smoke: Option<SmokeTest>,
     play_report: Option<play_report::PlayReport>,
     window_file: Option<SettingsFile<WindowState>>,
@@ -3280,13 +3283,16 @@ impl Shell {
             return;
         };
         let id = bae_ui::skin::new_custom_id(self.workspace.settings_draft());
-        if let Err(error) =
-            bae_ui::skin::Skin::from_path(&id, &path).map(|skin| self.workspace.import_skin(skin))
-        {
-            let text = tr("Could not import the skin: {error}").replace("{error}", &error);
-            self.workspace
-                .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
+        match skin_files::Watch::start(self.proxy.clone(), id, path) {
+            Ok(watch) => self.skin_watch = Some(watch),
+            Err(error) => self.skin_error(&error.to_string()),
         }
+    }
+
+    fn skin_error(&mut self, error: &str) {
+        let text = tr("Could not import the skin: {error}").replace("{error}", error);
+        self.workspace
+            .alert(PendingAlert::new(Alert::ok(AlertKind::Warning, text)));
         self.request_redraw();
     }
 
@@ -6265,6 +6271,7 @@ impl ApplicationHandler<UserEvent> for Shell {
                     menu.set_recent(paths);
                 }
             }
+            UserEvent::SkinFile(loaded) => self.accept_skin_file(loaded),
             UserEvent::CacheVolume { dir, mut free } => {
                 if self
                     .app
