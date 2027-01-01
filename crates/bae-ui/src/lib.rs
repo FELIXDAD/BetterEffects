@@ -22,6 +22,7 @@ pub mod agent;
 pub mod clicks;
 pub mod color_picker;
 pub mod cursor;
+pub mod data;
 pub mod dialog;
 pub mod dock;
 pub use bae_actions::{PLUGIN_MARKET, files};

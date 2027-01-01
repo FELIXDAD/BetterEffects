@@ -190,6 +190,8 @@ memory_limit_mb = 64                # 默认 64，最大 1024
 
 ## 其他贡献
 
+BAE 0.2.18 开始接受清单 API 1.2。`[[data]]` 登记文件条目，`[[command]]` 的 `agent` 指定技能的读写权限。这两种写法都需要 `host = ">=0.2.18"`，见[预设、语言包和 Agent 技能](data.md)。
+
 ```toml
 [[command]]                         # 命令：菜单、快捷键、Agent 的 MCP 工具
 id = "align-to-grid"

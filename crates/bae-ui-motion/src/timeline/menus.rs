@@ -35,10 +35,42 @@ pub(crate) fn label_popup(
 pub(crate) fn keyframe_assistant_menu(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
-    _session: &SharedSession,
+    session: &SharedSession,
 ) {
     if let Some(n) = catalog_entry("Animation", "Keyframe Assistant") {
         catalog_node(ui, cx, n);
+    }
+    let entries = bae_ui::data::installed();
+    if entries.iter().any(|e| e.kind == "easing") {
+        common::submenu(ui, tr("Easing Presets"), &mut |ui| {
+            let keys = session.lock().selected_keys.clone();
+            easing_menu(ui, cx, &keys, &entries);
+        });
+    }
+}
+
+pub(crate) fn easing_menu(
+    ui: &mut Ui,
+    cx: &mut PanelContext<'_>,
+    keys: &[bae_motion::KeyRef],
+    entries: &[bae_ui::data::Entry],
+) {
+    for entry in entries.iter().filter(|e| e.kind == "easing") {
+        if ui
+            .add_enabled(!keys.is_empty(), egui::Button::new(&entry.name))
+            .clicked()
+            && let Some(pair) = entry.payload.downcast_ref::<[bae_model::Ease; 2]>()
+            && let Some(mut d) = super::dialogs::VelocityDialog::new(cx.stage, keys.to_vec())
+        {
+            d.ease_in.fill(pair[0]);
+            d.ease_out.fill(pair[1]);
+            d.continuous = pair[0].speed == pair[1].speed;
+            let edits = super::dialogs::velocity_edits(cx.stage, &d);
+            if !edits.is_empty() {
+                cx.invoke_with("key.edit", serde_json::json!({"edits":edits}));
+            }
+            ui.close();
+        }
     }
 }
 

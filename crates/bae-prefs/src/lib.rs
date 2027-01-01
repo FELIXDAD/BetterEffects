@@ -93,6 +93,13 @@ fn validate(p: &Pref, v: &Value) -> Option<Value> {
             let f = v.as_f64().filter(|f| f.is_finite())?;
             Value::from(f.clamp(min, max))
         }
+        Kind::Choice { .. } if p.key == keys::LANGUAGE && v.as_str()?.starts_with("data:") => {
+            let value = v.as_str()?;
+            if value.len() > 220 || !value.is_ascii() || value.chars().any(char::is_control) {
+                return None;
+            }
+            Value::from(value)
+        }
         Kind::Choice { options, .. } => {
             let s = v.as_str()?;
             Value::from(options.iter().find(|o| o.value == s)?.value)

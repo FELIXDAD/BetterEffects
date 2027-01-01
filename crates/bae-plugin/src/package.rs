@@ -155,6 +155,8 @@ pub struct EffectPackage {
 pub struct Package {
     /// The manifest.
     pub manifest: PluginManifest,
+    /// Typed data in manifest order, shared with the host without reparsing it.
+    pub data: Vec<crate::data::Payload>,
     /// Effects, in manifest order.
     pub effects: Vec<EffectPackage>,
     /// Script module and the manifest entries it implements.
@@ -257,6 +259,13 @@ impl Package {
                 shader_files,
             });
         }
+        let mut data = Vec::new();
+        for item in &manifest.data {
+            match crate::data::check(item, source) {
+                Ok(value) => data.push(value),
+                Err(problem) => diags.push(problem),
+            }
+        }
         diags.extend(crate::skins::check(&manifest, source));
         diags.extend(crate::extension::check(&manifest, source));
         if has_errors(&diags) {
@@ -275,6 +284,7 @@ impl Package {
         }
         let locale = Locale::read(source).map_err(|e| vec![e])?;
         Ok(Package {
+            data,
             manifest,
             effects,
             scripts,
@@ -317,7 +327,19 @@ impl Package {
             name_zh: (self.locale.of(ZH, &["template", &t.id, "name"])).map(str::to_owned),
             path: t.file.split('/').fold(root.clone(), |p, s| p.join(s)),
         };
-        self.manifest.templates.iter().map(entry).collect()
+        let mut entries: Vec<_> = self.manifest.templates.iter().map(entry).collect();
+        for d in self.manifest.data.iter().filter(|d| d.kind == "tutorial") {
+            entries.push(crate::scripts::TemplateEntry {
+                id: format!("data.{}", d.id),
+                name: d.name.clone(),
+                name_zh: self
+                    .locale
+                    .of(ZH, &["data", &d.id, "name"])
+                    .map(str::to_owned),
+                path: root.join(&d.file),
+            });
+        }
+        entries
     }
 
     /// The plugin id.

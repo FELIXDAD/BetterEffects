@@ -21,7 +21,7 @@ pub fn register(pairs: &[(&'static str, &'static str)]) {
 
 /// [`bae_i18n::tr`].
 pub fn tr(en: &str) -> &str {
-    if lang() == Lang::En {
+    if bae_i18n::is_english() {
         return en;
     }
     with_shell_strings();
@@ -361,6 +361,7 @@ const ZH: &[(&str, &str)] = &[
     ("Hex Color", "十六进制颜色"),
     ("Eyedropper", "吸管"),
     ("Only Web Colors", "仅限 Web 颜色"),
+    ("Palettes", "配色"),
     ("Hue", "色相"),
     ("Saturation", "饱和度"),
     ("Brightness", "亮度"),

@@ -107,6 +107,9 @@ pub struct PluginManifest {
     /// `[[font]]`: font files (API 1.1).
     #[serde(default, rename = "font")]
     pub fonts: Vec<FileDecl>,
+    /// Read-only file contributions from API 1.2.
+    #[serde(default)]
+    pub data: Vec<DataDecl>,
     /// `[market]`: what the plug-in market shows beside `[plugin]`.
     #[serde(default)]
     pub market: Option<MarketInfo>,
@@ -982,10 +985,60 @@ pub struct MigrationDecl {
     pub defaults: toml::Table,
 }
 
+/// File contributions share a single table. The advertised extension list is also the allowlist.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DataDecl {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Limit for the complete package when it contains portable project assets.
+pub const ASSET_LIMIT: u64 = 30_000_000;
+const SETTINGS: u64 = 256 << 10;
+const JSON: &[&str] = &["json"];
+const DATA: &[(&str, &[&str], u64)] = &[
+    ("workspace", JSON, SETTINGS),
+    ("keymap", &["txt", "json"], SETTINGS),
+    ("composition-preset", JSON, SETTINGS),
+    ("output-preset", JSON, SETTINGS),
+    ("brush", JSON, SETTINGS),
+    ("lut", &["cube", "spi1d", "spi3d"], 16 << 20),
+    ("essential-graphics", &["mogrt"], ASSET_LIMIT),
+    ("language", JSON, 1 << 20),
+    ("plugin-names", JSON, 1 << 20),
+    ("easing", JSON, SETTINGS),
+    ("expression", &["txt"], SETTINGS),
+    ("text-style", JSON, SETTINGS),
+    ("palette", JSON, SETTINGS),
+    ("graphic", &["svg"], ASSET_LIMIT),
+    ("picture", &["png", "jpg", "jpeg"], ASSET_LIMIT),
+    ("video", &["mp4", "mov"], ASSET_LIMIT),
+    ("sound-effect", &["wav", "mp3"], ASSET_LIMIT),
+    ("music", &["wav", "mp3"], ASSET_LIMIT),
+    ("model", &["glb"], ASSET_LIMIT),
+    ("tutorial", &["baez"], ASSET_LIMIT),
+];
+
+impl DataDecl {
+    pub fn file_limit(&self) -> u64 {
+        DATA.iter().find(|r| r.0 == self.kind).map_or(0, |r| r.2)
+    }
+}
+
 /// `[[command]]`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandDecl {
+    /// Explicit MCP access, capped by the package grant.
+    #[serde(default)]
+    pub agent: Option<ProjectAccess>,
     /// Contribution id; registry id `plugin.<plugin-id>.<id>`.
     pub id: String,
     /// Default display name.
@@ -1323,6 +1376,7 @@ impl PluginManifest {
                     .filter(|p| !p.starts_with("plugin:")),
             );
         }
+        files.extend(self.data.iter().map(|d| d.file.as_str()));
         files.extend(self.commands.iter().map(|c| c.schema.as_str()));
         files.extend(self.panels.iter().map(|p| p.page.as_str()));
         files.extend(self.tools.iter().map(|t| t.entry.as_str()));
@@ -1379,7 +1433,14 @@ impl PluginManifest {
         let transition = |e: &&EffectDecl| e.category == TRANSITION;
         let (transitions, effects): (Vec<_>, Vec<_>) = self.effects.iter().partition(transition);
         let kinds = [
-            ("script", self.commands.len() + self.automations.len()),
+            (
+                "agent-skill",
+                self.commands.iter().filter(|c| c.agent.is_some()).count(),
+            ),
+            (
+                "script",
+                self.commands.iter().filter(|c| c.agent.is_none()).count() + self.automations.len(),
+            ),
             ("panel", self.panels.len()),
             ("tool", self.tools.len()),
             ("viewer-guide", self.viewer_guides.len()),
@@ -1388,7 +1449,15 @@ impl PluginManifest {
         ];
         let tables = self.file_tables().map(|t| (t.kind, t.files.len()));
         let there = kinds.into_iter().chain(tables).filter(|(_, n)| *n > 0);
-        there.map(|(kind, _)| kind).collect()
+        let mut result: Vec<_> = there.map(|(kind, _)| kind).collect();
+        if !self.data.is_empty() {
+            for &(kind, ..) in DATA {
+                if self.data.iter().any(|d| d.kind == kind) {
+                    result.push(kind);
+                }
+            }
+        }
+        result
     }
 
     /// Where the market lists it: a kind and maybe one of its categories, the main place first.
@@ -1416,6 +1485,14 @@ impl PluginManifest {
             }
             if kind == "tool" {
                 return vec![(kind, Some("mask-path".into()))];
+            }
+            if self.data.iter().any(|d| d.kind == kind) {
+                return self
+                    .data
+                    .iter()
+                    .filter(|d| d.kind == kind)
+                    .map(|d| (kind, d.category.clone()))
+                    .collect();
             }
             match tables.iter().find(|table| table.kind == kind) {
                 Some(table) => (table.files.iter())
@@ -1516,6 +1593,55 @@ impl Validator {
                 v.err(format!("duplicate {table} id `{cid}`"));
             }
         };
+        let api12 = m.plugin.api.major == 1 && m.plugin.api.minor >= 2;
+        if api12 {
+            let older = |host: &semver::VersionReq| {
+                (0..18).any(|p| host.matches(&semver::Version::new(0, 2, p)))
+            };
+            if m.plugin.host.as_ref().is_none_or(older) {
+                self.err("API 1.2 requires host >=0.2.18");
+            }
+        } else if !m.data.is_empty() || m.commands.iter().any(|c| c.agent.is_some()) {
+            self.err("data and agent commands require API 1.2");
+        }
+        if m.data.len() > 256 {
+            self.err("a package may have up to 256 data entries");
+        }
+        for d in &m.data {
+            unique(self, "data", &d.id);
+            self.path(&d.file);
+            if d.name.trim().is_empty()
+                || d.name.chars().count() > 128
+                || d.name.chars().any(char::is_control)
+            {
+                self.err("a data name needs 1 to 128 printable characters");
+            }
+            if let Some(category) = &d.category {
+                if d.kind == "language" {
+                    if !crate::is_tag(category)
+                        || matches!(category.as_str(), "en" | "zh-CN")
+                        || matches!(
+                            category.split('-').next(),
+                            Some(
+                                "ar" | "he" | "fa" | "ur" | "ps" | "dv" | "yi" | "ug" | "sd" | "ku"
+                            )
+                        )
+                        || category.contains("-Arab")
+                        || category.contains("-Hebr")
+                    {
+                        self.err("expected a new language tag");
+                    }
+                } else {
+                    self.check(id::check_category_id(category));
+                }
+            } else if d.kind == "language" {
+                self.err("language needs its language tag as category");
+            }
+            match DATA.iter().find(|r| r.0 == d.kind) {
+                Some(r) => self.extension(&d.file, r.1),
+                None => self.err(format!("unknown data kind `{}`", d.kind)),
+            }
+        }
         for e in &m.effects {
             unique(self, "effect", &e.id);
             self.effect(e);
@@ -1523,6 +1649,29 @@ impl Validator {
         for c in &m.commands {
             unique(self, "command", &c.id);
             self.command(c);
+            if let Some(access) = c.agent {
+                if m.plugin.id.len() + c.id.len() + 8 > 64 || c.id.contains('_') {
+                    self.err("MCP command names must fit 64 bytes with their prefix and use no underscores");
+                }
+                if m.script
+                    .as_ref()
+                    .and_then(|s| s.memory_limit_mb)
+                    .is_some_and(|mb| mb > 64)
+                {
+                    self.err("agent commands are limited to 64 MiB");
+                }
+                if c.implementation != "script"
+                    || access == ProjectAccess::None
+                    || access > m.permissions.project.unwrap_or(ProjectAccess::Read)
+                {
+                    self.err(
+                        "agent commands must be read or write scripts within the project grant",
+                    );
+                }
+                if !c.schema.ends_with(".json") || c.name.trim().is_empty() {
+                    self.err("an agent command needs a name and a JSON schema");
+                }
+            }
         }
         for a in &m.automations {
             unique(self, "automation", &a.id);

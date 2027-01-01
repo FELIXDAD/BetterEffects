@@ -3381,10 +3381,16 @@ impl GraphEditor {
             (0.0, Glyph::EaseOut, "Easy Ease Out", "ease_out"),
         ] {
             let r = next(gap);
-            if self
-                .button(ui, r, tr(label), has_keys, None, glyph)
-                .clicked()
-            {
+            let response = self.button(ui, r, tr(label), has_keys, None, glyph);
+            if mode == "easy_ease" && has_keys && bae_ui::data::has_entries() {
+                let entries = bae_ui::data::installed();
+                if entries.iter().any(|e| e.kind == "easing") {
+                    response.context_menu(|ui| {
+                        crate::timeline::menus::easing_menu(ui, cx, &selected, &entries)
+                    });
+                }
+            }
+            if response.clicked() {
                 actions::handle(
                     &Invocation::with_params(ids::EASE, json!({ "mode": mode })),
                     cx,
