@@ -564,11 +564,11 @@ fn team_invitation_review_requires_an_explicit_click() {
     send(&mut h, Event::Paste(link));
     settle(&mut h);
     assert!(find_text(&h, "Invitation link or six-digit code").is_none());
-    // The workspace switcher also has a Review button above the dialog.
-    let review = find_texts(&h, |t| t == "Review")
+    // Target the dialog below the field, never the workspace switcher's Review button.
+    let review = find_texts(&h, |t| t == "View Invitation")
         .into_iter()
         .find(|r| r.top() >= field.bottom())
-        .expect("review button below the invitation field");
+        .expect("View Invitation button below the invitation field");
     click_at(&mut h, review.center());
     settle(&mut h);
     assert!(find_text(&h, "studio.test:443").is_some());
