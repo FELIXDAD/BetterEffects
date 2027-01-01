@@ -486,6 +486,14 @@ fn teams_open_the_manual_connection_dialog() {
     ] {
         assert!(find_text(&h, label).is_some(), "no {label}");
     }
+    let first = find_text(&h, "Address:").unwrap().left();
+    for label in ["Project:", "Token:"] {
+        let left = find_text(&h, label).unwrap().left();
+        assert!(
+            (left - first).abs() <= 1.,
+            "{label} starts at {left}, expected {first}"
+        );
+    }
     key(&mut h, Modifiers::NONE, Key::Escape);
     settle(&mut h);
     assert!(find_text(&h, "Connect Manually").is_none());
@@ -567,7 +575,12 @@ fn team_invitation_review_requires_an_explicit_click() {
     assert!(find_text(&h, "film").is_some());
     key(&mut h, Modifiers::NONE, Key::Enter);
     settle(&mut h);
-    assert!(find_text(&h, "Join").is_some());
+    let join = find_text(&h, "Join").unwrap();
+    let cancel = find_texts(&h, |t| t == "Cancel")
+        .into_iter()
+        .find(|r| (r.center().y - join.center().y).abs() <= 1.)
+        .expect("Cancel next to Join");
+    assert_eq!(join.left() > cancel.left(), cfg!(target_os = "macos"));
     assert!(find_text(&h, "Connecting…").is_none());
     assert!(h.state().doc.sharing().is_none());
     key(&mut h, Modifiers::NONE, Key::Escape);

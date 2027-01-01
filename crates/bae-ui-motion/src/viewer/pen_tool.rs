@@ -78,6 +78,7 @@ struct ConvertDrag {
 pub(crate) struct PenState {
     pub(crate) drawing: Option<PenPath>,
     convert: Option<ConvertDrag>,
+    replacement: Option<Box<super::extension_pen::Gesture>>,
     /// This frame's press added a motion-path keyframe: it adds no vertex.
     pub(crate) press_taken: bool,
 }
@@ -85,6 +86,9 @@ pub(crate) struct PenState {
 impl PenState {
     /// The path a Convert Vertex drag is changing and its previewed value.
     pub(crate) fn path_preview(&self) -> Option<(PrimPath, bae_model::BezierPath)> {
+        if let Some(active) = &self.replacement {
+            return active.preview();
+        }
         self.convert
             .as_ref()
             .filter(|c| c.dragged)
@@ -98,7 +102,8 @@ impl PenState {
 
     /// The button is down on a point of the path being drawn.
     pub(super) fn places_point(&self) -> bool {
-        self.drawing.as_ref().is_some_and(|d| d.placing.is_some())
+        self.replacement.as_ref().is_some_and(|g| g.pressed)
+            || self.drawing.as_ref().is_some_and(|d| d.placing.is_some())
     }
 }
 
@@ -108,6 +113,7 @@ pub(crate) struct PenCursor {
     pub tool: Tool,
     /// Over the first vertex of the open path: the click closes it.
     pub close: bool,
+    pub cursor: Option<crate::tools::cursor::Cursor>,
 }
 
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
@@ -203,7 +209,38 @@ pub(super) fn frame(
 ) -> Option<PenCursor> {
     let stage = cx.stage;
     let tools = crate::tools::shared(cx.resources);
-    let current = tools.lock().current();
+    let (current, replacement) = {
+        let t = tools.lock();
+        (
+            t.current(),
+            if tool == Tool::Pen && t.current() == Tool::Pen {
+                t.extensions.active.clone()
+            } else {
+                None
+            },
+        )
+    };
+    if let Some(replacement) = replacement {
+        state.drawing = None;
+        state.convert = None;
+        state.press_taken = false;
+        return super::extension_pen::frame(
+            &mut state.replacement,
+            replacement,
+            ui,
+            resp,
+            cx,
+            session,
+            info,
+            comp,
+            view,
+            painter,
+            on,
+        );
+    }
+    if let Some(pen) = state.replacement.take() {
+        pen.cancel(session);
+    }
     let selected = match on {
         Some(layer) => vec![layer.clone()],
         None => session.lock().selected_layers.clone(),
@@ -416,6 +453,7 @@ pub(super) fn frame(
     Some(PenCursor {
         tool: acting,
         close,
+        cursor: None,
     })
 }
 
@@ -612,19 +650,7 @@ fn commit(
         // The creating command has not run yet; the next commit sends all.
         return;
     }
-    let g = Geometry {
-        kind: ShapeKind::Path,
-        position: [0.0, 0.0],
-        size: None,
-        roundness: 0.0,
-        points: None,
-        outer_radius: None,
-        inner_radius: None,
-        rotation: 0.0,
-        outer_roundness: 0.0,
-        inner_roundness: 0.0,
-        path: Some(path),
-    };
+    let g = path_geometry(path);
     let container_name = match d.target {
         Target::Mask(_) => "masks",
         _ => query::CONTENTS,
@@ -636,6 +662,22 @@ fn commit(
     if let Ok(container) = layer.child(container_name) {
         let before = cx.stage.children(&container);
         d.awaiting = Some((container, before));
+    }
+}
+
+pub(super) fn path_geometry(path: BezierPath) -> Geometry {
+    Geometry {
+        kind: ShapeKind::Path,
+        position: [0.0, 0.0],
+        size: None,
+        roundness: 0.0,
+        points: None,
+        outer_radius: None,
+        inner_radius: None,
+        rotation: 0.0,
+        outer_roundness: 0.0,
+        inner_roundness: 0.0,
+        path: Some(path),
     }
 }
 

@@ -1138,7 +1138,9 @@ dependencies = [
  "bae-model",
  "bae-motion",
  "bae-platform",
+ "bae-plugin-manifest",
  "bae-plugin-sdk",
+ "bae-prefs",
  "bae-render",
  "bae-script",
  "cc",
@@ -1165,6 +1167,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-plugin-expr"
+version = "0.2.18"
+
+[[package]]
+name = "bae-plugin-manifest"
+version = "0.2.18"
+dependencies = [
+ "bae-platform",
+ "bae-plugin-expr",
+ "bae-plugin-sdk",
+ "bae-script",
+ "semver",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "bae-plugin-sdk"
 version = "0.2.18"
 
@@ -1173,9 +1193,13 @@ name = "bae-prefs"
 version = "0.2.18"
 dependencies = [
  "bae-platform",
+ "image",
+ "kurbo",
+ "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
  "tracing",
 ]
 
@@ -1364,11 +1388,13 @@ dependencies = [
  "bae-i18n",
  "bae-model",
  "bae-prefs",
+ "blake3",
  "eframe",
  "egui",
  "egui_kittest",
  "flate2",
  "fontique",
+ "image",
  "serde",
  "serde_json",
  "skrifa 0.49.0",
@@ -1377,6 +1403,7 @@ dependencies = [
  "tracing",
  "wgpu",
  "winit",
+ "zip",
 ]
 
 [[package]]
@@ -1400,6 +1427,7 @@ name = "bae-ui-market"
 version = "0.2.18"
 dependencies = [
  "bae-app",
+ "bae-cep",
  "bae-market",
  "bae-media",
  "bae-model",
@@ -8050,7 +8078,9 @@ version = "0.2.18"
 dependencies = [
  "anyhow",
  "bae-delta",
+ "bae-prefs",
  "ed25519-compact",
+ "image",
  "png",
  "semver",
  "serde",

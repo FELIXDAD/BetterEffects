@@ -7,7 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Only a trusted checkout of the market workflow needs the resource validator.
+market-skin-review = ["dep:bae-prefs", "bae-prefs/skin", "dep:image"]
+
 [dependencies]
+bae-prefs = { workspace = true, optional = true }
+image = { workspace = true, optional = true, features = ["png", "jpeg"] }
 anyhow.workspace = true
 # The small packages (delta.rs).
 bae-delta = { workspace = true, features = ["make"] }

@@ -482,6 +482,30 @@ fn is_replaced(path: &Path) -> bool {
     BUILT_IN.load(Ordering::Acquire) && FX_CONSOLE.lock().as_deref() == Some(path)
 }
 
+/// Drop only processes and menu items owned by the removed or updated files.
+pub fn unload(paths: &[PathBuf]) {
+    let mut bae = BAE.lock();
+    bae.usage.retain(|(path, _), _| !paths.contains(path));
+    let gone: Vec<_> = bae
+        .residents
+        .extract_if(.., |(_, p, ..)| paths.contains(p))
+        .collect();
+    drop(bae);
+    drop(gone);
+    let mut console = FX_CONSOLE.lock();
+    if console.as_ref().is_some_and(|p| paths.contains(p)) {
+        *console = None;
+    }
+    drop(console);
+    let mut menus = MENUS.lock();
+    let before = menus.1.len();
+    menus.1.retain(|m| !paths.contains(&m.plugin));
+    if before != menus.1.len() {
+        menus.0 += 1;
+        MENU_CHANGED.store(true, Ordering::Release);
+    }
+}
+
 fn end_fx_console() {
     let (gone, owner) = {
         let mut bae = BAE.lock();

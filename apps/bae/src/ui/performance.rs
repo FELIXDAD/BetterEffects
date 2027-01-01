@@ -66,11 +66,80 @@ fn found(card: &str, machine: Machine) -> String {
     tr(text).replace("{card}", card).replace("{n}", &n)
 }
 
+fn starting_card(ui: &mut Ui, bae: bool, selected: bool) -> bool {
+    use egui::{Align2, FontId, Rect, Stroke, StrokeKind, WidgetInfo, WidgetType};
+    let (id, name, description) = if bae {
+        (
+            "bae-slate",
+            "BAE",
+            tr("New colors and a more compact layout."),
+        )
+    } else {
+        (
+            bae_ui::skin::ADOBE,
+            tr("AE Classic"),
+            tr("Familiar After Effects layout and colors."),
+        )
+    };
+    let Some(skin) = bae_ui::skin::preset(id) else {
+        return false;
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(328., 222.), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, name));
+    let painter = ui.painter();
+    let border = if selected || response.has_focus() {
+        color::ACCENT
+    } else if response.hovered() {
+        color::TEXT
+    } else {
+        color::DIVIDER
+    };
+    painter.rect_filled(
+        rect,
+        5.,
+        if response.hovered() {
+            color::HOVER
+        } else {
+            color::FIELD
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        5.,
+        Stroke::new(if selected { 2. } else { 1. }, border),
+        StrokeKind::Inside,
+    );
+    let sample = Rect::from_min_size(rect.min + vec2(10., 10.), vec2(308., 144.));
+    bae_ui::settings::paint_skin_thumbnail(ui, skin, sample);
+    let mark = rect.min + vec2(18., 173.);
+    painter.circle_stroke(mark, 6., Stroke::new(1.5, border));
+    if selected {
+        painter.circle_filled(mark, 3.5, color::ACCENT);
+    }
+    painter.text(
+        mark + vec2(13., 0.),
+        Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(15.),
+        color::TEXT_STRONG,
+    );
+    let detail = painter.layout(
+        description.to_owned(),
+        theme::body(),
+        color::TEXT,
+        sample.width(),
+    );
+    painter.galley(rect.min + vec2(10., 186.), detail, color::TEXT);
+    response.clicked()
+}
+
 /// The window while it is open.
 #[derive(Debug, Clone)]
 pub struct FirstLevel {
     keys: Vec<&'static str>,
     chosen: usize,
+    /// None for upgrades. False is Classic, true is the new BAE workspace.
+    pub(super) appearance: Option<bool>,
     /// The app's window as it was: at the start it still gets its size.
     room: Option<egui::Rect>,
 }
@@ -92,8 +161,26 @@ impl FirstLevel {
         Some(FirstLevel {
             keys: all,
             chosen,
+            appearance: None,
             room: None,
         })
+    }
+
+    pub(super) fn offer_appearance(&mut self) {
+        self.appearance = Some(false);
+    }
+
+    pub(super) fn apply_appearance(&self, prefs: &mut Preferences) {
+        if let Some(bae) = self.appearance {
+            prefs.set(
+                keys::SKIN,
+                if bae {
+                    "bae-slate"
+                } else {
+                    bae_ui::skin::ADOBE
+                },
+            );
+        }
     }
 
     /// What was chosen, and that it need not be asked again.
@@ -103,6 +190,7 @@ impl FirstLevel {
             prefs.set(keys::PERFORMANCE_LEVEL, key);
             prefs.show_level(&bae_host::prefs::level_details(key));
         }
+        self.apply_appearance(prefs);
         prefs.set(keys::LEVEL_ASKED, true);
     }
 
@@ -136,6 +224,28 @@ impl FirstLevel {
                 galley.size().x.ceil()
             };
             ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+            if let Some(bae) = &mut self.appearance {
+                ui.label(
+                    RichText::new(tr("Choose your workspace"))
+                        .size(HEAD)
+                        .color(color::TEXT_STRONG),
+                );
+                ui.add_space(6.);
+                ui.horizontal(|ui| {
+                    for choice in [false, true] {
+                        if starting_card(ui, choice, *bae == choice) {
+                            *bae = choice;
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(tr("Change this any time in Preferences ▸ Appearance."))
+                        .color(color::TEXT_DIM),
+                );
+                ui.add_space(8.);
+                ui.separator();
+                ui.add_space(6.);
+            }
             let head = RichText::new(tr("Choose a Performance Level")).size(HEAD);
             ui.label(head.color(color::TEXT_STRONG));
             ui.label(RichText::new(found(card, machine)).color(color::TEXT_DIM));
@@ -148,7 +258,10 @@ impl FirstLevel {
             let foot = tr("Exports are the same. You can change it in Preferences.");
             let start = tr("Start Using BAE");
             let button = (width(ui, start) + 36.0).max(88.0);
-            let right = right.max(width(ui, foot) + 24.0 + button);
+            let mut right = right.max(width(ui, foot) + 24.0 + button);
+            if self.appearance.is_some() {
+                right = right.max(664.);
+            }
             for (i, (name, whom)) in lines.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let left = ui.cursor().left();
@@ -164,6 +277,8 @@ impl FirstLevel {
             }
             ui.add_space(10.0);
             let mut started = false;
+            let mut fixed = dialog::fixed_footer(ui);
+            let ui = fixed.as_mut().unwrap_or(ui);
             // (The sentence is level with the button, which is the higher of the two.)
             ui.spacing_mut().interact_size.y = dialog::CONTROL_H;
             ui.horizontal(|ui| {
@@ -190,6 +305,25 @@ mod tests {
     use super::*;
 
     const GB: u64 = 1 << 30;
+
+    #[test]
+    fn first_appearance_is_explicit_and_never_replaces_an_upgrade_choice() {
+        let mut prefs = Preferences::default();
+        prefs.set(keys::SKIN, "bae");
+        let old = FirstLevel::new(&prefs).unwrap();
+        assert_eq!(old.appearance, None);
+        old.answer(&mut prefs);
+        assert_eq!(prefs.str(keys::SKIN), "bae");
+        let mut prefs = Preferences::default();
+        let mut first = FirstLevel::new(&prefs).unwrap();
+        first.offer_appearance();
+        assert_eq!(first.appearance, Some(false));
+        first.appearance = Some(true);
+        first.answer(&mut prefs);
+        assert_eq!(prefs.str(keys::SKIN), "bae-slate");
+        assert_eq!(prefs.str(keys::PERFORMANCE_LEVEL), "auto");
+        assert!(FirstLevel::new(&prefs).is_none());
+    }
 
     #[test]
     fn every_level_says_which_computers_it_is_for() {

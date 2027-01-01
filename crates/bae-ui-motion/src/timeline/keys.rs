@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use bae_model::AttrSpec;
 use bae_motion::KeyEdit;
+use bae_ui::skin::{Key, SkinStyle};
 
 use super::*;
 
@@ -16,21 +17,111 @@ const SNAP_PX: f32 = 8.0;
 /// Snap indicator.
 pub(super) const SNAP: Color32 = Color32::from_rgb(0xff, 0x8c, 0x00);
 
-/// AE keyframe glyph: each half shows its side's interpolation.
+type Glyph = fn(&egui::Painter, Pos2, &Keyframe, f32, Color32, Stroke);
+
+#[derive(Clone, Copy)]
+struct Mark {
+    custom: bool,
+    paint: Glyph,
+    radius: f32,
+    roving: f32,
+    hit: egui::Vec2,
+    clip: f32,
+}
+
+impl Mark {
+    const CLASSIC: Self = Self {
+        custom: false,
+        paint: split,
+        radius: 6.5,
+        roving: 2.5,
+        hit: vec2(11., 13.),
+        clip: 7.5,
+    };
+}
+
+thread_local! {
+    static MARK: std::cell::Cell<Mark> = const { std::cell::Cell::new(Mark::CLASSIC) };
+}
+
+pub(super) fn bind(style: SkinStyle) {
+    let size = style.timeline.key_size;
+    let radius = size * 0.5;
+    let paint: Glyph = match style.timeline.key {
+        Key::Classic if size == 13. => return MARK.set(Mark::CLASSIC),
+        Key::Classic | Key::Split => split,
+        Key::Diamond => diamond,
+        Key::Dot => dot,
+    };
+    MARK.set(Mark {
+        custom: true,
+        paint,
+        radius,
+        roving: radius * (2.5 / 6.5),
+        // Small glyphs retain the stock minimum pointer target.
+        hit: if style.timeline.key == Key::Split && size == 13. {
+            Mark::CLASSIC.hit
+        } else {
+            Mark::CLASSIC.hit.max(egui::Vec2::splat(size))
+        },
+        clip: radius.max(6.),
+    });
+}
+
+pub(super) fn hit_size() -> egui::Vec2 {
+    MARK.get().hit
+}
+
+#[cfg(test)]
 pub(super) fn paint_key(p: &egui::Painter, c: Pos2, k: &Keyframe, selected: bool) {
-    let fill = if selected {
+    paint_key_with_ink(p, c, k, key_ink(selected));
+}
+
+fn key_ink(selected: bool) -> Color32 {
+    if selected {
         color::ACCENT
     } else {
         color::KEYFRAME
-    };
+    }
+}
+
+/// AE keyframe glyph: each half shows its side's interpolation.
+fn paint_key_with_ink(p: &egui::Painter, c: Pos2, k: &Keyframe, fill: Color32) {
+    let mark = MARK.get();
     let stroke = Stroke::new(1.0, Color32::from_gray(20));
     // Roving keyframes: a small dot (AE).
     if k.flags.roving {
-        p.circle(c, 2.5, fill, stroke);
+        p.circle(c, mark.roving, fill, stroke);
         return;
     }
-    // AE 26's keyframes are 13 pt tall.
-    let r = 6.5;
+    (mark.paint)(p, c, k, mark.radius, fill, stroke);
+}
+
+// Only replace linear keys. The two sides of a mixed key must remain legible.
+fn dot(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
+    if k.interp_in == Interpolation::Linear && k.interp_out == Interpolation::Linear {
+        p.circle(c, r, fill, stroke);
+    } else {
+        split(p, c, k, r, fill, stroke);
+    }
+}
+
+fn diamond(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
+    if k.interp_in == Interpolation::Linear && k.interp_out == Interpolation::Linear {
+        let x = vec2(r, 0.);
+        let y = vec2(0., r);
+        p.add(Shape::convex_polygon(
+            vec![c - y, c + x, c + y, c - x],
+            fill,
+            stroke,
+        ));
+    } else {
+        split(p, c, k, r, fill, stroke);
+    }
+}
+
+/// Each half shows its side's interpolation.
+fn split(p: &egui::Painter, c: Pos2, k: &Keyframe, r: f32, fill: Color32, stroke: Stroke) {
     let half = |left: bool, interp: Interpolation, auto: bool| -> Vec<Pos2> {
         let s = if left { -1.0 } else { 1.0 };
         match interp {
@@ -311,7 +402,7 @@ impl TimelinePanel {
         let menus = many && egui::Popup::is_any_open(ui.ctx());
         // Where the last one was drawn, not selected and selected.
         let mut drawn = [None; 2];
-        let mut shown: Vec<(usize, KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
+        let mut shown: Vec<(KeyRef, &Keyframe, Time, Pos2)> = Vec::new();
         let audio = self
             .bar_audio
             .as_ref()
@@ -321,7 +412,13 @@ impl TimelinePanel {
             Some(a) => [&a.timing; 2],
             None => [&timing; 2],
         };
-        for (index, (t, k)) in spec.keyframes.iter().enumerate() {
+        let mark = MARK.get();
+        let visible = graph.expand(mark.clip);
+        let mut marks = glyphs::Marks::default();
+        let mut previous = None;
+        let mut keys = spec.keyframes.iter().enumerate().peekable();
+        while let Some((index, (t, k))) = keys.next() {
+            let prev = previous.replace(k);
             let selected = selected_times.contains(t);
             let mut ct = placement[usize::from(selected)].comp_time(*t);
             if let (Some(plan), Some(moving)) = (&self.key_plan, &moving)
@@ -330,7 +427,7 @@ impl TimelinePanel {
                 ct = plan.map(ct);
             }
             let c = pos2(axis.x(ct), cy);
-            if !graph.expand(6.0).contains(c) {
+            if !visible.contains(c) {
                 continue;
             }
             let shows = !many || apart(&mut drawn[usize::from(selected)], c.x);
@@ -339,39 +436,51 @@ impl TimelinePanel {
             }
             let kr = KeyRef::new(path.clone(), attr, *t);
             if boxed {
-                let hit = Rect::from_center_size(c, vec2(11.0, 13.0));
+                let hit = Rect::from_center_size(c, mark.hit);
                 key_rects.push((hit, kr.clone()));
             }
             if shows {
-                shown.push((index, kr, k, ct, c));
+                let mut center = c;
+                let mut ink = key_ink(selected);
+                if let Some(motion) = &mut self.peer_motion {
+                    marks.tint = motion.key(&kr, index, shown.is_empty(), &mut center, &mut ink);
+                }
+                if self.display.indices {
+                    p.text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        (index + 1).to_string(),
+                        theme::small(),
+                        ink,
+                    );
+                } else if mark.custom {
+                    paint_key_with_ink(&p, center, k, ink);
+                } else {
+                    marks.key(
+                        &p,
+                        center,
+                        k,
+                        selected,
+                        prev,
+                        keys.peek().map(|(_, (_, next))| *next),
+                    );
+                }
+                shown.push((kr, k, ct, c));
             }
         }
-        for (i, (index, kr, k, ct, c)) in shown.iter().enumerate() {
+        marks.paint(&p);
+        for (i, (kr, k, ct, c)) in shown.iter().enumerate() {
             let (kr, ct, c, t) = (kr.clone(), *ct, *c, kr.time);
             let selected = selected_times.contains(&t);
-            if self.display.indices {
-                p.text(
-                    c,
-                    Align2::CENTER_CENTER,
-                    (index + 1).to_string(),
-                    theme::small(),
-                    if selected {
-                        color::ACCENT
-                    } else {
-                        color::KEYFRAME
-                    },
-                );
-            } else {
-                paint_key(&p, c, k, selected);
-            }
             #[cfg(test)]
             self.last_keys.push((kr.clone(), c));
             // As close as they are, each answers for its own part of the row.
-            let mut hit = Rect::from_center_size(c, vec2(11.0, 13.0));
+            let mut hit = Rect::from_center_size(c, mark.hit);
             if many {
+                let limit = mark.hit.x * 0.5;
                 let half = |other: Option<usize>| {
                     let other = other.and_then(|i| shown.get(i));
-                    other.map_or(5.5, |o| ((o.4.x - c.x).abs() / 2.0).min(5.5))
+                    other.map_or(limit, |o| ((o.3.x - c.x).abs() / 2.0).min(limit))
                 };
                 hit.min.x = c.x - half(i.checked_sub(1));
                 hit.max.x = c.x + half(Some(i + 1));

@@ -187,9 +187,16 @@ impl Market {
     /// The catalog as it was the last time, or as it came with BAE if that is the newer one,
     /// without asking anybody.
     pub fn known(&self) -> Option<Catalog> {
+        self.known_with(Catalog::read)
+    }
+
+    fn known_with(
+        &self,
+        decode: fn(&str, &[[u8; 32]]) -> Result<Catalog, Problem>,
+    ) -> Option<Catalog> {
         let read = |path: &Path| {
             let text = fs::read_to_string(path).ok()?;
-            Catalog::read(&text, &self.source.keys).ok()
+            decode(&text, &self.source.keys).ok()
         };
         let shipped = self.shipped.as_ref();
         let shipped = shipped.and_then(|s| read(&s.folder.join(CATALOG)));
@@ -207,12 +214,22 @@ impl Market {
     /// does not answer is passed over within seconds).
     pub fn look(&self) -> Result<Catalog, Problem> {
         let known = self.known();
+        let cache = self.folder.join("catalog.etag");
+        let saved = fs::read_to_string(&cache).unwrap_or_default();
         let (mut old, mut wrong) = (false, None);
         let read = fetch::first(&self.beside(), |folder| {
             // (The folder is what is remembered of one that does not answer: the pictures are there, too.)
             let is = |a: &&String| a.rsplit_once('/').is_some_and(|(f, _)| f == folder);
             let address = self.source.addresses.iter().find(is);
-            let text = fetch::text(address.map_or(folder, String::as_str), LARGEST_CATALOG)?;
+            let url = address.map_or(folder, String::as_str);
+            let tag = known
+                .as_ref()
+                .and_then(|k| saved.strip_prefix(&format!("{url}\n{}\n", k.number)));
+            let Some((text, tag)) =
+                fetch::conditional_text(url, LARGEST_CATALOG, tag.unwrap_or(""))?
+            else {
+                return Ok(None);
+            };
             let catalog = Catalog::read(&text, &self.source.keys).map_err(|problem| {
                 wrong.get_or_insert(problem);
                 Fetching::NotSigned
@@ -223,12 +240,16 @@ impl Market {
                 return Err(Fetching::NoRelease);
             }
             tracing::info!("market: catalog {} from {folder}", catalog.number);
-            Ok((catalog, text))
+            let meta = format!("{url}\n{}\n{tag}", catalog.number);
+            Ok(Some((catalog, text, meta)))
         });
         match (read, known) {
-            (Ok((catalog, text)), _) => {
+            (Ok(None), known) => known.ok_or(Problem::NoCatalog),
+            (Ok(Some((catalog, text, meta))), _) => {
                 if let Err(error) = write_atomic(&self.kept(), text.as_bytes()) {
                     tracing::warn!("the catalog is not kept: {error}");
+                } else {
+                    let _ = write_atomic(&cache, meta.as_bytes());
                 }
                 Ok(catalog)
             }
@@ -458,6 +479,69 @@ impl Market {
                 }
             }
         }
+    }
+
+    /// Honor the latest signed withdrawal list before the very first scan, even offline.
+    pub fn before_loading(
+        &self,
+        runtime: &bae_plugin::PluginRuntime,
+    ) -> Vec<(Installed, Withdrawn)> {
+        self.store.prepare_scan(runtime);
+        self.known_with(Catalog::withdrawals)
+            .map(|catalog| self.withdraw_for_session(&catalog, runtime))
+            .unwrap_or_default()
+    }
+
+    /// Block in memory first. A read-only settings file must not lose the rest of the list.
+    pub fn withdraw_for_session(
+        &self,
+        catalog: &Catalog,
+        runtime: &bae_plugin::PluginRuntime,
+    ) -> Vec<(Installed, Withdrawn)> {
+        if catalog.withdrawn.is_empty() {
+            return Vec::new();
+        }
+        let mut stopped = Vec::new();
+        for plugin in self.store.all() {
+            let record = &plugin.record;
+            if let Some(why) =
+                catalog.stopped(plugin.id(), &record.version, record.origin.repository())
+                && runtime.withdraw(plugin.id())
+                && plugin.enabled
+            {
+                if let Err(problem) = self.store.enable(plugin.id(), false) {
+                    tracing::warn!(
+                        "withdrawn {} for this session: {}",
+                        plugin.id(),
+                        problem.sentence()
+                    );
+                }
+                stopped.push((plugin, why.clone()));
+            }
+        }
+        stopped
+    }
+
+    /// Check the version on disk after a replacement, rollback or request to enable.
+    pub fn check_installed(
+        &self,
+        catalog: &Catalog,
+        runtime: &bae_plugin::PluginRuntime,
+        id: &str,
+    ) -> Result<(), Problem> {
+        let plugin = self.store.get(id)?;
+        let record = &plugin.record;
+        if let Some(why) = catalog.stopped(id, &record.version, record.origin.repository()) {
+            runtime.withdraw(id);
+            return Err(Problem::Withdrawn(Box::new(why.why.clone())));
+        }
+        if runtime.is_withdrawn(id) {
+            if plugin.manifest.ae_plugins.is_empty() {
+                self.store.enable(id, true)?;
+            }
+            runtime.clear_withdrawal(id);
+        }
+        Ok(())
     }
 
     /// Stops what the catalog says does harm from being loaded, wherever it came from. Which

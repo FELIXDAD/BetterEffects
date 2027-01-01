@@ -21,6 +21,8 @@ mod expr_themes;
 pub mod i18n;
 pub mod pages;
 pub mod schema;
+#[cfg(feature = "skin")]
+pub mod skin;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -92,6 +94,13 @@ fn validate(p: &Pref, v: &Value) -> Option<Value> {
         Kind::Float { min, max, .. } | Kind::Slider { min, max, .. } => {
             let f = v.as_f64().filter(|f| f.is_finite())?;
             Value::from(f.clamp(min, max))
+        }
+        Kind::Choice { .. } if p.key == keys::LANGUAGE && v.as_str()?.starts_with("data:") => {
+            let value = v.as_str()?;
+            if value.len() > 220 || !value.is_ascii() || value.chars().any(char::is_control) {
+                return None;
+            }
+            Value::from(value)
         }
         Kind::Choice { options, .. } => {
             let s = v.as_str()?;
@@ -555,10 +564,11 @@ pub mod keys {
     pub const EFFECT_DICTIONARY_TIPS: &str = "appearance.show_effect_dictionary_tips";
     pub const PATH_POINT_SIZE: &str = "appearance.path_point_and_handle_size";
     pub const COLOR_THEME: &str = "appearance.color_theme";
-    /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `nord`, …) or a custom
+    /// BAE: the UI skin, a preset's id (`adobe`, `bae`, `bae-slate`, `nord`, …) or a custom
     /// skin's (`custom-<n>`, [`crate::Preferences::custom_skins`]); unknown
-    /// ids draw the Adobe skin.
+    /// ids draw the Classic skin.
     pub const SKIN: &str = "appearance.skin";
+    pub const MOTION_SKIN: &str = "appearance.motion_skin";
     pub const LABEL_HANDLES: &str = "appearance.use_label_color_for_handles_and_paths";
     pub const MOTION_PATH_MODE: &str = "appearance.motion_path_mode";
     // Composition

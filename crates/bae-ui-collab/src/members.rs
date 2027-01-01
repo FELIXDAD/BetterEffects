@@ -91,11 +91,11 @@ impl List {
         }
         egui::ScrollArea::vertical().max_height(280.).show_rows(
             ui,
-            32.,
+            26.,
             self.rows.len(),
             |ui, range| {
                 for row in &self.rows[range] {
-                    dialog::line(ui, 30., |ui| {
+                    dialog::line(ui, 26., |ui| {
                         let (rect, response) =
                             ui.allocate_exact_size(egui::vec2(12., 18.), egui::Sense::hover());
                         ui.painter().circle_filled(
@@ -108,8 +108,11 @@ impl List {
                             },
                         );
                         response.on_hover_text(tr(if row.online { "Online" } else { "Offline" }));
-                        ui.add_sized([165., 20.], egui::Label::new(&row.name).truncate())
-                            .on_hover_text(&row.name);
+                        ui.add_space(6.);
+                        ui.allocate_ui(egui::vec2(160., 20.), |ui| {
+                            ui.add(egui::Label::new(&row.name).truncate());
+                        });
+                        dialog::at_x(ui, 190.);
                         ui.weak(&row.id.simple().to_string()[..8])
                             .on_hover_text(tr("Device ID"));
                         dialog::at_x(ui, 270.);
@@ -127,10 +130,11 @@ impl List {
             if dialog::button(ui, tr("Refresh"), 0.).clicked() {
                 action = Some(Action::Refresh);
             }
-            dialog::at_x(ui, 386.);
-            if dialog::pill(ui, tr("Back"), false, true).clicked() {
-                action = Some(Action::Back);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if dialog::pill(ui, tr("Back"), false, true).clicked() {
+                    action = Some(Action::Back);
+                }
+            });
         });
         action
     }

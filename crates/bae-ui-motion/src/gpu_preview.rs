@@ -1460,6 +1460,13 @@ impl GpuPreview {
     /// [`Self::poll`] and `try_finish`.
     pub fn read_frame(&self) -> Option<bae_gpu::transfer::PendingReadback> {
         let (texture, _) = self.output()?;
+        Self::read_texture(&self.gpu, &texture)
+    }
+
+    pub(super) fn read_texture(
+        gpu: &GpuContext,
+        texture: &wgpu::Texture,
+    ) -> Option<bae_gpu::transfer::PendingReadback> {
         let region = bae_gpu::transfer::TextureRegion {
             mip_level: 0,
             origin: wgpu::Origin3d::ZERO,
@@ -1469,16 +1476,14 @@ impl GpuPreview {
                 depth_or_array_layers: 1,
             },
         };
-        let mut encoder =
-            self.gpu
-                .device()
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("bae-ui-motion.copy-frame"),
-                });
+        let mut encoder = gpu
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("bae-ui-motion.copy-frame"),
+            });
         let readback =
-            bae_gpu::transfer::TextureReadback::record(&self.gpu, &mut encoder, &texture, region)
-                .ok()?;
-        self.gpu.queue().submit([encoder.finish()]);
+            bae_gpu::transfer::TextureReadback::record(gpu, &mut encoder, texture, region).ok()?;
+        gpu.queue().submit([encoder.finish()]);
         Some(readback.map())
     }
 

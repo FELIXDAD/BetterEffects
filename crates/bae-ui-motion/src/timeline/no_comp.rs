@@ -7,9 +7,6 @@ use super::*;
 /// first and the last frame shown.
 pub(super) const RULER: Color32 = Color32::from_rgb(0x21, 0x21, 0x21);
 
-/// The ruler is in so many equal parts.
-const PARTS: u16 = 15;
-
 /// The line between the halves beside the ruler: a little darker than the panel.
 const RULER_EDGE: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
 
@@ -79,10 +76,11 @@ impl TimelinePanel {
         let row = head.top() + 30.0..=head.top() + 46.0;
         let row = Rect::from_x_y_ranges(ruler.x_range(), row);
         p.rect_filled(row, 0.0, RULER);
-        for i in 0..=PARTS {
-            let x = whole.left() + whole.width() * f32::from(i) / f32::from(PARTS);
+        let (parts, length) = header::empty_ticks(whole.width());
+        for i in 0..=parts {
+            let x = whole.left() + whole.width() * f32::from(i) / f32::from(parts);
             let tick = Stroke::new(1.0, color::TEXT);
-            p.vline(x, row.top()..=row.top() + 6.0, tick);
+            p.vline(x, row.top()..=row.top() + length, tick);
         }
         for (y, line) in [
             (row.bottom() + 0.5, color::APP_BG),

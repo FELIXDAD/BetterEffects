@@ -40,6 +40,7 @@ mod effect_files;
 pub mod embed;
 mod error;
 pub mod fonts;
+pub mod footage;
 pub mod pack;
 mod packet;
 pub mod report;

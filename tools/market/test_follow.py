@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from argparse import Namespace
 from pathlib import Path
 from unittest import mock
@@ -46,6 +47,24 @@ class Follow(unittest.TestCase):
         found = follow.read(self.options.out, {})
         follow.write_json(self.options.served / "state.json", found["state"])
         return found["new"], found["state"]["com.a.glow"]
+
+    def test_no_follow_is_an_explicit_choice_for_a_new_github_release(self):
+        repo = "https://github.com/someone/glow"
+        release = version("1.0.0", package={"url": repo + "/releases/download/v1/glow.baeplugin", "sha256": "abc"})
+        plugin = entry("com.a.glow", release, repository=repo, author={"name": "A"}, cover={"url": "cover.jpg"})
+
+        def review(item, before=None):
+            f = checks.Findings()
+            checks.says(item, item["id"], [], before, f)
+            self.assertFalse(f.wrong)
+            return any("--no-follow" in reason for reason in f.look)
+
+        self.assertFalse(review(plugin))
+        plugin.pop("follow")
+        self.assertTrue(review(plugin))
+        self.assertFalse(review(plugin, plugin))
+        release["package"]["url"] = "packages/glow.baeplugin"
+        self.assertFalse(review(plugin))
 
     def test_a_new_release_is_found_once(self):
         end = "https://github.com/someone/glow/releases/tag/v1.1.0"
@@ -114,6 +133,30 @@ class Follow(unittest.TestCase):
             there, _, state = self.results(good, other)
             self.assertEqual((len(there["versions"]), state["failed"]), (1, 1))
 
+    def test_followed_skins_wait_for_the_review_job_without_copying_author_images(self):
+        plugin = "com.a.glow"
+        url = "https://github.com/someone/glow/releases/download/v1.1.0/skin.baeplugin"
+        current = version("1.1.0", package={"url": url, "sha256": "a" * 64})
+        previous = version("1.0.0", package={"url": "old.baeplugin", "sha256": "b" * 64})
+        old = entry(plugin, previous, kind="skin", author={"name": "Example"},
+                    repository="https://github.com/someone/glow", cover={"url": "pictures/old.jpg"})
+        for folder in (self.options.market, self.options.served):
+            follow.write_json(folder / "entries" / f"{plugin}.json", old)
+        candidate = dict(old, versions=[current, *old["versions"]], cover={"url": "pictures/author.jpg"})
+        one = dict(id=plugin, version="1.1.0", url=url)
+        self.options.bae = "bae"
+        self.options.out = self.root / "followed"
+        with mock.patch.object(checks, "fetch"), mock.patch.object(checks, "package") as install, \
+                mock.patch.object(checks, "run", return_value=(0, {"entry": candidate})):
+            follow.check_one(self.options, one)
+        install.assert_not_called()
+        report = follow.read(self.options.out / f"{plugin}.json", {})
+        self.assertFalse(report["wrong"])
+        self.assertNotIn("pictures", report)
+        there, waiting, state = self.results(report, report)
+        self.assertEqual((there, waiting, state["failed"]), (old, {plugin: current}, 0))
+        self.assertNotIn("review", waiting[plugin])
+
     def test_what_carries_code_or_is_called_otherwise_waits_for_a_person(self):
         for more in ({"code": True}, {"changed": ["license"]}):
             new = {"wrong": [], "entry": entry("com.a.glow", version("1.1.0")), "pictures": {}, **more}
@@ -150,6 +193,91 @@ class Follow(unittest.TestCase):
              "kinds": [{"id": "b", "name": {"en": "B", "de": "b"}}, {"id": "c", "name": {"en": "C"}}]}])
         there = checks.places(kinds.FILE)
         self.assertLessEqual({"effect/stylize", "ae-plugin/tool", "font", "tool/mask-path"}, there)
+
+    def test_a_website_instead_of_a_download(self):
+        website = entry("com.example.tools", kind="ae-plugin", author={"name": "Example"}, follow=None,
+                        category="tool", shelves=["ae-plugin/tool"], cover={"url": "pictures/tool.jpg"},
+                        site="https://example.org/tools", sealed=True)
+
+        def issues(**change):
+            report = checks.Findings()
+            checks.says(dict(website, **change), website["id"], [], None, report)
+            return report.wrong
+
+        self.assertEqual(issues(), [])
+        self.assertTrue(issues(site="http://example.org"))
+        self.assertTrue(issues(site="https://.."))
+        self.assertTrue(issues(site="https://example.org/\x00"))
+        self.assertTrue(issues(site="https://other@example.org"))
+        self.assertTrue(issues(versions=[version("1.0.0")]))
+        self.assertTrue(issues(follow="example/tools"))
+        self.assertTrue(issues(site=None))
+    def test_what_the_virus_scanner_says_counts(self):
+        def said(code, text):
+            findings, tool = checks.Findings(), Path(__file__)
+            done = mock.Mock(returncode=code, stdout=text, stderr="")
+            with mock.patch.object(checks.sys, "platform", "win32"), \
+                    mock.patch.object(checks.subprocess, "run", return_value=done):
+                checks.viruses("folder", findings, tool)
+            return bool(findings.fine), bool(findings.look), bool(findings.wrong)
+
+        self.assertEqual(said(0, "Scanning folder found no threats."), (True, False, False))
+        self.assertEqual(said(0, "Scan skipped"), (False, True, False))
+        self.assertEqual(said(2, "Threat  : Virus:DOS/EICAR_Test_File"), (False, False, True))
+        self.assertEqual(said(2, "CmdTool: Failed with hr = 0x800106ba"), (False, True, False))
+
+    def test_only_a_matching_clean_native_package_reaches_install_and_draw(self):
+        release = version("1.0.0", level="native", fingerprint="abc", permissions=["ae_plugin"])
+        listing = entry("com.example.paint", release)
+        info = dict(id=listing["id"], version="1.0.0", level="native", fingerprint="abc", license="MIT",
+                    asks=[{"key": "ae_plugin", "text": "can run"}], approval="approval")
+
+        def fetch(_, market, file):
+            with zipfile.ZipFile(file, "w") as archive:
+                archive.writestr("windows/paint.aex", b"fixture")
+
+        def attempt(change, clean):
+            findings = checks.Findings()
+            commands = []
+
+            def invoke(bae, home, action, *args):
+                commands.append(action)
+                return 0, dict(info, **change)
+
+            def scan(folder, report):
+                commands.append("scan")
+                return clean
+
+            with mock.patch.multiple(checks, fetch=fetch, run=invoke, viruses=scan,
+                                     draw=lambda *args: commands.append("draw")):
+                checks.package("bae", listing, release, self.root, self.root, findings)
+            return commands, findings
+
+        for field in ("id", "version", "level", "license", "fingerprint", "asks"):
+            with self.subTest(field=field):
+                calls, report = attempt({field: [] if field == "asks" else "content"}, True)
+                self.assertEqual(calls, ["info"])
+                self.assertTrue(report.wrong)
+        self.assertEqual(attempt({}, False)[0], ["info", "scan"])
+        self.assertEqual(attempt({}, True)[0], ["info", "scan", "install", "enable", "draw", "remove"])
+
+    def test_no_scanner_or_no_result_never_allows_installation(self):
+        for platform, tool, failure in [("darwin", Path(__file__), None), ("win32", self.root / "absent", None),
+                                        ("win32", Path(__file__), checks.subprocess.TimeoutExpired("scan", 600))]:
+            findings = checks.Findings()
+            with mock.patch.object(checks.sys, "platform", platform), mock.patch.object(checks.subprocess, "run", side_effect=failure):
+                self.assertFalse(checks.viruses(self.root, findings, tool))
+            self.assertTrue(findings.look or findings.wrong)
+
+    def test_check_children_receive_only_their_own_environment(self):
+        with mock.patch.dict(checks.os.environ, {"GITHUB_TOKEN": "unused", "OTHER": "private", "PATH": "tools"}, clear=True):
+            with mock.patch.object(checks.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="{}")) as run:
+                checks.run("bae", self.root, "install", "fixture")
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env, {"BAE_HOME": str(self.root), "BAE_LANG": "en", "PATH": "tools"})
+            with mock.patch.object(checks.subprocess, "Popen") as start, mock.patch.object(checks.Mcp, "call"):
+                checks.Mcp("bae", self.root)
+                self.assertEqual(start.call_args.kwargs["env"], env)
 
     def test_the_issue_calls_nobody(self):
         state = {"com.a.glow": {"tag": "v1", "failed": 3, "why": "`@somebody` broke\nit"}}

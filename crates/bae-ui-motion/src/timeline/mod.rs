@@ -15,6 +15,7 @@ mod dialogs;
 mod drags;
 mod empty;
 mod frame_cells;
+mod glyphs;
 pub(crate) mod header;
 mod keys;
 mod layer_bar;
@@ -25,6 +26,8 @@ mod modes;
 pub(crate) mod navigation;
 mod no_comp;
 mod panel_menu;
+mod peer_motion;
+pub(crate) use peer_motion::AgentEdits;
 mod rows;
 pub(crate) use rows::frame_blending_switch;
 mod search;
@@ -80,8 +83,52 @@ pub(crate) use switches::has_switch;
 // Registration contract of the footage optical-flow backend.
 const FRAME_INTERPOLATOR_ID: &str = "bae.render/frame-interpolator";
 
-/// Row height and switch cell width: AE 26's (17 and about 15 points).
-const ROW_H: f32 = 17.0;
+/// Classic row pitch, also the minimum for the original hit targets.
+const ROW_H: f32 = bae_ui::skin::SkinStyle::CLASSIC.timeline.row_height;
+
+#[inline]
+fn row_height() -> f32 {
+    theme::skin_style().timeline.row_height
+}
+
+#[derive(Clone, Copy)]
+struct RowLayout {
+    top_inset: f32,
+    nav_top: f32,
+    nav_height: f32,
+    fit: fn(&mut Ui, f32),
+}
+
+impl RowLayout {
+    const CLASSIC: Self = Self {
+        top_inset: 0.,
+        nav_top: 1.,
+        nav_height: ROW_H - 2.,
+        fit: |_, _| {},
+    };
+}
+
+thread_local! {
+    static ROW_LAYOUT: std::cell::Cell<RowLayout> = const { std::cell::Cell::new(RowLayout::CLASSIC) };
+}
+
+fn bind_rows(style: bae_ui::skin::SkinStyle) {
+    if !style.custom {
+        ROW_LAYOUT.set(RowLayout::CLASSIC);
+        return;
+    }
+    // Both the numeric editors and the horizontal keyframe navigator
+    // inherit this interaction height from the scroll area's child.
+    let pitch = style.timeline.row_height;
+    let height = style.parts.control_height.unwrap_or(18.).min(pitch - 2.);
+    ROW_LAYOUT.set(RowLayout {
+        top_inset: 4.,
+        nav_top: (pitch - height) * 0.5,
+        nav_height: height,
+        fit: |ui, height| ui.spacing_mut().interact_size.y = height,
+    });
+}
+
 /// AE 26: a 31 pt header over a 1 pt line, 18 pt column titles over a line.
 const HEAD_H: f32 = 32.0;
 const COLS_H: f32 = 19.0;
@@ -90,7 +137,9 @@ const PREVIEW_LINE: Color32 = Color32::from_rgb(252, 0, 0);
 const FOOT_H: f32 = 19.0;
 /// The shortest the Timeline lays out: header, column titles, footer and
 /// three rows; a shorter panel scrolls.
-const MIN_PANEL_H: f32 = HEAD_H + COLS_H + FOOT_H + 3.0 * ROW_H;
+fn min_panel_height() -> f32 {
+    HEAD_H + COLS_H + FOOT_H + 3.0 * row_height()
+}
 const SW: f32 = 15.0;
 /// Rows an expression field grows to.
 const MAX_EXPR_LINES: usize = 30;
@@ -603,6 +652,10 @@ pub struct TimelinePanel {
     bar_plan: Option<layer_bar::BarPlan>,
     /// The layer bars drawn this frame (a time-graph marquee selects them).
     bars: Vec<(Rect, PrimPath)>,
+    peer_motion: Option<Box<peer_motion::Motion>>,
+    painted_revision: u64,
+    fold_line: Option<f32>,
+    reflow: Option<Box<drags::RowMotion>>,
     /// Last frame's time axis, for tests.
     #[cfg(test)]
     pub(crate) last_axis: Option<TimeAxis>,
@@ -685,7 +738,7 @@ pub struct TimelinePanel {
 /// Time zoom per Alt + wheel notch.
 const ALT_WHEEL_ZOOM: f32 = 1.25;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct TimeAxis {
     pub(crate) left: f32,
     pub(crate) width: f32,
@@ -1363,13 +1416,14 @@ impl TimelinePanel {
         };
         let first = rows.iter().position(is_text)?;
         let lines = rows[first..].iter().take_while(|r| is_text(r)).count();
-        let mut top = first.saturating_sub(1) as f32 * ROW_H;
-        let bottom = (first + lines) as f32 * ROW_H;
+        let row_h = row_height();
+        let mut top = first.saturating_sub(1) as f32 * row_h;
+        let bottom = (first + lines) as f32 * row_h;
         // (Of an error that was asked for its layer as well, where there is room.)
         if s.error_line.is_some() {
             let mut above = rows[..first].iter();
             let layer = above.rposition(|r| matches!(r.kind, RowKind::Layer));
-            let from = layer.map_or(top, |i| i as f32 * ROW_H);
+            let from = layer.map_or(top, |i| i as f32 * row_h);
             if bottom - from <= height {
                 top = from;
             }
@@ -1397,6 +1451,7 @@ impl TimelinePanel {
         {
             return rows;
         }
+        let row_h = row_height();
         let mut out = Vec::with_capacity(rows.len());
         for row in rows.iter() {
             let RowKind::Expression {
@@ -1426,7 +1481,7 @@ impl TimelinePanel {
             let width = if error.is_some() { width - 12.0 } else { width };
             let height = crate::expr_menu::field_height(ui, resources, source, width, editing);
             let hard_lines = source.bytes().filter(|c| *c == b'\n').count() + 1;
-            let lines = ((height / ROW_H).ceil() as usize)
+            let lines = ((height / row_h).ceil() as usize)
                 .max(hard_lines)
                 .min(MAX_EXPR_LINES);
             let lines = lines + usize::from(error.is_some());
@@ -1926,13 +1981,14 @@ impl TimelinePanel {
         crate::import::drop_on_panel(ui, cx);
         // Too short for the header and a few rows (a small window, #750): the
         // whole panel scrolls, so the rows and their scroll bar stay reachable.
-        if full.height() < MIN_PANEL_H {
+        let minimum = min_panel_height() + ROW_LAYOUT.get().top_inset;
+        if full.height() < minimum {
             egui::ScrollArea::vertical()
                 .id_salt("timeline_short")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let (rect, _) =
-                        ui.allocate_exact_size(vec2(full.width(), MIN_PANEL_H), Sense::hover());
+                        ui.allocate_exact_size(vec2(full.width(), minimum), Sense::hover());
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     let cols = self.columns.layout(&child, rect, cx.stage);
                     self.contents(&mut child, cx, &cols);
@@ -2014,8 +2070,11 @@ impl TimelinePanel {
         }
         let renaming_before = self.rename.is_some() || self.rename_group.is_some();
         let full = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(full, 0.0, color::PANEL);
+        bae_ui::skin::background::paint_panel_interior(ui.painter(), full);
 
+        // Move the entire timeline origin, including the timecode editor,
+        // ruler hit areas, column headers and the empty-composition layout.
+        let full = full.with_min_y(full.top() + ROW_LAYOUT.get().top_inset);
         let graph_left = full.left() + cols.viewport + LINE;
         // AE: the time graph ends before the comp marker bin, so that nothing of the comp's
         // last frame is under it.
@@ -2122,7 +2181,7 @@ impl TimelinePanel {
         let [head, colrow, body, foot] = bands(full);
         // The ruler, column titles and footer are outside the row ScrollArea.
         // In a short dock the outer ScrollArea needs these surfaces to reach the footer.
-        if full.height() > MIN_PANEL_H
+        if full.height() > min_panel_height()
             && ui.rect_contains_pointer(full)
             && !ui.rect_contains_pointer(body)
             && ui.ctx().dragged_id().is_none()
@@ -2151,10 +2210,15 @@ impl TimelinePanel {
             self.last_axis = Some(axis);
         }
         // While a preview runs the indicator stays, and `now` is the picture shown.
-        let (now, indicator, preview) = {
+        let (now, indicator, preview, agent_active) = {
             let s = session.lock();
             let comp = &info.path;
-            (s.time(comp), s.indicator(comp), s.preview_time(comp))
+            (
+                s.time(comp),
+                s.indicator(comp),
+                s.preview_time(comp),
+                s.agent_edits.as_ref().is_some_and(|a| a.active()),
+            )
         };
         let (pointer_x, shift) =
             ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
@@ -2261,15 +2325,57 @@ impl TimelinePanel {
         let mut drop_slot = None;
         let mut last_row_bottom = body.top();
         let mut key_rects: Vec<(Rect, KeyRef)> = Vec::new();
-        self.bars.clear();
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
+        let people = crate::presence::others(cx.resources);
+        if (people.is_empty() && !agent_active)
+            || self.graph_mode
+            || ui.style().animation_time <= 0.
+            || bae_gpu::level::level() == bae_gpu::level::Level::Low
+            || session.lock().is_playing()
+        {
+            self.peer_motion = None;
+        } else {
+            // Hold the local edit without freezing unrelated remote rows.
+            let state = session.lock();
+            let busy = if let Some((path, _)) = self.rename.as_ref().or(self.comment_edit.as_ref())
+            {
+                std::slice::from_ref(path)
+            } else if let Some((path, ..)) = &self.expr_edit {
+                std::slice::from_ref(path)
+            } else if self.drag.is_some()
+                || self.switch_drag.is_some()
+                || self.rename_group.is_some()
+                || ui.ctx().egui_is_using_pointer()
+                || ui.ctx().text_edit_focused()
+            {
+                state.selected_layers.as_slice()
+            } else {
+                &[]
+            };
+            self.peer_motion.get_or_insert_with(Default::default).begin(
+                cx,
+                &info.path,
+                &people,
+                body,
+                &axis,
+                self.rows_offset,
+                ui,
+                busy,
+                state.agent_edits.as_deref(),
+                (self.painted_revision, &self.bars),
+            );
+        }
+        self.painted_revision = stage.revision();
+        self.bars.clear();
         self.around.update(cx.stage, &info.path);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         // show_rows measures the stride on its parent before allocating the visible rows.
         child.spacing_mut().item_spacing.y = 0.0;
+        let layout = ROW_LAYOUT.get();
+        (layout.fit)(&mut child, layout.nav_height);
         let pixel_motion = cx
             .resources
             .get::<crate::gpu_preview::PreviewEffects>()
@@ -2278,16 +2384,18 @@ impl TimelinePanel {
         let mut area = egui::ScrollArea::vertical()
             .id_salt("timeline_rows")
             .auto_shrink([false, false]);
+        let auto_scroll = self.pan_rows.is_some() || self.scroll_to_selected;
         if let Some(y) = self.pan_rows.take() {
             area = area.vertical_scroll_offset(y);
         }
+        let row_h = row_height();
         // X: the first selected layer's row at the top.
         if std::mem::take(&mut self.scroll_to_selected) {
             let selected = session.lock().selected_layers.clone();
             if let Some(i) = rows.iter().position(|r| {
                 matches!(r.kind, RowKind::Layer) && selected.contains(&layers.paths[r.layer_index])
             }) {
-                area = area.vertical_scroll_offset(i as f32 * ROW_H);
+                area = area.vertical_scroll_offset(i as f32 * row_h);
             }
         }
         if let Some(y) = self.to_new_expression(&rows, &session.lock(), body.height()) {
@@ -2299,20 +2407,38 @@ impl TimelinePanel {
             cx.resources,
             ui.ctx(),
         );
-        let scrolled = area.show_rows(&mut child, ROW_H, rows.len(), |ui, range| {
+        let mut reflow = self.reflow.take();
+        if reflow.as_ref().is_some_and(|m| {
+            auto_scroll
+                || self.drag.is_some()
+                || self.graph_mode
+                || m.axis != axis
+                || m.revision.is_some_and(|r| r != stage.revision())
+                || m.offset != self.rows_offset
+                || m.count != rows.len() && m.fold.is_none()
+                || ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO)
+        }) {
+            reflow = None;
+        }
+        if let Some(m) = &mut reflow {
+            m.revision = Some(stage.revision());
+            m.prepare(ui, rows.len());
+        }
+        let mut moving = false;
+        let scrolled = area.show_rows(&mut child, row_h, rows.len(), |ui, range| {
             let mut outline = ui.new_child(egui::UiBuilder::new().id_salt("outline_rows"));
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
             let current = cell_colors.map(|colors| {
-                let bottom = ui.next_widget_position().y + range.len() as f32 * ROW_H;
+                let bottom = ui.next_widget_position().y + range.len() as f32 * row_h;
                 axis.cells(ui.painter(), &info, graph_body, bottom, indicator, colors)
             });
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];
                 let width = graph_right - full.left();
-                let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
                 if outline.rect_contains_pointer(rect.with_max_x(graph_left)) {
                     hovered_layer = Some(layers.paths[row.layer_index].clone());
                 }
@@ -2335,6 +2461,12 @@ impl TimelinePanel {
                         });
                     }
                 }
+                let shift = reflow.as_mut().and_then(|state| {
+                    let path = &layers.paths[row.layer_index];
+                    let (dy, bounds) = state.position(ui, row, rect, path)?;
+                    moving = true;
+                    Some((bae_ui::motion::PaintStart::here(ui), dy, bounds))
+                });
                 self.row_ui(
                     &mut outline,
                     ui,
@@ -2353,6 +2485,9 @@ impl TimelinePanel {
                     &parent_items,
                     &mut key_rects,
                 );
+                if let Some((paint, dy, bounds)) = shift {
+                    paint.shift(ui, dy, bounds);
+                }
                 // (An expression's row is an empty place: nothing in it is selected.)
                 if !matches!(row.kind, RowKind::Layer | RowKind::Expression { .. }) {
                     content_rows.push((rect, layers.paths[row.layer_index].clone()));
@@ -2386,10 +2521,27 @@ impl TimelinePanel {
         });
         session.lock().timeline_hover = hovered_layer;
         self.rows_offset = scrolled.state.offset.y;
+        if let Some(y) = self.fold_line.take() {
+            let carry = reflow
+                .and_then(|m| m.fold)
+                .filter(|(at, _)| *at == y)
+                .and_then(|(_, g)| g);
+            self.reflow = Some(Box::new(drags::RowMotion::fold(
+                y,
+                rows.len(),
+                self.rows_offset,
+                axis,
+                carry,
+            )));
+        } else if moving {
+            self.reflow = reflow;
+        }
 
         // A shared project: the layers others selected and the properties
         // they edit, outlined in their colors with their names.
-        let people = crate::presence::others(cx.resources);
+        if let Some(motion) = &mut self.peer_motion {
+            motion.finish(ui, body);
+        }
         if !people.is_empty() {
             let p = ui.painter().with_clip_rect(body);
             for (rect, layer) in &layer_rows {
@@ -2494,6 +2646,8 @@ impl TimelinePanel {
             },
             comp_layers,
         );
+        // Retain the already collected hit rectangles for the first agent edit.
+        self.bars = bars;
 
         if ui.input(|i| i.pointer.primary_released()) {
             self.empty_press = None;
@@ -2535,14 +2689,40 @@ impl TimelinePanel {
                     .find(|(_, p, a)| p == path && a == attr)
                     .map(|(r, _, _)| r.center().y)
             };
-            let place = |at: &PointerAt| -> Option<Pos2> {
-                match at {
+            use bae_ui::pointers::{Pointer, PointerKind};
+            // Start with the logical destination. The spring below supplies the
+            // painted sample only for the lifetime of the actual edit.
+            let bar_at = |layer: &PrimPath, attr: &str, x: f32| {
+                let (bar, _) = self.bars.iter().find(|(_, l)| l == layer)?;
+                let x = if matches!(attr, "in_point" | "out_point") {
+                    let timing = query::layer_timing(stage, layer);
+                    if (attr == "in_point") == (timing.in_point <= timing.out_point) {
+                        bar.left()
+                    } else {
+                        bar.right()
+                    }
+                } else {
+                    x.clamp(bar.left(), bar.right())
+                };
+                Some(pos2(x, bar.top()))
+            };
+            let place = |p: &Pointer| -> Option<Pos2> {
+                let agent = p.kind == PointerKind::Agent && p.has_actor();
+                match &p.at {
                     PointerAt::Timeline {
                         comp: c,
                         layer,
                         prop,
                         time,
                     } if *c == comp => {
+                        if agent
+                            && prop.is_none()
+                            && let Some(layer) = layer
+                        {
+                            let x = axis.x(*time);
+                            return bar_at(layer, "", x)
+                                .or_else(|| self.motion_anchor(layer, None, pos2(x, 0.)));
+                        }
                         let y = prop.as_ref().and_then(|(p, a)| prop_y(p, a)).or_else(|| {
                             let layer = layer.as_ref()?;
                             layer_rows
@@ -2554,12 +2734,48 @@ impl TimelinePanel {
                     }
                     // An agent changing a property: its row at the current time.
                     PointerAt::Property { path, attr } => {
-                        prop_y(path, attr).map(|y| pos2(axis.x(now), y))
+                        let x = axis.x(now);
+                        if !agent {
+                            return prop_y(path, attr).map(|y| pos2(x, y));
+                        }
+                        if let Some(y) = prop_y(path, attr) {
+                            let key = key_rects
+                                .iter()
+                                .filter(|(_, key)| key.path == *path && key.attr == *attr)
+                                .map(|(r, _)| r.center())
+                                .min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs()));
+                            return Some(key.unwrap_or(pos2(x, y)));
+                        }
+                        let layer = query::owning_layer(stage, path)?;
+                        bar_at(&layer, attr, x)
                     }
                     _ => None,
                 }
             };
-            let _drawn = crate::presence::row_pointers(&over, cx, Some(&mine), Some(&place));
+            let grip = |p: &Pointer, target: Pos2| {
+                if p.kind != PointerKind::Agent {
+                    return None;
+                }
+                match &p.at {
+                    PointerAt::Timeline {
+                        layer: Some(layer), ..
+                    } => self.motion_anchor(layer, None, target),
+                    PointerAt::Property { path, attr } if prop_y(path, attr).is_some() => {
+                        self.motion_anchor(path, Some(attr), target)
+                    }
+                    PointerAt::Property { path, .. } => {
+                        self.motion_anchor(&query::owning_layer(stage, path)?, None, target)
+                    }
+                    _ => None,
+                }
+            };
+            let view = crate::presence::Placement {
+                place: &place,
+                grip: &grip,
+                blocked: &|tag| key_rects.iter().any(|(r, _)| r.intersects(tag)),
+                row_height: row_h,
+            };
+            let _drawn = crate::presence::row_pointers(&over, cx, Some(&mine), Some(view));
             #[cfg(test)]
             {
                 self.last_pointers = _drawn;
@@ -2613,12 +2829,17 @@ impl TimelinePanel {
                 p.vline(axis.x(*t), cti_body.y_range(), Stroke::new(1.0, c.color));
             }
         }
-        let line = |t, color| {
-            p.vline(axis.x(t), cti_body.y_range(), Stroke::new(1.0, color));
-        };
-        line(indicator, color::PLAYHEAD);
+        p.vline(
+            axis.x(indicator),
+            cti_body.y_range(),
+            header::playhead_line(),
+        );
         if let Some(at) = preview {
-            line(at, PREVIEW_LINE);
+            p.vline(
+                axis.x(at),
+                cti_body.y_range(),
+                Stroke::new(1.0, PREVIEW_LINE),
+            );
         }
 
         let switches_x = self.switches_x(full, cols);
@@ -2833,7 +3054,11 @@ pub(crate) use zh::ZH;
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
+    theme::on_skin_style_change(layer_bar::bind);
+    theme::on_skin_style_change(switches::bind);
+    theme::on_skin_style_change(bind_rows);
     bae_ui::i18n::register_table!(ZH);
+    theme::on_skin_style_change(keys::bind);
     crate::register_panel(
         app,
         "timeline",
@@ -2842,6 +3067,8 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         })
         .edits_project(),
     );
+    theme::on_skin_style_change(header::bind_playhead);
+    theme::on_skin_style_change(header::bind_ruler);
 }
 
 #[cfg(test)]

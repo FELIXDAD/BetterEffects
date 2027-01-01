@@ -8,6 +8,9 @@
 //! Color Theme recolor the tessellated frame ([`apply_appearance`]): a skin
 //! ([`crate::skin`]) maps every token to its own color for the same role.
 
+use crate::skin::SkinStyle;
+pub use crate::skin::background::{paint_backdrop, paint_panel};
+pub use crate::skin::metrics::finish_skin;
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Galley, TextStyle};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
@@ -75,6 +78,9 @@ pub mod color {
     pub const SWITCH_BG: Color32 = rgb(0x0e, 0x0e, 0x0e);
     /// Underline of the active tab and active tab text.
     pub const TAB_ACTIVE: Color32 = rgb(0xd0, 0xd0, 0xd0);
+    /// Reserved source tokens, painted only when the skin supplies an override.
+    pub const SKIN_HEADER_FILL: Color32 = rgb(0x01, 0x37, 0xfd);
+    pub const SKIN_TAB_INK: Color32 = rgb(0xfd, 0x37, 0x01);
     pub const TAB_INACTIVE: Color32 = rgb(0xb0, 0xb0, 0xb0);
     pub const TAB_CLOSE: Color32 = rgb(0x96, 0x96, 0x96);
     /// Separator before the tab overflow chevron.
@@ -207,8 +213,9 @@ pub fn layer_bar_color(label: usize, selected: bool) -> Color32 {
     }
     // With a skin, mixed into the skin's time graph; a mix that comes out
     // gray is left to the skin's mapping (it would map it again).
+    let mix = skin_style().timeline.bar_mix;
     if let Some(skin) = active_skin() {
-        let mixed = lerp(skin.skin.colors.surface, c, 0.62);
+        let mixed = lerp(skin.skin.colors.surface, c, mix);
         let (max, min) = (
             mixed.r().max(mixed.g()).max(mixed.b()),
             mixed.r().min(mixed.g()).min(mixed.b()),
@@ -217,7 +224,7 @@ pub fn layer_bar_color(label: usize, selected: bool) -> Color32 {
             return mixed;
         }
     }
-    lerp(color::TIMELINE_BG, c, 0.62)
+    lerp(color::TIMELINE_BG, c, mix)
 }
 
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -331,16 +338,85 @@ pub struct ActiveSkin {
 static SKIN: std::sync::RwLock<Option<std::sync::Arc<ActiveSkin>>> = std::sync::RwLock::new(None);
 static SKIN_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Draws the UI in `skin` from the next frame on; `None` (or the Adobe
+type BindStyle = fn(SkinStyle);
+
+thread_local! {
+    // The workbench and its floating windows draw on the UI thread. A Copy
+    // snapshot lets a widget read one field without locking the palette.
+    pub(crate) static LOW_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static STYLE: std::cell::Cell<SkinStyle> = const { std::cell::Cell::new(SkinStyle::CLASSIC) };
+    static BINDINGS: std::cell::RefCell<Vec<BindStyle>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Resolved drawing values on this UI thread.
+#[inline]
+pub fn skin_style() -> SkinStyle {
+    STYLE.get()
+}
+
+/// Register a workspace's built-in painters. A skin can select a drawing
+/// style but cannot register code.
+pub fn on_skin_style_change(bind: BindStyle) {
+    BINDINGS.with_borrow_mut(|bindings| {
+        if !bindings.iter().any(|b| std::ptr::fn_addr_eq(*b, bind)) {
+            bindings.push(bind);
+        }
+    });
+    bind(skin_style());
+}
+
+fn bind_style(style: SkinStyle) {
+    STYLE.set(style);
+    crate::skin::chrome::apply(style);
+    let image = active_skin().and_then(|s| s.skin.resources.background.clone());
+    crate::skin::background::apply(style, image, LOW_END.get());
+    BINDINGS.with_borrow(|bindings| {
+        for bind in bindings {
+            bind(style);
+        }
+    });
+}
+
+/// Temporarily override widget metrics without touching global preferences.
+/// Useful for isolated previews and tests.
+pub fn with_skin_style<T>(style: SkinStyle, draw: impl FnOnce() -> T) -> T {
+    struct Restore(SkinStyle);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            bind_style(self.0);
+        }
+    }
+    let _restore = Restore(skin_style());
+    bind_style(style);
+    draw()
+}
+
+/// Use opaque panels without a texture on the low performance tier.
+/// Called at device creation and on preference changes, never during paint.
+pub fn set_skin_low_end(low: bool) {
+    if LOW_END.replace(low) != low {
+        bind_style(skin_style());
+    }
+}
+
+/// Draws the UI in `skin` from the next frame on; `None` (or the Classic
 /// skin): AE's colors, with Color Theme.
 pub fn set_skin(skin: Option<crate::skin::Skin>) {
     let skin = skin.filter(|s| s.id != crate::skin::ADOBE);
+    let style = skin
+        .as_ref()
+        .map_or(SkinStyle::CLASSIC, crate::skin::Skin::style);
     let mut current = SKIN
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if current.as_ref().map(|a| &a.skin) == skin.as_ref() {
+        drop(current);
+        if skin_style() != style {
+            bind_style(style);
+        }
         return;
     }
+    let resources = skin.as_ref().map(|s| s.resources.clone());
     *current = skin.map(|skin| {
         std::sync::Arc::new(ActiveSkin {
             look: crate::skin::Look::new(&skin),
@@ -348,9 +424,12 @@ pub fn set_skin(skin: Option<crate::skin::Skin>) {
         })
     });
     SKIN_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    drop(current);
+    crate::icons::bind(resources.as_deref());
+    bind_style(style);
 }
 
-/// The skin in use; `None`: the Adobe skin.
+/// The skin in use; `None`: the Classic skin.
 pub fn active_skin() -> Option<std::sync::Arc<ActiveSkin>> {
     SKIN.read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -363,7 +442,7 @@ pub fn skin_generation() -> u64 {
 }
 
 /// Whether the UI is light (dark text on light panels): a light skin, or
-/// the Adobe skin's Light theme. The native title bar and menus follow.
+/// the Classic skin's Light theme. The native title bar and menus follow.
 pub fn is_light() -> bool {
     match active_skin() {
         Some(skin) => skin.skin.light,
@@ -409,10 +488,19 @@ pub(crate) fn selection_colors(a: Appearance, custom: bool) -> (Color32, Color32
 }
 
 pub fn sync_skin(ui: &mut egui::Ui) {
-    let (fill, ink) = selection_colors(appearance(), active_skin().is_some());
+    let (fill, ink) = match active_skin() {
+        Some(active) => {
+            crate::skin::metrics::sync(ui, Some(&active.skin));
+            selection_colors(appearance(), true)
+        }
+        None => selection_colors(appearance(), false),
+    };
     let selection = ui.visuals().selection;
     if selection.bg_fill == fill && selection.stroke.color == ink {
         return;
+    }
+    if fill == color::ACCENT {
+        crate::skin::metrics::sync(ui, None);
     }
     let apply = |v: &mut egui::Visuals| {
         v.selection.bg_fill = fill;
@@ -478,7 +566,7 @@ pub fn set_appearance(a: Appearance) {
     APPEARANCE.store(a as u8, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The Color Theme in use: the Adobe skin's; with another skin the UI is
+/// The Color Theme in use: the Classic skin's; with another skin the UI is
 /// painted in Darkest's tokens and the skin recolors them, so Darkest.
 pub fn appearance() -> Appearance {
     if SKIN
@@ -571,7 +659,7 @@ fn map_gray(c: Color32, f: impl Fn(f32) -> f32) -> Color32 {
 /// Applies the skin, or the current [`Appearance`], and Accessibility Color
 /// Contrast to a tessellated frame. Only meshes drawn with egui's own texture
 /// (shapes and text) change; images, icons (tinted when drawn, `icons`) and
-/// the viewer are left alone. The Adobe skin's Darkest without accessible
+/// the viewer are left alone. The Classic skin's Darkest without accessible
 /// contrast (AE's default) is drawn as measured.
 pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
     let skin = active_skin();
@@ -580,8 +668,19 @@ pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
     if skin.is_none() && a == Appearance::Darkest && !accessible {
         return;
     }
-    // Runs of vertices share a color (a rectangle, a word): map each once.
-    let mut last: Option<(Color32, bool, Color32)> = None;
+    recolor(prims, skin.as_ref().map(|s| &s.look), a, accessible);
+}
+
+fn recolor(
+    prims: &mut [egui::ClippedPrimitive],
+    look: Option<&crate::skin::Look>,
+    a: Appearance,
+    accessible: bool,
+) {
+    // Adjacent antialiased vertices alternate between the same solid and
+    // transparent colors. Keep both, and reuse them across glyphs and rows.
+    // The full RGBA key guards collisions. Transparent maps to itself.
+    let mut cache = [[(Color32::TRANSPARENT, Color32::TRANSPARENT); 256]; 2];
     for prim in prims {
         if let egui::epaint::Primitive::Mesh(mesh) = &mut prim.primitive
             && mesh.texture_id == egui::TextureId::default()
@@ -589,22 +688,60 @@ pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
             for v in &mut mesh.vertices {
                 // Glyphs sample the font atlas; shapes use its white texel.
                 let text = accessible && v.uv != egui::epaint::WHITE_UV;
-                if let Some((from, was_text, to)) = last
-                    && from == v.color
-                    && was_text == text
-                {
-                    v.color = to;
-                    continue;
+                let rgba = u32::from_le_bytes(v.color.to_array());
+                let index = (rgba.wrapping_mul(0x9e37_79b9) >> 24) as usize;
+                let entry = &mut cache[usize::from(text)][index];
+                if entry.0 != v.color {
+                    let to = match look {
+                        Some(look) if text => look.map_with(v.color, contrast_text_gray),
+                        Some(look) => look.map(v.color),
+                        None => adjust_text(v.color, a, text),
+                    };
+                    *entry = (v.color, to);
                 }
-                let to = match &skin {
-                    Some(skin) if text => skin.look.map_with(v.color, contrast_text_gray),
-                    Some(skin) => skin.look.map(v.color),
-                    None => adjust_text(v.color, a, text),
-                };
-                last = Some((v.color, text, to));
-                v.color = to;
+                v.color = entry.1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn skin_color_cache_keeps_text_alpha_and_collisions_distinct() {
+    let look = crate::skin::Look::new(crate::skin::preset("nord").unwrap());
+    for skin in [None, Some(&look)] {
+        let mut mesh = egui::epaint::Mesh::default();
+        let mut expected = Vec::new();
+        for gray in 0..=255 {
+            for alpha in [0, 112, 255] {
+                let c = Color32::from_rgba_unmultiplied(gray, gray, gray, alpha);
+                for text in [false, true, false] {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: egui::Pos2::ZERO,
+                        uv: if text {
+                            egui::pos2(0.5, 0.5)
+                        } else {
+                            egui::epaint::WHITE_UV
+                        },
+                        color: c,
+                    });
+                    expected.push(match skin {
+                        Some(look) if text => look.map_with(c, contrast_text_gray),
+                        Some(look) => look.map(c),
+                        None => adjust_text(c, Appearance::Light, text),
+                    });
+                }
+            }
+        }
+        let mut frame = [egui::ClippedPrimitive {
+            clip_rect: egui::Rect::EVERYTHING,
+            primitive: egui::epaint::Primitive::Mesh(mesh),
+        }];
+        recolor(&mut frame, skin, Appearance::Light, true);
+        let egui::epaint::Primitive::Mesh(actual) = &frame[0].primitive else {
+            unreachable!()
+        };
+        assert!(actual.vertices.iter().map(|v| v.color).eq(expected));
     }
 }
 
@@ -631,6 +768,7 @@ pub mod metrics {
     pub const PANEL_PADDING: f32 = 8.0;
     /// AE uses Adobe Clean; SF at 11.5pt matches its text widths within ~1%.
     pub const FONT_SIZE: f32 = 11.5;
+    pub const CONTROL_RADIUS: u8 = 3;
     pub const SMALL_FONT_SIZE: f32 = 10.5;
 }
 
@@ -649,11 +787,11 @@ pub fn baseline_offset(galley: &Galley) -> f32 {
 }
 
 pub fn body() -> FontId {
-    font(metrics::FONT_SIZE)
+    font(skin_style().font.size)
 }
 
 pub fn small() -> FontId {
-    font(metrics::SMALL_FONT_SIZE)
+    font(skin_style().font.small)
 }
 
 /// One UI font found on the system: the egui font name, the file's bytes (memory
@@ -1210,7 +1348,7 @@ pub fn apply(ctx: &Context) {
         w.active.weak_bg_fill = color::BUTTON_ON;
         w.active.fg_stroke.color = color::TEXT_STRONG;
         for s in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            s.corner_radius = egui::CornerRadius::same(3);
+            s.corner_radius = egui::CornerRadius::same(metrics::CONTROL_RADIUS);
         }
     });
 }

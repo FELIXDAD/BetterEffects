@@ -215,18 +215,26 @@ fn soft(root: &Path, version: &str, number: u64) {
 
 /// A plug-in with a script in `someone/tidy` that is not in the market.
 fn repository(author: &Store, root: &Path, market: &Path) {
+    release(author, root, market, "1.0.0", "");
+}
+
+fn release(author: &Store, root: &Path, market: &Path, version: &str, extra: &str) {
     let plugin = root.join("tidy");
     fs::create_dir_all(&plugin).unwrap();
     fs::write(plugin.join("main.js"), "export function go() {}").unwrap();
     let toml = "schema_version = 1\n[plugin]\nid = \"com.example.tidy\"\nversion = \"1.0.0\"\napi = \"1.0\"\nname = \"Tidy\"\n[script]\nentry = \"main.js\"\n[[automation]]\nid = \"go\"\nname = \"Go\"\nentry = \"go\"\n";
-    fs::write(plugin.join("bae-plugin.toml"), toml).unwrap();
+    fs::write(
+        plugin.join("bae-plugin.toml"),
+        toml.replace("1.0.0", version) + extra,
+    )
+    .unwrap();
     let releases = market.join("someone/tidy/releases");
-    let files = releases.join("download/v1.0.0");
+    let files = releases.join(format!("download/v{version}"));
     fs::create_dir_all(&files).unwrap();
     fs::create_dir_all(releases.join("tag")).unwrap();
     pack(&author.stage(&plugin).unwrap(), &files).unwrap();
-    fs::write(releases.join("tag/v1.0.0"), "a page").unwrap();
-    let page = "/someone/tidy/releases/tag/v1.0.0";
+    fs::write(releases.join(format!("tag/v{version}")), "a page").unwrap();
+    let page = format!("/someone/tidy/releases/tag/v{version}");
     fs::write(releases.join("latest.moved"), page).unwrap();
 }
 
@@ -297,13 +305,22 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
     });
     assert!(h.state().store().get("org.bae.halftone").is_ok());
 
+    // Details and the list share the confirmation. Keeping it must leave it installed.
+    click(&mut h, "Halftone");
+    click(&mut h, "Remove... Halftone");
+    assert!(h.query_by_label("Remove Halftone?").is_some());
+    click(&mut h, "Keep");
+    assert!(h.query_by_label("Remove... Halftone").is_some());
+    assert!(h.state().store().get("org.bae.halftone").is_ok());
+    click(&mut h, "Back");
+
     // A script: what it could do is said first, and nothing is there until then.
     click(&mut h, "Install Stagger Layers");
     until(&mut h, "the question", |h| {
         h.query_by_label("Allow and Install").is_some()
     });
     assert!(
-        h.query_by_label_contains("change the open project")
+        h.query_by_label_contains("Edit the project, including writing expressions")
             .is_some()
     );
     assert!(h.state().store().get("org.bae.stagger").is_err());
@@ -327,6 +344,32 @@ fn one_click_installs_and_what_carries_code_is_asked_about() {
     until(&mut h, "the list", |h| {
         h.query_by_label("Enabled Halftone").is_some()
     });
+    // By kinds: it opens with the one most of it is of, and what is found is found everywhere.
+    let shown = |h: &Harness<'static, App>, name: &str| {
+        h.query_by_label(&format!("Enabled {name}")).is_some()
+    };
+    assert!(!shown(&h, "Stagger Layers"));
+    click(&mut h, "All");
+    assert!(shown(&h, "Halftone") && shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search = "stagger".into();
+    h.step();
+    assert!(!shown(&h, "Halftone") && shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search = "no such thing".into();
+    h.step();
+    assert!(!shown(&h, "Halftone") && !shown(&h, "Stagger Layers"));
+    h.state_mut().panel.search.clear();
+    h.step();
+    let service = h.state().service.clone();
+    service.pin("org.bae.stagger", true);
+    until(&mut h, "it is written down", |h| {
+        h.state().store().pinned().contains("org.bae.stagger")
+    });
+    let state = h.state().panel.save_state().unwrap();
+    assert_eq!(
+        (&state["mine"], &state["order"]),
+        (&"all".into(), &"name".into())
+    );
+
     click(&mut h, "Enabled Halftone");
     until(&mut h, "switched off", |h| {
         let there = h.state().store().get("org.bae.halftone");
@@ -496,11 +539,9 @@ fn new_versions_come_by_themselves_when_nothing_goes_on() {
     until(&mut h, "the way back", |h| h.query_by_label(back).is_some());
     click(&mut h, back);
     until(&mut h, "Soft as it was", |h| version(h).unwrap() == "1.0.0");
-    fs::remove_file(h.state().dirs.cache.join("market/looked")).unwrap();
     calm(&mut h);
     service.keep_up();
-    let looked = h.state().dirs.cache.join("market/looked");
-    until(&mut h, "the next day", |_| looked.exists());
+    calm(&mut h);
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(version(&h).unwrap(), "1.0.0");
     until(&mut h, "it is offered", |h| {
@@ -556,6 +597,41 @@ fn a_repository_that_is_not_in_the_market_is_installed_from() {
 }
 
 #[test]
+fn a_website_opens_without_an_install_button_or_a_release() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("market/entries");
+    fs::create_dir_all(&folder).unwrap();
+    let site = "https://example.org/tools";
+    let entry = serde_json::json!({
+        "id":"org.example.tools", "kind":"ae-plugin", "name":{"en":"Toolbox"},
+        "summary":{"en":"Find effects"}, "author":{"name":"Example"}, "license":"LicenseRef-Proprietary",
+        "category":"tool", "versions":[], "site":site, "sealed":true
+    });
+    fs::write(folder.join("org.example.tools.json"), entry.to_string()).unwrap();
+    let mut h = open(root.path());
+    h.state_mut().panel.search = "Toolbox".into();
+    until(&mut h, "website card", |h| {
+        h.query_by_label("Visit Website Toolbox").is_some()
+    });
+    assert!(h.query_by_label("Install Toolbox").is_none());
+    click(&mut h, "Toolbox");
+    assert!(h.query_by_label("Source Not Public").is_some());
+    assert!(h.query_by_label("Install Toolbox").is_none());
+    h.get_by_label("Visit Website Toolbox").click();
+    let mut opened = Vec::new();
+    for _ in 0..3 {
+        h.step();
+        for command in &h.output().platform_output.commands {
+            if let egui::OutputCommand::OpenUrl(open) = command {
+                opened.push(open.url.clone());
+            }
+        }
+    }
+    assert_eq!(opened, [site]);
+    assert!(h.state().service.state().jobs.is_empty());
+}
+
+#[test]
 fn a_plug_in_is_searched_for_and_looked_at() {
     let root = tempfile::tempdir().unwrap();
     let mut h = open(root.path());
@@ -575,6 +651,132 @@ fn a_plug_in_is_searched_for_and_looked_at() {
     h.state_mut().panel.search = "no such thing".into();
     h.step();
     assert!(h.query_by_label("Halftone").is_none());
+}
+
+#[test]
+fn repository_updates_need_a_click_and_ask_again_only_for_new_permissions() {
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    let service = h.state().service.clone();
+    let id = "com.example.tidy";
+    let market = root.path().join("market");
+    let author = Store::new(&AppDirs::under_root(root.path().join("author")));
+    let next = |version, extra| release(&author, root.path(), &market, version, extra);
+    until(&mut h, "initial check", |_| !service.state().looking);
+    h.state_mut().panel.search = "someone/tidy".into();
+    h.step();
+    click(&mut h, "Install someone/tidy");
+    until(&mut h, "initial permissions", |_| {
+        !service.state().asked.is_empty()
+    });
+    service.answer(true);
+    until(&mut h, "installed", |_| service.state().jobs.is_empty());
+    let installed = || service.state().installed(id).unwrap().record.clone();
+    let one = installed();
+    next("1.1.0", "");
+    service.set(false, true);
+    service.check_now();
+    until(&mut h, "release", |_| !service.state().looking);
+    assert_eq!(installed(), one);
+    assert!(service.state().update(id).is_some());
+    service.install(id);
+    until(&mut h, "version two", |_| service.state().jobs.is_empty());
+    let two = installed();
+    assert_eq!(two.version.to_string(), "1.1.0");
+    assert_ne!(one.approval, two.approval);
+    next("1.2.0", "\n[permissions]\nproject = \"write\"\n");
+    service.check_now();
+    until(&mut h, "more access", |_| !service.state().looking);
+    service.install(id);
+    until(&mut h, "new permissions", |_| {
+        !service.state().asked.is_empty()
+    });
+    service.answer(false);
+    assert_eq!(installed(), two);
+    service.go_back(id);
+    until(&mut h, "old version", |_| {
+        installed().version == one.version
+    });
+    assert_eq!(installed().approval, one.approval);
+}
+
+#[test]
+fn discovered_products_are_virtualized_searchable_and_reversible() {
+    use bae_platform::discovered::{Discoveries, NATIVE, Product};
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    let service = h.state().service.clone();
+    until(&mut h, "market ready", |_| !service.state().looking);
+    let list = Discoveries::new(&h.state().dirs);
+    let rows = || {
+        (0..1000)
+            .map(|i| {
+                let name = format!("Example {i}");
+                Product {
+                    kind: NATIVE,
+                    id: format!("effect:{i}"),
+                    name: name.clone(),
+                    files: vec![PathBuf::from(format!("Plug-ins/Test/{i}.aex"))],
+                    vendor: "Example".into(),
+                    update: if i == 0 { "1.1.0" } else { "" }.into(),
+                    effects: (0..3)
+                        .map(|j| (format!("Test {i}.{j}"), format!("Item {i}.{j}")))
+                        .collect(),
+                    ..Default::default()
+                }
+            })
+            .collect()
+    };
+    list.publish(&[NATIVE], rows());
+    let products = list.clone();
+    service.connect_ae(crate::Sources {
+        list: list.clone(),
+        turn: Default::default(),
+        reason: str::to_owned,
+        change: Box::new(move |request| match request {
+            crate::Request::Remove(ids) => products.set_removed(&ids, true),
+            crate::Request::Restore(id) => {
+                let restored = products.set_removed(&[id].into(), false);
+                products.publish(&[NATIVE], rows());
+                restored
+            }
+            _ => false,
+        }),
+    });
+    service.state().show_ae = true;
+    let start = Instant::now();
+    h.step();
+    eprintln!(
+        "Installed (1000 files / 3000 effects, including UI step): {:?}",
+        start.elapsed()
+    );
+    // Only the first item has an Update button. The type column must not move.
+    let mut types = h.output().shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == bae_ui::tr("AE Plug-in") => Some(t.pos.x),
+        _ => None,
+    });
+    let x = types.next().expect("first product type");
+    let next = types.next().expect("second product type");
+    assert!(
+        (x - next).abs() <= 1.,
+        "type column moved from {x} to {next}"
+    );
+    assert!(h.query_by_label("Uninstall Example 0").is_some());
+    assert!(h.query_by_label("Uninstall Example 990").is_none());
+    assert!(h.query_by_label("Remove Selected").is_none());
+    h.state_mut().panel.search = "Item 990.1".into();
+    h.step();
+    click(&mut h, "Uninstall Example 990");
+    click(&mut h, "Cancel");
+    assert_eq!(list.get().active.len(), 1000);
+    click(&mut h, "Uninstall Example 990");
+    click(&mut h, "Remove from BAE");
+    until(&mut h, "removed", |_| list.get().removed.len() == 1);
+    assert_eq!(list.get().active.len(), 999);
+    click(&mut h, "Removed");
+    click(&mut h, "Restore Example 990");
+    until(&mut h, "restored", |_| list.get().active.len() == 1000);
+    assert!(list.get().removed.is_empty());
 }
 
 #[cfg(target_os = "linux")]

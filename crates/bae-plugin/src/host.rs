@@ -550,6 +550,7 @@ impl PluginHost {
     ) -> Result<&LoadedPlugin, LoadError> {
         let package = match scope {
             Scope::BuiltIn => Package::load_builtin(source),
+            Scope::User => Package::load_with(source, true, false),
             _ => Package::load(source),
         };
         self.load_package(package.map_err(LoadError::Invalid)?, scope, target)

@@ -36,7 +36,12 @@ pub fn pack(staged: &Staged, to: &Path) -> Result<Packed, Problem> {
         false => to.to_owned(),
     };
     let part = to.with_extension("part");
-    let written = write(staged, &part).and_then(|()| fs::rename(&part, &to));
+    let written = write(staged, &part).and_then(|()| {
+        if staged.has_assets() && fs::metadata(&part)?.len() > bae_plugin::manifest::ASSET_LIMIT {
+            return Err(io::Error::other("asset packages are limited to 30 MB"));
+        }
+        fs::rename(&part, &to)
+    });
     if let Err(error) = written {
         let _ = fs::remove_file(&part);
         return Err(Problem::from(error).at(to.parent().unwrap_or(&to)));

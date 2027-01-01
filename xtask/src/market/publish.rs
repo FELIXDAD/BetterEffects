@@ -73,7 +73,7 @@ fn attempt(options: &Options) -> Result<bool> {
         let served = fs::read(&file).ok();
         let served = served.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
         let signed = before.as_ref().and_then(|(_, c)| listing(c, id));
-        let (entry, new) = merge(&ours, served.as_ref(), signed, |served, version, entry| {
+        let (mut entry, new) = merge(&ours, served.as_ref(), signed, |served, version, entry| {
             let work = tempfile::tempdir()?;
             let again = enter(options, served, version, entry, work.path())?;
             check(&again, served, version, &ours, &out)
@@ -84,6 +84,7 @@ fn attempt(options: &Options) -> Result<bool> {
                 Err(why) => println!("{id} {version} is not taken: {why:#}"),
             }
         }
+        super::skin::replace(&mut entry, signed, &out)?;
         listed.push(entry);
     }
     // (One that `dev` has no more is not served any more.)

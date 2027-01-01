@@ -18,6 +18,8 @@ mod dist;
 mod dmg;
 mod icon;
 mod market;
+#[cfg(feature = "market-skin-review")]
+mod review_skin;
 mod sign;
 mod size;
 mod util;
@@ -76,6 +78,8 @@ fn main() -> ExitCode {
         Some("update-key") => sign::key(rest),
         Some("sign") => sign::sign(rest),
         Some("market") => market::run(rest),
+        #[cfg(feature = "market-skin-review")]
+        Some("review-skin") => review_skin::run(&rest),
         Some("verify") => sign::verify(rest),
         Some(other) => Err(anyhow::anyhow!(
             "unknown task `{other}` (run `cargo xtask help`)"
