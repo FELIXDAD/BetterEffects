@@ -100,6 +100,7 @@ pub use lumetri::place_luts;
 pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use packet::with_packet;
 pub use pard::is_pseudo;
+pub use path_names::with_extensions;
 pub(crate) use queue::ATTR as RENDER_QUEUE;
 pub use queue::{QueueChange, reconcile_render_queue, with_original_queue};
 pub use update::{back_up_aep, mended, patch, save_aep, save_aep_copy};
@@ -940,13 +941,13 @@ pub(crate) const GENERATOR: &str = "bae-aep-reader";
 /// Whether `attr` of `/project` keeps something of AE's for its next `.aep`:
 /// an effect's definition, the working space's profile.
 pub(crate) fn is_kept(attr: &str) -> bool {
-    pard::is_kept(attr) || color::is_kept(attr)
+    pard::is_kept(attr) || color::is_kept(attr) || attr.starts_with("extension:effect:")
 }
 
 /// Whether `attr` of `/project` is a setting of AE's that BAE only keeps: a
 /// project opened has it, one that is imported into another does not.
 pub(crate) fn is_kept_setting(attr: &str) -> bool {
-    settings::is_kept(attr)
+    settings::is_kept(attr) || attr.starts_with("extension:data:")
 }
 
 /// The definitions of every effect an AE project uses, as AE wrote them into

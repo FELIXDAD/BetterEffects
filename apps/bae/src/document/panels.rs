@@ -45,6 +45,31 @@ impl Drag {
 }
 
 impl Document {
+    pub(crate) fn panel_effect(
+        &mut self,
+        label: &str,
+        plugin: &str,
+        spec: Value,
+    ) -> Result<Value, bae_plugin::Diagnostic> {
+        let invalid = |e: String| bae_plugin::Diagnostic::error("effect.wgsl", e);
+        let effects = self
+            .project_effects
+            .as_ref()
+            .ok_or_else(|| invalid("effects unavailable".into()))?;
+        let definition = effects.prepare(self.stage(), plugin, spec)?;
+        let name = definition.def.match_name.clone();
+        self.panel_edit(label, |tx| {
+            bae_motion::extension_data::define_effect(
+                tx,
+                definition.previous.as_deref(),
+                &definition.def,
+                definition.encoded,
+            )
+        })
+        .map_err(invalid)?;
+        Ok(Value::String(name))
+    }
+
     pub(crate) fn panel_edit<T>(
         &mut self,
         label: &str,

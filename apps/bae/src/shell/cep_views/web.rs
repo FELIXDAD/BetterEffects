@@ -444,7 +444,34 @@ impl super::super::Shell {
                     respond(answer, result);
                     continue;
                 }
-                let request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                let mut request: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                if request["op"] == "defineEffect" {
+                    if !p.page.permissions.effects
+                        || p.page.permissions.project != Some(ProjectAccess::Write)
+                    {
+                        respond(
+                            answer,
+                            Err("effects and project write permission required".into()),
+                        );
+                    } else {
+                        match self.document.panel_effect(
+                            &p.page.title,
+                            &p.page.plugin,
+                            request["spec"].take(),
+                        ) {
+                            Ok(name) => respond(answer, Ok(name)),
+                            Err(d) if d.line.is_some() || d.message.contains("shader") => {
+                                let out = json!({"code":"shader","error":d.message,"line":d.line,"column":d.column});
+                                answer.respond(super::response(Some((
+                                    out.to_string().into_bytes(),
+                                    "application/json",
+                                ))));
+                            }
+                            Err(d) => respond(answer, Err(d.message)),
+                        }
+                    }
+                    continue;
+                }
                 if request["op"] == "open" {
                     if !visible {
                         respond(answer, Err("cancelled".into()));

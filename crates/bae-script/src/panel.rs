@@ -591,7 +591,7 @@ fn filenames(value: &mut Json, file: bool) {
             }
         }
         Json::Object(fields) => {
-            fields.retain(|name, _| !name.starts_with("extension:"));
+            fields.retain(|name, _| !name.starts_with("extension:") && name != "ae:xmpPacket");
             let file = match fields.get("type").and_then(Json::as_str) {
                 Some("prim_ref" | "asset_ref" | "bytes") => return,
                 Some("text_document") => false,

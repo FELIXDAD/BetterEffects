@@ -9,8 +9,8 @@
         if (!response.ok) throw fail("unavailable", "Panel unavailable");
         if (response.headers.get("content-type") === "application/octet-stream")
             return response.arrayBuffer();
-        const {error, result, code} = await response.json();
-        if (error !== undefined) throw fail(code, error);
+        const {error, result, code, line, column} = await response.json();
+        if (error !== undefined) throw Object.assign(fail(code, error), {line, column});
         return result;
     };
     const encode = text => new TextEncoder().encode(text);
@@ -87,6 +87,7 @@
         pause: () => request({op: "pause"}),
         seek: time => request({op: "seek", time}),
         appearance: () => request({op: "appearance"}),
+        defineEffect: spec => request({op: "defineEffect", spec}),
         store: Object.freeze({
             get: async (key, scope) => (await request({op: "store", action: "get", key, scope})).value,
             set: (key, value, scope) => request({op: "store", action: "set", key, value, scope}),

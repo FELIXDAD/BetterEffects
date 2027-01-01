@@ -120,6 +120,7 @@ pub struct Document {
     assets: AssetLocator,
     commands: CommandRegistry,
     module_commands: Option<Arc<bae_app::Registry<dyn bae_model::DynCommand>>>,
+    project_effects: Option<bae_plugin::project_effects::ProjectEffects>,
     author: AuthorId,
     /// Each line's sublayer versions when the project was last opened or
     /// saved.
@@ -732,6 +733,7 @@ impl Document {
             },
             author: local_author(),
             module_commands: None,
+            project_effects: None,
             history,
             variants: None,
             undo_limit: bae_model::DEFAULT_UNDO_LIMIT,
@@ -774,6 +776,13 @@ impl Document {
     /// Add the commands app modules published in `Registry<dyn DynCommand>` (domain
     /// command crates such as `bae-motion`). Built-in ids are kept.
     pub fn add_module_commands(&mut self, app: &bae_app::App) {
+        if self.project_effects.is_none()
+            && let Some(runtime) = app.resource::<bae_plugin::PluginRuntime>()
+        {
+            let effects = runtime.project_effects();
+            self.watching.push(effects.watch(&mut self.project.stage));
+            self.project_effects = Some(effects);
+        }
         self.variants = app.get_registry::<bae_ui::CommandVariant>();
         self.module_commands = app.get_registry::<dyn bae_model::DynCommand>();
     }
@@ -1390,6 +1399,9 @@ impl Document {
             name: name.to_owned(),
             view,
         });
+        if let Some(effects) = &self.project_effects {
+            effects.sync(self.stage());
+        }
         Ok(())
     }
 
@@ -1403,6 +1415,9 @@ impl Document {
     pub fn return_to_current(&mut self) {
         self.viewing = None;
         self.versions.lock().viewing = None;
+        if let Some(effects) = &self.project_effects {
+            effects.sync(&self.project.stage);
+        }
     }
 
     /// Put the project back to a version (`History::revert_to`): one
@@ -3523,6 +3538,9 @@ impl Document {
     /// last edited property to the stage being edited.
     fn watch_history(&mut self) {
         let stage = &mut self.project.stage;
+        if let Some(effects) = &self.project_effects {
+            self.watching.push(effects.watch(stage));
+        }
         if let Some(log) = self.history.clone() {
             self.watching
                 .push(stage.subscribe(move |event| log.record(event)));

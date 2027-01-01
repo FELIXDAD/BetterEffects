@@ -55,7 +55,7 @@ pub struct SubscriptionId(u64);
 
 // `Sync` so that `&Stage` can be shared across threads for parallel evaluation
 // (bae-anim / bae-render); callbacks are only ever called through `&mut Stage`.
-type Subscriber = Box<dyn FnMut(&StageEvent) + Send + Sync>;
+type Subscriber = Box<dyn FnMut(&Stage, &StageEvent) + Send + Sync>;
 
 #[derive(Debug)]
 struct UndoEntry {
@@ -482,7 +482,16 @@ impl Stage {
     /// thread that changed the stage; keep them cheap (queue work elsewhere).
     pub fn subscribe(
         &mut self,
-        f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+        mut f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+    ) -> SubscriptionId {
+        self.subscribe_with_stage(move |_, event| f(event))
+    }
+
+    /// Also expose the composed result, for registries derived from current
+    /// project data. No snapshot or writable transaction escapes the callback.
+    pub fn subscribe_with_stage(
+        &mut self,
+        f: impl FnMut(&Stage, &StageEvent) + Send + Sync + 'static,
     ) -> SubscriptionId {
         let id = SubscriptionId(self.next_subscription);
         self.next_subscription += 1;
@@ -527,9 +536,11 @@ impl Stage {
             }
         }
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
-        for (_, f) in &mut self.subscribers {
-            f(&event);
+        let mut subscribers = std::mem::take(&mut self.subscribers);
+        for (_, f) in &mut subscribers {
+            f(self, &event);
         }
+        self.subscribers = subscribers;
         event
     }
 
