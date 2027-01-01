@@ -6,7 +6,6 @@ mod ask;
 mod cards;
 mod details;
 mod installed;
-mod mine;
 mod panel;
 mod place;
 mod service;

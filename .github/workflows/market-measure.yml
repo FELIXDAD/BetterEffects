@@ -1,0 +1,41 @@
+name: Market release bytes front18
+on:
+  push:
+    branches: [tmp/market018-front18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+        shell: bash
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Measure installed
+        shell: bash
+        run: |
+          git checkout -q 20429eb20e53173d6d10133174eaabc68cf56464
+          cargo xtask size --no-breakdown --json size-installed.json || test -s size-installed.json
+          echo "SIZE installed $(stat -c %s target/release/bae.exe)"
+      - name: Measure skin
+        shell: bash
+        run: |
+          git checkout -q 7856c27ff2865c8e6be96967babbf5814bfd73ce
+          cargo xtask size --no-breakdown --json size-skin.json || test -s size-skin.json
+          echo "SIZE skin $(stat -c %s target/release/bae.exe)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bytes
+          path: size-*.json
