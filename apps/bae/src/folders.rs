@@ -192,10 +192,20 @@ pub fn connect(app: &bae_app::App, market: &Arc<bae_ui_market::Service>) {
     let scripts = app.resource::<ScriptMenus>().cloned();
     let extensions = app.resource::<Arc<crate::cep::Finder>>().cloned();
     let native = app.resource::<bae_aex::Again>().cloned();
+    if let Some(scanner) = &native {
+        let market = Arc::downgrade(market);
+        scanner.watch_busy(move || market.upgrade().is_some_and(|s| s.busy()));
+    }
     market.connect_ae(Sources {
         list: list.clone(),
         turn: Default::default(),
-        reason: crate::plugin_failures::reason,
+        reason: |why| {
+            let Some(detail) = why.strip_prefix("New version could not be opened. ") else {
+                return crate::plugin_failures::reason(why);
+            };
+            tr("The new version could not be opened. {reason}")
+                .replace("{reason}", &crate::plugin_failures::reason(detail))
+        },
         change: Box::new(move |request| {
             let before = list.get();
             let ids = match request {

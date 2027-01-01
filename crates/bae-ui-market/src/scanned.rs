@@ -79,18 +79,28 @@ pub(crate) fn source_label(p: &Product) -> &'static str {
 }
 
 pub(crate) fn update_ae(ui: &mut Ui, service: &Arc<Service>, p: &Product) {
-    if !p.update.is_empty()
-        && dialog::pill(
-            ui,
-            tr(if p.market.is_some() {
-                "Update from AE"
-            } else {
-                "Update"
-            }),
-            false,
-            true,
-        )
-        .clicked()
+    if p.update.is_empty() {
+        return;
+    }
+    if service.state().updating_ae.contains(&p.id) {
+        ui.label(tr(if service.busy() {
+            "Updates after playback and export stop"
+        } else {
+            "Updating…"
+        }));
+        return;
+    }
+    if dialog::pill(
+        ui,
+        tr(if p.market.is_some() {
+            "Update from AE"
+        } else {
+            "Update"
+        }),
+        false,
+        true,
+    )
+    .clicked()
     {
         service.scan(Request::Update(BTreeSet::from([p.id.clone()])));
     }

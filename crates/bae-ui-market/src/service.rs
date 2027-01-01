@@ -94,6 +94,7 @@ impl Offline {
 #[derive(Default)]
 pub struct State {
     pub show_ae: bool,
+    pub(crate) updating_ae: BTreeSet<String>,
     pub catalog: Option<Arc<Catalog>>,
     /// The catalog is being asked for.
     pub looking: bool,
@@ -248,6 +249,10 @@ impl Service {
         self.sources.get()
     }
 
+    pub fn busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
+    }
+
     pub fn check_ae(self: &Arc<Self>) {
         self.scan(crate::scanned::Request::Check);
     }
@@ -260,18 +265,34 @@ impl Service {
         {
             return;
         }
+        let updating = if let Request::Update(ids) = &request {
+            let mut state = self.state();
+            if ids.iter().all(|id| state.updating_ae.contains(id)) {
+                return;
+            }
+            state.updating_ae.extend(ids.iter().cloned());
+            Some(ids.clone())
+        } else {
+            None
+        };
         self.thread("bae-plugins", move |me| {
             let Some(sources) = me.sources.get() else {
                 return;
             };
-            let _guard = sources.turn.lock().unwrap();
-            while me.busy.load(Ordering::Acquire) {
+            // The read-only probe has its own scanner lock and can discover
+            // additions even while a replacement is waiting for playback.
+            let _guard = (!checking).then(|| sources.turn.lock().unwrap());
+            while matches!(request, Request::Update(_) | Request::Remove(_)) && me.busy() {
                 if Arc::strong_count(me) == 1 {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
-            if (sources.change)(request) || !checking {
+            let changed = (sources.change)(request);
+            if let Some(ids) = updating {
+                me.state().updating_ae.retain(|id| !ids.contains(id));
+            }
+            if changed || !checking {
                 me.told();
             }
             if checking {

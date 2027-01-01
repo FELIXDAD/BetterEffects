@@ -5,6 +5,15 @@ use bae_ui::panel::reopen;
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Remove from BAE", "移除"),
     ("From After Effects", "来自 After Effects"),
+    ("Updating…", "正在更新…"),
+    (
+        "Updates after playback and export stop",
+        "播放和导出停下后更新",
+    ),
+    (
+        "The new version could not be opened. {reason}",
+        "新版打不开。{reason}",
+    ),
     ("Using market version", "正在用市场版"),
     ("Using AE version", "正在用 AE 版"),
     ("Update from AE", "更新到 AE 版"),
