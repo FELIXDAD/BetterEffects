@@ -240,14 +240,18 @@ fn flac_without_a_sample_count_includes_the_short_last_block() {
     let mut source = FileAudio::open(&file).unwrap();
     assert_eq!(source.info().frame_count, Some(457));
     assert_eq!(audio::probe(&file)[0], *source.info());
-    assert!(
-        source
-            .read(3 * u64::from(RATE), 1)
-            .unwrap()
-            .samples
-            .is_empty()
-    );
+    assert_eq!(source.read(3 * u64::from(RATE), 1).unwrap().frames(), 0);
     assert_eq!(source.read(0, 512).unwrap().samples, [0.25; 457]);
+}
+
+#[test]
+fn rewinding_a_short_flac_reads_past_the_first_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("rewind.flac");
+    write_flac(&file, 457);
+    let mut source = FileAudio::open(&file).unwrap();
+    assert_eq!(source.read(384, 73).unwrap().frames(), 73);
+    assert_eq!(source.read(0, 457).unwrap().samples, [0.25; 457]);
 }
 
 #[test]
