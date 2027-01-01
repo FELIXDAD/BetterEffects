@@ -135,7 +135,23 @@ pub(crate) fn unpack(package: &Path, to: &Path) -> Result<PathBuf> {
         run(Command::new("hdiutil")
             .args(["detach", "-quiet"])
             .arg(image.path()))?;
-        return copied;
+        let copied = copied?;
+        // Check the source image of a delta too. Its name alone cannot tell
+        // whether it was built for the same Mac as the new one.
+        let (product, version, suffix) = parts(package)?;
+        if product == "BAE" {
+            let bin = copied.join("Contents/MacOS");
+            let arch = |program: &str| {
+                crate::util::capture(Command::new("lipo").arg("-archs").arg(bin.join(program)))
+            };
+            check_mac_arch(
+                &suffix,
+                arch(crate::util::APP_BIN)?.trim(),
+                arch(crate::util::AEX_RUNNER_BIN)?.trim(),
+            )
+            .with_context(|| format!("BAE {version}: {}", package.display()))?;
+        }
+        return Ok(copied);
     }
     zip::ZipArchive::new(fs::File::open(package)?)?.extract(to)?;
     // (BAE-CLI's are in a folder of their own.)
@@ -144,6 +160,20 @@ pub(crate) fn unpack(package: &Path, to: &Path) -> Result<PathBuf> {
         [one] if one.is_dir() => one.clone(),
         _ => to.to_owned(),
     })
+}
+
+/// The two programs are shipped as single-architecture executables.
+fn check_mac_arch(suffix: &str, app: &str, runner: &str) -> Result<()> {
+    let expected = match suffix {
+        "-aarch64-macos.dmg" => "arm64",
+        "-x86_64-macos.dmg" => "x86_64",
+        _ => bail!("unknown Mac package suffix: {suffix}"),
+    };
+    ensure!(
+        app == expected && runner == expected,
+        "expected {expected}, found bae ({app}) and bae-aex-runner ({runner})"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -161,6 +191,30 @@ mod tests {
         }
         zip.finish().unwrap();
         path
+    }
+
+    #[test]
+    fn intel_mac_and_apple_silicon_require_two_matching_programs_and_separate_deltas() {
+        for (ours, other, cpu, wrong) in [
+            ("aarch64", "x86_64", "arm64", "x86_64"),
+            ("x86_64", "aarch64", "x86_64", "arm64"),
+        ] {
+            let suffix = format!("-{ours}-macos.dmg");
+            assert!(check_mac_arch(&suffix, cpu, cpu).is_ok());
+            for (app, runner) in [
+                (wrong, wrong),
+                (wrong, cpu),
+                (cpu, wrong),
+                ("x86_64 arm64", cpu),
+            ] {
+                assert!(check_mac_arch(&suffix, app, runner).is_err());
+            }
+            // No earlier image of this architecture: do not even try to open one.
+            let new = PathBuf::from(format!("BAE-0.2.18{suffix}"));
+            let old = PathBuf::from(format!("BAE-0.2.17-{other}-macos.dmg"));
+            assert!(make(&new, &[old]).unwrap().is_empty());
+        }
+        assert!(check_mac_arch("-arm64-macos.dmg", "arm64", "arm64").is_err());
     }
 
     #[test]
