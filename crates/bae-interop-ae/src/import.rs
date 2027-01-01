@@ -1570,6 +1570,8 @@ pub fn param_value(kind: &ParamKind, v: &Value) -> Option<Value> {
     }
     let n = v.as_f64();
     Some(match (kind, v) {
+        // Explicit None overrides an effect's default reference to its own layer.
+        (ParamKind::Layer, Value::String(s)) if s.is_empty() => v.clone(),
         (ParamKind::Checkbox, _) => Value::Bool(n? != 0.0),
         (ParamKind::Popup { .. }, _) | (ParamKind::Slider { integer: true, .. }, _) => {
             Value::Int(n?.round() as i64)
