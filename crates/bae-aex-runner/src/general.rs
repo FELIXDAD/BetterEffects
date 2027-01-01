@@ -163,6 +163,14 @@ pub(crate) fn request_refresh() {
     }
 }
 
+/// Older hosts do not know about panel updates. Do not send an
+/// unrecognized question or enter a nested host call.
+pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PANELS").is_some())
+        && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

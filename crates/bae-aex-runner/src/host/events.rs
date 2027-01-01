@@ -715,10 +715,26 @@ static INFO: std::sync::Mutex<Option<Info>> = std::sync::Mutex::new(None);
 
 /// Writes from the plug-in can come from its own threads.
 pub(crate) fn tell(change: impl FnOnce(&mut Info)) -> ae::PF_Err {
+    tell_as(false, change)
+}
+
+pub(crate) fn tell_as(append: bool, change: impl FnOnce(&mut Info)) -> ae::PF_Err {
     let mut info = INFO.lock().unwrap_or_else(|e| e.into_inner());
     if !CAPTURING.load(Ordering::Relaxed) {
         drop(info);
-        crate::gaps::not_yet("text in the Info panel outside of interactions");
+        use bae_aex_host::windows::Panel;
+        let mut value = Info::default();
+        change(&mut value);
+        let update = if let Some(color) = value.color {
+            Panel::Sample(color)
+        } else if append {
+            Panel::Append(value.lines.pop().unwrap_or_default())
+        } else {
+            Panel::Lines(value.lines)
+        };
+        if !crate::general::panel(update) {
+            crate::gaps::not_yet("Info panel without a connected host");
+        }
         return ae::PF_Err_NONE as ae::PF_Err;
     }
     change(info.get_or_insert_default());

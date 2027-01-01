@@ -2404,6 +2404,7 @@ impl Runner {
         drop(without);
         let mut set = vec![
             ("BAE_AEX_PROGRESS", "2"),
+            ("BAE_AEX_PANELS", "1"),
             ("BAE_AEX_RENDER_UI", "1"),
             ("BAE_AEX_ITEM_VIEW", "1"),
         ];
@@ -3004,6 +3005,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Panel(update) = question {
+            crate::windows::post(update);
+            self.send(&Request::Answer(Answer::Noted))?;
+            return Ok(None);
+        }
         if matches!(question, Asked::Refresh) {
             crate::windows::request_refresh();
             self.send(&Request::Answer(Answer::Noted))?;
