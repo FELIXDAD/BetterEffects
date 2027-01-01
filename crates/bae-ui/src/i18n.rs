@@ -163,6 +163,13 @@ const ZH: &[(&str, &str)] = &[
     ("Stacked Panel Group", "堆叠的面板组"),
     ("Solo Panels in Stack", "堆栈中的单独面板"),
     ("Small Tabs", "小选项卡"),
+    ("Increase Interface Size", "界面放大"),
+    ("Decrease Interface Size", "界面缩小"),
+    ("Reset Interface Size to Automatic", "界面大小恢复自动"),
+    (
+        "Interface size is already at its maximum.",
+        "界面大小已达到上限。",
+    ),
     // Workspaces
     ("Workspace", "工作区"),
     ("Default", "默认"),

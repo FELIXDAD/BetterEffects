@@ -6,6 +6,58 @@ use egui::{Context, Shape, Vec2};
 
 pub const MIN_WINDOW: [f64; 2] = [640., 400.];
 
+fn steps() -> impl DoubleEndedIterator<Item = (u16, &'static str)> {
+    let options = match schema::find(INTERFACE_SIZE).map(|p| p.kind) {
+        Some(Kind::Choice { options, .. }) => options,
+        _ => &[],
+    };
+    options
+        .iter()
+        .filter_map(|o| Some((o.value.parse().ok()?, o.value)))
+}
+
+impl super::SettingsDialog {
+    /// Step from the requested value, even while a small window displays a
+    /// lower one. Only the size goes to disk, not other pending edits.
+    pub fn step_interface_size(
+        &mut self,
+        store: &bae_prefs::PrefsStore,
+        command: &str,
+        zoom: f32,
+    ) -> std::io::Result<Option<&'static str>> {
+        use crate::action::ids;
+        let saved = store.current();
+        let source = if self.is_open() { self.draft() } else { &saved };
+        let current = source
+            .str(INTERFACE_SIZE)
+            .parse::<u16>()
+            .unwrap_or_else(|_| (zoom * 100.).round() as u16);
+        let value = match command {
+            ids::INTERFACE_AUTO => "auto",
+            ids::INTERFACE_LARGER | ids::INTERFACE_SMALLER => {
+                let next = if command == ids::INTERFACE_LARGER {
+                    steps().find(|&(n, _)| n > current)
+                } else {
+                    steps().rfind(|&(n, _)| n < current)
+                };
+                let Some((_, value)) = next else {
+                    return Ok((command == ids::INTERFACE_LARGER)
+                        .then(|| tr("Interface size is already at its maximum.")));
+                };
+                value
+            }
+            _ => return Ok(None),
+        };
+        if self.is_open() {
+            self.set(INTERFACE_SIZE, value);
+        }
+        let mut prefs = (*saved).clone();
+        prefs.set(INTERFACE_SIZE, value);
+        store.set(prefs)?;
+        Ok(None)
+    }
+}
+
 /// Called on opening, resizing, changing displays and editing preferences.
 pub fn apply_interface_size(ctx: &Context, prefs: &Preferences, size: Vec2) -> Option<String> {
     if size.x <= 0. || size.y <= 0. {
@@ -17,15 +69,9 @@ pub fn apply_interface_size(ctx: &Context, prefs: &Preferences, size: Vec2) -> O
     let applied = if wanted <= 100 || wanted as f32 <= limit + 0.001 {
         wanted
     } else {
-        let Kind::Choice { options, .. } = schema::find(INTERFACE_SIZE)?.kind else {
-            return None;
-        };
-        options
-            .iter()
-            .rev()
-            .filter_map(|o| o.value.parse::<u16>().ok())
-            .find(|&n| n <= wanted && n as f32 <= limit + 0.001)
-            .unwrap_or(100)
+        steps()
+            .rfind(|&(n, _)| n <= wanted && n as f32 <= limit + 0.001)
+            .map_or(100, |(n, _)| n)
     };
     let zoom = f32::from(applied) / 100.;
     if zoom != ctx.zoom_factor() {
