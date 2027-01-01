@@ -1101,7 +1101,7 @@ impl AnimEvaluator {
                     }
                     // The Puppet effect's pins at this frame.
                     if e.match_name == crate::puppet::PUPPET_EFFECT {
-                        let pins = crate::puppet::pins(&e.children);
+                        let pins = bae_anim::puppet::effect_pins(e);
                         params.push((crate::puppet::PINS_PARAM, crate::puppet::pack(&pins)));
                     }
                     RenderEffect {

@@ -1134,7 +1134,9 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 .fixed()
                 .doc("Where the pin was placed in composition pixels for shapes and text, layer pixels otherwise."),
             vec2("position", [0.0, 0.0]).doc("Where the pin pulls its point, in the same coordinates as rest."),
-            boolean("auto_starch", false).fixed().doc("In the Advanced engine, derive a Starch pin's position from the mesh. Absent on older pins whose Position drives the mesh."),
+            choice("starch_mode", "authored", &["authored", "automatic", "region"])
+                .fixed()
+                .doc("Older Starch pins retain their authored Position. New ones follow the Advanced mesh or define a Legacy stiffness region."),
             float("scale", 100.0).within(-10_000.0, 10_000.0),
             float("rotation", 0.0),
             float("amount", 0.3).doc("Starch: how stiff the mesh is around the pin."),

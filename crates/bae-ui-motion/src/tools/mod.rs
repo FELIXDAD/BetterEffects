@@ -1602,7 +1602,12 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Quick Selection Tool", "快速选择工具"),
     ("Selection Brush Tool", "选择画笔工具"),
     ("Refine Edge Tool", "调整边缘工具"),
+    ("Puppet", "操控"),
     ("Puppet Starch Pin Tool", "人偶固化控点工具"),
+    (
+        "Switch to the Advanced Puppet engine to use Bend or Advanced pins.",
+        "请切换到高级人偶引擎以使用弯曲或高级控点。",
+    ),
     (
         "Drag the pin to move a point on the mesh.",
         "拖动控点来移动网格上的点。",

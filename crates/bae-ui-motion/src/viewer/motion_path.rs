@@ -311,7 +311,8 @@ fn selected_points(
             if attr == "position"
                 && let Some(v) = stage.prim(&prim)
                 && v.is_a(&bae_model::PrimType::PUPPET_PIN)
-                && bae_anim::puppet::PinKind::from_attrs(|name| v.value(name)).follows()
+                && bae_anim::puppet::PinKind::from_attrs(false, |name| v.value(name))
+                    .is_none_or(|k| k.follows())
                 && !bae_motion::puppet::is_legacy(stage, &prim.parent()?)
             {
                 return None;

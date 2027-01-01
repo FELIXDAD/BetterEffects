@@ -1100,7 +1100,7 @@ fn puppet_mesh(
     use bae_anim::puppet::PinKind::{self, *};
     let kind = |p: &PrimPath| {
         let v = stage.prim(p);
-        PinKind::from_attrs(|attr| v.as_ref()?.value(attr)).in_engine(legacy)
+        PinKind::from_attrs(legacy, |attr| v.as_ref()?.value(attr)).map(|k| k.in_engine(legacy))
     };
     let pin_node = |p: &PrimPath, attrs: &[(&str, &str)]| Node::Group {
         id: format!("{layer}#{p}"),
@@ -1130,7 +1130,7 @@ fn puppet_mesh(
         let children: Vec<Node> = pins
             .iter()
             .filter_map(|p| {
-                let k = kind(p);
+                let k = kind(p)?;
                 kinds.contains(&k).then(|| {
                     pin_node(
                         p,

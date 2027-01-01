@@ -225,6 +225,102 @@ fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
 }
 
 #[test]
+fn puppet_deform_pins_keep_their_hidden_transform_keys() {
+    let mut h = H::new();
+    let solid = h.solid([200., 100.], [320., 180.]);
+    for kind in ["position", "starch", "bend", "advanced"] {
+        let added = h.run(
+            "puppet.add_pin",
+            json!({"layer":solid,"at":[100.,50.],"pin_type":kind}),
+        );
+        let pin = path(&added["pin"]);
+        for (attr, expected) in [
+            ("position", Value::Vec2([100., 50.])),
+            ("scale", Value::Float(100.)),
+            ("rotation", Value::Float(0.)),
+        ] {
+            let keys = &query::attr_spec(&h.stage, &pin, attr)
+                .expect("missing initial transform key")
+                .keyframes;
+            assert_eq!(keys.len(), 1, "initial key for {kind} {attr}");
+            assert_eq!(keys.values().next().unwrap().value, expected);
+        }
+    }
+}
+
+#[test]
+fn puppet_legacy_rejects_bend_and_advanced_tools() {
+    let mut h = H::new();
+    let dialogs = crate::dialogs::SharedDialogs::default();
+    h.resources.insert(dialogs.clone());
+    let solid = h.solid([200., 100.], [320., 180.]);
+    h.select(&[&solid]);
+    let first = h.run("puppet.add_pin", json!({"layer":solid,"at":[30.,50.]}));
+    let effect = path(&first["effect"]);
+    h.run(
+        "attr.set",
+        json!({"path":effect,"attr":"param:0001","value":Value::Int(1)}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    for tool in [Tool::PuppetBend, Tool::PuppetAdvanced] {
+        h.tools().lock().set(tool);
+        let r = h.click(360., 180., Modifiers::NONE);
+        assert!(
+            r.invocations.iter().all(|i| i.id != "puppet.add_pin"),
+            "legacy cannot add {tool:?}"
+        );
+        assert!(matches!(
+            dialogs.lock().open.take(),
+            Some(crate::dialogs::Dialog::Alert { .. })
+        ));
+    }
+    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effect).len(), 1);
+}
+
+#[test]
+fn puppet_legacy_starch_regions_return_only_in_legacy() {
+    let mut h = H::new();
+    let solid = h.solid([200., 100.], [320., 180.]);
+    h.select(&[&solid]);
+    let first = h.run("puppet.add_pin", json!({"layer":solid,"at":[30.,50.]}));
+    let effect = path(&first["effect"]);
+    let switch = |h: &mut H, engine| {
+        h.run(
+            "attr.set",
+            json!({"path":effect,"attr":"param:0001","value":Value::Int(engine)}),
+        );
+        h.frame(Vec::new(), Modifiers::NONE);
+    };
+    switch(&mut h, 1);
+    h.tools().lock().set(Tool::PuppetStarch);
+    let add = h.click(320., 180., Modifiers::NONE);
+    h.apply(&add);
+    let visible = |h: &H| {
+        h.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c)
+            if c.center.distance(h.screen(320.,180.)) < 1. && c.stroke.color == egui::Color32::RED)
+        })
+    };
+    assert!(visible(&h));
+    switch(&mut h, 2);
+    assert!(!visible(&h), "legacy region should be hidden in Advanced");
+    let evaluated = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let active = bae_anim::puppet::effect_pins(&evaluated.layer(&solid).unwrap().effects[0]);
+    assert_eq!(active.len(), 1);
+    switch(&mut h, 1);
+    assert!(visible(&h));
+    let pins = bae_motion::puppet::pins_of(&h.stage, &effect);
+    assert_eq!(pins.len(), 2);
+    // Older projects did not mark the origin of a Starch pin.
+    h.run("attr.clear", json!({"path":pins[0],"attr":"starch_mode"}));
+    switch(&mut h, 2);
+    assert!(visible(&h));
+    let evaluated = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let active = bae_anim::puppet::effect_pins(&evaluated.layer(&solid).unwrap().effects[0]);
+    assert_eq!(active[0].kind, bae_anim::puppet::PinKind::Starch);
+}
+
+#[test]
 fn puppet_control_roles_follow_the_deformed_mesh_and_preserve_old_keys() {
     let mut h = H::new();
     let solid = h.solid([200., 100.], [320., 180.]);
@@ -266,7 +362,7 @@ fn puppet_control_roles_follow_the_deformed_mesh_and_preserve_old_keys() {
         assert!(r.invocations.is_empty(), "unexpected position edit at {x}");
     }
     // A pre-existing keyed Starch pin stays a constraint, even after reload.
-    h.run("attr.clear", json!({"path":pins[1],"attr":"auto_starch"}));
+    h.run("attr.clear", json!({"path":pins[1],"attr":"starch_mode"}));
     h.run(
         "attr.set_at",
         json!({"path":pins[1],"attr":"position","time":0,"value":Value::Vec2([100., 40.])}),
@@ -799,83 +895,4 @@ fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
     let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
     let pos = ev.layer(&solid).unwrap().transform.position;
     assert!(close([pos.x, pos.y], [340.0, 180.0]), "{pos:?}");
-}
-
-#[test]
-fn puppet_deform_pins_keep_their_hidden_transform_keys() {
-    let mut h = H::new();
-    let solid = h.solid([200., 100.], [320., 180.]);
-    for kind in ["position", "starch", "bend", "advanced"] {
-        let added = h.run(
-            "puppet.add_pin",
-            json!({"layer":solid,"at":[100.,50.],"pin_type":kind}),
-        );
-        let pin = path(&added["pin"]);
-        for (attr, expected) in [
-            ("position", Value::Vec2([100., 50.])),
-            ("scale", Value::Float(100.)),
-            ("rotation", Value::Float(0.)),
-        ] {
-            let keys = &query::attr_spec(&h.stage, &pin, attr)
-                .expect("missing initial transform key")
-                .keyframes;
-            assert_eq!(keys.len(), 1, "initial key for {kind} {attr}");
-            assert_eq!(keys.values().next().unwrap().value, expected);
-        }
-    }
-}
-
-#[test]
-fn puppet_legacy_rejects_bend_and_advanced_tools() {
-    let mut h = H::new();
-    let solid = h.solid([200., 100.], [320., 180.]);
-    h.select(&[&solid]);
-    let first = h.run("puppet.add_pin", json!({"layer":solid,"at":[30.,50.]}));
-    let effect = path(&first["effect"]);
-    h.run(
-        "attr.set",
-        json!({"path":effect,"attr":"param:0001","value":Value::Int(1)}),
-    );
-    h.frame(Vec::new(), Modifiers::NONE);
-    for tool in [Tool::PuppetBend, Tool::PuppetAdvanced] {
-        h.tools().lock().set(tool);
-        let r = h.click(360., 180., Modifiers::NONE);
-        assert!(
-            r.invocations.iter().all(|i| i.id != "puppet.add_pin"),
-            "legacy cannot add {tool:?}"
-        );
-    }
-    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effect).len(), 1);
-}
-
-#[test]
-fn puppet_legacy_starch_regions_return_only_in_legacy() {
-    let mut h = H::new();
-    let solid = h.solid([200., 100.], [320., 180.]);
-    h.select(&[&solid]);
-    let first = h.run("puppet.add_pin", json!({"layer":solid,"at":[30.,50.]}));
-    let effect = path(&first["effect"]);
-    let switch = |h: &mut H, engine| {
-        h.run(
-            "attr.set",
-            json!({"path":effect,"attr":"param:0001","value":Value::Int(engine)}),
-        );
-        h.frame(Vec::new(), Modifiers::NONE);
-    };
-    switch(&mut h, 1);
-    h.tools().lock().set(Tool::PuppetStarch);
-    let add = h.click(320., 180., Modifiers::NONE);
-    h.apply(&add);
-    let visible = |h: &H| {
-        h.shapes.iter().any(|s| {
-            matches!(&s.shape, egui::Shape::Circle(c)
-            if c.center.distance(h.screen(320.,180.)) < 1. && c.stroke.color == egui::Color32::RED)
-        })
-    };
-    assert!(visible(&h));
-    switch(&mut h, 2);
-    assert!(!visible(&h), "legacy region should be hidden in Advanced");
-    switch(&mut h, 1);
-    assert!(visible(&h));
-    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effect).len(), 2);
 }

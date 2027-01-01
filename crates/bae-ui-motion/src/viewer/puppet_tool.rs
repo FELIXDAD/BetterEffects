@@ -143,19 +143,20 @@ fn select(stage: &Stage, s: &mut Session, pins: &[PrimPath]) {
 /// effects. False with none.
 pub(crate) fn select_all(stage: &Stage, s: &mut Session) -> bool {
     let selected = selected_pins(stage, s);
-    let kind = |p: &PrimPath| {
+    let active = |p: &PrimPath| {
         let v = stage.prim(p)?;
-        let kind = query::static_value(&v, "pin_type");
-        kind.and_then(|k| k.as_str().map(str::to_owned))
+        let effect = p.parent()?;
+        let legacy = bae_motion::puppet::is_legacy(stage, &effect);
+        let kind = PinKind::from_attrs(legacy, |attr| v.value(attr))?;
+        Some((effect, kind.in_engine(legacy)))
     };
-    let of: Vec<(Option<PrimPath>, Option<String>)> =
-        selected.iter().map(|p| (p.parent(), kind(p))).collect();
-    let mut effects: Vec<PrimPath> = of.iter().filter_map(|(e, _)| e.clone()).collect();
+    let of: Vec<_> = selected.iter().filter_map(active).collect();
+    let mut effects: Vec<PrimPath> = of.iter().map(|(e, _)| e.clone()).collect();
     effects.dedup();
     let all: Vec<PrimPath> = effects
         .iter()
         .flat_map(|e| bae_motion::puppet::pins_of(stage, e))
-        .filter(|p| of.contains(&(p.parent(), kind(p))))
+        .filter(|p| active(p).is_some_and(|kind| of.contains(&kind)))
         .collect();
     if all.is_empty() {
         return false;
@@ -251,7 +252,10 @@ fn handles(
                 .iter()
                 .filter(|c| c.prim_type.as_ref() == Some(&PrimType::PUPPET_PIN))
             {
-                let kind = PinKind::from_attrs(|attr| pin.get(attr)).in_engine(legacy);
+                let Some(kind) = PinKind::from_attrs(legacy, |attr| pin.get(attr)) else {
+                    continue;
+                };
+                let kind = kind.in_engine(legacy);
                 // Keep the index in sync with puppet::pins for unbound pins.
                 let index = next;
                 let bound = !kind.deforms() || pin.get("rest").is_some();
@@ -416,7 +420,7 @@ fn bound_rig(
 ) -> (std::sync::Arc<Rig>, Vec<Pin>, f64) {
     use bae_effects::effects::puppet::{DENSITY, EXPANSION, REFINEMENT, rig};
     let num = |id: u32, d: f64| e.param(id).and_then(Value::as_f64).unwrap_or(d);
-    let pins = bae_render::puppet::pins(&e.children);
+    let pins = bae_anim::puppet::effect_pins(e);
     let rig = rig(
         &pins,
         bounds,
@@ -767,14 +771,29 @@ pub(crate) fn frame(
             }
         } else if let Some(kind) = kind {
             if let Some((layer, at, rest)) = target(cx, comp, view, p, kind, selected) {
+                let effect = bae_motion::puppet::effect_on(cx.stage, &layer);
+                if matches!(kind, "bend" | "advanced")
+                    && effect
+                        .as_ref()
+                        .is_some_and(|e| bae_motion::puppet::is_legacy(cx.stage, e))
+                {
+                    use bae_ui::tr;
+                    crate::dialogs::alert(
+                        cx,
+                        tr("Puppet"),
+                        tr("Switch to the Advanced Puppet engine to use Bend or Advanced pins.")
+                            .to_owned(),
+                    );
+                    out.owns = true;
+                    return out;
+                }
                 // A new pin where the click is on the layer.
                 {
-                    let first =
-                        bae_motion::puppet::effect_on(cx.stage, &layer).and_then(|effect| {
-                            bae_motion::puppet::pins_of(cx.stage, &effect)
-                                .into_iter()
-                                .next()
-                        });
+                    let first = effect.and_then(|effect| {
+                        bae_motion::puppet::pins_of(cx.stage, &effect)
+                            .into_iter()
+                            .next()
+                    });
                     let mut s = session.lock();
                     s.selected_layers = vec![layer.clone()];
                     s.expect(crate::session::Pending::NewPin {

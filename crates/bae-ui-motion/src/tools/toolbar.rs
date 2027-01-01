@@ -507,13 +507,24 @@ fn puppet_options(
         Tool::PuppetStarch if legacy => "starch",
         _ => "",
     };
-    let mut pins = crate::viewer::puppet_tool::selected_pins(stage, &session.lock());
-    pins.retain(|p| {
-        let v = stage
-            .prim(p)
-            .and_then(|v| query::static_value(&v, "pin_type"));
-        v.as_ref().and_then(Value::as_str) == Some(kind)
-    });
+    let pins = if kind.is_empty() {
+        Vec::new()
+    } else {
+        let mut selected = crate::viewer::puppet_tool::selected_pins(stage, &session.lock());
+        selected.retain(|p| {
+            let Some(v) = stage.prim(p) else { return false };
+            if kind == "starch"
+                && !p
+                    .parent()
+                    .is_some_and(|e| bae_motion::puppet::is_legacy(stage, &e))
+            {
+                return false;
+            }
+            bae_anim::puppet::PinKind::from_attrs(legacy, |attr| v.value(attr))
+                .is_some_and(|k| k.in_engine(legacy).token() == kind)
+        });
+        selected
+    };
     ui.label(small(tr("Mesh:")));
     widgets::checkbox(ui, &mut o.puppet_show_mesh, tr("Show"))
         .on_hover_text(tr("Show the underlying structure used by the Puppet tool"));

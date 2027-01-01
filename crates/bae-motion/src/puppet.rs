@@ -88,6 +88,11 @@ impl Command for AddPin {
         // The Advanced engine's Starch pins are Puppet Pins of that type.
         let legacy = is_legacy(tx.stage(), &effect);
         let starch = p.pin_type == "starch" && legacy;
+        if legacy && matches!(p.pin_type.as_str(), "bend" | "advanced") {
+            return Err(fail(
+                "Bend and Advanced pins require the Advanced Puppet engine",
+            ));
+        }
         // AE: "Puppet Pin 1", "Overlap 1" …, numbered per kind.
         let (base, title) = match p.pin_type.as_str() {
             "overlap" => ("overlap", "Overlap"),
@@ -105,10 +110,11 @@ impl Command for AddPin {
         create(tx, &pin, PrimType::PUPPET_PIN, Some(0))?;
         set(tx, &pin, "name", Value::String(format!("{title} {n}")))?;
         set(tx, &pin, "pin_type", Value::Enum(p.pin_type.clone()))?;
-        // Pin Type can be changed later. Only newly created Advanced-engine
-        // deform pins opt in; old Starch position keys must keep pulling.
-        if !legacy && p.pin_type != "overlap" {
-            set(tx, &pin, "auto_starch", Value::Bool(true))?;
+        // Deform pins can change Pin Type later. A Legacy region stays a
+        // region even while the Advanced engine hides it.
+        if p.pin_type != "overlap" {
+            let mode = if starch { "region" } else { "automatic" };
+            set(tx, &pin, "starch_mode", Value::Enum(mode.into()))?;
         }
         set(tx, &pin, "rest", Value::Vec2(p.rest.unwrap_or(p.at)))?;
         set(tx, &pin, "position", Value::Vec2(p.at))?;
@@ -125,12 +131,11 @@ impl Command for AddPin {
                 set(tx, &pin, attr, Value::Float(v))?;
             }
         }
-        // AE keys a new pin's properties at once: Position, and a Bend or
-        // Advanced pin's Rotation and Scale.
+        // AE keys all three properties of a new deform pin, including the
+        // ones hidden for its current Pin Type.
         let keyed: &[(&str, Value)] = match p.pin_type.as_str() {
             "overlap" => &[],
             "starch" if starch => &[],
-            "position" | "starch" => &[("position", Value::Vec2(p.at))],
             _ => &[
                 ("position", Value::Vec2(p.at)),
                 ("rotation", Value::Float(0.0)),
