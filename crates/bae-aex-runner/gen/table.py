@@ -99,7 +99,7 @@ def tested(owner, name, function):
     return "有" if name in words or name in examined or (function in words and not ambiguous) else ""
 
 
-KIND = {"pretends": "假装成功", "nothing": "做了", "part": "一半", "other": "和 AE 不同", "none": "没做"}
+KIND = {"pretends": "假装成功", "nothing": "做了", "part": "一半", "other": "和 AE 不同", "none": "没做", "unused": "不用"}
 GROUP = {
     "command": "命令", "parameter type": "参数类型", "parameter flag": "参数标志", "parameter UI flag": "参数界面标志", "parameter display flag": "参数显示标志",
     "out_flags": "输出标志", "out_flags2": "输出标志", "in_flags": "输入标志", "event": "事件", "event out_flags": "事件", "arbitrary data function": "自定义数据",
