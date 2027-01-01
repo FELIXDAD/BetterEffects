@@ -1,5 +1,5 @@
 //! Invitation review and pairing. A link never starts a job by itself.
-use crate::{HubLogin, hub::Answer, ids, teams};
+use crate::{HubLogin, hub::Answer, ids, members, teams};
 use bae_platform::{
     AppDirs,
     connections::{Peer, Place, Team},
@@ -31,6 +31,7 @@ fn describe(error: bae_platform::invitation::tls::Error) -> &'static str {
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 enum Work {
+    Members(Team, Option<uuid::Uuid>),
     Issue(Team, usize, bool, u16, u16),
     Redeem(Invitation, String),
     Server(String, String, Option<String>, bool),
@@ -38,11 +39,31 @@ enum Work {
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 enum Done {
+    Members(members::List),
+    Removed(uuid::Uuid),
     Open(Peer, String, Option<String>, bool),
     Created(String, String),
 }
 
 type Response = Result<Done, &'static str>;
+
+#[cfg(any(windows, target_os = "macos"))]
+fn owner(dirs: &AppDirs, team: &Team) -> Result<(Peer, String), &'static str> {
+    let book = bae_platform::connections::Book::open(dirs).map_err(teams::message)?;
+    let saved = book
+        .entries()
+        .iter()
+        .find(|t| t.id == team.id && t.place == team.place && t.project == team.project)
+        .ok_or(INVALID)?;
+    let Place::Secure(peer) = &saved.place else {
+        return Err(UNAVAILABLE);
+    };
+    let key = book
+        .secret(team.id)
+        .map_err(teams::message)?
+        .ok_or(KEYCHAIN)?;
+    Ok((peer.clone(), key))
+}
 
 #[cfg(any(windows, target_os = "macos"))]
 fn run(work: Work, dirs: &AppDirs) -> Response {
@@ -59,20 +80,29 @@ fn run(work: Work, dirs: &AppDirs) -> Response {
                 join,
             ))
         }
-        Work::Issue(team, route, write, hours, uses) => {
-            let book = Book::open(dirs).map_err(teams::message)?;
-            let saved = book
-                .entries()
-                .iter()
-                .find(|t| t.id == team.id && t.place == team.place && t.project == team.project)
-                .ok_or(INVALID)?;
-            let Place::Secure(peer) = &saved.place else {
-                return Err(UNAVAILABLE);
+        Work::Members(team, remove) => {
+            let (peer, key) = owner(dirs, &team)?;
+            let request = match remove {
+                Some(id) => json!({"op":"remove","project":team.project,"id":id}),
+                None => json!({"op":"members","project":team.project}),
             };
-            let key = book
-                .secret(team.id)
-                .map_err(teams::message)?
-                .ok_or(KEYCHAIN)?;
+            let response = race(&peer.addresses, &peer.fingerprint)
+                .map_err(describe)?
+                .request(Some(&key), request)
+                .map_err(describe)?;
+            if let Some(id) = remove {
+                return if response["removed"] == true {
+                    Ok(Done::Removed(id))
+                } else {
+                    Err("Could not remove this device. Refresh the list and try again.")
+                };
+            }
+            members::List::from_response(&response)
+                .map(Done::Members)
+                .ok_or("Could not read the member list. Try again.")
+        }
+        Work::Issue(team, route, write, hours, uses) => {
+            let (peer, key) = owner(dirs, &team)?;
             let addresses = if route == 0 {
                 peer.addresses.clone()
             } else {
@@ -157,6 +187,7 @@ pub(crate) struct Form {
     selected: usize,
     confirmed: Option<Invitation>,
     issue: Option<Team>,
+    members: Option<members::List>,
     settings: Options,
     routes: Vec<(usize, String)>,
     probing: Option<mpsc::Receiver<Vec<(usize, String)>>>,
@@ -322,6 +353,12 @@ impl Form {
             self.task = None;
             match result {
                 Err(error) => self.error = Some(error),
+                Ok(Done::Members(list)) => self.members = Some(list),
+                Ok(Done::Removed(id)) => {
+                    if let Some(list) = &mut self.members {
+                        list.removed(id);
+                    }
+                }
                 Ok(Done::Created(link, code)) => self.generated = Some((link, code)),
                 Ok(Done::Open(peer, project, token, join)) => {
                     let login = cx.resources.get::<Arc<HubLogin>>()?;
@@ -335,7 +372,9 @@ impl Form {
         }
         self.probe(ctx);
         let busy = self.task.is_some();
-        let title = if self.issue.is_some() {
+        let title = if self.members.is_some() {
+            tr("Manage Members")
+        } else if self.issue.is_some() {
             tr("Invite a Colleague")
         } else {
             tr("Join Project")
@@ -345,7 +384,23 @@ impl Form {
         let shown = dialog::window(ctx, id, title, |ui| {
             ui.set_width(484.);
             ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-            if let Some(team) = &self.issue {
+            if let (Some(list), Some(team)) = (&mut self.members, &self.issue) {
+                ui.strong(&team.project);
+                ui.separator();
+                match ui.add_enabled_ui(!busy, |ui| list.ui(ui)).inner {
+                    Some(members::Action::Back) => {
+                        self.members = None;
+                        self.error = None;
+                    }
+                    Some(members::Action::Refresh) => {
+                        work = Some(Work::Members(team.clone(), None))
+                    }
+                    Some(members::Action::Remove(id)) => {
+                        work = Some(Work::Members(team.clone(), Some(id)))
+                    }
+                    None => {}
+                }
+            } else if let Some(team) = &self.issue {
                 let before = self.settings;
                 ui.add_enabled_ui(!busy, |ui| self.settings.controls(ui, team, &self.routes));
                 if before != self.settings {
@@ -373,10 +428,22 @@ impl Form {
                         }
                     });
                     dialog::line(ui, 24., |ui| {
+                        if ui
+                            .add_enabled_ui(!busy, |ui| {
+                                dialog::button(ui, tr("Manage Members"), 0.)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            work = Some(Work::Members(team.clone(), None));
+                        }
                         dialog::at_x(ui, 402.);
                         close = dialog::pill(ui, tr("Done"), true, true).clicked();
                     });
                 } else if !busy {
+                    if dialog::button(ui, tr("Manage Members"), 0.).clicked() {
+                        work = Some(Work::Members(team.clone(), None));
+                    }
                     match dialog::buttons_labeled(ui, true, tr("Create Invitation"), tr("Cancel")) {
                         Outcome::Ok => {
                             work = Some(self.settings.request(team.clone(), &self.routes))

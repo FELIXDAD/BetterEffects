@@ -8,6 +8,7 @@ mod activity;
 mod conflicts;
 mod hub;
 mod invite;
+mod members;
 mod merge;
 mod panel;
 pub mod setup;
@@ -99,6 +100,7 @@ impl AppModule for CollabUiModule {
         bae_ui::i18n::register(hub::ZH);
         bae_ui::i18n::register(teams::ZH);
         bae_ui::i18n::register(invite::ZH);
+        bae_ui::i18n::register(members::ZH);
         bae_ui::i18n::register(setup::ZH);
         bae_ui::i18n::register(activity::ZH);
         app.insert_resource(Arc::new(Dialogs::default()));
