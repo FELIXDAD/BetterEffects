@@ -174,22 +174,136 @@ pub const PLUGGED_PREFIX: &str = "market:";
 /// Wears the skin `{"skin": id}` from now on: the action of a click outside of Preferences.
 pub const USE: &str = "app.use_skin";
 
-static PLUGGED: std::sync::RwLock<Vec<Skin>> = std::sync::RwLock::new(Vec::new());
+/// Ask the host for the remaining plug-in cards when a picker first opens.
+pub const LOAD_PLUGGED: &str = "appearance.load_plugged_skins";
 
-/// The skins the plug-ins of now bring, in place of those before. One that is worn and gone leaves
-/// the interface as it is without any; it is worn again when it is back.
-pub fn set_plugged(mut skins: Vec<Skin>) {
-    skins.cold_sort_by_key(|s| s.display_name().to_lowercase());
-    *PLUGGED
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = skins;
+/// A plug-in refresh replaces these entries, even if an old worker is still
+/// reading its files. The worker can only fill the slots in its own snapshot.
+struct Plugged {
+    file: PluggedFile,
+    ready: OnceLock<Option<Skin>>,
 }
 
-/// Those there are now.
+impl Plugged {
+    fn load(&self) -> Option<&Skin> {
+        self.ready
+            .get_or_init(|| match Skin::from_path(&self.file.id, &self.file.path) {
+                Ok(mut skin) => {
+                    skin.name.clone_from(&self.file.name);
+                    skin.name_zh.clear();
+                    Some(skin)
+                }
+                Err(error) => {
+                    tracing::warn!("skin {}: {error}", self.file.id);
+                    None
+                }
+            })
+            .as_ref()
+    }
+}
+
+static PLUGGED: std::sync::RwLock<Vec<Arc<Plugged>>> = std::sync::RwLock::new(Vec::new());
+
+fn register(mut entries: Vec<Arc<Plugged>>) {
+    entries.cold_sort_by_key(|s| s.file.name.to_lowercase());
+    *PLUGGED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = entries;
+}
+
+/// Metadata available before decoding the background and actor atlas.
+pub struct PluggedFile {
+    pub id: String,
+    pub name: String,
+    pub path: std::path::PathBuf,
+    /// In picker order: color, motion.
+    pub pickers: [bool; 2],
+}
+
+/// Register localized manifest names without opening any of the skin files.
+pub fn set_plugged_files(files: Vec<PluggedFile>) {
+    register(
+        files
+            .into_iter()
+            .map(|file| {
+                Arc::new(Plugged {
+                    file,
+                    ready: OnceLock::new(),
+                })
+            })
+            .collect(),
+    );
+}
+
+/// Install skins that the host has already decoded.
+pub fn set_plugged(skins: Vec<Skin>) {
+    register(
+        skins
+            .into_iter()
+            .map(|skin| {
+                Arc::new(Plugged {
+                    file: PluggedFile {
+                        id: skin.id.clone(),
+                        name: skin.display_name().to_owned(),
+                        path: Default::default(),
+                        pickers: [!skin.motion_only(), skin.has_motion()],
+                    },
+                    ready: OnceLock::from(Some(skin)),
+                })
+            })
+            .collect(),
+    );
+}
+
+fn entries() -> std::sync::RwLockReadGuard<'static, Vec<Arc<Plugged>>> {
+    PLUGGED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The picker never waits for a decode in progress or offers a broken skin.
 pub fn plugged() -> Vec<Skin> {
-    let all = PLUGGED.read();
-    all.unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+    plugged_cards().0
+}
+
+/// Observe each slot exactly once. An entry finishing in the background
+/// cannot occupy both a card and a placeholder in the same frame.
+pub fn plugged_cards() -> (Vec<Skin>, [usize; 2]) {
+    let mut cards = Vec::new();
+    let mut pending = [0; 2];
+    for entry in entries().iter() {
+        match entry.ready.get() {
+            Some(Some(skin)) => cards.push(skin.clone()),
+            Some(None) => {}
+            None => {
+                for (count, show) in pending.iter_mut().zip(entry.file.pickers) {
+                    *count += usize::from(show);
+                }
+            }
+        }
+    }
+    (cards, pending)
+}
+
+/// Only a direct selection (including first application at launch) loads
+/// synchronously. Release the registry lock before touching the filesystem.
+fn selected_plugin(id: &str) -> Option<Skin> {
+    let entry = entries().iter().find(|s| s.file.id == id)?.clone();
+    entry.load().cloned()
+}
+
+/// Take a snapshot for the existing skin-card worker when the picker opens.
+pub fn pending_plugged() -> Option<impl FnOnce()> {
+    let pending: Vec<_> = entries()
+        .iter()
+        .filter(|s| s.ready.get().is_none())
+        .cloned()
+        .collect();
+    (!pending.is_empty()).then_some(move || {
+        for entry in pending {
+            let _ = entry.load();
+        }
+    })
 }
 
 /// A skin: a preset or one the user made.
@@ -391,9 +505,7 @@ impl Skin {
     }
 
     pub fn has_motion(&self) -> bool {
-        self.extension
-            .as_ref()
-            .is_some_and(|e| !e.actors.is_empty() || e.tables.contains_key("motion"))
+        self.extension.as_ref().is_some_and(|e| e.has_motion())
     }
 
     /// The skin as JSON, as the preferences file keeps it.
@@ -681,7 +793,7 @@ pub fn by_id(prefs: &bae_prefs::Preferences, id: &str) -> Option<Skin> {
         return Some(p.clone());
     }
     if id.starts_with(PLUGGED_PREFIX) {
-        return plugged().into_iter().find(|skin| skin.id == id);
+        return selected_plugin(id);
     }
     let value = prefs.custom_skin(id)?;
     match Skin::from_json(id, value) {
@@ -695,13 +807,18 @@ pub fn by_id(prefs: &bae_prefs::Preferences, id: &str) -> Option<Skin> {
 
 /// Every skin Preferences offers: the presets, those of plug-ins, then the user's (by name).
 pub fn all(prefs: &bae_prefs::Preferences) -> Vec<Skin> {
+    cards(prefs).0
+}
+
+pub(crate) fn cards(prefs: &bae_prefs::Preferences) -> (Vec<Skin>, [usize; 2]) {
     let mut custom: Vec<Skin> = prefs
         .custom_skins()
         .filter_map(|(id, v)| Skin::from_json(id, v).ok())
         .collect();
     custom.cold_sort_by_key(|s| s.name.to_lowercase());
-    let known = presets().iter().cloned().chain(plugged());
-    known.chain(custom).collect()
+    let (installed, pending) = plugged_cards();
+    let known = presets().iter().cloned().chain(installed);
+    (known.chain(custom).collect(), pending)
 }
 
 /// An id for a new custom skin in `prefs`.
