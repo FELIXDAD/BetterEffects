@@ -1,0 +1,66 @@
+name: Linux 018 verification
+on:
+  push:
+    branches: [tmp/linux-018-verify]
+permissions:
+  contents: read
+concurrency:
+  group: linux-018-single-machine
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 115
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p results
+          df -h .
+          rustup toolchain install || rustup show
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev fonts-noto-cjk fonts-dejavu-core ffmpeg libxml2-utils desktop-file-utils shared-mime-info squashfs-tools > /dev/null
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: linux-018-verify
+          cache-on-failure: true
+          save-if: true
+      - name: Set only the trial app and its version provider
+        run: |
+          python3 - <<'TRIAL'
+          from pathlib import Path
+          import re
+          for path in ('apps/bae/Cargo.toml', 'crates/bae-platform/Cargo.toml'):
+              file = Path(path)
+              text = file.read_text()
+              assert 'version.workspace = true' in text
+              file.write_text(text.replace('version.workspace = true', 'version = "0.2.18-try1"', 1))
+          file = Path("Cargo.lock")
+          text, n = re.subn(r'(\nname = "bae(?:-platform)?"\nversion = )"0\.2\.17"', r'\1"0.2.18-try1"', file.read_text())
+          assert n == 2, n
+          file.write_text(text)
+          TRIAL
+          cargo metadata --locked --format-version 1 --no-deps | jq -e '[.packages[]|select(.name == "bae" or .name == "bae-platform")|.version] | all(.=="0.2.18-try1")'
+      - name: The Linux version and About page
+        run: |
+          set -o pipefail
+          export BAE_HOME="$RUNNER_TEMP/isolated-home"
+          cargo test --locked -p bae-shell --lib -- linux_about_names_the_installed_version_and_platform 2>&1 | tee results/about.txt
+          grep -F 'test result: ok. 1 passed' results/about.txt
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-018-results
+          path: results
+          if-no-files-found: warn
+          retention-days: 7
