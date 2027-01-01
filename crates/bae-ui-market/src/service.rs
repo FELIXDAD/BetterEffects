@@ -264,15 +264,13 @@ impl Service {
             let Some(sources) = me.sources.get() else {
                 return;
             };
-            while me.busy.load(Ordering::Acquire)
-                && matches!(request, Request::Update(_) | Request::Check)
-            {
+            let _guard = sources.turn.lock().unwrap();
+            while me.busy.load(Ordering::Acquire) {
                 if Arc::strong_count(me) == 1 {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(200));
             }
-            let _guard = sources.turn.lock().unwrap();
             if (sources.change)(request) || !checking {
                 me.told();
             }
@@ -371,7 +369,11 @@ impl Service {
 
     /// The shell schedules this after startup and every six hours.
     pub fn keep_up(self: &Arc<Self>) {
-        self.check_now();
+        self.thread("bae-market-keep-up", |me| {
+            if me.market.store.has_installs() {
+                me.check_now();
+            }
+        });
     }
 
     fn update_failed(&self, id: &str, problem: Problem) {

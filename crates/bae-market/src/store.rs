@@ -390,6 +390,22 @@ impl Store {
         self.settings.load().value.disabled
     }
 
+    /// Background checks are only for packages a user actually installed.
+    pub fn has_installs(&self) -> bool {
+        fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let home = e.path();
+                self.record(&home).is_some_and(|r| {
+                    home.join(r.version.to_string())
+                        .join(MANIFEST_FILE)
+                        .is_file()
+                })
+            })
+    }
+
     /// Everything that is installed or comes with BAE, by id.
     pub fn all(&self) -> Vec<Installed> {
         let settings = self.settings.load().value;
