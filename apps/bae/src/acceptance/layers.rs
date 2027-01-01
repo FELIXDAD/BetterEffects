@@ -309,16 +309,13 @@ fn arrange_duplicate_and_split() {
 }
 
 #[test]
-fn duplicate_and_split_need_a_selection() {
+fn duplicate_without_a_selection_does_nothing_and_split_is_disabled() {
     let mut h = gui();
     comp_with(&mut h, &["motion.layer.new.solid"]);
     key(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::A);
     assert!(h.state().selected_layers().is_empty());
-    for id in [
-        "motion.edit.duplicate",
-        "motion.edit.split",
-        "motion.layer.arrange.back",
-    ] {
+    assert!(h.state().menu_item("motion.edit.duplicate").enabled);
+    for id in ["motion.edit.split", "motion.layer.arrange.back"] {
         assert!(
             !h.state().menu_item(id).enabled,
             "{id} enabled with nothing selected"

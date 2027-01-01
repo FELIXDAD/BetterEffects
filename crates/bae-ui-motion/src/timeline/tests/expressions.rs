@@ -401,6 +401,116 @@ fn an_emptied_expression_is_gone_and_cmd_d_repeats_a_line() {
 }
 
 #[test]
+fn duplicate_with_the_timeline_hidden_copies_immediately_and_only_once() {
+    let mut h = H::new();
+    let mut tl = h.bars();
+    let layer = h.layer.clone();
+    h.run(
+        "attr.set_expression",
+        json!({"path":layer,"attr":ROT,"source":"value"}),
+    );
+    h.session()
+        .lock()
+        .open_expressions
+        .insert((layer.clone(), ROT.into()));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let row = tl.last_expr.iter().find(|e| e.1 == ROT).unwrap().2;
+    let at = pos2(tl.last_axis.unwrap().left + 50., row.y);
+    h.click(&mut tl, at, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(bae_ui::keymap::repeats_lines(&h.ctx));
+    h.session().lock().selected_layers = vec![layer];
+    h.session().lock().selected_props.clear();
+
+    // A different tab is drawn in the next pass.
+    h.ctx
+        .run_ui(Default::default(), |_| {})
+        .textures_delta
+        .clear();
+    assert!(tl.expr_edit.is_some());
+    let action = crate::menus::clicked(Invocation::new("motion.duplicate"), Some(&h.ctx));
+    let requests = h.action(&mut tl, action);
+    assert_eq!(requests.invocations.len(), 1);
+    assert_eq!(requests.invocations[0].id, "layer.duplicate");
+    h.apply(&requests);
+    assert_eq!(query::comp_layers(&h.stage, &h.comp).len(), 2);
+    assert!(
+        h.frame(&mut tl, vec![], Modifiers::NONE)
+            .invocations
+            .is_empty()
+    );
+}
+
+#[test]
+fn edit_menu_duplicate_ends_expression_editing_before_copying_the_layer() {
+    for selected in [false, true] {
+        let mut h = H::new();
+        let layer = h.layer.clone();
+        let source = "var b=17;\nb+2";
+        h.run(
+            "attr.set_expression",
+            json!({"path":layer, "attr":ROT, "source":if selected { "value" } else { source }}),
+        );
+        let mut tl = h.bars();
+        h.session()
+            .lock()
+            .open_expressions
+            .insert((layer.clone(), ROT.into()));
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let row = tl.last_expr.iter().find(|e| e.1 == ROT).unwrap().2;
+        let at = pos2(tl.last_axis.unwrap().left + 50., row.y);
+        h.click(&mut tl, at, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(h.ctx.text_edit_focused());
+        if selected {
+            let all = Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: cmd(),
+            };
+            h.frame(
+                &mut tl,
+                vec![all, Event::Text(source.into())],
+                Modifiers::NONE,
+            );
+        }
+        {
+            let session = h.session();
+            let mut s = session.lock();
+            s.selected_props.clear();
+            s.selected_layers = if selected {
+                vec![layer.clone()]
+            } else {
+                Vec::new()
+            };
+        }
+        let rev = h.stage.revision();
+        let action = crate::menus::clicked(Invocation::new("motion.duplicate"), Some(&h.ctx));
+        let r = h.action(&mut tl, action);
+        assert!(r.invocations.is_empty());
+        let r = h.frame(&mut tl, vec![], Modifiers::NONE);
+        assert!(!h.ctx.text_edit_focused());
+        assert!(tl.expr_edit.is_none());
+        assert_eq!(r.invocations.len(), 2 * usize::from(selected));
+        if selected {
+            assert_eq!(r.invocations[0].id, "attr.set_expression");
+            assert_eq!(r.invocations[1].id, "layer.duplicate");
+            h.apply(&r);
+        } else {
+            assert_eq!(h.stage.revision(), rev);
+        }
+        let layers = query::comp_layers(&h.stage, &h.comp);
+        assert_eq!(layers.len(), 1 + usize::from(selected));
+        for layer in layers {
+            let spec = query::attr_spec(&h.stage, &layer, ROT).unwrap();
+            assert_eq!(spec.expression.as_ref().unwrap().source, source);
+        }
+    }
+}
+
+#[test]
 fn escape_cancels_graph_expression_but_clicking_away_commits() {
     let mut h = H::new();
     let layer = h.layer.clone();
