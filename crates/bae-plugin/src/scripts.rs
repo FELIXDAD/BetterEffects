@@ -112,7 +112,7 @@ impl ScriptPackage {
             let text = files
                 .read_text(&c.schema)
                 .map_err(|e| Diagnostic::error(&c.schema, e.to_string()))?;
-            let schema: Value = serde_json::from_str(&text)
+            let schema = bae_model::parse_json_value(&text)
                 .map_err(|e| Diagnostic::error(&c.schema, e.to_string()))?;
             if !schema.is_object() {
                 return Err(Diagnostic::error(

@@ -71,6 +71,7 @@ pub struct Create3dInstanceParams {
 
 impl Command for Create3dInstance {
     type Params = Create3dInstanceParams;
+    bae_model::read_command_params!(Create3dInstanceParams { layers });
     type Output = LayersOutput;
     const ID: &'static str = "layer.create_3d_instance";
     const TITLE: &'static str = "Create 3D Layer Instance";
