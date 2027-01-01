@@ -1560,6 +1560,9 @@ impl Workspace {
                 }
             } else {
                 self.prefs.preview_display(None);
+                let before = self.prefs.current();
+                let confirmed = matches!(&outcome, bae_ui::settings::Outcome::Ok(_))
+                    && self.settings.use_skin_layout();
                 if let bae_ui::settings::Outcome::Ok(prefs) = outcome
                     && let Err(error) = crate::shell::skin_files::save(
                         resources.get::<bae_platform::AppDirs>(),
@@ -1569,8 +1572,20 @@ impl Workspace {
                 {
                     out.push(bae_ui::panel::settings_not_saved(&error));
                 }
-                bae_ui::skin::Skin::retain_resources(&self.prefs.current());
-                bae_ui::settings::apply(&self.prefs.current());
+                let current = self.prefs.current();
+                bae_ui::skin::Skin::retain_resources(&current);
+                bae_ui::settings::apply(&current);
+                if before.str(bae_prefs::keys::SKIN) != current.str(bae_prefs::keys::SKIN) {
+                    self.workbench.end_skin_layout();
+                }
+                if confirmed
+                    && current.str(bae_prefs::keys::SKIN)
+                        == self.settings.draft().str(bae_prefs::keys::SKIN)
+                    && let Some(skin) = bae_ui::skin::selected(&current)
+                    && let Some(extra) = &skin.extension
+                {
+                    self.workbench.apply_skin_layout(&extra.layout);
+                }
                 ui.ctx().request_repaint();
             }
         }
