@@ -1566,7 +1566,7 @@ impl Shell {
                 desktop.use_file_picker(&picker);
                 // Scripts' `app.quit()`, `project.close()` and a session's menu
                 // commands: run after the script, as from the menu.
-                desktop.use_actions(move |inv| actions.send(inv));
+                desktop.use_actions(move |inv| actions.send(for_script::from_page(inv)));
             }
             self.app.insert_resource(picker);
         }
@@ -3898,6 +3898,9 @@ impl Shell {
         let Some(view) = self.view.as_ref() else {
             return;
         };
+        if let Some(panel) = drawn.refocus {
+            *host.refocus.lock().unwrap() = Some(panel);
+        }
         let pages = crate::cep::PageInfo::new(extensions, host);
         // A floating panel's page goes into its window.
         let floats = self.floats.clone();
@@ -3925,6 +3928,14 @@ impl Shell {
             &wake,
             &self.proxy,
         );
+        if !self.workspace.has_alerts() {
+            let focus = pages.host.refocus.lock().unwrap().take();
+            if let Some(panel) = focus
+                && !self.cep.refocus(&panel)
+            {
+                *pages.host.refocus.lock().unwrap() = Some(panel);
+            }
+        }
         #[cfg(windows)]
         {
             let ended = self.cep.take_ended();
@@ -4070,6 +4081,52 @@ impl Shell {
         bae_aex::effect::scripts::set_busy(drags || plays && front);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+            if let Some(query) = asked.source.strip_prefix("/*BAE*//*column:") {
+                let mut fields = query.trim_end_matches("*/").split(',');
+                let id = fields.next().and_then(|s| s.parse::<u32>().ok());
+                let slot = fields.next().and_then(|s| s.parse::<usize>().ok());
+                let change = fields.next();
+                let stage = self.document.stage();
+                let result = if let (Some(id), Some(slot @ 0..=1), Some(change @ ("0" | "1" | "?"))) =
+                    (id, slot, change)
+                    && let Some(comp) = bae_motion::query::comps(stage)
+                        .into_iter()
+                        .find(|p| stage.persistent_id(p) == i64::from(id))
+                    && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
+                {
+                    let set = (change != "?").then_some(change == "1");
+                    let value = session.lock().plugin_column(&comp, slot, set);
+                    if set.is_some() {
+                        self.workspace.show_panel("timeline");
+                        self.request_redraw();
+                    }
+                    Ok(value.map_or_else(String::new, |v| u8::from(v).to_string()))
+                } else {
+                    Err("unknown timeline or column".into())
+                };
+                return (result, self.document.stage().revision());
+            }
+            if asked.source == "/*BAE*/app.project.save()" {
+                let before = self.document.location().map(std::path::Path::to_owned);
+                let result = crate::view_state::save_for_effect(
+                    &mut self.app,
+                    &mut self.document,
+                    &mut self.workspace,
+                );
+                if result.is_ok() {
+                    self.after_file_command(true, before.as_deref());
+                    self.request_redraw();
+                }
+                return (result, self.document.stage().revision());
+            }
+            if plays
+                && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
+                && let Some(time) = session
+                    .lock()
+                    .plugin_preview(&asked.source, |p| self.document.stage().persistent_id(p))
+            {
+                return (Ok(time), self.document.stage().revision());
+            }
             let mut source = asked.source.clone();
             if let Some(step) = asked.step.as_ref().filter(|step| !step.name.is_empty()) {
                 // (It names the step the user undoes.)
@@ -4084,7 +4141,7 @@ impl Shell {
                 let group = bae_aex::effect::scripts::undo_group(plugin, step);
                 params[bae_model::UNDO_GROUP] = serde_json::json!(group);
             }
-            let (edited, report) = self.run_session_script(event_loop, params, false);
+            let (edited, report) = self.run_session_script(event_loop, params, None);
             changed |= edited;
             let stamp = self.document.stage().revision();
             let result = report.and_then(|report| match report.error {
@@ -4289,7 +4346,7 @@ impl Shell {
             "file": loaded.extension.script_path,
             "time_limit": crate::cep::EVAL_TIME_LIMIT,
         });
-        let (changed, report) = self.run_session_script(event_loop, params, true);
+        let (changed, report) = self.run_session_script(event_loop, params, Some(panel));
         if changed {
             if let Some(menu) = &mut self.menu {
                 menu.set_undo_state(self.document.undo_state());
@@ -4372,7 +4429,7 @@ impl Shell {
                 "file": path,
                 "time_limit": crate::cep::EVAL_TIME_LIMIT,
             });
-            let (_, report) = self.run_session_script(event_loop, params, true);
+            let (_, report) = self.run_session_script(event_loop, params, Some(panel));
             if let Some(error) = report.ok().and_then(said_where) {
                 let error = bae_cep::quiet::quiet(&error);
                 tracing::warn!("CEP panel {}: host script: {error}", loaded.extension.id);
@@ -4513,11 +4570,20 @@ impl Shell {
         if self.smoke.is_some() {
             return run(self, &mut NoDialogs);
         }
-        let mut pickers = dialogs::Native::new(self.view.as_ref().map(|v| v.window.clone()));
+        let owner = for_script::owner(inv);
+        #[cfg(any(target_os = "macos", windows))]
+        let parent = owner
+            .as_ref()
+            .and_then(|p| self.cep.viewport_of(p))
+            .and_then(|id| self.viewport_window(id));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let parent = None;
+        let mut pickers =
+            dialogs::Native::new(parent.or_else(|| self.view.as_ref().map(|v| v.window.clone())));
         let mut asking = files::Asking::new(&mut pickers, inv);
         let out = run(self, &mut asking);
         for alert in asking.alerts(inv) {
-            self.workspace.alert(alert);
+            self.workspace.alert_from(alert, owner.clone());
         }
         self.request_redraw();
         out
@@ -4673,7 +4739,7 @@ impl Shell {
         let closed = self.floats.borrow_mut().clear();
         #[cfg(any(target_os = "macos", windows))]
         for (id, _) in &closed {
-            self.cep.move_out(*id, &window);
+            self.cep.move_out(*id, &window, self.cep_host.as_deref());
         }
         drop(closed);
         // The accesskit adapter cannot be created again for a visible window:
@@ -5330,7 +5396,8 @@ impl Shell {
             #[cfg(any(target_os = "macos", windows))]
             if let Some(view) = &self.view {
                 for (id, _) in &closed_floats {
-                    self.cep.move_out(*id, &view.window);
+                    self.cep
+                        .move_out(*id, &view.window, self.cep_host.as_deref());
                 }
             }
             drop(closed_floats);

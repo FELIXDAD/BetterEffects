@@ -214,8 +214,7 @@ unsafe extern "C" fn flags(comp: ae::AEGP_CompH, flags: *mut ae::AEGP_CompFlags)
     }
 }
 
-/// What plug-ins set of comps' panels, which BAE does not show: the comp, whether its layers'
-/// names are shown (or their sources'), and its Modes column.
+/// Last choices for frame callbacks and hosts without a timeline service.
 static SHOWN: Mutex<Vec<(u32, [ae::A_Boolean; 2])>> = Mutex::new(Vec::new());
 
 /// Which of `comp`'s [`SHOWN`]: as in AE's new comp until a plug-in sets it.
@@ -235,7 +234,10 @@ unsafe extern "C" fn set_shown<const WHICH: usize>(
     let Some(id) = id_of(comp) else {
         return bad();
     };
-    crate::gaps::not_yet("columns of a comp's panel set");
+    let value = u8::from(to != 0);
+    if let Some(Err(_)) = super::script::run_script(&format!("/*column:{id},{WHICH},{value}*/")) {
+        return bad();
+    }
     let mut now = shown(id);
     now[WHICH] = ae::A_Boolean::from(to != 0);
     let mut all = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -244,13 +246,23 @@ unsafe extern "C" fn set_shown<const WHICH: usize>(
     ok()
 }
 
+fn column(id: u32, slot: usize) -> ae::A_Boolean {
+    if !draws()
+        && let Some(Ok(value)) = super::script::run_script(&format!("/*column:{id},{slot},?*/"))
+        && matches!(value.as_str(), "0" | "1")
+    {
+        return ae::A_Boolean::from(value == "1");
+    }
+    shown(id)[slot]
+}
+
 /// AEGP_GetShowLayerNameOrSourceName.
 unsafe extern "C" fn show_layer_names(
     comp: ae::AEGP_CompH,
     shown: *mut ae::A_Boolean,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's handle and out value.
-    unsafe { answer(comp, shown, |c| self::shown(c.id)[0]) }
+    unsafe { answer(comp, shown, |c| column(c.id, 0)) }
 }
 
 /// AEGP_GetShowBlendModes.
@@ -259,7 +271,7 @@ unsafe extern "C" fn show_blend_modes(
     shown: *mut ae::A_Boolean,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's handle and out value.
-    unsafe { answer(comp, shown, |c| self::shown(c.id)[1]) }
+    unsafe { answer(comp, shown, |c| column(c.id, 1)) }
 }
 
 /// AEGP_GetCompFramerate.
@@ -1346,6 +1358,26 @@ mod tests {
     use super::*;
     use crate::host::{Call, World};
     use bae_aex_host::ipc::{Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
+
+    #[test]
+    fn idle_columns_read_back_a_manual_change() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut service = |source: &str| match source {
+            "/*BAE*//*column:759,1,1*/" => Ok("1".into()),
+            "/*BAE*//*column:759,1,?*/" => Ok("0".into()),
+            _ => Err("unexpected column".into()),
+        };
+        super::super::script::with_idle(None, 291, &mut service, || {
+            // SAFETY: the item handle was made in this process.
+            unsafe {
+                assert_eq!(set_shown::<1>(item_handle(759).cast(), 1), ok());
+            }
+            assert_eq!(shown(759)[1], 1);
+            assert_eq!(column(759, 1), 0);
+        });
+    }
 
     fn comp() -> CompInfo {
         CompInfo {

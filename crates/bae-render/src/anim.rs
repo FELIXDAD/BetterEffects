@@ -326,10 +326,20 @@ impl AnimEvaluator {
 
     /// Render Settings ▸ Quality, Effects, Solo Switches and Guide Layers.
     pub fn set_layer_switches(&mut self, layers: LayerSwitchUse) {
-        self.layers = Some(layers);
+        self.replace_layer_switches(Some(layers));
+    }
+
+    /// Install a temporary override for a frame and return the previous override.
+    /// Restoring `None` lets the render purpose choose its defaults again.
+    pub fn replace_layer_switches(
+        &mut self,
+        layers: Option<LayerSwitchUse>,
+    ) -> Option<LayerSwitchUse> {
+        let old = std::mem::replace(&mut self.layers, layers);
         if self.only_seen {
             self.leave_out();
         }
+        old
     }
 
     /// For frames that are looked at: pre-comps nobody sees in them, and nothing uses, are left
@@ -1030,7 +1040,12 @@ impl AnimEvaluator {
             // A mask an effect is limited to (Compositing Options > Masks) does not mask,
             // even with the effect switched off (AE 26.2.1).
             let limits = |m: &bae_anim::EvaluatedMask| {
-                l.effects.iter().any(|e| e.mask.as_ref() == Some(&m.path))
+                l.effects.iter().any(|e| {
+                    e.mask.as_ref() == Some(&m.path)
+                        || e.additional_masks
+                            .as_deref()
+                            .is_some_and(|more| more.contains(&m.path))
+                })
             };
             let render_mask = |m: &bae_anim::EvaluatedMask| RenderMask {
                 path: m.path.clone(),
@@ -1056,18 +1071,28 @@ impl AnimEvaluator {
                     mask
                 })
                 .collect();
-            out.effect_limits = l
-                .effects
-                .iter()
-                .filter_map(|e| {
-                    let mask = l.masks.iter().find(|m| Some(&m.path) == e.mask.as_ref());
-                    (mask.is_some() || e.opacity < 1.0).then(|| EffectLimit {
-                        effect: e.path.clone(),
-                        mask: mask.map(render_mask),
-                        opacity: e.opacity as f32,
-                    })
-                })
-                .collect();
+            // Keep each effect's references contiguous, in the order chosen
+            // by the user. Apply its opacity once, after combining coverage.
+            for e in &l.effects {
+                let limit = |mask| EffectLimit {
+                    effect: e.path.clone(),
+                    mask,
+                    opacity: e.opacity as f32,
+                };
+                let before = out.effect_limits.len();
+                for path in e
+                    .mask
+                    .iter()
+                    .chain(e.additional_masks.as_deref().unwrap_or_default())
+                {
+                    if let Some(mask) = l.masks.iter().find(|m| m.path == *path) {
+                        out.effect_limits.push(limit(Some(render_mask(mask))));
+                    }
+                }
+                if before == out.effect_limits.len() && e.opacity < 1.0 {
+                    out.effect_limits.push(limit(None));
+                }
+            }
             out.layer_styles =
                 l.layer_styles
                     .as_ref()

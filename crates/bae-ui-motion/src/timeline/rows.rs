@@ -221,7 +221,7 @@ impl TimelinePanel {
                     }
                 } else {
                     p.rect_filled(rect, 0.0, bg);
-                    super::no_comp::ground(p, graph, first, last);
+                    super::no_comp::ground(p, graph, first, last, color::TIMELINE_BG);
                 }
             }
             if !matches!(row.kind, RowKind::Waveform { line } if line + 1 < WAVEFORM_ROWS) {
@@ -1103,8 +1103,9 @@ impl TimelinePanel {
                         .starts_with(&format!("{layer}/{}/", query::CONTENTS))
                 });
                 let style = id.contains("#styles");
+                let tracker = !id.contains('#') && crate::tracker::tracker_row(stage, id).is_some();
                 if name.secondary_clicked()
-                    && (mask || shape_item || style)
+                    && (mask || shape_item || style || tracker)
                     && !session.lock().selected_groups.contains(id)
                 {
                     let mut s = session.lock();
@@ -1115,7 +1116,7 @@ impl TimelinePanel {
                     s.sync_effects_from_groups();
                 }
                 if query::locked_layer_of(stage, layer).is_none() && !mask_locked {
-                    if mask {
+                    if mask || tracker {
                         let mut chosen = None;
                         crate::common::context_menu(&name, &mut |ui| {
                             chosen = crate::context_menu::show(

@@ -4075,6 +4075,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         })
         .collect();
     if id == ids::DELETE && keys.is_empty() {
+        content.extend(s.selected_groups.iter().filter_map(|row| {
+            let path = crate::tracker::tracker_row(stage, row)?;
+            let layer = query::owning_layer(stage, &path)?;
+            layers.contains(&layer).then_some(path)
+        }));
         // Clear on a container removes its children. The container itself
         // need not have a prim, and can be selected alongside a child.
         for layer in &layers {
@@ -4312,7 +4317,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         ids::DELETE if keys.is_empty() && !content.is_empty() => {
             cx.invoke_with("content.delete", json!({ "prims": content }));
-            s.selected_groups.clear();
+            // Keep the hidden tracker row selected for Undo. A second Delete
+            // must not remove its layer while the row is absent.
+            s.selected_groups
+                .retain(|row| content.iter().any(|p| p.as_str() == row));
         }
         ids::PASTE if !s.content_clipboard.is_empty() => {
             // After the selected group, else into each selected layer's

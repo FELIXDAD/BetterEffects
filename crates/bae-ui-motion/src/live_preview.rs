@@ -27,14 +27,31 @@ pub(crate) struct LiveScene {
     pub effects: Option<PreviewEffects>,
 }
 
+/// A panel view has no effect on a camera layer. A drag of a project
+/// camera also changes the matrix reported to effects in this preview.
+#[derive(Clone, PartialEq)]
+pub(crate) struct PreviewCamera {
+    pub camera: bae_render::Camera,
+    pub layer: Option<PrimPath>,
+}
+
+impl PreviewCamera {
+    pub fn view(camera: bae_render::Camera) -> Self {
+        Self {
+            camera,
+            layer: None,
+        }
+    }
+}
+
 /// One frame to render: the comp evaluated with the dragged value (this
 /// thread converts it for the renderer, so the UI thread never does).
 pub(crate) struct LiveJob {
     pub scene: Arc<LiveScene>,
     /// Shared with the viewer that evaluated it (no copy per edit).
     pub comp: Arc<bae_anim::EvaluatedComp>,
-    /// A 3D view other than Active Camera.
-    pub camera: Option<bae_render::Camera>,
+    /// A panel view or a camera being dragged.
+    pub camera: Option<PreviewCamera>,
     /// The dragged values (effects reading other frames and motion-blur
     /// samples evaluate them too).
     pub overrides: Vec<bae_anim::AttrOverride>,
@@ -332,7 +349,7 @@ fn worker(
             .set_overrides(std::mem::take(&mut job.overrides));
         bae_render::CompEvaluator::set_image_samples(&mut engine.anim, job.samples.clone());
         let rc = match engine.anim.convert(&stage, &job.comp, 0) {
-            Ok(rc) => with_camera(rc, job.camera),
+            Ok(rc) => with_camera(rc, job.camera.as_ref()),
             Err(e) => {
                 tracing::warn!("live preview: {e}");
                 continue;
@@ -554,10 +571,16 @@ fn prepare(
     true
 }
 
-/// `rc` seen through `camera` (a 3D view other than Active Camera; the
-/// output never changes).
-pub(crate) fn with_camera(mut rc: RenderComp, camera: Option<bae_render::Camera>) -> RenderComp {
-    if let Some(camera) = camera {
+/// Only change the converted frame, never the project or the shared evaluation.
+pub(crate) fn with_camera(mut rc: RenderComp, preview: Option<&PreviewCamera>) -> RenderComp {
+    if let Some(preview) = preview {
+        let camera = preview.camera;
+        // Use the path: collapsing precomps can change the layer indices.
+        if let Some(path) = &preview.layer
+            && let Some(l) = rc.layers.iter_mut().find(|l| &l.path == path)
+        {
+            l.world_3d = Some(camera.world);
+        }
         rc.camera = Some(camera);
         if let Some(blur) = &mut rc.motion_blur {
             let blur = std::sync::Arc::make_mut(blur);

@@ -1,11 +1,12 @@
 //! Interactive selectors run on the main thread of a dedicated runner.
 
 use super::*;
-use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ParamUi};
+use bae_aex_host::ipc::{Dialog, DialogAction, DialogResult, ItemView, ParamUi};
 use bae_aex_host::ui::Rgba;
 use bae_model::Value;
 
-pub type Frames = Box<dyn FnMut(LayerTime, u32) -> Option<([u32; 2], Vec<u8>)> + Send>;
+pub type Frames =
+    Box<dyn FnMut(LayerTime, u32, Option<ItemView>) -> Option<([u32; 2], Vec<u8>)> + Send>;
 
 /// See `bae_aex_host::ipc::PickColor`.
 pub type Pick = Box<dyn FnMut(&str, Rgba) -> Option<Rgba> + Send>;
@@ -22,7 +23,7 @@ impl Asks {
     /// For a question no pixels and no windows belong to.
     pub fn none() -> Self {
         Asks {
-            frames: Box::new(|_, _| None),
+            frames: Box::new(|_, _, _| None),
             pick: Box::new(|_, _| None),
         }
     }
@@ -31,6 +32,8 @@ impl Asks {
 /// Native editors may request frames on worker threads. Each checkout owns
 /// its pixels until check-in, even when multiple images are held at once.
 pub(crate) struct Session {
+    /// Only DO_DIALOG and USER_CHANGED_PARAM can request layer parameters here.
+    pub(super) layer_checkouts: bool,
     controls: bae_aex_host::ipc::ParamControls,
     /// Actual, possibly interpolated data before an editor takes control.
     original: std::collections::BTreeMap<usize, Vec<u8>>,
@@ -49,6 +52,7 @@ impl Session {
             controls: Default::default(),
             original: Default::default(),
             streamed: Default::default(),
+            layer_checkouts: false,
             frames: std::sync::Mutex::new(asks.frames),
             pick: std::sync::Mutex::new(asks.pick),
             pointer: ae::PF_Point { h: 0, v: 0 },
@@ -57,18 +61,33 @@ impl Session {
     }
 
     pub(crate) fn pixels(&self, time: LayerTime, scale: u32) -> Option<([u32; 2], Vec<u8>)> {
-        let (size, bytes) = self.frames.lock().ok()?(time, scale)?;
+        self.preview(time, scale, None)
+    }
+
+    pub(crate) fn preview(
+        &self,
+        time: LayerTime,
+        scale: u32,
+        item: Option<ItemView>,
+    ) -> Option<([u32; 2], Vec<u8>)> {
+        let (size, bytes) = self.frames.lock().ok()?(time, scale, item)?;
         let [w, h] = size;
         let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
         (len > 0 && len == bytes.len()).then_some((size, bytes))
     }
 
-    pub(super) fn checkout(&self, layer: LayerInfo, at: LayerTime) -> Option<ae::PF_LayerDef> {
+    pub(super) fn checkout(
+        &self,
+        param: u32,
+        layer: LayerInfo,
+        at: LayerTime,
+    ) -> Option<ae::PF_LayerDef> {
         let comp_time = LayerTime {
             time: ((layer.start + at.seconds() * layer.stretch) * f64::from(at.scale)).round() as _,
             ..at
         };
-        let ([width, height], packed) = self.pixels(comp_time, 1)?;
+        let ([width, height], packed) =
+            self.preview(comp_time, 1, (param != 0).then_some(ItemView::Layer(param)))?;
         let mut pixels = vec![0; Depth::Eight.world_bytes(width, height)];
         let rows = pixels.chunks_exact_mut(Depth::Eight.row_bytes(width));
         for (to, from) in rows.zip(packed.chunks_exact(width as usize * 4)) {
@@ -521,6 +540,7 @@ impl Module {
         let mut rerender = false;
         let interaction = events::During::begin();
         if let Some((cmd, name, mut extra)) = command {
+            call.dialog.as_mut().unwrap().layer_checkouts = true;
             let extra = match cmd {
                 ae::PF_Cmd_DO_DIALOG => std::ptr::null_mut(),
                 _ => (&raw mut extra).cast(),
@@ -559,6 +579,7 @@ impl Module {
                 }
                 result => result?,
             };
+            call.dialog.as_mut().unwrap().layer_checkouts = false;
             rerender = out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0;
             result.message = c_text(&out.return_msg);
             result.is_error = out.out_flags as u32 & ae::PF_OutFlag_DISPLAY_ERROR_MESSAGE as u32
@@ -726,6 +747,90 @@ pub(super) mod tests {
     use bae_aex_host::ipc::Kept;
     use std::sync::atomic::AtomicUsize;
 
+    unsafe extern "C" fn texture_editor(
+        cmd: ae::PF_Cmd,
+        input: *mut ae::PF_InData,
+        output: *mut ae::PF_OutData,
+        _: ae::PF_ParamList,
+        _: *mut ae::PF_LayerDef,
+        _: *mut c_void,
+    ) -> ae::PF_Err {
+        // SAFETY: the test host supplies each command's arguments. Both worlds
+        // must stay readable until their respective check-ins.
+        unsafe {
+            let (i, o) = (&mut *input, &mut *output);
+            match cmd as u32 {
+                c if c == ae::PF_Cmd_GLOBAL_SETUP as u32 => {
+                    o.out_flags = ae::PF_OutFlag_I_DO_DIALOG as _;
+                }
+                c if c == ae::PF_Cmd_PARAMS_SETUP as u32 => {
+                    for id in [17, 93] {
+                        let mut def: ae::PF_ParamDef = std::mem::zeroed();
+                        def.uu.id = id;
+                        def.param_type = ae::PF_Param_LAYER;
+                        def.flags = ae::PF_ParamFlag_SUPERVISE as _;
+                        i.inter.add_param.unwrap()(i.effect_ref, -1, &mut def);
+                    }
+                    o.num_params = 3;
+                }
+                c if c == ae::PF_Cmd_DO_DIALOG as u32
+                    || c == ae::PF_Cmd_USER_CHANGED_PARAM as u32 =>
+                {
+                    let mut defs: [ae::PF_ParamDef; 3] = std::mem::zeroed();
+                    for (n, def) in defs.iter_mut().enumerate() {
+                        let err =
+                            i.inter.checkout_param.unwrap()(i.effect_ref, n as _, 3, 1, 30, def);
+                        if err != 0 {
+                            return err;
+                        }
+                    }
+                    let [own, empty, texture] = defs.map(|d| d.u.ld);
+                    let correct = empty.data.is_null()
+                        && !own.data.is_null()
+                        && !texture.data.is_null()
+                        && (own.width, texture.width) == (1, 2)
+                        && *own.data.cast::<u8>().add(1) == 11
+                        && *texture.data.cast::<u8>().add(5) == 72;
+                    o.return_msg[0] = if correct { b'Y' } else { b'N' } as _;
+                    for def in &mut defs {
+                        i.inter.checkin_param.unwrap()(i.effect_ref, def);
+                    }
+                }
+                _ => {}
+            }
+        }
+        0
+    }
+
+    #[test]
+    fn an_editor_can_hold_the_input_and_a_selected_texture_at_the_same_time() {
+        let module = set_up("TextureEditor", texture_editor);
+        for action in [DialogAction::Options, DialogAction::Changed(2)] {
+            let mut question = dialog(action, vec![ParamValue::Layer(0), ParamValue::Layer(7)]);
+            question.layer.start = 1.0;
+            question.layer.stretch = 2.0;
+            let asks = Asks {
+                frames: Box::new(|at, scale, view| match (view, at.time, at.scale, scale) {
+                    (None, 36, 30, 1) => Some(([1, 1], vec![255, 11, 0, 0])),
+                    (Some(ItemView::Layer(2)), 36, 30, 1) => {
+                        Some(([2, 1], vec![255, 0, 0, 0, 255, 72, 0, 0]))
+                    }
+                    _ => None,
+                }),
+                ..Asks::none()
+            };
+            let done = module.answer(question, asks).unwrap();
+            assert_eq!(done.message, "Y");
+        }
+    }
+
+    // AGAIN belongs to the whole runner. Keep each mock's request and the
+    // matching read together even when the test harness runs dialogs in parallel.
+    pub(in crate::host) fn rerender_requests() -> std::sync::MutexGuard<'static, ()> {
+        static REQUESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        REQUESTS.lock().unwrap()
+    }
+
     /// The effect `entry` as if it were a plug-in's.
     pub(in crate::host) fn set_up(name: &str, entry: EntryPoint) -> Module {
         static NUMBER: AtomicUsize = AtomicUsize::new(0);
@@ -776,6 +881,29 @@ pub(super) mod tests {
             comp: Vec::new(),
             context: FrameContext::default(),
         }
+    }
+
+    #[test]
+    fn global_setup_reports_the_running_effect_version() {
+        unsafe extern "C" fn report(
+            cmd: ae::PF_Cmd,
+            _: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            _: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            _: *mut c_void,
+        ) -> ae::PF_Err {
+            if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+                // SAFETY: the host supplies the output for this command.
+                unsafe { (*output).my_version = (2 << 26) | (3 << 19) | (4 << 15) | 9 };
+            }
+            0
+        }
+        let module = set_up("Reported", report);
+        let v = module.descriptor.version;
+        assert_eq!((v.major, v.minor, v.build), (19, 4, 9));
+        let silent = set_up("Silent", presets);
+        assert_eq!(silent.descriptor.version.major, 1);
     }
 
     /// An effect with a preset menu (1, watched) that sets slider 2 to ten times
@@ -890,10 +1018,12 @@ pub(super) mod tests {
                 .unwrap()
                 .info
         };
+        let _requests = rerender_requests();
         let one = ask(DialogAction::Changed(1), 1, 0.0).unwrap();
         assert_eq!(one.lines, ["One", "Two"]);
         assert_eq!(one.color, Some([12, 24, 36, 255]));
         let two = ask(DialogAction::Changed(1), 2, 0.0).unwrap();
+        assert!(wants_frames_again());
         assert_eq!(two.lines, ["One", "One Two", "Two Three!"]);
         assert_eq!(two.color, one.color);
         let updated = ask(DialogAction::Update, 1, 1.0).unwrap();
@@ -924,6 +1054,7 @@ pub(super) mod tests {
             let controls = r.controls.iter();
             controls.map(|(i, u)| (*i, u.hidden)).collect::<Vec<_>>()
         };
+        let _requests = rerender_requests();
         let first = ask(DialogAction::Changed(1), 1, Default::default()).unwrap();
         assert_eq!(first.values, [(2, Value::Float(10.0))]);
         assert_eq!(hidden(&first), [(3, true)]);

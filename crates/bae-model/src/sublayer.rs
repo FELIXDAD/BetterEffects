@@ -540,6 +540,17 @@ impl Sublayer {
         Ok(layer)
     }
 
+    /// Hand the decoded entry to Loro instead of copying it on import.
+    pub(crate) fn from_owned_snapshot(id: SublayerId, bytes: Vec<u8>) -> Result<Self> {
+        let bytes = loro::bytes::Bytes::from(bytes);
+        let Ok(doc) = LoroDoc::from_snapshot_bytes(bytes.clone()) else {
+            // Some project writers put a full update stream here instead.
+            return Self::from_snapshot(id, &bytes);
+        };
+        drop(bytes);
+        Ok(Self::from_baseline(id, doc))
+    }
+
     /// Materialize a read-only revision. Loro cannot fork a shallow log,
     /// but can export its state at any retained frontier, preserving tree IDs.
     pub fn read_at(id: SublayerId, doc: &LoroDoc, at: loro::Frontiers) -> Result<Self> {

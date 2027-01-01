@@ -1448,6 +1448,55 @@ mod tests {
     }
 
     #[test]
+    fn disk_frame_content_tracks_the_installed_effect_build() {
+        struct Installed(bae_model::EffectDef);
+        impl crate::Effect for Installed {
+            fn def(&self) -> &bae_model::EffectDef {
+                &self.0
+            }
+
+            fn render(
+                &self,
+                _: &mut crate::EncodeContext<'_>,
+                _: &crate::EffectParams<'_>,
+                _: &crate::GpuImage,
+                _: crate::IRect,
+            ) -> Result<crate::GpuImage, crate::RenderError> {
+                unreachable!("only the disk frame key is requested")
+            }
+        }
+        let mut comp = RenderComp::new(p("/comps/main"), 8, 8);
+        let mut layer = solid("/comps/main/layers/test", [0.; 4]);
+        layer.effects.push(RenderEffect {
+            path: p("/comps/main/layers/test/fx"),
+            effect: "Test".into(),
+            enabled: true,
+            params: vec![],
+        });
+        comp.layers.push(layer);
+        let hash = |version: &str| {
+            let mut effects = crate::EffectLibrary::new();
+            effects.register(Arc::new(Installed(bae_model::EffectDef {
+                match_name: "Test".into(),
+                name: "Test".into(),
+                category: String::new(),
+                plugin: Some(bae_model::PluginRef {
+                    id: "test".into(),
+                    version: version.into(),
+                }),
+                params: vec![],
+                thread_safe: false,
+                gpu: false,
+            })));
+            let mut state = FxHasher::default();
+            comp.hash_content(&mut state, Some(&effects));
+            state.finish()
+        };
+        assert_eq!(hash("1.0.0+1"), hash("1.0.0+1"));
+        assert_ne!(hash("1.0.0+1"), hash("1.0.0+2"));
+    }
+
+    #[test]
     fn hashes_track_relevant_changes() {
         let mut comp = RenderComp::new(p("/comps/main"), 1920, 1080);
         comp.layers

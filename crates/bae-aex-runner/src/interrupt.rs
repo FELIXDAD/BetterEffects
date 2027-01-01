@@ -10,12 +10,23 @@ thread_local! {
     static LOCAL: Cell<*const AtomicU8> = const { Cell::new(std::ptr::null()) };
 }
 static SHARED: AtomicPtr<AtomicU8> = AtomicPtr::new(std::ptr::null_mut());
+// An export has no cancellation byte. Its workers must not fall through
+// to the enclosing command's progress window.
+static EXPORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static WORKERS: Mutex<()> = Mutex::new(());
 
 /// Make the last byte of a frame mapping visible only while it is in use.
 /// A runner handles one request at a time.
 pub fn during<T>(signal: Option<&mut u8>, render: impl FnOnce() -> T) -> T {
     let Some(signal) = signal else {
+        struct Export;
+        impl Drop for Export {
+            fn drop(&mut self) {
+                EXPORT.store(false, Ordering::Release);
+            }
+        }
+        EXPORT.store(true, Ordering::Release);
+        let _export = Export;
         return render();
     };
     struct Reset;
@@ -42,7 +53,11 @@ pub(crate) fn abort() -> i32 {
     } else {
         // No signal during exports or outside a frame. Avoid taking a lock.
         if SHARED.load(Ordering::Acquire).is_null() {
-            return 0;
+            return if EXPORT.load(Ordering::Acquire) {
+                0
+            } else {
+                crate::aegp::dialogs::abort()
+            };
         }
         let _guard = WORKERS.lock().unwrap_or_else(PoisonError::into_inner);
         let pointer = SHARED.load(Ordering::Acquire);

@@ -380,3 +380,75 @@ fn a_dragged_number_is_known_as_one_when_it_is_let_go() {
     h.frame(Vec::new(), Modifiers::NONE);
     assert!(h.session().lock().scrub.is_none(), "given up");
 }
+
+#[test]
+fn a_rotation_drag_in_another_window_reaches_the_viewer_before_release() {
+    use egui::ViewportId;
+    let root = ViewportId::ROOT;
+    let other = ViewportId::from_hash_of("floating");
+    for (editor, viewer) in [(root, other), (other, root)] {
+        let mut h = H::new();
+        h.ctx.set_embed_viewports(false);
+        let layer = h.solid([100., 60.], [320., 180.]);
+        h.run(
+            "attr.set",
+            json!({"path":layer,"attr":"three_d","value":{"type":"bool","value":true}}),
+        );
+        let input = |viewport_id, events| RawInput {
+            viewport_id,
+            viewports: [(root, Default::default()), (other, Default::default())]
+                .into_iter()
+                .collect(),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 600.))),
+            events,
+            ..Default::default()
+        };
+        let pos = pos2(100., 20.);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let session = h.session();
+        session.lock().scrub = Some(crate::session::Scrub {
+            auto_key: false,
+            path: layer.clone(),
+            attr: "transform:rotation_y".into(),
+            value: Value::Float(55.),
+            peers: Vec::new(),
+            time: bae_model::Time::ZERO,
+            committed: None,
+        });
+        let mut frame = |events| {
+            let mut out = h.ctx.run_ui(input(editor, events), |_| {});
+            out.textures_delta.clear();
+            let id = PanelId::new("composition");
+            let mut out = h.ctx.run_ui(input(viewer, vec![]), |ui| {
+                let mut requests = PanelRequests::default();
+                let mut cx = PanelContext::new(
+                    &id,
+                    "Composition",
+                    &h.stage,
+                    &h.author,
+                    &h.resources,
+                    &mut requests,
+                );
+                h.viewer.ui(ui, &mut cx);
+            });
+            out.textures_delta.clear();
+            h.viewer
+                .last_comp
+                .as_ref()
+                .unwrap()
+                .layer(&layer)
+                .unwrap()
+                .transform
+                .rotation
+                .y
+        };
+        assert_eq!(frame(vec![Event::PointerMoved(pos), button(true)]), 55.);
+        assert_eq!(frame(vec![button(false)]), 55.);
+        assert_eq!(frame(vec![]), 0., "the cancelled preview is gone");
+    }
+}

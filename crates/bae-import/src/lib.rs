@@ -246,7 +246,10 @@ pub fn probe_file(
         if !seen.insert(path.to_path_buf()) {
             return;
         }
-        let text = std::fs::read(path).map(|b| String::from_utf8_lossy(&b).into_owned());
+        let text = std::fs::read(path).map(|b| match format {
+            bae_model::data::DataFormat::Csv => bae_model::data::decode_csv(b),
+            _ => String::from_utf8_lossy(&b).into_owned(),
+        });
         let parsed = text
             .as_ref()
             .ok()
@@ -721,6 +724,30 @@ pub fn footage_label(p: &Preferences, kind: bae_media::MediaKind) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gbk_csv_and_unicode_tables_read_the_same_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("scores.CSV");
+        let text = "名称,Value\r\n中文,42\r\n";
+        let wide = |unit: fn(u16) -> [u8; 2]| {
+            std::iter::once(0xfeff)
+                .chain(text.encode_utf16())
+                .flat_map(unit)
+                .collect::<Vec<_>>()
+        };
+        for bytes in [
+            b"\xc3\xfb\xb3\xc6,Value\r\n\xd6\xd0\xce\xc4,42\r\n".to_vec(),
+            text.as_bytes().to_vec(),
+            format!("\u{feff}{text}").into_bytes(),
+            wide(u16::to_le_bytes),
+            wide(u16::to_be_bytes),
+        ] {
+            std::fs::write(&file, bytes).unwrap();
+            let table = footage(&file, false, false, None).unwrap();
+            assert_eq!(table.attrs[bae_model::data::SOURCE].as_str(), Some(text));
+        }
+    }
 
     #[cfg(windows)]
     #[test]

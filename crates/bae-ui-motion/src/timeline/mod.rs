@@ -62,8 +62,8 @@ use crate::reveal::group_ids;
 use crate::session::moves::moved_id;
 use crate::session::{Reveal, Session, SharedSession};
 
-pub(crate) use columns::Column;
 use columns::{Cols, Columns};
+pub(crate) use columns::{Column, PluginColumns};
 pub(crate) use dialogs::{InterpolationDialog, KeyDialog, SequenceDialog, VelocityDialog};
 pub(crate) use keys::{click_conversion, clicked_set};
 pub(crate) use markers::MarkerDialog;
@@ -1922,7 +1922,18 @@ impl Panel for TimelinePanel {
             .resources
             .get::<std::sync::Arc<bae_media::conform::ConformedAudio>>()
             .cloned();
-        let front = std::mem::take(&mut common::session(cx.resources).lock().timeline_front);
+        let session = common::session(cx.resources);
+        let (front, track_columns) = {
+            let mut s = session.lock();
+            if let Some(mut pending) = s.plugin_columns.take() {
+                pending.activate(s.active_comp.as_ref(), &mut self.columns);
+                s.plugin_columns = Some(pending);
+            }
+            (
+                std::mem::take(&mut s.timeline_front),
+                s.plugin_columns.is_some(),
+            )
+        };
         let before = cx.focused_panel.map(|p| p.kind());
         if front && before.is_some_and(|p| crate::item_keys::WITHOUT_LAYERS.contains(&p)) {
             cx.open_panel("timeline");
@@ -1948,10 +1959,13 @@ impl Panel for TimelinePanel {
                     let cols = self.columns.layout(&child, rect, cx.stage);
                     self.contents(&mut child, cx, &cols);
                 });
-            return;
+        } else {
+            let cols = self.columns.layout(ui, full, cx.stage);
+            self.contents(ui, cx, &cols);
         }
-        let cols = self.columns.layout(ui, full, cx.stage);
-        self.contents(ui, cx, &cols);
+        if track_columns && let Some(pending) = session.lock().plugin_columns.as_mut() {
+            pending.remember(&self.columns);
+        }
     }
 }
 
@@ -2251,10 +2265,15 @@ impl TimelinePanel {
         let outline = body.with_max_x(full.left() + cols.viewport - 3.0);
         self.empty_places(ui, cx, &session, &info, outline, graph_body);
 
-        if !self.graph_mode {
+        let cell_colors = if self.graph_mode {
+            None
+        } else {
+            let colors = axis.cell_colors(&info);
+            let fill = colors.map_or(color::TIMELINE_BG, |c| c[0]);
             let [first, last] = [Time::ZERO, info.duration].map(|t| axis.x(t));
-            no_comp::ground(ui.painter(), graph_body, first, last);
-        }
+            no_comp::ground(ui.painter(), graph_body, first, last, fill);
+            colors
+        };
 
         // Row widgets accept other drag types. Capture the project item before a
         // row consumes the released payload; the stack position comes from row layout.
@@ -2373,12 +2392,10 @@ impl TimelinePanel {
             let mut clip = ui.clip_rect();
             clip.max.x = clip.max.x.min(graph_left - LINE);
             outline.set_clip_rect(clip);
-            let current = if self.graph_mode {
-                None
-            } else {
+            let current = cell_colors.map(|colors| {
                 let bottom = ui.next_widget_position().y + range.len() as f32 * row_h;
-                axis.cells(ui.painter(), &info, graph_body, bottom, indicator)
-            };
+                axis.cells(ui.painter(), &info, graph_body, bottom, indicator, colors)
+            });
             let visible_end = range.end;
             for i in range {
                 let row = &rows[i];

@@ -329,7 +329,6 @@ pub(super) fn layers_at<'a>(
 ) -> impl Iterator<Item = PrimPath> + 'a {
     let outer = Affine::new(DMat4::IDENTITY);
     visible_layers(comp)
-        .filter(|l| !l.switches.guide || l.kind == bae_model::LayerKind::Null || eye_layer(l))
         .filter(move |l| {
             render::bounds_quad(l, view, &outer).is_some_and(|q| render::quad_contains(&q, pos))
                 || eye_near(l, view, pos)
@@ -750,6 +749,7 @@ fn snap_reach(on: bool, view: &View) -> Option<f64> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn frame(
     state: &mut SelectState,
+    deferred: Option<(Pos2, bae_aex::effect::drawn::Modifiers)>,
     ui: &Ui,
     resp: &Response,
     cx: &mut PanelContext<'_>,
@@ -778,6 +778,9 @@ pub(super) fn frame(
             i.pointer.primary_down(),
             i.pointer.primary_pressed(),
         )
+    });
+    let (shift, command, alt) = deferred.map_or((shift, command, alt), |(_, m)| {
+        (m.shift, m.command, m.option)
     });
     let alone = state.masks_of.is_some();
     let selected = match &state.masks_of {
@@ -1109,9 +1112,9 @@ pub(super) fn frame(
         }
     };
 
-    if pressed
-        && resp.hovered()
-        && let Some(pos) = hover
+    if let Some(pos) = deferred
+        .map(|(at, _)| at)
+        .or_else(|| hover.filter(|_| pressed && resp.hovered()))
     {
         let on_box = match state.free.as_mut() {
             Some(f) => f.press(view, pos),
@@ -1287,7 +1290,8 @@ pub(super) fn frame(
     }
 
     // Drags start.
-    if resp.drag_started_by(PointerButton::Primary)
+    if (resp.drag_started_by(PointerButton::Primary)
+        || (deferred.is_some() && resp.dragged_by(PointerButton::Primary)))
         && let Some((press, origin)) = state.press.clone()
     {
         let at = view.to_comp(origin);

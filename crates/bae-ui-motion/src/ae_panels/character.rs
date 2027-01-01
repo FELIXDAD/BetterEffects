@@ -543,51 +543,14 @@ impl Panel for CharacterPanel {
                 change["stroke_width"] = json!(v);
             }
             at_x(ui, 94.0);
-            // The layer's Fill & Stroke when it is not Per Character Palette,
-            // else the characters' own order.
-            let layer_order = layers.first().map_or(FillAndStroke::PerCharacter, |l| {
-                query::attr_spec(cx.stage, l, bae_motion::text::FILL_AND_STROKE)
-                    .and_then(|s| s.value.as_ref()?.as_str())
-                    .map_or(FillAndStroke::PerCharacter, FillAndStroke::from_token)
-            });
-            let per_character = selected.character(|s| s.stroke_over_fill);
-            let shown = match (layer_order, per_character) {
-                (FillAndStroke::AllFillsOverAllStrokes, _) => tr("All Fills Over All Strokes"),
-                (FillAndStroke::AllStrokesOverAllFills, _) => tr("All Strokes Over All Fills"),
-                (_, Some(true)) => tr("Stroke Over Fill"),
-                (_, Some(false)) => tr("Fill Over Stroke"),
-                (_, None) => "",
-            };
-            let resp = combo_sized(ui, shown, vec2(RIGHT - 94.0, 19.0), tr("Stroke"));
-            bae_ui::native_menu::show_popup(
-                egui::Popup::menu(&resp).id(id.with("stroke_order")),
-                &mut |ui| {
-                    // The first two are the characters' order (the layer back
-                    // to Per Character Palette), the last two the layer's.
-                    for (label, over, order) in [
-                        ("Fill Over Stroke", Some(false), FillAndStroke::PerCharacter),
-                        ("Stroke Over Fill", Some(true), FillAndStroke::PerCharacter),
-                        (
-                            "All Fills Over All Strokes",
-                            None,
-                            FillAndStroke::AllFillsOverAllStrokes,
-                        ),
-                        (
-                            "All Strokes Over All Fills",
-                            None,
-                            FillAndStroke::AllStrokesOverAllFills,
-                        ),
-                    ] {
-                        let current =
-                            layer_order == order && (over.is_none() || per_character == over);
-                        if ui.selectable_label(current, tr(label)).clicked() {
-                            if let Some(over) = over {
-                                change["stroke_over_fill"] = json!(over);
-                            }
-                            change["fill_and_stroke"] = json!(order);
-                        }
-                    }
-                },
+            stroke_order(
+                ui,
+                cx.stage,
+                &about,
+                id,
+                RIGHT - 94.0,
+                tr("Stroke"),
+                &mut change,
             );
         });
         ui.add_space(4.0);
@@ -930,12 +893,13 @@ pub(crate) enum Gesture {
 pub(crate) fn style_menu(
     resp: &egui::Response,
     id: Id,
-    cx: &PanelContext<'_>,
+    cx: &mut PanelContext<'_>,
     faces: &[bae_text::FontFace],
     current: &str,
     family: &str,
     change: &mut Json,
 ) {
+    let mut hovered = None;
     egui::Popup::menu(resp).id(id).show(|ui| {
         // Measure only while open, with the popup's own button font and padding.
         // Set both bounds so switching to a shorter family can shrink the same popup.
@@ -958,6 +922,9 @@ pub(crate) fn style_menu(
             for (face, name) in faces.iter().zip(&names) {
                 let response = ui.selectable_label(name == current, name);
                 bae_ui::a11y::value_source(&response, bae_ui::a11y::VERBATIM_VALUE);
+                if response.hovered() {
+                    hovered = Some(face.postscript_name.as_str());
+                }
                 if response.clicked() {
                     change["font"] = json!(face.postscript_name);
                     crate::dialogs::project_fonts::selected(cx.resources, family);
@@ -965,6 +932,16 @@ pub(crate) fn style_menu(
             }
         });
     });
+    let ctx = &resp.ctx;
+    let key = id.with("preview");
+    let mut previous = ctx.data_mut(|d| d.remove_temp::<String>(key));
+    if !egui::Popup::is_id_open(ctx, id) {
+        hovered = None;
+    }
+    font_menu::preview_face(ctx, cx, &mut previous, hovered);
+    if let Some(font) = previous {
+        ctx.data_mut(|d| d.insert_temp(key, font));
+    }
 }
 
 /// A hot number: while dragged its value is previewed (`Gesture::Live`), it
@@ -1203,6 +1180,69 @@ pub(crate) fn combo(ui: &mut Ui, current: &str, width: f32, label: &str) -> egui
     combo_sized(ui, current, vec2(width, 22.0), label)
 }
 
+/// Character and Properties share the order of the four text painting modes.
+pub(crate) fn stroke_order(
+    ui: &mut Ui,
+    stage: &Stage,
+    selection: &super::text_menu::Selection,
+    id: Id,
+    width: f32,
+    label: &str,
+    change: &mut Json,
+) {
+    // The layer's Fill & Stroke when it is not Per Character Palette,
+    // else the characters' own order.
+    let layer_order = selection
+        .layers
+        .first()
+        .map_or(FillAndStroke::PerCharacter, |l| {
+            query::attr_spec(stage, l, bae_motion::text::FILL_AND_STROKE)
+                .and_then(|s| s.value.as_ref()?.as_str())
+                .map_or(FillAndStroke::PerCharacter, FillAndStroke::from_token)
+        });
+    let per_character = selection.styles().character(|s| s.stroke_over_fill);
+    let shown = match (layer_order, per_character) {
+        (FillAndStroke::AllFillsOverAllStrokes, _) => tr("All Fills Over All Strokes"),
+        (FillAndStroke::AllStrokesOverAllFills, _) => tr("All Strokes Over All Fills"),
+        (_, Some(true)) => tr("Stroke Over Fill"),
+        (_, Some(false)) => tr("Fill Over Stroke"),
+        (_, None) => "",
+    };
+    let resp = combo_sized(ui, shown, vec2(width, 19.0), label);
+    bae_ui::native_menu::show_popup(
+        egui::Popup::menu(&resp).id(id.with("stroke_order")),
+        &mut |ui| {
+            // The first two are the characters' order (the layer back
+            // to Per Character Palette), the last two the layer's.
+            for (label, over, order) in [
+                ("Fill Over Stroke", Some(false), FillAndStroke::PerCharacter),
+                ("Stroke Over Fill", Some(true), FillAndStroke::PerCharacter),
+                (
+                    "All Fills Over All Strokes",
+                    None,
+                    FillAndStroke::AllFillsOverAllStrokes,
+                ),
+                (
+                    "All Strokes Over All Fills",
+                    None,
+                    FillAndStroke::AllStrokesOverAllFills,
+                ),
+            ] {
+                if order == FillAndStroke::AllFillsOverAllStrokes {
+                    ui.separator();
+                }
+                let current = layer_order == order && (over.is_none() || per_character == over);
+                if ui.selectable_label(current, tr(label)).clicked() {
+                    if let Some(over) = over {
+                        change["stroke_over_fill"] = json!(over);
+                    }
+                    change["fill_and_stroke"] = json!(order);
+                }
+            }
+        },
+    );
+}
+
 fn combo_sized(ui: &mut Ui, current: &str, size: egui::Vec2, label: &str) -> egui::Response {
     let width = size.x;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -1250,7 +1290,7 @@ mod tests {
         let resources = bae_app::Resources::new();
         let panel = bae_ui::PanelId::new("character");
         let mut requests = bae_ui::PanelRequests::default();
-        let cx = PanelContext::new(
+        let mut cx = PanelContext::new(
             &panel,
             "Character",
             &stage,
@@ -1272,14 +1312,14 @@ mod tests {
             face("特粗斜体加宽样式特粗斜体加宽样式特粗斜体加宽样式"),
             face("Bold"),
         ];
-        let width = |faces: &[bae_text::FontFace]| {
+        let mut width = |faces: &[bae_text::FontFace]| {
             let mut size = 0.0;
             let mut needed = 0.0_f32;
             for _ in 0..3 {
                 let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                     let resp = combo(ui, "Regular", 94.0, "Style");
                     egui::Popup::open_id(ui.ctx(), id);
-                    style_menu(&resp, id, &cx, faces, "Regular", "Test", &mut json!({}));
+                    style_menu(&resp, id, &mut cx, faces, "Regular", "Test", &mut json!({}));
                     size = egui::Popup::menu(&resp)
                         .id(id)
                         .get_expected_size()

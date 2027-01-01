@@ -56,7 +56,7 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("measure", &[2, 9], TILE),
     ("vote", &[2, 5, 6, 14], TILE),
     ("smooth_votes", &[10, 11], [64, 1, 1]),
-    ("weigh", &[2, 6, 8, 10, 13, 26], TILE),
+    ("weigh", &[2, 6, 8, 10, 13, 22, 26], TILE),
     ("tally", &[2, 6, 14, 34, 35], TILE),
     ("fit", &[33, 36], TILE),
     ("divide", &[33], [2, 1, 1]),
@@ -67,12 +67,12 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("rouse", &[12, 14, 17, 24], TILE),
     ("iterate", &[12, 14, 15, 28], TILE),
     ("link", &[5, 14, 25], TILE),
-    ("join", &[25], TILE),
+    ("join", &[5, 25], TILE),
     ("claim", &[5, 6, 22, 25], TILE),
     ("prune", &[5, 15, 25], TILE),
     ("hold", &[2, 3, 10, 14], TILE),
     ("differ", &[6, 14, 15, 26], TILE),
-    ("mend", &[5, 15, 25, 26], TILE),
+    ("mend", &[5, 15, 23, 25, 26], TILE),
     ("part", &[6, 14, 17], TILE),
     ("alone", &[17, 28], TILE),
     ("row_distance", &[6, 14, 17, 28], TILE),
@@ -80,7 +80,7 @@ const PASSES: [(&str, &[u32], [u32; 3]); 39] = [
     ("vary", &[17, 18], TILE),
     ("enlarge", &[1, 2, 4, 18, 20, 28], TILE),
     ("fringe", &[18, 20], TILE),
-    ("recall", &[15, 18], TILE),
+    ("recall", &[7, 15, 18], TILE),
     ("separate", &[1, 15, 18, 29], TILE),
     ("gather", &[14, 15, 24, 29], TILE),
     ("spread", &[14, 15, 24, 29], TILE),
@@ -119,6 +119,8 @@ pub(super) struct Seed {
     pub mark: Mark,
     /// Quick Selection: stays close to the stroke.
     pub quick: bool,
+    /// Drawn since how far the strokes are counts ([`bae_vision::KEEPS_NEAR`]).
+    pub near: bool,
 }
 
 /// How one frame's matte comes from the one before.
@@ -139,7 +141,7 @@ pub(super) fn merge(seeds: &mut Vec<Seed>) {
     for s in seeds.drain(..) {
         let [ax, ay, bx, by] = s.ends;
         if let Some(last) = out.last_mut()
-            && (last.mark, last.quick) == (s.mark, s.quick)
+            && (last.mark, last.quick, last.near) == (s.mark, s.quick, s.near)
             && last.radius == s.radius
             && last.ends[2..] == [ax, ay]
         {
@@ -407,6 +409,8 @@ pub(super) struct Cutter<'a> {
     pub linear: bool,
     pub follow: Follow,
     pub space: Space,
+    /// 0 legacy, 1 carry corrections, 2 also age them this frame.
+    pub retention: u32,
     /// The matte held comes from [`Self::advance`].
     carried: bool,
     around: Around,
@@ -418,6 +422,9 @@ pub(super) struct Cutter<'a> {
 struct Around {
     /// How far from a stroke the first guess goes.
     near: f64,
+    /// How far from them the subject is as likely as its colours say, as a part of the longer
+    /// side of the picture.
+    reach: f64,
     /// The box it is expected in.
     bounds: [f64; 4],
     /// How far outside it is less likely.
@@ -449,6 +456,7 @@ impl<'a> Cutter<'a> {
             follow,
             space,
             carried: false,
+            retention: 0,
             around: Around::default(),
         }
     }
@@ -505,6 +513,7 @@ impl<'a> Cutter<'a> {
         u.f32(60, step as f32)
             .f32(64, self.grid.origin[0] as f32)
             .f32(68, self.grid.origin[1] as f32)
+            .u32(76, self.retention)
             .f32s(80, if self.carried { &ADVANCE } else { &SELECT })
             .f32s(
                 96,
@@ -769,7 +778,10 @@ impl<'a> Cutter<'a> {
         let count = strokes.len() as u32;
         let mut low = [f32::MAX; 2];
         let mut high = [f32::MIN; 2];
+        let mut drawn = 0f64;
         for s in strokes.iter().filter(|s| s.mark == Mark::Foreground) {
+            let [ax, ay, bx, by] = s.ends.map(f64::from);
+            drawn += (bx - ax).hypot(by - ay);
             for p in s.ends.as_chunks::<2>().0 {
                 low = [low[0].min(p[0]), low[1].min(p[1])];
                 high = [high[0].max(p[0]), high[1].max(p[1])];
@@ -779,8 +791,21 @@ impl<'a> Cutter<'a> {
         let extent = [0, 1].map(|i| (high[i] - low[i]).max(0.));
         let longer = self.grid.longer() * f64::from(self.grid.step);
         // Strokes all over the subject say where it ends; a dab does not.
-        let across = extent[0].hypot(extent[1]) / longer;
+        let wide = extent[0].hypot(extent[1]);
+        let across = wide / longer;
         let near = (0.023 - 0.05 * across).max(0.0125) * longer;
+        // One stroke stands for all of the subject around it, many for what is next to them:
+        // the more was drawn for how far apart its ends are, the less far each reaches. (A dab
+        // says nothing of how large the subject is.)
+        let sparse = if drawn > 0. {
+            (wide / drawn).min(1.)
+        } else {
+            1.
+        };
+        let reach = 0.2 * across.max(1. - across / 0.3) * sparse * sparse;
+        // Strokes of before select as they did, until one is added.
+        let counts = (strokes.iter()).any(|s| s.near && s.mark == Mark::Foreground);
+        let reach = if counts { reach.clamp(0.02, 1.) } else { 1e9 };
         let extent = extent[0].max(extent[1]);
         // Quick Selection stays close to its stroke.
         let (margin, least) = if strokes.iter().any(|s| s.quick) {
@@ -790,6 +815,7 @@ impl<'a> Cutter<'a> {
         };
         self.around = Around {
             near,
+            reach,
             bounds: [
                 low[0] - margin,
                 low[1] - margin,
@@ -881,7 +907,12 @@ impl<'a> Cutter<'a> {
         let mut u = self.uniform(level, level);
         u.f32s(
             80,
-            &[(200. * share) as f32, 1., 10., self.around.least as f32],
+            &[
+                (200. * share) as f32,
+                1.,
+                self.around.reach as f32,
+                self.around.least as f32,
+            ],
         )
         .f32s(96, &self.around.bounds.map(|v| v as f32));
         self.run(
@@ -932,7 +963,7 @@ impl<'a> Cutter<'a> {
         let forecast = self.space.forecast.clone();
         let passes: [(&'static str, &[&wgpu::Buffer]); 4] = [
             ("link", &[&used, &state, &links]),
-            ("join", &[&links]),
+            ("join", &[&used, &links]),
             ("claim", &[&used, &marks, &forecast, &links]),
             ("prune", &[&used, &state, &links]),
         ];
@@ -975,6 +1006,7 @@ impl<'a> Cutter<'a> {
     pub fn advance(
         &mut self,
         before: &wgpu::Buffer,
+        persistent_before: bool,
         field: &flow::Field,
         seeds: &wgpu::Buffer,
         count: u32,
@@ -984,15 +1016,21 @@ impl<'a> Cutter<'a> {
         let parts = self.space.parts.clone();
         let encoder = self.target.encoder();
         encoder.copy_buffer_to_buffer(before, at, &parts, 0, COLORS);
-        self.classify(seeds, count)?;
+        // A propagated frame normally has no strokes. Initialize its marks
+        // while reading the old matte, skipping both classification passes.
+        if count != 0 {
+            self.classify(seeds, count)?;
+        }
         self.space.levels[0].current = 0;
-        let u = self.uniform(0, 0);
+        let mut u = self.uniform(0, 0);
+        u.u32(72, count);
+        let marks = self.space.looks[0].marks.clone();
         let size = self.space.levels[0].size;
         let states = self.space.levels[0].states.clone();
         self.run(
             "recall",
             &u,
-            [&[&states[0], before].map(Resource::Buffer)],
+            [&[&marks, &states[0], before].map(Resource::Buffer)],
             size,
             1,
         )?;
@@ -1043,12 +1081,17 @@ impl<'a> Cutter<'a> {
             )?;
         }
         let look = &self.space.looks[0];
-        let (picture, marks) = (look.picture.clone(), look.marks.clone());
+        let picture = look.picture.clone();
         let contrast = look.contrast.clone();
         let (spans, forecast) = (self.space.spans.clone(), self.space.forecast.clone());
         let votes = self.space.votes[1].clone();
         let cells = self.space.levels[0].cells.clone();
-        let u = self.uniform(0, 0);
+        let mut u = self.uniform(0, 0);
+        // Decode the previous brush with its own format. Even the first
+        // exact dab on a legacy matte needs the new classification rules.
+        if !persistent_before {
+            u.u32(76, 0);
+        }
         self.run(
             "predict",
             &u,
@@ -1103,7 +1146,11 @@ impl<'a> Cutter<'a> {
         let buffers = [&picture, &held, &votes, &state].map(Resource::Buffer);
         self.run("hold", &u, [&buffers], size, 1)?;
         self.count(0, &picture, Say::Middle, 0.)?;
-        let buffers = [&picture, &marks, &contrast, &votes, &cells, &held].map(Resource::Buffer);
+        let forecast = self.space.forecast.clone();
+        let buffers = [
+            &picture, &marks, &contrast, &votes, &cells, &forecast, &held,
+        ]
+        .map(Resource::Buffer);
         self.run("weigh", &u, [&buffers], size, 1)?;
         self.solve(0, STEPS[1])?;
         self.prune(true)?;
@@ -1113,13 +1160,12 @@ impl<'a> Cutter<'a> {
         let l = &self.space.levels[0];
         let parts = l.states[1 - l.current].clone();
         let (links, used) = (self.space.spans.clone(), self.space.votes[0].clone());
-        let forecast = self.space.forecast.clone();
         let passes: [(&'static str, &[&wgpu::Buffer]); 5] = [
             ("differ", &[&marks, &state, &parts, &held]),
             ("link", &[&used, &parts, &links]),
-            ("join", &[&links]),
+            ("join", &[&used, &links]),
             ("claim", &[&used, &marks, &forecast, &links]),
-            ("mend", &[&used, &state, &links, &held]),
+            ("mend", &[&used, &state, &forecast, &links, &held]),
         ];
         for (entry, buffers) in passes {
             let buffers: Vec<_> = buffers.iter().map(|b| Resource::Buffer(b)).collect();

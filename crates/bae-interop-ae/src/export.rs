@@ -940,6 +940,18 @@ impl Exporter {
             .iter()
             .chain(defaults.iter().map(|(n, a)| (n, a)))
         {
+            // A linked CSV is read from the file in both applications.
+            if prim_type == "Asset"
+                && matches!(
+                    name.as_str(),
+                    bae_model::data::SOURCE | bae_model::data::FORMAT
+                )
+                && static_value(tree, "file:original")
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::relink::is_csv)
+            {
+                continue;
+            }
             // A pre-comp layer's value for a published property: in AE's
             // units of that property.
             if let Some(entry) = name.strip_prefix(bae_model::essential::OVERRIDE_PREFIX) {
@@ -1287,7 +1299,14 @@ impl Exporter {
             }
         }
         // The mask an effect keeps to (its Compositing Options).
-        if prim_type == "Effect" && name == bae_model::effect::MASK_ATTR {
+        if prim_type == "Effect"
+            && (name == bae_model::effect::MASK_ATTR
+                || name
+                    .strip_prefix(bae_model::effect::MASK_ATTR)
+                    .and_then(|s| s.strip_prefix(':'))
+                    .and_then(|slot| slot.parse::<usize>().ok())
+                    .is_some_and(|slot| slot >= 2))
+        {
             return Some((name.to_owned(), self.property(spec, Conv::Same, ctx)));
         }
         // A pseudo effect's definition: written as its parameters' `pard`. What

@@ -472,34 +472,52 @@ unsafe extern "C" fn host_lock_handle(h: ae::PF_Handle) -> *mut c_void {
     with_handle(h, |b| b.data).unwrap_or_else(|| plugin_pointer(h))
 }
 
-/// Some plug-ins supply their own pointer slot. Ask the OS to copy exactly
-/// one pointer without dereferencing an untrusted address in the runner.
+/// Some plug-ins supply their own pointer slot. Ask the OS to copy
+/// the pointer without dereferencing an untrusted address in the runner.
 /// The plug-in owns the result and may change the slot between calls.
 #[cold]
 fn plugin_pointer(h: ae::PF_Handle) -> *mut c_void {
-    let mut data = std::ptr::null_mut::<c_void>();
-    let readable = read_pointer(h, &mut data);
+    let data = plugin_data(h, read_memory);
     crate::gaps::once(crate::gaps::Key::Handle(h as usize), || {
-        let state = if readable { "readable" } else { "unreadable" };
-        format!("plug-in handle {h:p} is {state}")
+        let state = if data.is_some() {
+            "readable"
+        } else {
+            "unreadable"
+        };
+        format!("plug-in handle {h:p} and its data are {state}")
     });
-    if readable { data } else { std::ptr::null_mut() }
+    data.unwrap_or(std::ptr::null_mut())
+}
+
+fn plugin_data(
+    h: ae::PF_Handle,
+    read: impl Fn(*const c_void, &mut [u8]) -> bool,
+) -> Option<*mut c_void> {
+    let mut bytes = [0; size_of::<usize>()];
+    if !read(h.cast(), &mut bytes) {
+        return None;
+    }
+    let data = std::ptr::with_exposed_provenance_mut::<c_void>(usize::from_ne_bytes(bytes));
+    // A readable slot may contain unrelated bytes. Check just the first byte
+    // of its target: the plug-in can own a buffer smaller than a pointer.
+    // This does not guarantee its lifetime after this callback returns.
+    read(data, &mut [0]).then_some(data)
 }
 
 #[cfg(windows)]
-fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+fn read_memory(h: *const c_void, out: &mut [u8]) -> bool {
     use windows_sys::Win32::System::{
         Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess,
     };
-    let size = std::mem::size_of_val(out);
+    let size = out.len();
     let mut read = 0;
     // SAFETY: the OS checks the source in this process. The destination
-    // holds exactly one pointer, and the byte count is writable.
+    // slice holds exactly size bytes, and the byte count is writable.
     let ok = unsafe {
         ReadProcessMemory(
             GetCurrentProcess(),
             h.cast(),
-            std::ptr::from_mut(out).cast(),
+            out.as_mut_ptr().cast(),
             size,
             &mut read,
         )
@@ -508,7 +526,7 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
+fn read_memory(h: *const c_void, out: &mut [u8]) -> bool {
     unsafe extern "C" {
         static mach_task_self_: u32;
         fn mach_vm_read_overwrite(
@@ -519,16 +537,16 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
             read: *mut u64,
         ) -> i32;
     }
-    let size = std::mem::size_of_val(out) as u64;
+    let size = out.len() as u64;
     let mut read = 0;
     // SAFETY: the kernel checks the source in our own task and copies at
-    // most one pointer into the live output slot.
+    // most the length of the live output slice.
     let status = unsafe {
         mach_vm_read_overwrite(
             mach_task_self_,
             h as u64,
             size,
-            std::ptr::from_mut(out) as u64,
+            out.as_mut_ptr() as u64,
             &mut read,
         )
     };
@@ -536,7 +554,7 @@ fn read_pointer(h: ae::PF_Handle, out: &mut *mut c_void) -> bool {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn read_pointer(_: ae::PF_Handle, _: &mut *mut c_void) -> bool {
+fn read_memory(_: *const c_void, _: &mut [u8]) -> bool {
     false
 }
 
@@ -812,6 +830,17 @@ static REFRESH: AtomicBool = AtomicBool::new(false);
 /// Whether it did since this was asked last.
 pub fn wants_panels_again() -> bool {
     REFRESH.swap(false, Ordering::Relaxed)
+}
+
+/// A render has no dialog result. Notify the host only for actual frame
+/// commands, never for a plug-in declaring its capabilities during setup.
+fn render_refresh(cmd: u32) -> bool {
+    [
+        ae::PF_Cmd_RENDER as u32,
+        ae::PF_Cmd_SMART_RENDER as u32,
+        ae::PF_Cmd_SMART_RENDER_GPU as u32,
+    ]
+    .contains(&cmd)
 }
 
 /// PF_TouchActiveItem: the runner has no panel to redraw.
@@ -1390,6 +1419,8 @@ pub(crate) struct FrameCall {
     pub(crate) instance: u64,
     /// The parameters over time.
     pub(crate) animation: Animation,
+    /// See [`FrameContext::fixed_layer`].
+    pub(crate) fixed_layer: bool,
     /// Curves of `animation`'s parameters that have one, made when first
     /// sampled.
     pub(crate) curves: std::sync::OnceLock<Vec<(u32, bae_anim::Curve)>>,
@@ -1960,7 +1991,10 @@ impl FrameCall {
         self.renders
             .iter()
             .find(|(k, _)| {
-                k.layer == r.layer && k.effects == r.effects && k.time.is(r.time.time, r.time.scale)
+                k.layer == r.layer
+                    && k.effects == r.effects
+                    && k.full == r.full
+                    && k.time.is(r.time.time, r.time.scale)
             })
             .map(|(_, w)| w)
     }
@@ -2560,23 +2594,39 @@ unsafe fn checkout(
     time_scale: ae::A_u_long,
     param: *mut ae::PF_ParamDef,
 ) -> ae::PF_Err {
-    // The native editor may request its own input from a worker thread.
-    // SAFETY: the call and the input definition live for the entire command.
+    // A native editor can ask from a worker thread. Keep interactive layer
+    // checkouts off the mutable render path, including an explicit None.
+    // SAFETY: the call and its definitions live for the entire command.
     let current: &Call = unsafe { call(effect_ref) };
-    if index == 0
-        && let Some(dialog) = &current.dialog
+    if let Some(dialog) = &current.dialog
+        && (index == 0 || dialog.layer_checkouts)
         && let Some(frame) = &current.frame
+        && let Ok(i) = usize::try_from(index)
+        && let Some(def) = frame.defs.get(i)
+        && (i == 0 || def.param_type == ae::PF_Param_LAYER)
         // SAFETY: the plug-in supplies one writable definition.
-        && let Some(out) = unsafe {param.as_mut()}
+        && let Some(out) = unsafe { param.as_mut() }
     {
+        let own = frame.own_layer(i);
+        if i != 0 && (frame.layer_id(i) == Some(0) || (!own && frame.layer_id(i).is_none())) {
+            *out = as_checked_out(def);
+            // SAFETY: an empty layer has a zeroed world.
+            out.u.ld = unsafe { std::mem::zeroed() };
+            return ae::PF_Err_NONE as _;
+        }
+        let source = if own && !frame.apart.contains(&i) {
+            0
+        } else {
+            i as u32
+        };
         let at = LayerTime {
             time: what_time,
             scale: time_scale.max(1),
         };
-        let Some(world) = dialog.checkout(frame.when.layer, at) else {
+        let Some(world) = dialog.checkout(source, frame.when.layer, at) else {
             return ae::PF_Err_BAD_CALLBACK_PARAM as _;
         };
-        *out = frame.defs[0];
+        *out = if i == 0 { *def } else { as_checked_out(def) };
         out.u.ld = world;
         return ae::PF_Err_NONE as _;
     }
@@ -4897,16 +4947,6 @@ sampler!(
 );
 sampler!(area_sample_premul16, ae::PF_Pixel16, Sampling::AreaPremul);
 
-/// PF_BEGIN_SAMPLING / PF_END_SAMPLING: nothing to set up.
-unsafe extern "C" fn sampling_bracket(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_Quality,
-    _: ae::PF_ModeFlags,
-    _: *mut ae::PF_SampPB,
-) -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
-}
-
 /// PF_PREMULTIPLY: colour times alpha (`forward`), or divided by it.
 unsafe extern "C" fn premultiply(
     _: ae::PF_ProgPtr,
@@ -5495,11 +5535,17 @@ fn draft_callbacks() -> &'static crate::padding::Padded<ae::_PF_UtilCallbacks> {
 fn normal_callbacks() -> crate::padding::Padded<ae::_PF_UtilCallbacks> {
     let mut u = util_callbacks();
     if crate::spy::on() {
-        // The last field is a reserved 32-bit value followed by alignment
-        // padding. Never read that pair as a function pointer.
-        const N: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved) / size_of::<usize>();
+        // The ANSI block ends with an unused integer and alignment padding.
+        // Trace just the named prefix, all of which precedes that field.
+        const N: usize = UTILS.len();
+        const {
+            assert!(
+                N * size_of::<usize>()
+                    <= std::mem::offset_of!(ae::_PF_UtilCallbacks, ansi.unused_longA)
+            )
+        };
         let prefix = (&raw mut u).cast::<[usize; N]>();
-        // SAFETY: the prefix before reserved contains only callback slots.
+        // SAFETY: the named prefix contains only callback slots.
         unsafe { *prefix = crate::spy::callbacks("in_data.utils", &*prefix, UTILS) };
     }
     pad!(b"in_data.utils", u)
@@ -5514,14 +5560,21 @@ pub(crate) fn check_direct_callbacks() {
     handed.smart_cb.check_tail();
 }
 
+// The old utility entry has no published prototype anymore. Never infer
+// arguments or write to a guessed output. Modern samplers use the suite.
+extern "C" fn unavailable_batch_callback() -> ae::PF_Err {
+    crate::aegp::missing_called("in_data.utils.get_batch_func_is_deprecated", &[0; 8])
+}
+
 fn util_callbacks() -> ae::_PF_UtilCallbacks {
     // SAFETY: an all-null callback table is a valid value; every slot is
     // filled in below.
     let mut u: ae::_PF_UtilCallbacks = unsafe { std::mem::zeroed() };
-    u.begin_sampling = Some(sampling_bracket);
+    u.begin_sampling = Some(crate::sample::bracket);
     u.subpixel_sample = Some(subpixel_sample8);
     u.area_sample = Some(area_sample8);
-    u.end_sampling = Some(sampling_bracket);
+    u.get_batch_func_is_deprecated = unavailable_batch_callback as *mut c_void;
+    u.end_sampling = Some(crate::sample::bracket);
     u.composite_rect = Some(composite_rect);
     u.blend = Some(blend);
     u.convolve = Some(convolve);
@@ -5744,8 +5797,8 @@ pub struct Module {
     _strings: Vec<CString>,
     /// The plug-in's set-up GPU (GPU_DEVICE_SETUP), once asked.
     gpu: std::sync::OnceLock<Option<GpuSetup>>,
-    /// Where it wants to hear of events (`PF_CustomEFlag_*`).
-    ui_events: i32,
+    /// The registered picture windows and their requested port sizes.
+    ui_registration: Option<Box<ae::PF_CustomUIInfo>>,
     /// Its global setup succeeded: only then is there one to set down.
     set_up: bool,
     /// What each instance is handed (0: commands of none), kept while the
@@ -5813,7 +5866,7 @@ impl Module {
             params: Vec::new(),
             _strings: Vec::new(),
             gpu: std::sync::OnceLock::new(),
-            ui_events: 0,
+            ui_registration: None,
             set_up: false,
             handed: std::sync::Mutex::new(Vec::new()),
             _library: std::mem::ManuallyDrop::new(library),
@@ -5830,6 +5883,9 @@ impl Module {
             .command(ae::PF_Cmd_GLOBAL_SETUP as u32, "GLOBAL_SETUP", &mut setup)
             .map_err(lacks)?;
         module.set_up = true;
+        if out.my_version != 0 {
+            module.descriptor.version = bae_aex_host::binary::version(out.my_version);
+        }
         module.global = out.global_data;
         module.out_flags = out.out_flags as u32;
         module.out_flags2 = out.out_flags2 as u32;
@@ -5840,7 +5896,7 @@ impl Module {
             .command(ae::PF_Cmd_PARAMS_SETUP as u32, "PARAMS_SETUP", &mut setup)
             .map_err(lacks)?;
         module.options_button = setup.options_button;
-        module.ui_events = setup.custom_ui.map_or(0, |info| info.events as i32);
+        module.ui_registration = setup.custom_ui.map(Box::new);
         module.params = setup.added;
         module._strings = setup.strings;
         Ok(module)
@@ -6221,6 +6277,17 @@ impl Module {
         ]
         .contains(&cmd)
         {
+            if cmd == ae::PF_Cmd_EVENT as u32
+                && code == 0
+                && self.out_flags2 & ae::PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER as u32 != 0
+                && !extra.is_null()
+            {
+                // SAFETY: the event was supplied by this host for this command.
+                let event = unsafe { &*extra.cast::<ae::PF_EventExtra>() };
+                if event.e_type == ae::PF_Event_DRAW as ae::PF_EventType {
+                    crate::aegp::later::draw::finish(event.contextH);
+                }
+            }
             crate::aegp::later::deliver();
         }
         now_running(outer);
@@ -6239,7 +6306,7 @@ impl Module {
                 message: c_text(&out.return_msg),
             });
         }
-        // (In what it says of itself and of a frame the flag means nothing.)
+        // Interactive calls carry the answer on their dialog result.
         let used = [
             ae::PF_Cmd_EVENT as u32,
             ae::PF_Cmd_USER_CHANGED_PARAM as u32,
@@ -6249,8 +6316,12 @@ impl Module {
         if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_FORCE_RERENDER as u32 != 0 {
             AGAIN.store(true, Ordering::Relaxed);
         }
-        if used.contains(&cmd) && out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
-            REFRESH.store(true, Ordering::Relaxed);
+        if out.out_flags as u32 & ae::PF_OutFlag_REFRESH_UI as u32 != 0 {
+            if used.contains(&cmd) {
+                REFRESH.store(true, Ordering::Relaxed);
+            } else if render_refresh(cmd) {
+                crate::general::request_refresh();
+            }
         }
         Ok(out)
     }
@@ -6478,6 +6549,7 @@ impl Module {
                 when,
                 instance: instance.id,
                 animation: context.animation.clone(),
+                fixed_layer: context.fixed_layer,
                 curves: std::sync::OnceLock::new(),
                 values: values.to_vec(),
                 comp_info: context.comp.clone(),
@@ -6616,7 +6688,8 @@ impl Module {
         // Parts of a turn, and of a frame; nothing without motion blur (AE's
         // plug-in guide, and AE 26.2.1).
         if let Some([angle, phase]) = shutter {
-            let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
+            // AE adds half a unit before truncating even a negative phase.
+            let part = |degrees: f64| (degrees / 360.0 * 65536.0 + 0.5) as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
         // Where the layer's corner is in an input that effects before made larger, also outside
@@ -6799,10 +6872,11 @@ impl Module {
                 rendered.times.push(read);
             }
         }
-        for ((layer, effects), time) in instance.renders.of(when.at) {
+        for ((layer, effects, full), time) in instance.renders.of(when.at) {
             let r = LayerRender {
                 layer,
                 effects,
+                full,
                 time,
             };
             if !rendered.renders.contains(&r) {
@@ -6913,7 +6987,7 @@ impl Module {
         // SAFETY: as above.
         let (renders, unsent) = unsafe {
             let read = std::mem::take(&mut (*frame).renders_read);
-            let read = read.iter().map(|r| ((r.layer, r.effects), r.time));
+            let read = read.iter().map(|r| ((r.layer, r.effects, r.full), r.time));
             (read.collect(), !(*frame).renders_wanted.is_empty())
         };
         let missing = matches!(rendered, Err(Error::NeedsTimes));
@@ -7963,7 +8037,7 @@ pub struct Instance {
     /// The layers at other times it reads when it draws.
     times: times::TimesRead,
     /// The layers it has rendered when it draws: which, and how many of its effects.
-    renders: times::TimesRead<(u32, u32)>,
+    renders: times::TimesRead<(u32, u32, bool)>,
     /// How many frames it drew without something it asked for. What a plug-in keeps of
     /// such a frame it keeps under the states it was told
     /// ([`crate::param_utils`]): no later frame has the same.
@@ -8385,6 +8459,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_frame_commands_send_panel_refreshes_without_dialog_results() {
+        for cmd in [
+            ae::PF_Cmd_RENDER,
+            ae::PF_Cmd_SMART_RENDER,
+            ae::PF_Cmd_SMART_RENDER_GPU,
+        ] {
+            assert!(render_refresh(cmd as u32));
+        }
+        for cmd in [
+            ae::PF_Cmd_GLOBAL_SETUP,
+            ae::PF_Cmd_PARAMS_SETUP,
+            ae::PF_Cmd_EVENT,
+            ae::PF_Cmd_SMART_PRE_RENDER,
+        ] {
+            assert!(!render_refresh(cmd as u32));
+        }
+    }
+
+    #[test]
     fn a_repeated_id_is_told_apart_as_ae_does() {
         let numbered = |ids: &[u32]| {
             // SAFETY: an all-zero definition is a layer parameter.
@@ -8575,7 +8668,9 @@ pub(crate) mod tests {
             *SHUTTER.lock().unwrap()
         };
         assert_eq!(told(None), [0, 0]);
-        assert_eq!(told(Some([180.0, -90.0])), [32768, -16384]);
+        // AE 26.2.1: Still Lights, and the original examiner's fourth instance.
+        assert_eq!(told(Some([180.0, -90.0])), [32768, -16383]);
+        assert_eq!(told(Some([90.0, -30.0])), [16384, -5460]);
         assert_eq!(told(Some([720.0, 360.0])), [131072, 65536]);
         module.forget(instance);
     }
@@ -8584,6 +8679,78 @@ pub(crate) mod tests {
     /// where the layer's corner is in that.
     static PART: std::sync::Mutex<([i32; 4], [i32; 4], [i32; 2])> =
         std::sync::Mutex::new(([0; 4], [0; 4], [0; 2]));
+
+    /// Inspect what a SmartFX plug-in actually receives, without calling a null slot.
+    #[test]
+    fn pre_render_receives_complete_callback_tables() {
+        static SEEN: std::sync::Mutex<Option<Vec<usize>>> = std::sync::Mutex::new(None);
+
+        unsafe extern "C" fn inspect(
+            cmd: ae::PF_Cmd,
+            input: *mut ae::PF_InData,
+            output: *mut ae::PF_OutData,
+            _: ae::PF_ParamList,
+            _: *mut ae::PF_LayerDef,
+            extra: *mut c_void,
+        ) -> ae::PF_Err {
+            // SAFETY: the test host supplies each selector's data. Skip both
+            // reserved integers and any padding before the color callbacks.
+            unsafe {
+                if cmd as u32 == ae::PF_Cmd_GLOBAL_SETUP as u32 {
+                    (*output).out_flags2 = ae::PF_OutFlag2_SUPPORTS_SMART_RENDER as _;
+                } else if cmd as u32 == ae::PF_Cmd_SMART_PRE_RENDER as u32 {
+                    let input = &*input;
+                    let pre = &*extra.cast::<ae::PF_PreRenderExtra>();
+                    let callbacks = &*pre.cb;
+                    const ANSI_END: usize =
+                        std::mem::offset_of!(ae::_PF_UtilCallbacks, ansi.unused_longA);
+                    const COLORS: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, colorCB);
+                    const END: usize = std::mem::offset_of!(ae::_PF_UtilCallbacks, reserved);
+                    let mut absent = Vec::new();
+                    for range in [0..ANSI_END, COLORS..END] {
+                        for i in range.step_by(size_of::<usize>()) {
+                            if input.utils.byte_add(i).cast::<usize>().read_unaligned() == 0 {
+                                absent.push(i / size_of::<usize>());
+                            }
+                        }
+                    }
+                    if callbacks.checkout_layer.is_none() || callbacks.GuidMixInPtr.is_none() {
+                        absent.push(END);
+                    }
+                    *SEEN.lock().unwrap() = Some(absent);
+                    (*pre.output).result_rect = (*pre.input).output_request.rect;
+                    (*pre.output).max_result_rect = (*pre.output).result_rect;
+                }
+            }
+            0
+        }
+
+        let module = super::dialog::tests::set_up("Inspect callbacks", inspect);
+        let mut when = still_frame();
+        let kept = bae_aex_host::ipc::Kept::default();
+        let mut instance = module.instance(1, &when, [4, 2], &kept).unwrap();
+        for draft in [false, true] {
+            when.layer.draft = draft;
+            module
+                .bounds(
+                    &mut instance,
+                    &when,
+                    &[],
+                    Rect::sized(4, 2),
+                    None,
+                    Depth::Eight,
+                    &[],
+                    &FrameContext::default(),
+                )
+                .unwrap();
+            assert_eq!(SEEN.lock().unwrap().take(), Some(Vec::new()));
+        }
+        assert_eq!(
+            unavailable_batch_callback(),
+            ae::PF_Err_INVALID_CALLBACK as ae::PF_Err
+        );
+        module.forget(instance);
+    }
 
     /// A SmartFX effect that asks for more of its input than there is.
     unsafe extern "C" fn takes_a_part(
@@ -8880,10 +9047,12 @@ pub(crate) mod tests {
                 .unwrap()
                 .values
         };
+        let _requests = super::dialog::tests::rerender_requests();
         assert!(edit(4.0).is_empty());
         assert_eq!(edit(5.0), [(1, Value::Bytes(flat(42.0).into()))]);
         assert_eq!(edit(6.0), [(1, Value::Bytes(flat(7.0).into()))]);
         assert!(edit(7.0).is_empty());
+        assert!(wants_frames_again());
         let [made, back] = DATA.lock().unwrap().1;
         assert_eq!(made - back, 1, "all but the default, of {made}");
         module.forget(instance);
@@ -11752,6 +11921,41 @@ pub(crate) mod tests {
         assert_eq!(to_platform_text(&names[1]), encoded(&names[1], own));
     }
 
+    #[test]
+    fn foreign_slots_must_not_return_text_or_low_addresses_as_data() {
+        let mut slot = 0usize;
+        let h: ae::PF_Handle = (&raw mut slot).cast();
+        let data = [42u8];
+        let good = data.as_ptr() as usize;
+        let resolve = |word: usize| {
+            plugin_data(h, |addr, out| {
+                if addr == h.cast() {
+                    out.copy_from_slice(&word.to_ne_bytes());
+                    true
+                } else if addr == data.as_ptr().cast() && out.len() == 1 {
+                    out.copy_from_slice(&data);
+                    true
+                } else {
+                    false
+                }
+            })
+        };
+        assert_eq!(resolve(good), Some(data.as_ptr().cast_mut().cast()));
+        for word in [usize::from_le_bytes(*b"AEGP Ite"), 0x2f, usize::MAX] {
+            assert!(resolve(word).is_none());
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn host_rejects_bad_data_in_a_readable_foreign_slot() {
+        for mut word in [usize::from_le_bytes(*b"GIT_CONF"), 0x2f, usize::MAX] {
+            let h: ae::PF_Handle = (&raw mut word).cast();
+            // SAFETY: the live slot contains an invalid address, never dereferenced.
+            assert!(unsafe { host_lock_handle(h) }.is_null());
+        }
+    }
+
     #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn host_locks_a_readable_plugin_pointer_without_owning_it() {
@@ -11936,6 +12140,46 @@ pub(crate) mod tests {
             unsafe { store_pixel(&w, x, y, pixel) };
         }
         w
+    }
+
+    #[test]
+    fn both_sampling_interfaces_finish_zero_edge_samples_before_returning() {
+        let mut world = asked_picture(5, 4, ARGB32);
+        let table = util_callbacks();
+        let suite = &crate::paths::BATCH_SAMPLING_SUITE;
+        let instance = std::ptr::null_mut();
+        // SAFETY: the sampler only uses the live world and writable block.
+        // Both interfaces accept the same sampling parameters.
+        unsafe {
+            for (begin, end) in [
+                (table.begin_sampling, table.end_sampling),
+                (suite.begin_sampling, suite.end_sampling),
+            ] {
+                let (begin, end) = (begin.unwrap(), end.unwrap());
+                assert_eq!(begin(instance, 1, 0, std::ptr::null_mut()), 0);
+                assert_eq!(end(instance, 1, 0, std::ptr::null_mut()), 0);
+                for allow in [0, 1] {
+                    let mut p: ae::PF_SampPB = std::mem::zeroed();
+                    p.src = &raw mut world;
+                    p.samp_behave = ae::PF_SampleEdgeBehav_ZERO as _;
+                    p.allow_asynch = allow;
+                    assert_eq!(begin(instance, 1, 0, &mut p), 0);
+                    let mut result: ae::PF_Pixel = std::mem::zeroed();
+                    for (x, alpha) in [(0, 255), (-1, 0), (5, 0)] {
+                        assert_eq!(
+                            table.subpixel_sample.unwrap()(instance, x * 65536, 0, &p, &mut result),
+                            0
+                        );
+                        assert_eq!(result.alpha, alpha);
+                    }
+                    assert_eq!(end(instance, 1, 0, &mut p), 0);
+                    assert_eq!(p.allow_asynch, allow);
+                    assert_eq!(p.src, &raw mut world);
+                    assert!(p.mask0.is_null() && p.fcm_table.is_null() && p.fcd_table.is_null());
+                }
+            }
+            free_world(&mut world);
+        }
     }
 
     #[test]

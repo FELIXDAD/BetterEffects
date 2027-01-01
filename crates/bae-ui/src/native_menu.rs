@@ -251,9 +251,21 @@ pub fn show_popup(popup: egui::Popup<'_>, add: &mut dyn FnMut(&mut Ui)) {
     crate::motion::show_menu(popup, |ui| scroll_within_window(ui, add));
 }
 
+/// The same widget can be right-clicked again with its menu still open.
+/// egui moves it, then treats that same click as a dismissal because the
+/// popup existed last frame. Only ignore clicks on the opening pass.
+pub(crate) fn context_popup(response: &Response) -> egui::Popup<'_> {
+    let popup = egui::Popup::context_menu(response);
+    if response.secondary_clicked() {
+        popup.close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+    } else {
+        popup
+    }
+}
+
 /// A scrollable context menu at the pointer.
 pub fn context_menu(resp: &Response, add: &mut dyn FnMut(&mut Ui)) {
-    show_popup(egui::Popup::context_menu(resp), add);
+    show_popup(context_popup(resp), add);
 }
 
 /// About how big `items` are drawn as an egui menu in `ui`'s style.
@@ -415,7 +427,7 @@ pub fn below(button: &Response, id: Id, items: impl FnOnce() -> Vec<Item>) -> Op
 
 /// [`menu`] at the pointer, for the right button on `response`.
 pub fn context(response: &Response, items: impl FnOnce() -> Vec<Item>) -> Option<Vec<usize>> {
-    let popup = crate::motion::show_menu(egui::Popup::context_menu(response), |ui| {
+    let popup = crate::motion::show_menu(context_popup(response), |ui| {
         let pointer = ui.input(|i| i.pointer.interact_pos());
         menu(ui, pointer.unwrap_or(ui.min_rect().min), items())
     });
@@ -522,6 +534,56 @@ fn chosen(items: &[Item], path: Vec<usize>) -> Option<Chosen> {
 mod tests {
     use super::*;
     use egui::{RawInput, Rect};
+
+    #[test]
+    fn a_second_right_click_moves_the_context_menu_and_leaves_it_open() {
+        use egui::{Event, Modifiers, PointerButton, Sense, pos2};
+
+        let ctx = crate::testing::ctx_with_fonts();
+        let frame = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 500.))),
+                events,
+                ..Default::default()
+            };
+            let mut item = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                let bg = ui.interact(ui.max_rect(), Id::new("blank"), Sense::click());
+                context_menu(&bg, &mut |ui| {
+                    let response = ui.button("Rename");
+                    item = Some((response.rect, response.clicked()));
+                });
+            });
+            out.textures_delta.clear();
+            item
+        };
+        let click = |pos, button| {
+            frame(vec![Event::PointerMoved(pos)]);
+            let event = |pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            frame(vec![event(true)]);
+            frame(vec![event(false)])
+        };
+        frame(vec![]);
+        let first = pos2(60., 80.);
+        let second = pos2(400., 150.);
+        for at in [first, second] {
+            click(at, PointerButton::Secondary);
+            let (rect, _) = frame(vec![]).expect("still open on the next frame");
+            assert!(rect.min.distance(at) < 30., "{at:?} {rect:?}");
+        }
+        let (rect, _) = frame(vec![]).unwrap();
+        assert!(click(rect.center(), PointerButton::Primary).unwrap().1);
+        assert!(frame(vec![]).is_none());
+        click(first, PointerButton::Secondary);
+        assert!(frame(vec![]).is_some());
+        click(second, PointerButton::Primary);
+        assert!(frame(vec![]).is_none());
+    }
 
     fn lines(n: usize) -> Vec<Item> {
         (0..n)

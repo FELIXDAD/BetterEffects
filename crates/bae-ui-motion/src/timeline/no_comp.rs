@@ -26,10 +26,10 @@ pub(super) fn divider(p: &egui::Painter, full: Rect, body: Rect, graph_left: f32
 
 /// The ground of the time graph `graph`, under the rows and below them: as wide as the comp
 /// lasts, from `first` to `last`. What is beside it is the panel's, or the row's.
-pub(super) fn ground(p: &egui::Painter, graph: Rect, first: f32, last: f32) {
+pub(super) fn ground(p: &egui::Painter, graph: Rect, first: f32, last: f32, fill: Color32) {
     let span = Rect::from_x_y_ranges(first..=last, graph.y_range()).intersect(graph);
     if span.is_positive() {
-        p.rect_filled(span, 0.0, color::TIMELINE_BG);
+        p.rect_filled(span, 0.0, fill);
     }
 }
 
@@ -90,7 +90,7 @@ impl TimelinePanel {
         }
 
         let graph = Rect::from_x_y_ranges(left..=right, body.y_range());
-        ground(&p, graph, whole.left(), whole.right());
+        ground(&p, graph, whole.left(), whole.right(), color::TIMELINE_BG);
         divider(&p, full, body, left);
         self.footer(ui, foot, None, left, self.switches_x(full, cols), None);
         self.columns.scrollbar(ui, foot, cols);

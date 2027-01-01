@@ -154,3 +154,20 @@ fn skin_ruler_spacing_and_compact_labels_track_the_same_clock() {
     assert_eq!(axis.label_step(&info), 1);
     assert_eq!(crate::timeline::header::empty_ticks(653.), (15, 6.));
 }
+
+#[test]
+fn the_first_ruler_label_is_readable_away_from_the_playhead() {
+    let mut h = H::new();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session()
+        .lock()
+        .set_time(&info, info.frame_rate.frame_to_time(4));
+    let mut tl = h.bars();
+    tl.zoom = 1.;
+    grid(&mut h, &mut tl);
+    let axis = tl.last_axis.unwrap();
+    let labels = h.painted_text.as_ref().unwrap();
+    let rect = |name| labels.iter().find(|(t, _)| t == name).unwrap().1;
+    assert!(rect("00:00f").left() >= axis.left + 0.5);
+    assert!((rect("01f").center().x - axis.x(info.frame_duration())).abs() < 1.);
+}

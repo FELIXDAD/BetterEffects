@@ -260,7 +260,7 @@ impl TimeAxis {
             let tint = if active { color::ACCENT } else { color::TEXT };
             let galley = p.layout_no_wrap(text, theme::small(), tint);
             let half = galley.size() * 0.5;
-            let center = if active {
+            let center = if active || f == 0 {
                 (x.max(self.left + half.x + 1.)).min(self.left + self.width - half.x - 1.)
             } else {
                 x

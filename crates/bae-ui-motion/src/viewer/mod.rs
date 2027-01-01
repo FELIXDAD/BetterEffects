@@ -1145,6 +1145,32 @@ pub(crate) fn checkerboard(p: &egui::Painter, r: Rect, resources: &bae_app::Reso
     p.image(texture.id(), r, uv, egui::Color32::WHITE);
 }
 
+/// The viewer and the panel editing a value share a preview, but each OS
+/// window has its own pointer. Check the other live windows only when we
+/// would otherwise discard an uncommitted preview.
+fn dragging_elsewhere(ctx: &egui::Context) -> bool {
+    let others = ctx.input(|i| {
+        i.raw
+            .viewports
+            .keys()
+            .copied()
+            .filter(|id| *id != i.raw.viewport_id)
+            .collect::<Vec<_>>()
+    });
+    for id in others {
+        let (down, released) =
+            ctx.input_for(id, |i| (i.pointer.any_down(), i.pointer.any_released()));
+        if down {
+            return true;
+        }
+        if released {
+            ctx.request_repaint();
+            return true;
+        }
+    }
+    false
+}
+
 impl Panel for CompositionViewer {
     fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
         // Read from the session every frame, so New / Open / Close Project
@@ -1818,10 +1844,14 @@ impl Panel for CompositionViewer {
             && !bae_ui::color_picker::open_last_pass(ui.ctx())
         {
             let mut s = session.lock();
-            if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
+            if s.scrub.as_ref().is_some_and(|s| {
+                s.committed.is_none()
+                    && !(s.attr == bae_motion::text::SOURCE
+                        && crate::ae_panels::character::font_menu::preview_active(ui.ctx()))
+            }) {
                 if ui.input(|i| i.pointer.any_released()) {
                     ui.ctx().request_repaint();
-                } else {
+                } else if !dragging_elsewhere(ui.ctx()) {
                     s.scrub = None;
                 }
             }
@@ -2257,12 +2287,14 @@ impl Panel for CompositionViewer {
             );
         }
         let dragged = (self.camera_drag.as_ref()).and_then(|d| d.project_camera());
-        let view_camera = dragged.or_else(|| {
+        let preview_camera = dragged.or_else(|| {
             session.lock().views3d.get(&info.path).and_then(|v| {
                 let kept = comp.default_camera.as_ref();
                 v.camera_of(panes[active], size, info.pixel_aspect, kept)
+                    .map(crate::live_preview::PreviewCamera::view)
             })
         });
+        let view_camera = preview_camera.as_ref().map(|p| p.camera);
         let view = View {
             camera: Some((
                 view_camera.unwrap_or_else(|| view3d::active_camera(&comp, size)),
@@ -2341,7 +2373,14 @@ impl Panel for CompositionViewer {
             && !(editing || wireframe || frozen || render_preview.is_some())
             && let Some(g) = self.gpu.as_mut()
         {
-            g.ask_histogram(cx.resources, cx.stage, &comp, now, resolution, view_camera);
+            g.ask_histogram(
+                cx.resources,
+                cx.stage,
+                &comp,
+                now,
+                resolution,
+                preview_camera.clone(),
+            );
         }
         let image = if wireframe || frozen {
             None
@@ -2356,7 +2395,7 @@ impl Panel for CompositionViewer {
                     cx.stage,
                     &comp,
                     resolution,
-                    view_camera,
+                    preview_camera,
                     measure,
                 )
             })
@@ -3118,6 +3157,7 @@ impl Panel for CompositionViewer {
                 .or_else(|| {
                     select_tool::frame(
                         &mut self.select,
+                        self.plugin_handles.declined,
                         ui,
                         &resp,
                         cx,

@@ -267,6 +267,7 @@ impl CepViews {
             .collect();
         closed.append(&mut self.stopped);
         for panel in &closed {
+            pages.host.set_parent(panel, None);
             self.views.remove(panel);
             self.context_menus.remove(panel);
             self.flyouts_open.remove(panel);
@@ -300,6 +301,7 @@ impl CepViews {
             }
             if !self.views.contains_key(&placement.panel) {
                 let created = if let Some(loaded) = pages.extensions.by_key(&placement.key) {
+                    pages.host.set_parent(&placement.panel, Some(&host));
                     self.create(
                         &host,
                         &loaded,
@@ -352,6 +354,7 @@ impl CepViews {
             if let Some(view) = self.views.get_mut(&placement.panel) {
                 // Its panel moved into another window.
                 if view.parent != placement.viewport && reparent(view, &host) {
+                    pages.host.set_parent(&placement.panel, Some(&host));
                     view.parent = placement.viewport;
                     anew(view);
                 }
@@ -514,6 +517,24 @@ impl CepViews {
         self.views.iter().find(|(_, v)| has(v)).map(|(p, _)| p)
     }
 
+    /// Only a visible, enabled page may take the keyboard back.
+    pub fn refocus(&self, panel: &PanelId) -> bool {
+        let Some(view) = self.views.get(panel).filter(|v| v.drawn) else {
+            return true;
+        };
+        let Some(shown) = view.shown.as_ref().filter(|s| s.visible) else {
+            return true;
+        };
+        // The frame which consumed Enter still has the alert's cutout.
+        if shown.inert {
+            return false;
+        }
+        if let Err(error) = view.webview.focus() {
+            tracing::debug!("cannot return the keyboard to a CEP page: {error}");
+        }
+        true
+    }
+
     /// The window `panel`'s page is in.
     pub fn viewport_of(&self, panel: &PanelId) -> Option<egui::ViewportId> {
         self.views.get(panel).map(|v| v.parent)
@@ -521,10 +542,18 @@ impl CepViews {
 
     /// A floating panel window closes: the pages in it go into `main`,
     /// hidden, until their panels are drawn again.
-    pub fn move_out(&mut self, from: egui::ViewportId, main: &winit::window::Window) {
-        for view in self.views.values_mut().filter(|v| v.parent == from) {
+    pub fn move_out(
+        &mut self,
+        from: egui::ViewportId,
+        main: &Arc<winit::window::Window>,
+        host: Option<&crate::cep::HostCalls>,
+    ) {
+        for (panel, view) in self.views.iter_mut().filter(|(_, v)| v.parent == from) {
             show(view, None);
             if reparent(view, main) {
+                if let Some(host) = host {
+                    host.set_parent(panel, Some(main));
+                }
                 view.parent = egui::ViewportId::ROOT;
                 anew(view);
             }

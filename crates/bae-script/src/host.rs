@@ -2284,12 +2284,16 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             if s.by_agent && op == "post" && shows {
                 return Ok(Json::Null);
             }
-            if op == "photoshop" {
+            if op == "photoshop" || op == "importProject" {
+                if s.access != crate::ProjectAccess::Write {
+                    return Err("this plugin requires project write permission".into());
+                }
                 let params = desktop.call(&s.scope, s.stage(), &op, given)?;
-                let id = "item.import_photoshop";
+                let id = if op == "importProject" { "ae.import" } else { "item.import_photoshop" };
                 let cmd = (s.env.commands)(id).ok_or_else(|| format!("{id} unavailable"))?;
+                let mut out = cmd.run_json(s.tx, params).map_err(|e| e.to_string())?;
                 s.generation += 1;
-                return cmd.run_json(s.tx, params).map_err(|e| e.to_string());
+                return Ok(if op == "importProject" { out["folder"].take() } else { out });
             }
             if !matches!(op.as_str(), "import" | "replaceFile" | "setProxy") {
                 return desktop.call(&s.scope, s.stage(), &op, given);
@@ -2811,6 +2815,16 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 desktop.call(&s.scope, s.stage(), "post", &asked).ok();
             }
             Ok(Json::Null)
+        }
+        "effectMaskSlots" => {
+            let effect = path(args, "path")?;
+            let prim = view(s.stage(), &effect)?;
+            let slots: Vec<_> = (0..)
+                .map_while(|slot| prim.value(&bae_model::effect::mask_attr(slot))?.as_prim_ref())
+                .map(|mask| mask_index(s.stage(), mask))
+                .filter(|&place| place != 0)
+                .collect();
+            Ok(json!(slots))
         }
         "sample" => {
             let (p, attr) = (path(args, "path")?, string(args, "attr")?);

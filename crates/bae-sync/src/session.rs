@@ -522,7 +522,7 @@ impl SyncSession {
         }
     }
 
-    /// Offload large updates during regular pumps. Wake the stage after
+    /// Offload first and potentially expensive updates during regular pumps. Wake the stage after
     /// preparing each frame. Direct sessions without a waker run inline.
     pub fn export_in_background(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
         self.exporter.enable(wake);
@@ -694,6 +694,7 @@ impl SyncSession {
     pub fn forget_unconfirmed(&mut self) {
         self.remote = self.confirmed.clone();
         self.in_flight.clear();
+        self.exporter.clear();
     }
 
     /// What the remote showed it has, per document: its last `Hello`, plus what

@@ -57,8 +57,10 @@ pub struct SubscriptionId(u64);
 // (bae-anim / bae-render); callbacks are only ever called through `&mut Stage`.
 type Subscriber = Box<dyn FnMut(&Stage, &StageEvent) + Send + Sync>;
 
+mod paint;
 #[derive(Debug)]
 struct UndoEntry {
+    stroke: Option<Box<paint::Stroke>>,
     label: String,
     /// Edits that revert the step, in the order they must be applied.
     edits: Vec<(SublayerId, Revert)>,
@@ -854,6 +856,7 @@ impl Stage {
         let stack = self.undo.entry(author.clone()).or_default();
         let edits = edits.into_iter().map(|e| (e.sublayer, e.op.into()));
         stack.push(UndoEntry {
+            stroke: None,
             label: label.to_owned(),
             edits: edits.collect(),
             group: None,
@@ -893,6 +896,7 @@ impl Stage {
         if !inverse.is_empty() {
             let followed = self.note_step(&inverse);
             let entry = UndoEntry {
+                stroke: paint::remember(self, label, &inverse),
                 label: label.to_owned(),
                 edits: inverse.into_iter().rev().collect(),
                 group: group.map(|(g, _)| g),
@@ -912,6 +916,7 @@ impl Stage {
                 Some(last) if entry.group.is_some() && last.group == entry.group => {
                     // (In place: one click can be a command for each of hundreds of layers.)
                     last.edits.splice(0..0, entry.edits);
+                    last.stroke = None;
                     last.followed.extend(entry.followed);
                     if group.is_some_and(|(_, named)| named) {
                         last.label = entry.label;
@@ -966,6 +971,9 @@ impl Stage {
             format!("{:x}", h.finish())
         };
         let mut message = serde_json::json!({ "author": author, "label": label, "at": at });
+        if paint::brush(label) {
+            message["paint"] = true.into();
+        }
         // (Undo and Redo have the label of the step, which can be an agent's: this one is the
         // user's own.)
         if let Some(again) = again {
@@ -1027,7 +1035,10 @@ impl Stage {
     fn replay(&mut self, author: &AuthorId, undo: bool) -> Option<StageEvent> {
         self.end_preview();
         let source = if undo { &mut self.undo } else { &mut self.redo };
-        let entry = source.get_mut(author)?.pop()?;
+        let mut entry = source.get_mut(author)?.pop()?;
+        if undo && let Some(edits) = entry.spare(self) {
+            entry.edits = edits;
+        }
         let names = self.names_given_back(&entry.edits);
         let mut inverse = Vec::new();
         let mut changes = Vec::new();
@@ -1206,8 +1217,11 @@ impl Stage {
         &mut self,
         sublayer: &SublayerId,
         before: Option<loro::VersionVector>,
-        changes: Vec<Change>,
+        mut changes: Vec<Change>,
     ) -> StageEvent {
+        if let Some(vv) = &before {
+            self.mend(sublayer, vv, &mut changes);
+        }
         let mut event = self.publish(StageEvent {
             origin: EventOrigin::Remote,
             author: None,
