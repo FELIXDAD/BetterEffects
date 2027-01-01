@@ -1,6 +1,10 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    (
+        "\nTo load it, run bae plugin enable {id}.",
+        "\n需要时运行 bae plugin enable {id} 启用。",
+    ),
     // What goes wrong.
     (
         "Could not put these files back. They are still here: {files}",
@@ -263,6 +267,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "It is an extension panel, which could:",
         "它是扩展面板，能够：",
+    ),
+    (
+        "It is a plug-in made for After Effects, which could:",
+        "它是 AE 插件，能够：",
+    ),
+    (
+        "Run native code with your account’s access to files, programs and the network",
+        "以你的账户权限运行原生代码，能读写文件、启动程序和联网",
     ),
     (
         "Open a page that can use the network and read files and, if enabled in Preferences, write files and start other programs",

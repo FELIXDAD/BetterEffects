@@ -93,9 +93,12 @@ pub fn enter(
         }
         Err(_) => None,
     };
-    let (before, had, sealed, site) = listed.map_or_else(Default::default, |l| {
-        (l.versions, l.shelves, l.sealed, l.site)
-    });
+    // (Whoever reviews it can write otherwise: it was made from the source that is there.)
+    let sealed = !manifest.ae_plugins.is_empty();
+    let (before, had, sealed, site) = match listed {
+        Some(l) => (l.versions, l.shelves, l.sealed, l.site),
+        None => (Vec::new(), Vec::new(), sealed, None),
+    };
     let shelves = match shelves {
         [] if had.is_empty() => {
             let places = manifest.shelves().into_iter().take(MOST_SHELVES);

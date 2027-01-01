@@ -479,6 +479,7 @@ fn put(
         about += &format!("\n{whose}");
     }
     let from = as_json(&origin);
+    let native = !staged.manifest().ae_plugins.is_empty();
     let done = match market.store.install(staged, origin, approval) {
         Err(Problem::Approval(ask)) => return Ok(Put::Ask { about, ask }),
         done => done?,
@@ -500,6 +501,9 @@ fn put(
             ("{before}", before.as_deref().unwrap_or_default()),
         ],
     );
+    if native && done != Done::AlreadyThere {
+        text.push_str(&tr("\nTo load it, run bae plugin enable {id}.").replace("{id}", &id));
+    }
     if let Some(whose) = unchecked {
         text += &format!("\n{whose}");
     }
@@ -700,6 +704,7 @@ fn approve(about: &str, ask: &Ask, again: &str) -> Answer {
 fn asks(ask: &Ask) -> &'static str {
     let has = |key: &str| ask.grants.iter().any(|g| g.key == key);
     match ask.level {
+        _ if has(crate::ask::AE_PLUGIN) => "It is a plug-in made for After Effects, which could:",
         _ if has(crate::ask::AE_EXTENSION) => "It is an extension panel, which could:",
         Level::Native if !has(crate::ask::AE_SCRIPT) => {
             "It is a program of its own and can do everything you can. It says that it will:"
@@ -876,8 +881,14 @@ fn contents(manifest: &PluginManifest) -> Map<String, Value> {
     let inside = Fields(Map::new()).with("effects", names(&manifest.effects, |e| &e.name));
     let inside = inside.with("presets", names(&manifest.presets, |f| &f.name));
     let inside = inside.with("templates", names(&manifest.templates, |f| &f.name));
-    let inside = inside.with("commands", commands);
-    inside.with("fonts", names(&manifest.fonts, |f| &f.name)).0
+    let mut inside = inside.with("commands", commands).0;
+    for table in manifest.file_tables() {
+        let key = format!("{}s", table.name);
+        if !table.files.is_empty() && !inside.contains_key(&key) {
+            inside.insert(key, names(table.files, |f| &f.name).into());
+        }
+    }
+    inside
 }
 
 fn info(market: &Market, matches: &ArgMatches) -> Result<Answer, Problem> {
