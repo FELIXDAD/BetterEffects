@@ -358,7 +358,7 @@ fn set_flag(flag: ae::AEGP_LayerFlags, on: bool) -> Option<String> {
         () if is(ae::AEGP_LayerFlag_VIDEO_ACTIVE as u32) => property("enabled"),
         () if is(ae::AEGP_LayerFlag_NULL_LAYER as u32) => switch("null_layer"),
         () if is(ae::AEGP_LayerFlag_SUBLAYERS_RENDER_SEPARATELY as u32) => Some(format!(
-            "if (l instanceof TextLayer) l.threeDPerChar = {on};"
+            "if (l instanceof TextLayer) l.threeDPerChar = {on}; else l.__switch('sublayers_separate', {on});"
         )),
         () if is(ae::AEGP_LayerFlag_SOLO as u32) => property("solo"),
         () if is(ae::AEGP_LayerFlag_SHY as u32) => property("shy"),

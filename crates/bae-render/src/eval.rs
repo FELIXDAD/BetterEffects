@@ -1332,7 +1332,9 @@ pub fn layer_facts(stage: &Stage, layer: &PrimPath) -> Option<crate::effect::Lay
         } else {
             None
         },
-        per_char_3d: kind == "text" && on("three_d", false) && on("text:per_char_3d", false),
+        per_char_3d: matches!(kind.as_str(), "text" | "shape" | "camera")
+            && on("three_d", false)
+            && on("text:per_char_3d", false),
         frame_blending: token("frame_blending", "off"),
         auto_orient: bae_model::schema::auto_orient(|a| view.value(a)?.as_str()).to_owned(),
         quality: token("quality", "best"),

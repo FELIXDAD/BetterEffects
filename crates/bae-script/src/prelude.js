@@ -3355,7 +3355,7 @@
     });
   } });
   Object.defineProperty(Layer.prototype, "__switch", { value: function (attr, value) {
-    if (attr === "null_layer") return H("invoke", { id: "layer.set_attr", params: {
+    if (attr === "null_layer" || attr === "sublayers_separate") return H("invoke", { id: "layer.set_attr", params: {
       layers: [this._p], attr: attr, value: { type: "bool", value: !!value }
     } });
     H("set", { path: this._p, attr: attr, value: value });

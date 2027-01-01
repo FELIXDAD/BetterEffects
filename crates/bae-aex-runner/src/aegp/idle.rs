@@ -259,10 +259,10 @@ const FACTS: &str = "function (l) { if (!l) return ''; var c = l.containingComp;
     var kind = l instanceof CameraLayer ? 'camera' : (l instanceof LightLayer ? 'light' : \
     (l instanceof TextLayer ? 'text' : (l instanceof ShapeLayer ? 'shape' : 'av'))); \
     return j([l.id, c.id, l.index, l.startTime, l.inPoint, l.outPoint, \
-    l.stretch, !!l.adjustmentLayer, !!l.threeDLayer, l.width || 0, l.height || 0, kind, \
+    l.stretch, !!l.adjustmentLayer, kind === 'camera' || !!l.threeDLayer, l.width || 0, l.height || 0, kind, \
     c.time, c.frameRate, c.bgColor, l.enabled, l.solo, l.shy, l.locked, !!l.motionBlur, \
     l.nullLayer, l.autoOrient, l.label, l.__switches ? l.__switches() : [], \
-    !!(l instanceof TextLayer && l.threeDPerChar)]); }";
+    !!((kind === 'text' || kind === 'shape' || kind === 'camera') && l._i().threeDPerChar)]); }";
 
 /// A handle to the layer the ExtendScript expression `layer` gives (`c`
 /// is comp `comp` in it, `None` for none); null if it gives no layer. One of the frame that is

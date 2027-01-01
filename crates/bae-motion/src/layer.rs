@@ -1866,6 +1866,7 @@ pub(crate) fn delete_prims(
 /// sampling, label and blending mode.
 pub const LAYER_SWITCH_ATTRS: &[&str] = &[
     "null_layer",
+    "sublayers_separate",
     "shy",
     "locked",
     "enabled",
@@ -1892,7 +1893,7 @@ pub struct SetLayerAttr;
 pub struct SetLayerAttrParams {
     /// Layers (or project items, for `label`).
     pub layers: Vec<PrimPath>,
-    /// One of the layer switches (`null_layer`, `shy`, `locked`, `enabled` = Video,
+    /// One of the layer switches (`null_layer`, `sublayers_separate`, `shy`, `locked`, `enabled` = Video,
     /// `effects_enabled` = Effect (fx), `audio_enabled`, `solo`, `collapse_transformation`, `motion_blur`,
     /// `adjustment_layer`, `three_d`, `preserve_transparency`, `guide`,
     /// `environment_layer`), `frame_blending` (`off` / `frame_mix` /
@@ -1942,11 +1943,29 @@ impl Command for SetLayerAttr {
         for l in &layers {
             tx.stage().require_prim(l)?;
         }
-        if p.attr == "null_layer" {
-            let on = on.ok_or_else(|| fail("null_layer requires a boolean"))?;
+        if matches!(p.attr.as_str(), "null_layer" | "sublayers_separate") {
+            let on = on.ok_or_else(|| fail("layer switch requires a boolean"))?;
             ensure_unlocked(tx.stage(), &layers)?;
             for layer in &layers {
-                set_null(tx, layer, on)?;
+                if p.attr == "null_layer" {
+                    set_null(tx, layer, on)?;
+                } else if matches!(
+                    query::layer_kind(tx.stage(), layer).as_deref(),
+                    Some("shape" | "camera")
+                ) {
+                    // AE leaves the layer in 3D after clearing this flag.
+                    if on {
+                        set(tx, layer, "three_d", Value::Bool(true))?;
+                    }
+                    set(
+                        tx,
+                        layer,
+                        crate::text_outlines::PER_CHAR_3D,
+                        Value::Bool(on),
+                    )?;
+                } else {
+                    return Err(fail("separate sublayers requires a shape or camera"));
+                }
             }
             return Ok(());
         }
