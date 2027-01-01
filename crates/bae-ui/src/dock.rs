@@ -2156,7 +2156,11 @@ impl Dock {
         // AE 26.2.1: the wheel over the tabs, down to the one on the right, up to the one
         // on the left, one for each notch and no farther than the last. The panel has the
         // focus then, and comps in the Timeline are tabs like the others.
-        let by = wheel_notches(ui, bar, self.id.with(("tab wheel", frame.id)));
+        let by = if ui.rect_contains_pointer(bar) {
+            wheel_notches(ui.ctx(), self.id.with(("tab wheel", frame.id)))
+        } else {
+            0
+        };
         let to = active_index.saturating_add_signed(by);
         let to = to.min(tabs.len().saturating_sub(1));
         if to != active_index && !frame.stacked {
@@ -3817,15 +3821,15 @@ fn resize_weights(weights: &[f32], children: &[Node], avail: f32, viewers: &[Fra
     out
 }
 
-/// How many notches the wheel was turned down (up: below zero) with the pointer in `rect`.
+/// How many notches the wheel was turned down (up: below zero) over a hovered control.
 /// A trackpad's way is kept until it is one.
-fn wheel_notches(ui: &Ui, rect: Rect, id: Id) -> isize {
+pub fn wheel_notches(ctx: &egui::Context, id: Id) -> isize {
     /// What a notch is on a wheel that tells points.
     const NOTCH: f32 = 50.0;
-    if !ui.rect_contains_pointer(rect) || ui.input(|i| i.pointer.any_down()) {
+    if ctx.input(|i| i.pointer.any_down()) {
         return 0;
     }
-    let turned: f32 = ui.input(|i| {
+    let turned: f32 = ctx.input(|i| {
         let wheel = i.events.iter().filter_map(|e| match e {
             egui::Event::MouseWheel { unit, delta, .. } => Some(match unit {
                 egui::MouseWheelUnit::Point => -delta.y / NOTCH,
@@ -3842,7 +3846,7 @@ fn wheel_notches(ui: &Ui, rect: Rect, id: Id) -> isize {
     if turned == 0.0 {
         return 0;
     }
-    ui.data_mut(|d| {
+    ctx.data_mut(|d| {
         let kept = d.get_temp_mut_or_default::<f32>(id);
         // (The other way begins anew.)
         let way = if *kept * turned < 0.0 {
