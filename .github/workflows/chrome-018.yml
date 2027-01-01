@@ -1,0 +1,53 @@
+name: Chrome 018 inline17
+on:
+  push:
+    branches: [tmp/chrome-018-inline17]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Install system font and window libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev fonts-dejavu-core fonts-liberation fonts-noto-cjk libasound2-dev libudev-dev
+          pkg-config --modversion fontconfig
+      - name: Confirm that the old dropdown overflows a 17 point row
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin a1f12107688f86b313deb137f63ac550fc4f63b7
+          git restore --source=FETCH_HEAD -- crates/bae-ui/src/widgets.rs
+          rc=0
+          cargo test --locked -p bae-ui --lib inline_dropdowns_fit_the_row > red.log 2>&1 || rc=$?
+          tail -32 red.log
+          test "$rc" = 101
+          grep -F 'inline_dropdowns_fit_the_row_keep_the_cursor_and_leave_forms_alone ... FAILED' red.log
+          grep -F 'left: 25.0' red.log
+          grep -F 'right: 15.0' red.log
+      - name: Verify 17, 25 and 32 point rows, horizontal fields and unchanged forms
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui/src/widgets.rs
+          git diff --exit-code HEAD -- crates/bae-ui
+          cargo test --locked -p bae-ui --lib -- --test-threads=1 inline_dropdowns_fit_the_row
+      - name: Check the updated crate
+        if: always()
+        run: cargo clippy --locked -p bae-ui --all-targets -- -D warnings
