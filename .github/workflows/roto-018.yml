@@ -1,0 +1,120 @@
+name: Roto 0.2.16 brush round trip
+on:
+  push:
+    branches: [tmp/roto-018-reader016]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_REQUIRE_GPU: '1'
+  RUST_BACKTRACE: '1'
+jobs:
+  roto:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - name: Set up software Vulkan and Rust
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation mesa-vulkan-drivers libvulkan1 >/dev/null
+          rustup show
+          mkdir -p "$RUNNER_TEMP/roto/home" "$RUNNER_TEMP/roto/bae" "$RUNNER_TEMP/roto/runtime"
+          chmod 700 "$RUNNER_TEMP/roto/runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/roto/runtime" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/roto/home" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/roto/bae" >> "$GITHUB_ENV"
+      - name: Time the old and new segment tests
+        run: |
+          {
+            git show HEAD~2:crates/bae-vision/src/lib.rs | grep -E '^pub const KEEPS_(QUICK|MANUAL):'
+            echo 'fn before(m:f64,_:f64)->bool { [KEEPS_NEAR,KEEPS_QUICK,KEEPS_MANUAL].contains(&m) }'
+            sed -n '/^pub const SELECTION_BRUSH:/,/^\/\/\/ Consecutive segments/{/SEGMENT_SHADER/d; /Consecutive segments/d; p;}' crates/bae-vision/src/lib.rs
+            cat tools/ci/r18_speed.rs
+          } > /tmp/compare.rs
+          rustc --edition 2024 -O /tmp/compare.rs -o /tmp/compare
+          /tmp/compare
+      - name: Confirm the old writer fails the new wire-mode assertion
+        run: |
+          vision=crates/bae-vision/src/lib.rs
+          writer=crates/bae-motion/src/roto.rs
+          trap 'git restore --source=HEAD -- "$writer" "$vision"' EXIT
+          git restore --source=HEAD~2 -- "$writer"
+          git show HEAD~2:"$vision" | grep -E '^pub const KEEPS_(QUICK|MANUAL):' >> "$vision"
+          status=0
+          cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- roto_spans_roundtrip > /tmp/previous.log 2>&1 || status=$?
+          tail -32 /tmp/previous.log
+          test "$status" -ne 0
+          grep -F '3.0, 5.0, 4.0, 3.0, 3.0' /tmp/previous.log
+      - name: Verify the new wire format, JSON and propagation route
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p bae-vision --lib -- signed_radii one_more_stroke
+          cargo test --locked -p bae-motion --test r18_radius -- --nocapture
+          cargo test --locked -p bae-effects -p bae-ui-motion --features bae-gpu/vulkan --lib -- roto_spans_roundtrip new_corrections_leave --test-threads=1
+      - name: Render marked manual and quick strokes
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p bae-effects --features bae-gpu/vulkan --test matte -- roto_quick_and_exact roto_manual_cut_keeps --test-threads=1
+      - name: Check formatting and lints
+        if: ${{ !cancelled() }}
+        run: |
+          cargo fmt -p bae-vision -p bae-motion -p bae-effects -p bae-ui-motion -- --check
+          cargo clippy --locked -p bae-vision -p bae-motion -p bae-effects -p bae-ui-motion --features bae-gpu/vulkan --all-targets --keep-going -- -D warnings
+  windows:
+    needs: roto
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      PYTHONUTF8: '1'
+      BAE_LANG: en-US
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify the published 0.2.16 Windows archive
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Invoke-WebRequest -Uri https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.16/BAE-0.2.16-x86_64-windows.zip -OutFile old.zip
+          $digest = (Get-FileHash old.zip -Algorithm SHA256).Hash
+          if ($digest -ne '42cd8d6b54365643fd9c3b3532e6cef4396d990b363e8c9be1573c63ccf7b298') {throw $digest}
+          Write-Host "Release 0.2.16 SHA256 $digest"
+          Expand-Archive -LiteralPath old.zip -DestinationPath program
+          if (!(Test-Path program/bae.exe)) {throw 'No release binary'}
+          python -m pip install --quiet comtypes pillow
+          rustup show
+          New-Item -Type Directory -Force results, work/home, work/bae
+          "BAE_HOME=$pwd\work\bae" >> $env:GITHUB_ENV
+          "HOME=$pwd\work\home" >> $env:GITHUB_ENV
+          "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV
+          "RUSTUP_HOME=$env:USERPROFILE\.rustup" >> $env:GITHUB_ENV
+      - name: Build new writer
+        run: cargo build --locked -p bae --bin bae
+      - name: Compare both readers against the release pixel for pixel
+        run: python -u tools/windows/r18_reader.py target/debug/bae.exe program/bae.exe results
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: roto-016-pixels
+          path: |
+            results/checks.json
+            results/*/*.png
+            results/*/*.json
+            results/*/bae.txt
+          retention-days: 5
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: roto-016-reader
+          path: target/debug/bae.exe
+          retention-days: 1
