@@ -1,0 +1,36 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-018-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 19
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-key-mac
+          cache-all-crates: true
+          save-if: false
+      - name: Check graph selection, saved graph type, transform box grips and expression and path output
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- graph_filter_defaults_to_selected graph_type_and_filters_survive speed_box_sides_cross_key post_expression_graph_can_animate_a_constant graph::paths::mask_and_shape_path_
+      - name: Compare batched expression samples with regular evaluation
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p bae-anim --test expressions graph_samples_match_separate_comp_times
