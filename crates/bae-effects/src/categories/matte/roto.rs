@@ -325,18 +325,15 @@ impl Roto {
                 if let Some((matte, _, previous)) = &last {
                     cutter.look(&image, 1)?;
                     let field = cutter.motion(matte)?;
+                    cutter.advance(
+                        matte,
+                        route.retention(*previous) != 0,
+                        &field,
+                        &strokes,
+                        if selects { 0 } else { count },
+                    )?;
                     if selects {
-                        // Decode the previous matte using its own format. A
-                        // new correction can follow a legacy or manual brush.
-                        let retention = cutter.retention;
-                        if route.retention(*previous) == 0 {
-                            cutter.retention = 0;
-                        }
-                        cutter.advance(matte, &field, &strokes, 0)?;
-                        cutter.retention = retention;
                         cutter.correct(&image, &strokes, count)?;
-                    } else {
-                        cutter.advance(matte, &field, &strokes, count)?;
                     }
                 } else {
                     cutter.look(&image, 2)?;

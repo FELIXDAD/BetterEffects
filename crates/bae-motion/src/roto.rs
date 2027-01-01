@@ -138,9 +138,9 @@ impl Command for Stroke {
             modes.resize(
                 n + p.points.len(),
                 if p.manual {
-                    1.
+                    bae_vision::KEEPS_MANUAL
                 } else if p.quick {
-                    2.
+                    bae_vision::KEEPS_QUICK
                 } else {
                     bae_vision::KEEPS_NEAR
                 },
