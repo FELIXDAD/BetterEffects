@@ -1068,5 +1068,10 @@ fn timeline_key_controls_distinguish_points_outlines_motion_and_mixed_layers() {
         .push(KeyRef::new(mask.clone(), "path", Time::ZERO));
     assert_eq!(KeyView::of(&s), KeyView::Layers);
     s.selected_keys.clear();
+    assert_eq!(KeyView::of(&s), KeyView::Layers);
+    s.selected_layers.pop();
+    s.selected_props.remove(0);
+    assert_eq!(KeyView::of(&s), KeyView::Vertices(mask.clone()));
+    s.deselect_all();
     assert_eq!(KeyView::of(&s), KeyView::Normal);
 }

@@ -250,63 +250,26 @@ pub(super) fn apart(last: &mut Option<f32>, x: f32) -> bool {
     apart
 }
 
-/// A key selects its property and layer for the viewer as well as the
-/// timeline. Remember only rows added by keys so a Shift-click can release
-/// the last key without dropping an explicitly selected row.
-#[derive(Default)]
-pub(super) struct KeyRows {
-    layers: Vec<PrimPath>,
-    props: Vec<(PrimPath, String)>,
-}
-
-impl KeyRows {
-    pub(super) fn clear(&mut self) {
-        self.layers.clear();
-        self.props.clear();
+/// AE 26.2.1: Shift toggles the key alone. The layer and property
+/// stay selected even when the last key is turned off, as in a marquee.
+fn select_key(s: &mut Session, layer: &PrimPath, key: KeyRef, shift: bool) {
+    if !shift {
+        s.deselect_all();
+    } else if let Some(i) = s.selected_keys.iter().position(|k| k == &key) {
+        s.selected_keys.remove(i);
+        return;
     }
-
-    fn select(&mut self, s: &mut Session, layer: &PrimPath, key: KeyRef, shift: bool) {
-        if s.selected_keys.is_empty() {
-            self.clear();
-        }
-        let prop = (key.path.clone(), key.attr.clone());
-        if !shift {
-            s.selected_groups.clear();
-            s.selected_effects.clear();
-            s.selected_keys.clear();
-            s.selected_props.retain(|p| p == &prop);
-            s.selected_layers.retain(|l| l == layer);
-            self.props.retain(|p| p == &prop);
-            self.layers.retain(|l| l == layer);
-        } else if let Some(i) = s.selected_keys.iter().position(|k| k == &key) {
-            s.selected_keys.remove(i);
-            if self.props.contains(&prop)
-                && !s
-                    .selected_keys
-                    .iter()
-                    .any(|k| k.path == key.path && k.attr == key.attr)
-            {
-                self.props.retain(|p| p != &prop);
-                s.selected_props.retain(|p| p != &prop);
-                if self.layers.contains(layer)
-                    && !s.selected_props.iter().any(|(p, _)| layer.is_prefix_of(p))
-                {
-                    self.layers.retain(|l| l != layer);
-                    s.selected_layers.retain(|l| l != layer);
-                }
-            }
-            return;
-        }
-        if !s.selected_layers.contains(layer) {
-            s.selected_layers.push(layer.clone());
-            self.layers.push(layer.clone());
-        }
-        if !s.selected_props.contains(&prop) {
-            self.props.push(prop.clone());
-            s.selected_props.push(prop);
-        }
-        s.selected_keys.push(key);
+    if !s.selected_layers.contains(layer) {
+        s.selected_layers.push(layer.clone());
     }
+    if !s
+        .selected_props
+        .iter()
+        .any(|(p, a)| *p == key.path && *a == key.attr)
+    {
+        s.selected_props.push((key.path.clone(), key.attr.clone()));
+    }
+    s.selected_keys.push(key);
 }
 
 impl TimelinePanel {
@@ -445,8 +408,7 @@ impl TimelinePanel {
                         ));
                     }
                 } else {
-                    self.key_rows
-                        .select(&mut session.lock(), layer, kr.clone(), mods.shift);
+                    select_key(&mut session.lock(), layer, kr.clone(), mods.shift);
                 }
             }
             // AE: double-click a keyframe to type its value (whatever the
@@ -489,8 +451,7 @@ impl TimelinePanel {
             }
             crate::common::context_menu(&resp, &mut |ui| {
                 if !session.lock().selected_keys.contains(&kr) {
-                    self.key_rows
-                        .select(&mut session.lock(), layer, kr.clone(), false);
+                    select_key(&mut session.lock(), layer, kr.clone(), false);
                 }
                 menus::key_menu(ui, cx, session, &kr);
             });
@@ -525,7 +486,7 @@ impl TimelinePanel {
     ) {
         let mut s = session.lock();
         if !s.selected_keys.contains(&grabbed) {
-            self.key_rows.select(&mut s, layer, grabbed.clone(), false);
+            select_key(&mut s, layer, grabbed.clone(), false);
         }
         crate::drag_feedback::keys(ui, grabbed.clone(), origin, s.selected_keys.len());
         // AE decides at mouse-down: Alt pressed later still moves.

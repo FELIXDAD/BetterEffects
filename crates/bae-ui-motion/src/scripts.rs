@@ -54,19 +54,11 @@ impl bae_script::ScriptView for crate::SharedSession {
             items: session.selected_items.clone(),
             time: session.active_time(),
         };
-        // A path key exposes its containing row in selectedProperties, too.
-        // Keep this separate from selecting a whole object for Copy or Delete.
-        if !selection.keys.is_empty() {
-            for (p, attr) in &selection.props {
-                if matches!(attr.as_str(), bae_motion::path::PATH_ATTR | "feather")
-                    && !selection.groups.contains(p)
-                    && selection
-                        .keys
-                        .iter()
-                        .any(|k| k.path == *p && k.attr == *attr)
-                {
-                    selection.groups.push(p.clone());
-                }
+        // Include the owning rows, without treating them as whole
+        // objects for Copy or Delete.
+        for p in session.property_groups() {
+            if !selection.groups.contains(p) {
+                selection.groups.push(p.clone());
             }
         }
         selection

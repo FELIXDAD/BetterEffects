@@ -49,9 +49,10 @@ pub(crate) enum KeyView {
 
 impl KeyView {
     pub(crate) fn of(s: &crate::session::Session) -> Self {
-        let Some(key) = s.selected_keys.first() else {
+        // Shift can deselect the last key without changing the controls.
+        if s.selected_props.is_empty() || s.selected_layers.is_empty() {
             return Self::Normal;
-        };
+        }
         if s.selected_layers.len() > 1
             && s.selected_props.len() > 1
             && s.selected_props
@@ -63,9 +64,6 @@ impl KeyView {
         let [(p, attr)] = s.selected_props.as_slice() else {
             return Self::Normal;
         };
-        if *p != key.path || *attr != key.attr {
-            return Self::Normal;
-        }
         match attr.as_str() {
             bae_motion::path::PATH_ATTR => Self::Vertices(p.clone()),
             "feather" => Self::Outline,
