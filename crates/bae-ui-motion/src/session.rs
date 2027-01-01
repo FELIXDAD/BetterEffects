@@ -839,6 +839,7 @@ pub struct Session {
     /// Expression): the Timeline focuses its field with the text selected, so
     /// typing replaces it (AE). Dropped after a second if never shown.
     pub(crate) focus_expression: Option<(PrimPath, String, Instant)>,
+    pub(crate) stopwatch_row: Option<(PrimPath, String)>,
     /// It has an error on this line, which was asked for: the cursor goes there.
     pub(crate) error_line: Option<u32>,
     /// The layer of that error: seen though it is shy, until another layer is selected.
@@ -1110,6 +1111,7 @@ impl Session {
             open_liquify: _,
             liquify_tool: _,
             focus_expression: _,
+            stopwatch_row: _,
             error_line: _,
             error_layer: _,
             rename_item: _,

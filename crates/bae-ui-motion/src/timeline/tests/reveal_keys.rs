@@ -809,3 +809,28 @@ fn reveal_keys_cost() {
     press(&mut h, &mut tl, "E", "effects");
     press(&mut h, &mut tl, "U", "animated");
 }
+
+#[test]
+fn feedback019_properties_stopwatch_keeps_the_filtered_rows() {
+    for (keys, retained) in [
+        ("", "Transform/"),
+        ("P", "Position"),
+        ("S", "Scale"),
+        ("E", "Fill"),
+    ] {
+        let (mut h, layer) = solid();
+        let session = h.session();
+        session.lock().selected_layers = vec![layer.clone()];
+        let mut tl = TimelinePanel::default();
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        if !keys.is_empty() {
+            press_keys(&mut h, &mut tl, &[], keys);
+        }
+        crate::reveal::stopwatch(&h.stage, &mut session.lock(), &layer, "transform:opacity");
+        h.animate(&layer, "transform:opacity");
+        h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+        let rows = listed(&h, &mut tl, &layer);
+        assert!(rows.contains(retained), "{keys}: {rows}");
+        assert_eq!(rows.matches("Opacity").count(), 1, "{keys}: {rows}");
+    }
+}
