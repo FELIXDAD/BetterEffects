@@ -187,6 +187,26 @@ pub(crate) fn render_progress(value: bae_aex_host::canvas::Progress) -> bool {
     matches!(ask(Question::Rendering(value)), Some(Answer::Cancelled))
 }
 
+/// Keep the pipes until the descriptor following the answer has also been read.
+pub(crate) fn channels(
+    q: Question,
+) -> Option<(
+    Vec<bae_aex_host::general::Channel>,
+    Option<bae_ipc::shm::Mapping>,
+)> {
+    if asks() {
+        return None;
+    }
+    let mut line = turn();
+    if !line.0.works {
+        return None;
+    }
+    let Request::Answer(Answer::Channels(list, spec)) = line.ask(&Reply::Asks(q))? else {
+        return None;
+    };
+    Some((list, spec.map(|s| s.open()).transpose().ok()?))
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

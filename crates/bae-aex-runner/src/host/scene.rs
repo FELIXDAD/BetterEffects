@@ -78,6 +78,7 @@ impl FrameCall {
             sounds: Vec::new(),
             heard: Vec::new(),
             handed: Vec::new(),
+            channels: Default::default(),
             sounds_wanted: Vec::new(),
             layers_wanted: None,
             ahead: false,
