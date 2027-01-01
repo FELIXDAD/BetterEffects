@@ -1,0 +1,92 @@
+PF AE Channel Suite	PF_GetLayerChannelCount	SMART_RENDER 81 0.000	0	13
+PF AE Channel Suite	index 0	SMART_RENDER 81 0.000	0	1 A UNKN FLT4 1
+PF AE Channel Suite	checkout A	SMART_RENDER 81 0.000	0	16 4 1 64 true [1065353216]
+PF AE Channel Suite	checkin A	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 1	SMART_RENDER 81 0.000	0	1 B UNKN FLT4 1
+PF AE Channel Suite	checkout B	SMART_RENDER 81 0.000	0	16 4 1 64 true [0]
+PF AE Channel Suite	checkin B	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 2	SMART_RENDER 81 0.000	0	1 G UNKN FLT4 1
+PF AE Channel Suite	checkout G	SMART_RENDER 81 0.000	0	16 4 1 64 true [1056964608]
+PF AE Channel Suite	checkin G	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 3	SMART_RENDER 81 0.000	0	1 Motion.X UNKN FLT4 1
+PF AE Channel Suite	checkout Motion.X	SMART_RENDER 81 0.000	0	16 4 1 64 true [1073741824]
+PF AE Channel Suite	checkin Motion.X	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 4	SMART_RENDER 81 0.000	0	1 Motion.Y UNKN FLT4 1
+PF AE Channel Suite	checkout Motion.Y	SMART_RENDER 81 0.000	0	16 4 1 64 true [3212836864]
+PF AE Channel Suite	checkin Motion.Y	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 5	SMART_RENDER 81 0.000	0	1 Normal.X UNKN FLT4 1
+PF AE Channel Suite	checkout Normal.X	SMART_RENDER 81 0.000	0	16 4 1 64 true [1056964608]
+PF AE Channel Suite	checkin Normal.X	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 6	SMART_RENDER 81 0.000	0	1 Normal.Y UNKN FLT4 1
+PF AE Channel Suite	checkout Normal.Y	SMART_RENDER 81 0.000	0	16 4 1 64 true [3204448256]
+PF AE Channel Suite	checkin Normal.Y	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 7	SMART_RENDER 81 0.000	0	1 Normal.Z UNKN FLT4 1
+PF AE Channel Suite	checkout Normal.Z	SMART_RENDER 81 0.000	0	16 4 1 64 true [0]
+PF AE Channel Suite	checkin Normal.Z	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 8	SMART_RENDER 81 0.000	0	1 ObjectID UNKN LON4 1
+PF AE Channel Suite	checkout ObjectID	SMART_RENDER 81 0.000	0	16 4 1 64 true [16777217]
+PF AE Channel Suite	checkin ObjectID	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 9	SMART_RENDER 81 0.000	0	1 R UNKN FLT4 1
+PF AE Channel Suite	checkout R	SMART_RENDER 81 0.000	0	16 4 1 64 true [1048576000]
+PF AE Channel Suite	checkin R	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 10	SMART_RENDER 81 0.000	0	1 Z DPTH FLT4 1
+PF AE Channel Suite	checkout Z	SMART_RENDER 81 0.000	0	16 4 1 64 true [1110048768]
+PF AE Channel Suite	checkin Z	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 11	SMART_RENDER 81 0.000	0	1 Motion.XY UNKN FLT4 2
+PF AE Channel Suite	checkout Motion.XY	SMART_RENDER 81 0.000	0	16 4 2 128 true [1073741824, 3212836864]
+PF AE Channel Suite	checkin Motion.XY	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 12	SMART_RENDER 81 0.000	0	1 Normal.XYZ UNKN FLT4 3
+PF AE Channel Suite	checkout Normal.XYZ	SMART_RENDER 81 0.000	0	16 4 3 192 true [1056964608, 3204448256, 0]
+PF AE Channel Suite	checkin Normal.XYZ	SMART_RENDER 81 0.000	0
+PF AE Channel Suite	index 13	SMART_RENDER 81 0.000	9997	0  \0\0\0\0 \0\0\0\0 0
+PF AE Channel Suite	type DPTH	SMART_RENDER 81 0.000	0	1 1
+PF AE Channel Suite	type NRML	SMART_RENDER 81 0.000	0	0 0
+PF AE Channel Suite	type MTVR	SMART_RENDER 81 0.000	0	0 0
+PF AE Channel Suite	type OBID	SMART_RENDER 81 0.000	0	0 0
+PF AE Channel Suite	type BAE?	SMART_RENDER 81 0.000	0	0 0
+PF AE Channel Suite	PF_GetLayerChannelCount	SMART_RENDER 81 0.125	0	13
+PF AE Channel Suite	index 0	SMART_RENDER 81 0.125	0	1 A UNKN FLT4 1
+PF AE Channel Suite	checkout A	SMART_RENDER 81 0.125	0	9 3 1 36 true [1065353216]
+PF AE Channel Suite	checkin A	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 1	SMART_RENDER 81 0.125	0	1 B UNKN FLT4 1
+PF AE Channel Suite	checkout B	SMART_RENDER 81 0.125	0	9 3 1 36 true [0]
+PF AE Channel Suite	checkin B	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 2	SMART_RENDER 81 0.125	0	1 G UNKN FLT4 1
+PF AE Channel Suite	checkout G	SMART_RENDER 81 0.125	0	9 3 1 36 true [1056964608]
+PF AE Channel Suite	checkin G	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 3	SMART_RENDER 81 0.125	0	1 Motion.X UNKN FLT4 1
+PF AE Channel Suite	checkout Motion.X	SMART_RENDER 81 0.125	0	9 3 1 36 true [1073741824]
+PF AE Channel Suite	checkin Motion.X	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 4	SMART_RENDER 81 0.125	0	1 Motion.Y UNKN FLT4 1
+PF AE Channel Suite	checkout Motion.Y	SMART_RENDER 81 0.125	0	9 3 1 36 true [3212836864]
+PF AE Channel Suite	checkin Motion.Y	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 5	SMART_RENDER 81 0.125	0	1 Normal.X UNKN FLT4 1
+PF AE Channel Suite	checkout Normal.X	SMART_RENDER 81 0.125	0	9 3 1 36 true [1056964608]
+PF AE Channel Suite	checkin Normal.X	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 6	SMART_RENDER 81 0.125	0	1 Normal.Y UNKN FLT4 1
+PF AE Channel Suite	checkout Normal.Y	SMART_RENDER 81 0.125	0	9 3 1 36 true [3204448256]
+PF AE Channel Suite	checkin Normal.Y	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 7	SMART_RENDER 81 0.125	0	1 Normal.Z UNKN FLT4 1
+PF AE Channel Suite	checkout Normal.Z	SMART_RENDER 81 0.125	0	9 3 1 36 true [0]
+PF AE Channel Suite	checkin Normal.Z	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 8	SMART_RENDER 81 0.125	0	1 ObjectID UNKN LON4 1
+PF AE Channel Suite	checkout ObjectID	SMART_RENDER 81 0.125	0	9 3 1 36 true [16777217]
+PF AE Channel Suite	checkin ObjectID	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 9	SMART_RENDER 81 0.125	0	1 R UNKN FLT4 1
+PF AE Channel Suite	checkout R	SMART_RENDER 81 0.125	0	9 3 1 36 true [1048576000]
+PF AE Channel Suite	checkin R	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 10	SMART_RENDER 81 0.125	0	1 Z DPTH FLT4 1
+PF AE Channel Suite	checkout Z	SMART_RENDER 81 0.125	0	9 3 1 36 true [1110048768]
+PF AE Channel Suite	checkin Z	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 11	SMART_RENDER 81 0.125	0	1 Motion.XY UNKN FLT4 2
+PF AE Channel Suite	checkout Motion.XY	SMART_RENDER 81 0.125	0	9 3 2 72 true [1073741824, 3212836864]
+PF AE Channel Suite	checkin Motion.XY	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 12	SMART_RENDER 81 0.125	0	1 Normal.XYZ UNKN FLT4 3
+PF AE Channel Suite	checkout Normal.XYZ	SMART_RENDER 81 0.125	0	9 3 3 108 true [1056964608, 3204448256, 0]
+PF AE Channel Suite	checkin Normal.XYZ	SMART_RENDER 81 0.125	0
+PF AE Channel Suite	index 13	SMART_RENDER 81 0.125	9997	0  \0\0\0\0 \0\0\0\0 0
+PF AE Channel Suite	type DPTH	SMART_RENDER 81 0.125	0	1 1
+PF AE Channel Suite	type NRML	SMART_RENDER 81 0.125	0	0 0
+PF AE Channel Suite	type MTVR	SMART_RENDER 81 0.125	0	0 0
+PF AE Channel Suite	type OBID	SMART_RENDER 81 0.125	0	0 0
+PF AE Channel Suite	type BAE?	SMART_RENDER 81 0.125	0	0 0
