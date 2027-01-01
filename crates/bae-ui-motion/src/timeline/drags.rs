@@ -20,8 +20,8 @@ pub(super) struct Hits<'a> {
 
 /// How many rows a second go by while a layer is dragged `inside` points before an edge of the
 /// list: none until it is within a row's height or so, the more the nearer it is (AE 26.2.1).
-fn edge_speed(inside: f32) -> f32 {
-    55.0 * (1.0 - inside / (0.85 * ROW_H)).clamp(0.0, 1.0)
+fn edge_speed(inside: f32, row_h: f32) -> f32 {
+    55.0 * (1.0 - inside / (0.85 * row_h)).clamp(0.0, 1.0)
 }
 
 #[derive(Default)]
@@ -40,10 +40,11 @@ impl MarqueeHits {
         hit: Rect,
     ) -> Self {
         let mut found = Self::default();
-        let first = ((hit.top() - top) / ROW_H).floor() as usize;
-        let last = ((hit.bottom() - top) / ROW_H).floor() as usize;
+        let row_h = row_height();
+        let first = ((hit.top() - top) / row_h).floor() as usize;
+        let last = ((hit.bottom() - top) / row_h).floor() as usize;
         for (i, row) in rows.iter().enumerate().take(last + 1).skip(first) {
-            let y = top + i as f32 * ROW_H;
+            let y = top + i as f32 * row_h;
             match &row.kind {
                 RowKind::Prop { path, attr, .. } => {
                     let Some(spec) = query::attr_spec(stage, path, attr) else {
@@ -51,8 +52,8 @@ impl MarqueeHits {
                     };
                     let timing = query::key_timing(stage, path);
                     for &t in spec.keyframes.keys() {
-                        let c = pos2(axis.x(timing.comp_time(t)), y + ROW_H * 0.5);
-                        let rect = Rect::from_center_size(c, vec2(11., 13.));
+                        let c = pos2(axis.x(timing.comp_time(t)), y + row_h * 0.5);
+                        let rect = Rect::from_center_size(c, keys::hit_size());
                         if hit.intersects(rect) {
                             found
                                 .keys
@@ -63,9 +64,11 @@ impl MarqueeHits {
                 RowKind::Layer => {
                     let layer = &layers[row.layer_index];
                     let t = query::layer_timing(stage, layer);
-                    let rect = Rect::from_two_pos(
-                        pos2(axis.x(t.in_point), y),
-                        pos2(axis.x(t.out_point), y + ROW_H - 1.),
+                    let rect = layer_bar::bar_bounds(
+                        axis.x(t.in_point.min(t.out_point)),
+                        axis.x(t.in_point.max(t.out_point)),
+                        y,
+                        y + row_h,
                     );
                     if hit.intersects(rect) && rect.width() > 0. {
                         found.bars.push((rect, layer.clone()));
@@ -81,15 +84,17 @@ impl MarqueeHits {
 impl TimelinePanel {
     /// A layer dragged to the first or last row in sight brings the rows beyond it.
     fn scroll_at_edge(&mut self, ui: &Ui, rows: Rect, y: f32, count: usize) {
-        let up = edge_speed(y - rows.top());
-        let down = edge_speed(rows.bottom() - y);
+        let row_h = row_height();
+        let up = edge_speed(y - rows.top(), row_h);
+        let down = edge_speed(rows.bottom() - y, row_h);
         let dt = ui.input(|i| i.stable_dt).min(0.1);
-        let by = (down - up) * ROW_H * dt;
+        let by = (down - up) * row_h * dt;
         self.scroll_rows_by(ui, rows, count, by);
     }
 
     fn scroll_rows_by(&mut self, ui: &Ui, rows: Rect, count: usize, by: f32) {
-        let y = (self.rows_offset + by).clamp(0., (count as f32 * ROW_H - rows.height()).max(0.));
+        let row_h = row_height();
+        let y = (self.rows_offset + by).clamp(0., (count as f32 * row_h - rows.height()).max(0.));
         if by != 0. && y != self.rows_offset {
             self.pan_rows = Some(y);
             ui.ctx().request_repaint();
@@ -108,9 +113,11 @@ impl TimelinePanel {
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         // Keep accelerating a few rows past the edge. Bound the step even
         // if the pointer leaves the window or the previous frame was slow.
-        let speed = |d: f32| edge_speed(d) * (1. + (-d / (3. * ROW_H)).clamp(0., 2.));
-        let dx = (speed(body.right() - p.x) - speed(p.x - body.left())) * ROW_H * dt;
-        let dy = (speed(body.bottom() - p.y) - speed(p.y - body.top())) * ROW_H * dt;
+        let row_h = row_height();
+        let speed = |d: f32, unit| edge_speed(d, unit) * (1. + (-d / (3. * unit)).clamp(0., 2.));
+        // The time axis does not scale with the height of a layer.
+        let dx = (speed(body.right() - p.x, ROW_H) - speed(p.x - body.left(), ROW_H)) * ROW_H * dt;
+        let dy = (speed(body.bottom() - p.y, row_h) - speed(p.y - body.top(), row_h)) * row_h * dt;
         let end = (duration - axis.span).max(Time::ZERO);
         let x = (axis.start + Time((f64::from(dx) * axis.per_point()).round() as i64))
             .clamp(Time::ZERO, end);
@@ -291,8 +298,9 @@ impl TimelinePanel {
                     // already scrolled past still belong to this selection.
                     let top = rows_area.top() - self.rows_offset;
                     let hit = Rect::from_two_pos(origin, rows_area.clamp(p));
-                    let first = ((hit.top() - top) / ROW_H).floor() as usize;
-                    let last = ((hit.bottom() - top) / ROW_H).floor() as usize;
+                    let row_h = row_height();
+                    let first = ((hit.top() - top) / row_h).floor() as usize;
+                    let last = ((hit.bottom() - top) / row_h).floor() as usize;
                     let stage = cx.stage;
                     let (mut layers, mut owners) = (Vec::new(), Vec::new());
                     let (mut props, mut groups) = (Vec::new(), Vec::new());
