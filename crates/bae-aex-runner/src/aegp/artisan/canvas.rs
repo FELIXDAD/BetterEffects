@@ -14,6 +14,9 @@ use super::{ACTIVE, Render, bad, fresh, ok};
 
 mod layers;
 mod pictures;
+mod view;
+pub(super) use view::attach;
+use view::*;
 pub(in crate::aegp) mod query;
 pub(super) mod receipts;
 use layers::*;
@@ -23,6 +26,7 @@ use pictures::*;
 use receipts::*;
 
 struct Canvas {
+    window: ae::AEGP_PlatformWindowRef,
     keys: Vec<ae::AEGP_RenderLayerContextH>,
     pictures: Option<Pictures>,
     query: Option<Box<bae_aex_host::canvas::Transform>>,
@@ -41,6 +45,7 @@ pub(super) struct Scope(Option<Canvas>);
 impl Scope {
     pub(super) fn install(scene: Scene, pictures: Option<Pictures>) -> Self {
         Self(CURRENT.replace(Some(Canvas {
+            window: std::ptr::null_mut(),
             keys: (0..scene.layers.len()).map(|_| super::token()).collect(),
             pictures,
             query: None,
@@ -429,6 +434,15 @@ pub(crate) fn suite(version: i32) -> Option<*const c_void> {
             *mut ae::A_Time,
             *mut ae::A_Time
         ),
+        callback!(
+            "AEGP_GetPlatformWindowRef",
+            platform,
+            *mut ae::AEGP_PlatformWindowRef
+        ),
+        callback!("AEGP_GetViewportScale", scale, *mut f64, *mut f64),
+        callback!("AEGP_GetViewportOrigin", origin, *mut i32, *mut i32),
+        callback!("AEGP_GetViewportRect", viewport, *mut ae::A_LegacyRect),
+        callback!("AEGP_GetFallowColor", fallow, *mut ae::PF_Pixel8),
         callback!("AEGP_GetROI", region, *mut ae::A_LegacyRect),
         callback!("AEGP_GetFieldRender", field, *mut ae::PF_Field),
         callback!("AEGP_IsBlankCanvas", blank, *mut ae::A_Boolean),

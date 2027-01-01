@@ -194,3 +194,8 @@ AEGP QueryXform Suite	AEGP_QueryXformGetViewTime	part	已有脚本的三维坐�
 AEGP QueryXform Suite	AEGP_QueryXformGetCamera	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
 AEGP QueryXform Suite	AEGP_QueryXformGetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
 AEGP QueryXform Suite	AEGP_QueryXformSetXform	part	已有脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。待 AE 对照。
+AEGP Canvas Suite	AEGP_GetPlatformWindowRef	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
+AEGP Canvas Suite	AEGP_GetViewportScale	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
+AEGP Canvas Suite	AEGP_GetViewportOrigin	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
+AEGP Canvas Suite	AEGP_GetViewportRect	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
+AEGP Canvas Suite	AEGP_GetFallowColor	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。

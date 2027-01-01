@@ -125,6 +125,7 @@ pub struct Session {
     renderer: Renderer,
     input: ae::PR_InData,
     context: Context,
+    window: Option<crate::stay::Window>,
 }
 
 impl Session {
@@ -157,6 +158,7 @@ impl Session {
             renderer,
             input,
             context: c,
+            window: None,
         };
         c.i = token();
         let setup = session.renderer.calls.setup_instance_func0;
@@ -292,7 +294,13 @@ impl Session {
         if scene.bins.get(scene.current).is_none() {
             return bad();
         }
+        if self.renderer.description.interactive != scene.view.is_some() {
+            return bad();
+        }
         let _canvas = canvas::Scope::install(scene, pictures);
+        if self.renderer.description.interactive && !canvas::attach(&mut self.window) {
+            return bad();
+        }
         let _doing = crate::crash::doing("renderer frame");
         let mut c = Context {
             r: token(),
@@ -370,6 +378,9 @@ impl Drop for Session {
         {
             // SAFETY: only a fully initialized instance has a context.
             c.enter(|| unsafe { stop(&self.input, c.g, c.i, c.global, c.instance) });
+        }
+        if let Some(window) = self.window.take() {
+            window.retire();
         }
         canvas::receipts::retire(c.i);
         c.i = null_mut();
