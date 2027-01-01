@@ -306,9 +306,6 @@ unsafe extern "C" fn camera_type(
     }
 }
 
-/// Last known measurement for a render callback that cannot run scripts.
-static FILMS: Mutex<Vec<(u32, ae::AEGP_FilmSizeUnits, f64)>> = Mutex::new(Vec::new());
-
 /// AEGP_SetCameraFilmSize: not while a frame is drawn (AE 26.2.1).
 unsafe extern "C" fn set_film_size(
     layer: ae::AEGP_LayerH,
@@ -337,9 +334,6 @@ unsafe extern "C" fn set_film_size(
     if let Err(error) = super::idle::run(&command) {
         return error;
     }
-    let mut films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
-    films.retain(|(of, ..)| *of != when.layer.id);
-    films.push((when.layer.id, units, *size));
     ok()
 }
 
@@ -380,15 +374,19 @@ unsafe extern "C" fn film_size(
                     return ok();
                 }
             }
-            let films = FILMS.lock().unwrap_or_else(|e| e.into_inner());
-            let own = films.iter().find(|(of, ..)| *of == when.layer.id);
-            (*units, *size) = own.map_or(
-                (
-                    ae::AEGP_FilmSizeUnits_HORIZONTAL as ae::AEGP_FilmSizeUnits,
-                    36.0 / 25.4 * 72.0,
-                ),
-                |(_, units, size)| (*units, *size),
-            );
+            // IDs are local to the project. Never reuse another project's camera with
+            // the same numeric layer ID, even in a long-lived runner.
+            let layer_id = when.layer.id;
+            // SAFETY: this is a suite callback; the handle is no longer borrowed.
+            let value = unsafe { super::frame_now() }.and_then(|frame| {
+                if frame.slot(layer_id).is_some_and(|s| s.facts.is_none()) {
+                    frame.want_layers(LayerDetail::Facts);
+                }
+                frame.slot(layer_id)?.facts.as_ref()?.film
+            });
+            let (axis, mm) = value.unwrap_or((1, 36.0));
+            *units = axis as ae::AEGP_FilmSizeUnits;
+            *size = mm / 25.4 * 72.;
             ok()
         }
         _ => bad(),
@@ -698,6 +696,31 @@ mod tests {
             assert!(frame.layer_handle(5).is_some());
             assert_eq!(frame.layers_wanted, Some(LayerDetail::Facts));
         });
+    }
+
+    #[test]
+    fn a_reused_layer_id_reads_the_film_of_this_project_only() {
+        for (film, axis, mm) in [(Some((3, 20.)), 3, 20.), (None, 1, 36.)] {
+            let mut pixels = [0u8; 64];
+            let mut input = World {
+                width: 4,
+                height: 4,
+                depth: Depth::Eight,
+                origin: [0, 0],
+                pixels: &mut pixels,
+            };
+            let mut layers = comp(true);
+            layers[0].facts.as_mut().unwrap().film = film;
+            Call::running_frame(when(), &mut input, &mut [], &layers, true, |call| {
+                let camera = call.frame.as_mut().unwrap().layer_handle(5).unwrap();
+                let (mut units, mut points) = (0, 0.);
+                // SAFETY: live camera of this frame and two local outputs.
+                let e = unsafe { film_size(camera, &mut units, &mut points) };
+                assert_eq!(e, ok());
+                assert_eq!(units, axis);
+                assert!((points * 25.4 / 72. - mm).abs() < 1e-10);
+            });
+        }
     }
 
     /// The effect sees the comp's camera layer, or AE's default camera

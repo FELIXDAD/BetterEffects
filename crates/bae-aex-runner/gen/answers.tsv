@@ -112,7 +112,7 @@ event out_flags	PF_EO_HANDLED_EVENT	part	按键及合成控点按处理标志分
 out_flags	PF_OutFlag_REFRESH_UI	part	交互命令随结果刷新，画帧时通过宿主合并刷新效果控件和画面手柄
 out_flags	PF_OutFlag_AUDIO_FLOAT_ONLY	nothing	一律给 32 位浮点立体声，AE 也这样
 out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也这样
-AEGP Camera Suite	AEGP_SetCameraFilmSize	part	用摄像机命令保存胶片尺寸和量度方向，设置面板与脚本读回，渲染期跨进程的读回待核
+AEGP Camera Suite	AEGP_SetCameraFilmSize	part	摄像机命令保存胶片尺寸和方向。交互读取工程，渲染按需读取该帧的相机设置并计入缓存键。跨单位实测待核
 AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	宿主按当前显示变换分批转换预乘颜色，未管理时原样复制。待 AE 实测

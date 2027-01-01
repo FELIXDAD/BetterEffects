@@ -4524,6 +4524,7 @@ fn layer_facts(
         time_remap: f.time_remap,
         null: f.null,
         per_char_3d: f.per_char_3d,
+        film: f.film,
         frame_blending: f.frame_blending.clone(),
         auto_orient: f.auto_orient.clone(),
         quality: f.quality.clone(),
