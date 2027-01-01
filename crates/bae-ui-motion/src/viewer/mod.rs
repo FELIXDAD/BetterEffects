@@ -3576,7 +3576,7 @@ fn pointers(
             _ => None,
         })
         .collect();
-    let now = std::time::Instant::now();
+    let now = crate::presence::frame_time();
     let (mut drawn, busy) = if targets.is_empty() || !bae_ui::pointers::actors_active() {
         trail.update(now, &targets)
     } else {
