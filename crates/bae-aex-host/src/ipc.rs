@@ -222,6 +222,21 @@ pub struct FrameTime {
     pub scale: u32,
 }
 
+/// `[second, frame]`, doubled while a second fits 15 bits.
+pub fn finest([mut second, mut frame]: [u32; 2]) -> [u32; 2] {
+    while second > 0 && second <= i16::MAX as u32 / 2 && frame <= u32::MAX / 2 {
+        (second, frame) = (second * 2, frame * 2);
+    }
+    [second, frame]
+}
+
+/// `[second, frame]` on the clock of a layer that takes `stretch` times as long.
+pub fn stretched([second, frame]: [u32; 2], stretch: f64) -> [u32; 2] {
+    // (AE counts with 16 bits after the point: 120% of 25600 is 30719.)
+    let stretch = (stretch.abs() * 65536.0).round() / 65536.0;
+    finest([(f64::from(second) * stretch).max(1.0) as u32, frame])
+}
+
 /// Pixels `left..right` × `top..bottom`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {

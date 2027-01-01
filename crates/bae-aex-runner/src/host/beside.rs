@@ -116,6 +116,34 @@ pub(crate) unsafe fn from_idle(
     }
 }
 
+/// An explicit time is in the destination's layer clock. A composition
+/// slot still carries its caller's scale, which may have different stretch.
+fn at_target(when: &mut super::When, rate: Option<[u32; 2]>, seconds: f64) {
+    if let Some(rate) = rate {
+        let stretch = when.layer.stretch;
+        let [scale, step] = bae_aex_host::ipc::stretched(rate, stretch);
+        when.at.scale = scale;
+        when.at.step = if stretch < 0.0 {
+            -(step as i32)
+        } else {
+            step as i32
+        };
+    }
+    when.at.time = (seconds * f64::from(when.at.scale)).round() as i32;
+}
+
+/// Give a generic call the same definitions as a parameter checkout at
+/// this time, even when the caller's own frame is at a different key.
+fn at_keys(target: &mut FrameCall, seconds: f64) {
+    let eps = 0.5 / f64::from(target.when.at.scale.max(1));
+    for key in &target.animation.params {
+        let index = key.param as usize + 1;
+        if let Some(def) = target.def_at(index, seconds, eps) {
+            target.defs[index] = def;
+        }
+    }
+}
+
 /// Runs command `cmd` of effect `place` of the requested layer, at `time` (the frame's when
 /// `None`), with `extra`. An error is the plug-in's, or AE's for one that is not there.
 ///
@@ -161,6 +189,12 @@ pub(crate) unsafe fn call(
                 .size
                 .map(|n| (f64::from(n) * when.scale).round().max(1.) as i32);
         }
+    }
+    let seconds = time
+        .filter(|t| t.scale > 0)
+        .map(|t| f64::from(t.value) / f64::from(t.scale));
+    if let Some(t) = seconds {
+        at_target(&mut when, frame.comp_info.as_ref().map(|c| c.frame_rate), t);
     }
     let depth = frame.depth();
     let (id, values) = (effect.instance, effect.values.clone());
@@ -229,12 +263,11 @@ pub(crate) unsafe fn call(
     };
     if let Some(other) = call.frame.as_mut() {
         other.rendering = frame.rendering;
+        if let Some(t) = seconds {
+            at_keys(other, t);
+        }
     }
     let mut in_data = module.frame_in_data(&raw mut *call, when);
-    if let Some(t) = time.filter(|t| t.scale > 0) {
-        let seconds = f64::from(t.value) / f64::from(t.scale);
-        in_data.current_time = (seconds * f64::from(when.at.scale)).round() as ae::A_long;
-    }
     let mut defs: Vec<*mut ae::PF_ParamDef> = match call.frame.as_mut() {
         Some(f) => f.defs.iter_mut().map(|d| d as *mut _).collect(),
         None => Vec::new(),
@@ -299,4 +332,40 @@ fn cross_layer_calls_rebase_the_stack_for_nested_requests() {
     assert_eq!(back.instance, 17);
     assert_eq!(context.beside.len(), 1);
     assert!(told(&frame, 8, 0).is_none());
+}
+
+#[test]
+fn explicit_generic_call_uses_the_stretched_target_key_and_clock() {
+    use super::ParamValue;
+    use bae_aex_host::ipc::{ParamKey, ParamKeys};
+    let mut when = super::tests::still_frame();
+    when.layer.stretch = 2.;
+    at_target(&mut when, Some([25_600, 1024]), 1.5);
+    assert_eq!(
+        (when.at.time, when.at.scale, when.at.step),
+        (76_800, 51_200, 1024)
+    );
+    let mut frame = FrameCall::bare(when, Vec::new(), &[]);
+    // SAFETY: blank input and slider definitions contain no handles.
+    let mut slider: ae::PF_ParamDef = unsafe { std::mem::zeroed() };
+    slider.param_type = ae::PF_Param_SLIDER;
+    super::set_value(&mut slider, &ParamValue::Int(11));
+    frame.defs = vec![slider, slider];
+    frame.animation.params.push(ParamKeys {
+        param: 0,
+        keys: [(0., 11), (1.5, 91)]
+            .into_iter()
+            .map(|(time, n)| ParamKey {
+                time,
+                value: ParamValue::Int(n),
+                hold: true,
+            })
+            .collect(),
+        expression: None,
+        samples: Vec::new(),
+        curve: None,
+    });
+    at_keys(&mut frame, 1.5);
+    // SAFETY: the definition at index one is the slider above.
+    assert_eq!(unsafe { frame.defs[1].u.sd.value }, 91);
 }

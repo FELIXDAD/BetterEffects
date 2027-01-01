@@ -2304,7 +2304,7 @@ impl AexEffect {
             ahead: false,
             place: own.map(|(_, place)| place),
             beside: given.map_or_else(Vec::new, |g| Self::stack(params, g)),
-            other_stacks: given.and_then(|_| self.other_stacks(params, &own?.0.path)),
+            other_stacks: self.other_stacks(params, own.map(|(l, _)| &l.path)),
             ocio: params.ocio.map(ocio_names),
             masks_move: params.masks_move,
             moments: params
@@ -2375,7 +2375,7 @@ impl AexEffect {
     fn other_stacks(
         &self,
         params: &EffectParams<'_>,
-        own: &bae_model::PrimPath,
+        own: Option<&bae_model::PrimPath>,
     ) -> Option<Box<[bae_aex_host::ipc::LayerStack]>> {
         if !self
             .plugin
@@ -2388,7 +2388,7 @@ impl AexEffect {
             params
                 .comp_layers
                 .iter()
-                .filter(|l| &l.path != own)
+                .filter(|l| Some(&l.path) != own)
                 .filter_map(|layer| {
                     let given = layer.given.as_deref()?;
                     let time = if layer.time_scale == 0.0 {
@@ -2742,7 +2742,7 @@ impl AexEffect {
                 scale,
             };
         }
-        let [scale, step] = stretched([scale, step], stretch);
+        let [scale, step] = bae_aex_host::ipc::stretched([scale, step], stretch);
         let mut seconds = params.time.as_seconds();
         if stretch < 0.0 {
             seconds -= bae_aex_host::ipc::BACKWARDS;
@@ -4564,22 +4564,7 @@ pub(crate) fn ae_time_base(rate: bae_model::FrameRate) -> [u32; 2] {
         }
         a
     };
-    finest([(num / common) as u32, (den / common) as u32])
-}
-
-/// `[second, frame]`, doubled while a second fits 15 bits.
-fn finest([mut second, mut frame]: [u32; 2]) -> [u32; 2] {
-    while second > 0 && second * 2 <= i16::MAX as u32 {
-        (second, frame) = (second * 2, frame * 2);
-    }
-    [second, frame]
-}
-
-/// `[second, frame]` on the clock of a layer that takes `stretch` times as long.
-fn stretched([second, frame]: [u32; 2], stretch: f64) -> [u32; 2] {
-    // (AE counts with 16 bits after the point: 120% of 25600 is 30719.)
-    let stretch = (stretch.abs() * 65536.0).round() / 65536.0;
-    finest([(f64::from(second) * stretch).max(1.0) as u32, frame])
+    bae_aex_host::ipc::finest([(num / common) as u32, (den / common) as u32])
 }
 
 /// A layer's AEGP id: its AE id when it has one (what scripts read as
