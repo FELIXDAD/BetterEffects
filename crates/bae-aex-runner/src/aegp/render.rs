@@ -285,20 +285,9 @@ unsafe extern "C" fn dispose(options: ae::AEGP_LayerRenderOptionsH) -> ae::A_Err
     ok()
 }
 
-/// A copy of the options at `handle`, a handle of its own.
-///
 /// # Safety
-/// As [`options_mut`].
-pub(super) unsafe fn copied(
-    handle: ae::AEGP_LayerRenderOptionsH,
-) -> Option<ae::AEGP_LayerRenderOptionsH> {
-    // SAFETY: as the caller accepts.
-    let copy = *unsafe { options_mut(handle) }?;
-    Some(Box::into_raw(Box::new(copy)).cast())
-}
-
-/// # Safety
-/// `options` is from [`copied`] or [`some_options`], disposed of once.
+/// `options` is from [`some_options`], disposed of once.
+#[cfg(test)]
 pub(super) unsafe fn dispose_options(options: ae::AEGP_LayerRenderOptionsH) {
     // SAFETY: as the caller says.
     unsafe { dispose(options) };
@@ -1565,6 +1554,90 @@ mod tests {
                 assert!((pixel[0] - 85.0 / 255.0).abs() < 1e-5);
                 assert!((pixel[1] - 42.0 / 255.0).abs() < 1e-5);
                 assert_eq!(checkin(receipt), ok());
+            }
+        });
+    }
+
+    /// In AE 26.2.1 the three field choices on a progressive item
+    /// return the same rows, including a half-size ROI starting at y=3.
+    #[test]
+    fn progressive_item_fields_keep_every_row_of_the_requested_region() {
+        use super::super::{pictures, script};
+        use crate::host::dialog::{Asks, Session};
+        use std::ptr::null_mut;
+        let mut input = World {
+            width: 12,
+            height: 9,
+            depth: Depth::Eight,
+            origin: [0; 2],
+            pixels: &mut [],
+        };
+        Call::running_frame(WHEN, &mut input, &mut [], &[], false, |call| {
+            call.frame.as_mut().unwrap().comp_info = Some(bae_aex_host::ipc::CompInfo {
+                id: 731,
+                ..Default::default()
+            });
+            call.dialog = Some(Box::new(Session::new(Asks {
+                frames: Box::new(|_, scale, _| {
+                    let [w, h] = if scale == 1 { [12, 9] } else { [6, 5] };
+                    let bytes = (0..h)
+                        .flat_map(|y| {
+                            let row = ((y + 1) * scale - 1).min(8) as u8;
+                            [255, 13 + 25 * row, 235 - 23 * row, 33 + 7 * row].repeat(w as usize)
+                        })
+                        .collect();
+                    Some(([w, h], bytes))
+                }),
+                ..Asks::none()
+            })));
+            let p = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
+            // SAFETY: all options and receipts are live until their single dispose or check-in.
+            unsafe {
+                let s = &*p.cast::<ae::AEGP_RenderOptionsSuite4>();
+                let mut h = null_mut();
+                assert_eq!(
+                    s.AEGP_NewFromItem.unwrap()(0, script::item_handle(731), &mut h),
+                    ok()
+                );
+                for down in [1, 2] {
+                    let roi = ae::A_LRect {
+                        left: 0,
+                        top: if down == 1 { 0 } else { 3 },
+                        right: 12,
+                        bottom: 9,
+                    };
+                    assert_eq!(s.AEGP_SetRegionOfInterest.unwrap()(h, &roi), ok());
+                    assert_eq!(s.AEGP_SetDownsampleFactor.unwrap()(h, down, down), ok());
+                    let (w, top, rows): (_, _, &[u8]) = if down == 1 {
+                        (12, 0, &[13, 38, 63, 88, 113, 138, 163, 188, 213])
+                    } else {
+                        (6, 1, &[88, 138, 188, 213])
+                    };
+                    for field in [ae::PF_Field_FRAME, ae::PF_Field_UPPER, ae::PF_Field_LOWER] {
+                        assert_eq!(s.AEGP_SetFieldRender.unwrap()(h, field as _), ok());
+                        let mut receipt = null_mut();
+                        assert_eq!(pictures::render(h, None, null_mut(), &mut receipt), ok());
+                        let mut area = roi;
+                        assert_eq!(rendered_region(receipt, &mut area), ok());
+                        let height = rows.len() as i32;
+                        assert_eq!(
+                            [area.left, area.top, area.right, area.bottom],
+                            [0, top, w, top + height]
+                        );
+                        let mut world = null_mut();
+                        assert_eq!(receipt_world(receipt, &mut world), ok());
+                        let image = world_ref(world).unwrap();
+                        assert_eq!((image.width, image.height), (w, height));
+                        for (y, &red) in rows.iter().enumerate() {
+                            assert_eq!(
+                                (load_pixel(image, 0, y as i32)[1] * 255.).round() as u8,
+                                red
+                            );
+                        }
+                        assert_eq!(checkin(receipt), ok());
+                    }
+                }
+                assert_eq!(s.AEGP_Dispose.unwrap()(h), ok());
             }
         });
     }

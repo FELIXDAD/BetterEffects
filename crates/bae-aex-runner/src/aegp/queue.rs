@@ -1,6 +1,6 @@
 //! The render queue (AEGP Render Queue, Render Queue Item and Output Module suites): its items
 //! and their output modules, read and changed through BAE's scripting, in idle time and while
-//! the user works with the plug-in. A frame carries a read-only snapshot of the queue state.
+//! the user works with the plug-in. Frame callbacks cannot query the queue.
 
 // SDK constants are u32 on macOS and i32 on Windows: casts are uniform.
 #![allow(clippy::unnecessary_cast)]
@@ -134,11 +134,13 @@ unsafe extern "C" fn set_state(state: ae::AEGP_RenderQueueState) -> E {
 
 unsafe extern "C" fn state(out: *mut ae::AEGP_RenderQueueState) -> E {
     let rendering = if draws() {
-        // SAFETY: this command owns the running frame. No script or queue
-        // mutation is allowed while the host waits for that frame.
-        unsafe { super::frame_now() }
-            .map(|frame| frame.queue_rendering)
-            .ok_or_else(locked)
+        // AE 26.2.1: GLOBAL_SETUP and PARAMS_SETUP report stopped. Both
+        // SmartFX frame callbacks fail without writing to the caller's slot.
+        // SAFETY: the command is still running, and no frame borrow escapes.
+        if unsafe { super::running() }.is_some_and(|c| c.frame.is_some()) {
+            return bad();
+        }
+        Ok(false)
     } else {
         run::<bool>("return j(!!all.rendering);")
     };
@@ -152,27 +154,38 @@ unsafe extern "C" fn state(out: *mut ae::AEGP_RenderQueueState) -> E {
 }
 
 #[test]
-fn frame_reads_queue_state_but_cannot_change_it() {
-    let stopped = ae::AEGP_RenderQueueState_STOPPED as ae::AEGP_RenderQueueState;
-    let active = ae::AEGP_RenderQueueState_RENDERING as ae::AEGP_RenderQueueState;
-    for (queue, expected, other) in [(false, stopped, active), (true, active, stopped)] {
-        for drawing in [false, true] {
-            super::streams::tests::with_frame(|frame| {
-                frame.rendering = drawing;
-                frame.queue_rendering = queue;
-                let mut value = other;
-                // SAFETY: the frame is live. Each out pointer is either valid or explicitly null.
-                unsafe {
-                    assert_eq!(state(&mut value), ok());
-                    assert_eq!(value, expected);
-                    assert_eq!(set_state(other), ae::A_Err_CONST_PROJECT_MODIFICATION as E);
-                    assert_eq!(state(std::ptr::null_mut()), ae::A_Err_PARAMETER as E);
-                    value = other;
-                    assert_eq!(state(&mut value), ok());
-                    assert_eq!(value, expected);
-                }
-            });
-        }
+fn frame_leaves_queue_state_alone_and_cannot_change_it() {
+    for drawing in [false, true] {
+        super::streams::tests::with_frame(|frame| {
+            frame.rendering = drawing;
+            let mut value = 9;
+            // SAFETY: the frame is live. Each out pointer is valid or explicitly null.
+            unsafe {
+                assert_eq!(state(&mut value), 3);
+                assert_eq!(value, 9);
+                assert_eq!(
+                    set_state(ae::AEGP_RenderQueueState_STOPPED as _),
+                    ae::A_Err_CONST_PROJECT_MODIFICATION as E
+                );
+                assert_eq!(state(std::ptr::null_mut()), ae::A_Err_PARAMETER as E);
+            }
+        });
+    }
+    for active in [true, false] {
+        let mut query = |_: &str| Ok(active.to_string());
+        super::script::with_scripts(&mut query, || {
+            let mut value = 9;
+            // SAFETY: a writable state slot outside a frame.
+            assert_eq!(unsafe { state(&mut value) }, ok());
+            assert_eq!(
+                value,
+                if active {
+                    ae::AEGP_RenderQueueState_RENDERING
+                } else {
+                    ae::AEGP_RenderQueueState_STOPPED
+                } as ae::AEGP_RenderQueueState
+            );
+        });
     }
 }
 
@@ -612,6 +625,60 @@ macro_rules! table {
     };
 }
 
+// Registrations belong to the plug-in's main thread. The block is caller-owned
+// only for the duration of RegisterListener. Keep a copy with the opaque refcon.
+type Listener = (
+    ae::AEGP_PluginID,
+    ae::AEGP_RQM_Refcon,
+    ae::AEGP_RQM_FunctionBlock1,
+);
+
+thread_local! {
+    static LISTENERS: std::cell::RefCell<Vec<Listener>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+unsafe extern "C" fn register_listener(
+    plugin: ae::AEGP_PluginID,
+    data: ae::AEGP_RQM_Refcon,
+    callbacks: *const ae::AEGP_RQM_FunctionBlock1,
+) -> E {
+    // SAFETY: the plug-in supplies its callback table for this call.
+    let Some(&callbacks) = (unsafe { callbacks.as_ref() }) else {
+        return bad();
+    };
+    if !crate::general::is_primary(plugin) {
+        return bad();
+    }
+    LISTENERS.with_borrow_mut(|entries| {
+        if entries.iter().any(|e| (e.0, e.1) == (plugin, data)) {
+            return bad();
+        }
+        entries.push((plugin, data, callbacks));
+        ok()
+    })
+}
+
+unsafe extern "C" fn remove_listener(plugin: ae::AEGP_PluginID, data: ae::AEGP_RQM_Refcon) -> E {
+    LISTENERS.with_borrow_mut(|entries| {
+        let Some(i) = entries.iter().position(|e| (e.0, e.1) == (plugin, data)) else {
+            return bad();
+        };
+        entries.remove(i);
+        ok()
+    })
+}
+
+/// The measured renders never opened a monitoring session. In particular,
+/// do not manufacture a session ID or pass thumbnails to a dormant listener.
+pub(super) fn monitor_suite(version: i32) -> Option<*const c_void> {
+    static TABLES: Tables = Mutex::new(Vec::new());
+    let given = table![
+        ("AEGP_RegisterListener", register_listener, unsafe extern "C" fn(ae::AEGP_PluginID, ae::AEGP_RQM_Refcon, *const ae::AEGP_RQM_FunctionBlock1) -> E),
+        ("AEGP_DeregisterListener", remove_listener, unsafe extern "C" fn(ae::AEGP_PluginID, ae::AEGP_RQM_Refcon) -> E),
+    ];
+    by_name(ae::kAEGPRenderQueueMonitorSuite, version, &given, &TABLES)
+}
+
 /// The Render Queue suite at `version`.
 pub(super) fn queue_suite(version: i32) -> Option<*const c_void> {
     static TABLES: Tables = Mutex::new(Vec::new());
@@ -686,4 +753,29 @@ pub(super) fn module_suite(version: i32) -> Option<*const c_void> {
         ("AEGP_GetExtraOutputModuleInfo", extra, unsafe extern "C" fn(Item, Module, Handle, Handle, Bool, Bool) -> E),
     ];
     by_name(ae::kAEGPOutputModuleSuite, version, &given, &TABLES)
+}
+
+#[test]
+fn a_general_listener_can_be_registered_removed_and_registered_again() {
+    // AE 26.2.1, case 100: all three returned zero. Neither manual
+    // nor scripted queue renders reached a listener callback.
+    let suite = super::own(ae::kAEGPRenderQueueMonitorSuite, 1).unwrap();
+    let plugin = crate::general::test_general(false);
+    let sibling = crate::general::test_general(false);
+    let mut tag = 0u8;
+    let data = std::ptr::from_mut(&mut tag).cast();
+    // SAFETY: this test owns the refcon and the block of optional callbacks.
+    // The acquired table is permanent and has the SDK's v1 layout.
+    unsafe {
+        let suite = &*suite.cast::<ae::AEGP_RenderQueueMonitorSuite1>();
+        let register = suite.AEGP_RegisterListener.unwrap();
+        let remove = suite.AEGP_DeregisterListener.unwrap();
+        let callbacks = std::mem::zeroed::<ae::AEGP_RQM_FunctionBlock1>();
+        assert_eq!(register(plugin, data, &callbacks), 0);
+        assert_ne!(remove(sibling, data), 0);
+        assert_eq!(remove(plugin, data), 0);
+        assert_eq!(register(plugin, data, &callbacks), 0);
+        assert_ne!(register(plugin, data, std::ptr::null()), 0);
+        assert_eq!(remove(plugin, data), 0);
+    }
 }

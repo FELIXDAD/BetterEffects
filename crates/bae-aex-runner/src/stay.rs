@@ -273,6 +273,8 @@ fn tick() -> Next {
         // The effect's own runner already services its idle hooks.
         if EFFECT.with(|module| module.borrow().is_none()) {
             aegp::hooks();
+        } else {
+            aegp::later::deliver();
         }
         app::hand_over();
     }

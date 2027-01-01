@@ -187,6 +187,7 @@ pub(crate) fn frame(
     let Some(registries) = crate::effects::registries(cx.resources) else {
         return out;
     };
+    let current_tool = crate::tools::shared(cx.resources).lock().plugin_id();
     state.effects.retain(|effect, _| effects.contains(effect));
     // AE's coordinates in the panel begin at the corner of the picture. (Not
     // between two points: what is drawn is on whole ones.)
@@ -233,7 +234,7 @@ pub(crate) fn frame(
                         .collect(),
                     frame: [left, top, left + width, top + height],
                     scale: ui.pixels_per_point(),
-                    interface: interface(),
+                    interface: interface(current_tool),
                     over: Some(over),
                     refreshed: drawn::refreshed(),
                 },

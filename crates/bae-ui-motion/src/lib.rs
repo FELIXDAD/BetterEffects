@@ -353,6 +353,7 @@ impl AppModule for MotionUiModule {
             }
         });
         let shared_tools = app.resource::<SharedTools>().cloned().unwrap_or_default();
+        shared_tools.connect_plugins();
         // Window ▸ Tools (Cmd/Ctrl+1): the toolbar in a panel, same current tool.
         let panel_tools = shared_tools.clone();
         let tools_panel = PanelKind::new("Tools", move |_| {

@@ -171,5 +171,9 @@ crate-type = ["cdylib"]
 name = "port_answers"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "queue_state"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

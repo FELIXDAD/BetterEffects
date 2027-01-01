@@ -93,9 +93,17 @@ for struct, owner in CALLBACKS.items():
     for name in fields(struct):
         has = "no" if name in missing or name not in words else "yes"
         rows.append(("callback", owner, "", name, has))
+# as_given copies the slider union before set_value writes only the numeric
+# member. No string conversion or extra UI state is needed for these fields.
+passed_through = {
+    "PF_SliderDef": {"value_str", "value_desc"},
+    "PF_FixedSliderDef": {"value_str", "value_desc"},
+    "PF_FloatSliderDef": {"value_desc", "exponent", "useExponent"},
+}
 for struct in STRUCTS:
     for name in fields(struct):
-        rows.append(("field", struct.lstrip("_"), "", name, "yes" if name in words else "no"))
+        present = name in words or name in passed_through.get(struct, ())
+        rows.append(("field", struct.lstrip("_"), "", name, "yes" if present else "no"))
 # The suites suite_table.rs has no functions of: their structs by name.
 OTHERS = {
     ("PF AE Channel Suite", 1): "PF_ChannelSuite1",
