@@ -1,0 +1,46 @@
+name: Market checks bulk18
+on:
+  push:
+    branches: [tmp/market018-bulk18]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - name: Check reviewed
+        if: always()
+        run: |
+          git checkout -q 47b3b278487191212a78e80079813df027d34bd3
+          failed=0
+          cargo clippy --locked -p bae-plugin -p bae-market -p bae-ui -p bae-ui-market -p bae-cep -p bae-script -p bae-ui-motion -p bae-text -p bae-aex -p bae-aex-host -p xtask --all-targets --no-deps -- -D warnings || failed=1
+          cargo test --locked -p bae-plugin --lib -- extension::tests resolved_skins || failed=1
+          cargo test --locked -p bae-plugin --test advice a_skin_that || failed=1
+          cargo test --locked -p bae-plugin --test file_names || failed=1
+          cargo test --locked -p bae-market --lib -- market_skin || failed=1
+          cargo test --locked -p bae-market --test installing -- panel_package_preserves_web_files a_panel_alone_requires_approval what_does_not_belong_into_a_plug_in a_script_is_installed_only || failed=1
+          cargo test --locked -p bae-ui-market --lib -- a_skin_is_worn a_script_for_after an_extension_opens a_website_opens || failed=1
+          cargo test --locked -p bae-script --lib removing_a_market_panel || failed=1
+          cargo test --locked -p bae-ui-motion --lib scripts_are_found_again || failed=1
+          cargo test --locked -p bae-cep --lib of_a_bundle_in_a_plug_in || failed=1
+          cargo test --locked -p bae-market --test market -- an_ae_effect_stays_disabled offline_startup a_fixed_update || failed=1
+          cargo test --locked -p xtask only_the_reviewers_screenshots_get_published || failed=1
+          python3 -m unittest tools.market.test_skin_previews || failed=1
+          exit $failed
