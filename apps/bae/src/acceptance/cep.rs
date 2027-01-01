@@ -369,50 +369,48 @@ fn modal_dialog_extensions_open_as_modal_dialogs() {
             .expect("placed");
         assert_eq!(placed.rect.size(), egui::vec2(320.0, 200.0));
         assert!(placed.over.is_empty() && !placed.inert, "{placed:?}");
-        assert_eq!(frame.modal_panel(), Some(placed.panel.clone()));
+        let panel = placed.panel.clone();
+        assert_eq!(frame.modal_panel(), Some(panel.clone()));
+
+        // A warning raised by the page gets the keyboard, even though its owner
+        // was already modal. Dismissing it leaves the extension open and usable.
+        use bae_ui::dialog::{Alert, AlertKind};
+        h.state_mut()
+            .workspace
+            .alert(crate::ui::PendingAlert::new(Alert::ok(
+                AlertKind::Warning,
+                "From the extension",
+            )));
+        settle(&mut h);
+        let drawn = frame.take();
+        let under = drawn.placements.iter().rfind(|p| p.key == key).unwrap();
+        assert!(under.inert, "{under:?}");
+        assert!(
+            under.over.iter().any(|r| r.contains(under.rect.center())),
+            "{under:?}"
+        );
+        super::key(&mut h, Modifiers::NONE, Key::Enter);
+        settle(&mut h);
+        assert!(!h.state().workspace.has_alerts());
+        let drawn = frame.take();
+        let after = drawn.placements.iter().rfind(|p| p.key == key).unwrap();
+        assert!(after.over.is_empty() && !after.inert, "{after:?}");
+
+        // A warning from this particular page must give it back the keyboard.
+        h.state_mut().workspace.alert_from(
+            crate::ui::PendingAlert::new(Alert::ok(AlertKind::Warning, "Page owner")),
+            Some(panel.clone()),
+        );
+        settle(&mut h);
+        let warning = frame.take();
+        assert!(warning.placements.iter().any(|p| p.key == key
+            && p.inert
+            && p.over.iter().any(|r| r.contains(p.rect.center()))));
+        super::key(&mut h, Modifiers::NONE, Key::Enter);
+        settle(&mut h);
+        assert!(!h.state().workspace.has_alerts());
+        assert_eq!(frame.take().refocus, Some(panel));
     }
-
-    // A warning raised by the page gets the keyboard, even though its owner
-    // was already modal. Dismissing it leaves the extension open and usable.
-    use bae_ui::dialog::{Alert, AlertKind};
-    h.state_mut()
-        .workspace
-        .alert(crate::ui::PendingAlert::new(Alert::ok(
-            AlertKind::Warning,
-            "From the extension",
-        )));
-    settle(&mut h);
-    let drawn = frame.take();
-    let under = drawn.placements.iter().rfind(|p| p.key == key).unwrap();
-    assert!(under.inert, "{under:?}");
-    assert!(
-        under.over.iter().any(|r| r.contains(under.rect.center())),
-        "{under:?}"
-    );
-    super::key(&mut h, Modifiers::NONE, Key::Enter);
-    settle(&mut h);
-    assert!(!h.state().workspace.has_alerts());
-    let drawn = frame.take();
-    let after = drawn.placements.iter().rfind(|p| p.key == key).unwrap();
-    assert!(after.over.is_empty() && !after.inert, "{after:?}");
-
-    // A warning from this particular page must give it back the keyboard.
-    h.state_mut().workspace.alert_from(
-        crate::ui::PendingAlert::new(Alert::ok(AlertKind::Warning, "Page owner")),
-        Some(placed.panel.clone()),
-    );
-    settle(&mut h);
-    let warning = frame.take();
-    assert!(
-        warning
-            .placements
-            .iter()
-            .any(|p| p.key == key && p.inert && p.over.iter().any(|r| r.contains(p.rect.center())))
-    );
-    super::key(&mut h, Modifiers::NONE, Key::Enter);
-    settle(&mut h);
-    assert!(!h.state().workspace.has_alerts());
-    assert_eq!(frame.take().refocus, Some(placed.panel.clone()));
 
     // The title bar's close button closes it.
     let close = h
