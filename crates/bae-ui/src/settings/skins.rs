@@ -1,4 +1,4 @@
-//! Appearance ▸ Theme ▸ Skin: a row of live-preview cards,
+//! Appearance ▸ Theme ▸ Skin: a grid of live-preview cards,
 //! Duplicate as Custom Skin, Import / Export (one TOML file, run by the host)
 //! and, for a custom skin, its name and key colors with the text contrast
 //! they give (docs/ui/skins.md).
@@ -76,38 +76,40 @@ impl SettingsDialog {
         let current = self.draft.str(keys::SKIN).to_owned();
         let mut index = skins.iter().position(|s| s.id == current).unwrap_or(0);
         ui.label(tr("Skin"));
-        egui::ScrollArea::horizontal()
-            .id_salt("skin-cards")
-            .auto_shrink([false, true])
-            .max_height(99.)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.;
-                    for (i, skin) in skins.iter().enumerate() {
-                        let response = ui.push_id(&skin.id, |ui| card(ui, skin, index == i)).inner;
-                        if response.clicked() {
-                            self.restore_skin();
-                            self.skin_edit = None;
-                            index = i;
-                            self.set(keys::SKIN, skin.id.clone());
-                        } else if response.hovered()
-                            && index != i
-                            && (response.is_pointer_button_down_on()
-                                || !ui.input(|i| i.pointer.any_down()))
-                        {
-                            let delay = self.hover_skin(ui.input(|i| i.time), &skin.id);
-                            if delay > 0. {
-                                ui.ctx()
-                                    .request_repaint_after(std::time::Duration::from_secs_f64(
-                                        delay,
-                                    ));
-                            }
+        // The page already scrolls vertically. Keep each thumbnail and its
+        // hit target together, including the last row of installed skins.
+        let gap = ui.spacing().item_spacing.x;
+        let available = ui.available_width();
+        let columns = ((available + gap) / (102. + gap)).floor().clamp(1., 5.) as usize;
+        let width = ((available + gap) / columns as f32 - gap).floor().min(122.);
+        for (row, group) in skins.chunks(columns).enumerate() {
+            ui.horizontal(|ui| {
+                for (col, skin) in group.iter().enumerate() {
+                    let i = row * columns + col;
+                    let response = ui
+                        .push_id(&skin.id, |ui| card(ui, skin, index == i, width))
+                        .inner;
+                    if response.clicked() {
+                        self.restore_skin();
+                        self.skin_edit = None;
+                        index = i;
+                        self.set(keys::SKIN, skin.id.clone());
+                    } else if response.hovered()
+                        && index != i
+                        && (response.is_pointer_button_down_on()
+                            || !ui.input(|i| i.pointer.any_down()))
+                    {
+                        let delay = self.hover_skin(ui.input(|i| i.time), &skin.id);
+                        if delay > 0. {
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_secs_f64(delay));
                         }
                     }
-                });
+                }
             });
+        }
         let selected = skins[index].clone();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if dialog::button(ui, tr("Duplicate as Custom Skin"), 0.0).clicked() {
                 self.duplicate_skin(&selected);
             }
@@ -288,9 +290,11 @@ impl SettingsDialog {
 
 /// A miniature of this skin, painted on a white texture to keep its own
 /// palette even when another skin or a brighter theme is active.
-fn card(ui: &mut Ui, skin: &Skin, selected: bool) -> egui::Response {
+fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32) -> egui::Response {
     use egui::{Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType};
-    let (rect, response) = ui.allocate_exact_size(vec2(122., 89.), Sense::click());
+    let scale = (width - 10.) / 112.;
+    let picture_h = (57. * scale).round();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, picture_h + 32.), Sense::click());
     let name = skin.display_name();
     response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, name));
     if skin.is_custom() {
@@ -327,7 +331,8 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool) -> egui::Response {
     let style = skin.style();
     let mut mesh = crate::theme::true_color_mesh(ui.ctx());
     let mut tile = |x: f32, y: f32, w: f32, h: f32, color: Color32| {
-        let area = Rect::from_min_size(rect.min + vec2(5. + x, 5. + y), vec2(w, h));
+        let point = |x: f32, y: f32| rect.min + vec2(5. + x * scale, 5. + y * scale);
+        let area = Rect::from_min_max(point(x, y), point(x + w, y + h));
         mesh.add_rect_with_uv(
             area,
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
@@ -372,13 +377,13 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool) -> egui::Response {
 
     let mut job = egui::text::LayoutJob::simple_singleline(
         name.into(),
-        crate::theme::body(),
+        crate::theme::small(),
         color::TEXT_STRONG,
     );
     job.wrap.max_width = rect.width() - 12.;
     job.wrap.max_rows = 1;
     let label = ui.fonts_mut(|f| f.layout_job(job));
-    let pos = rect.center_top() + vec2(-0.5 * label.size().x, 75. - 0.5 * label.size().y);
+    let pos = rect.center_bottom() - vec2(0.5 * label.size().x, 14. + 0.5 * label.size().y);
     let elided = label.elided;
     painter.galley(pos, label, color::TEXT_STRONG);
     if elided {
