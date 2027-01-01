@@ -222,7 +222,7 @@ pub(crate) fn frame(
                         .collect(),
                     frame: [left, top, left + width, top + height],
                     scale: ui.pixels_per_point(),
-                    interface: interface(),
+                    interface: interface(&crate::tools::shared(cx.resources).lock(), Some(tool)),
                     over: Some(over),
                     refreshed: drawn::refreshed(),
                 },

@@ -168,13 +168,130 @@ pub(crate) struct Asked<'a> {
     pub look: Look,
 }
 
+/// PF_ExtendedSuiteTool. Keep these wire IDs independent of toolbar order.
+fn tool_id(tool: crate::tools::Tool) -> u8 {
+    use crate::tools::Tool::*;
+    match tool {
+        Selection => 1,
+        Rotation => 2,
+        Pen => 3,
+        AddVertex => 4,
+        DeleteVertex => 5,
+        ConvertVertex => 6,
+        Rectangle => 7,
+        Ellipse => 8,
+        OrbitPoi => 9,
+        PanPoi => 10,
+        DollyPoi => 11,
+        PanBehind => 12,
+        Hand => 13,
+        Zoom => 14,
+        Brush => 15,
+        CloneStamp => 17,
+        Eraser => 18,
+        TypeHorizontal => 19,
+        TypeVertical => 20,
+        PuppetPosition => 21,
+        PuppetStarch => 22,
+        PuppetOverlap => 23,
+        RoundedRectangle => 24,
+        Polygon => 25,
+        Star => 26,
+        QuickSelection => 27,
+        RefineEdge => 29,
+        MaskFeather => 30,
+        PuppetBend => 31,
+        PuppetAdvanced => 32,
+        OrbitCursor => 33,
+        OrbitScene => 34,
+        PanCursor => 35,
+        DollyCursor => 36,
+        DollyTo => 37,
+        RotoBrush => 38,
+        Cube => 39,
+        Sphere => 40,
+        Plane => 41,
+        Torus => 42,
+        Cone => 43,
+        Cylinder => 44,
+        SelectionBrush => 0,
+    }
+}
+
+fn toolbar_tool(id: u8) -> Option<crate::tools::Tool> {
+    use crate::tools::Group;
+    if id == 0 {
+        return None;
+    }
+    Group::ALL
+        .into_iter()
+        .flat_map(Group::members)
+        .copied()
+        .find(|&t| tool_id(t) == id)
+}
+
+#[test]
+fn registered_tool_ids_round_trip_through_the_toolbar() {
+    use crate::tools::Group;
+    for &tool in Group::ALL.into_iter().flat_map(Group::members) {
+        let id = tool_id(tool);
+        if id != 0 {
+            assert_eq!(toolbar_tool(id), Some(tool));
+        }
+    }
+    assert!(toolbar_tool(0).is_none());
+    assert!(toolbar_tool(255).is_none());
+}
+
+fn select_tool(tools: &mut crate::tools::ToolState, id: u8) -> bool {
+    use crate::tools::Tool;
+    match id {
+        0 => tools.set(Tool::Selection),
+        28 => tools.set(Tool::OrbitPoi),
+        _ => {
+            let Some(tool) = toolbar_tool(id) else {
+                return false;
+            };
+            tools.set(tool);
+            return true;
+        }
+    }
+    tools.extended_tool = Some(id);
+    true
+}
+
+#[test]
+fn none_and_camera_survive_another_event_until_a_user_selection() {
+    use crate::tools::{Tool, ToolState};
+    let mut tools = ToolState::default();
+    for (id, native) in [(0, Tool::Selection), (28, Tool::OrbitPoi)] {
+        assert!(select_tool(&mut tools, id));
+        assert_eq!(tools.current(), native);
+        assert_eq!(interface(&tools, None).tool, id);
+        assert_eq!(interface(&tools, Some(native)).tool, id);
+        assert_eq!(interface(&tools, Some(Tool::Hand)).tool, 13);
+        tools.set(native);
+        assert_eq!(interface(&tools, None).tool, tool_id(native));
+    }
+}
+
 /// What BAE looks like now, with the skin or the Color Theme.
-pub(crate) fn interface() -> Interface {
+pub(crate) fn interface(
+    tools: &crate::tools::ToolState,
+    effective: Option<crate::tools::Tool>,
+) -> Interface {
+    let current = tools.current();
+    let tool = if let Some(other) = effective.filter(|&t| t != current) {
+        tool_id(other)
+    } else {
+        tools.extended_tool.unwrap_or_else(|| tool_id(current))
+    };
     let now = |c: Color32| {
         let [r, g, b, _] = theme::shade(c).to_array();
         [r, g, b]
     };
     Interface {
+        tool,
         panel: now(color::PANEL),
         text: now(color::TEXT),
         disabled: now(color::TEXT_DISABLED),
@@ -262,7 +379,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             values: control.values,
             frame: [0.0, 0.0, rect.width(), control.height].map(|v| v.round() as i32),
             scale: ui.pixels_per_point(),
-            interface: interface(),
+            interface: interface(&crate::tools::shared(cx.resources).lock(), None),
             over: None,
             refreshed: drawn::refreshed(),
         },
@@ -381,6 +498,11 @@ impl Own {
         let now = ui.input(|i| i.time);
         match drawn::new_answer(asked.effect, asked.param, panel, &mut self.seen) {
             Some(Ok(answer)) => {
+                if let Some(tool) = answer.tool
+                    && select_tool(&mut crate::tools::shared(cx.resources).lock(), tool)
+                {
+                    ui.ctx().request_repaint();
+                }
                 if let Some((key, _)) = self.key.take()
                     && !answer.handled
                 {
@@ -1406,7 +1528,10 @@ mod tests {
     /// Without a skin a control is drawn in the colours it always was.
     #[test]
     fn the_interface_is_dark_without_a_skin() {
-        assert_eq!(interface(), Interface::DARK);
+        assert_eq!(
+            interface(&crate::tools::ToolState::default(), None),
+            Interface::DARK
+        );
     }
 
     #[test]

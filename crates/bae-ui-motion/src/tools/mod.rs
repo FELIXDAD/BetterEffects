@@ -1222,6 +1222,9 @@ pub struct FillRequest {
 #[derive(Debug)]
 pub struct ToolState {
     current: Tool,
+    /// NONE and unified camera have no separate toolbar buttons.
+    /// Keep the exact SDK choice only until the next manual selection.
+    pub(crate) extended_tool: Option<u8>,
     /// Last used member of each group (the button shows it; shortcuts return to it).
     last: HashMap<Group, Tool>,
     momentary: Option<Momentary>,
@@ -1251,6 +1254,7 @@ impl Default for ToolState {
     fn default() -> Self {
         ToolState {
             current: Tool::Selection,
+            extended_tool: None,
             last: HashMap::new(),
             momentary: None,
             options: ToolOptions::default(),
@@ -1292,6 +1296,7 @@ impl ToolState {
 
     /// Make `tool` the active tool (toolbar click, flyout, shortcut).
     pub fn set(&mut self, tool: Tool) {
+        self.extended_tool = None;
         self.current = tool;
         self.last.insert(tool.group(), tool);
         self.momentary = None;
