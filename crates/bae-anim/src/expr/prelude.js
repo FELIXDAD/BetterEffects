@@ -602,6 +602,54 @@ function __call(fn, c, l, prim, attr, t, seed, v) {
     __offset = saveOffset; __timeless = saveTl;
   }
 }
+function __callSelector(fn, c, l, prim, attr, t, baseSeed, v, total, sv, from, out) {
+  var saveNow = __now, saveC = __env_c, saveRng = __rng, saveGauss = __gauss, saveBase = __rngBase,
+    saveOffset = __offset, saveTl = __timeless;
+  var vArr = Array.isArray(v);
+  globalThis.textTotal = total;
+  try {
+    for (var i = from; i < total; i++) {
+      globalThis.textIndex = i + 1;
+      var b = i * 3;
+      globalThis.selectorValue = sv ? [sv[b], sv[b + 1], sv[b + 2]] : [100, 100, 100];
+      __now = t;
+      __env_c = c;
+      __resetRandom(__hash(baseSeed, i));
+      var r;
+      try {
+        r = __deepVal(fn(c, l, prim, attr, t, vArr ? v.slice() : v));
+      } catch (_e) {
+        return i;
+      }
+      if (typeof r === "number") {
+        if (!isFinite(r)) return i;
+        out[b] = r; out[b + 1] = r; out[b + 2] = r;
+      } else if (typeof r === "boolean") {
+        var n = r ? 1 : 0;
+        out[b] = n; out[b + 1] = n; out[b + 2] = n;
+      } else if (Array.isArray(r) && r.length > 0) {
+        var len = r.length;
+        for (var k = 0; k < len; k++) {
+          var x = r[k];
+          if (typeof x !== "number" || !isFinite(x)) return i;
+        }
+        var last = r[len - 1];
+        out[b] = r[0];
+        out[b + 1] = len > 1 ? r[1] : last;
+        out[b + 2] = len > 2 ? r[2] : last;
+      } else {
+        return i;
+      }
+    }
+    return total;
+  } finally {
+    delete globalThis.textIndex;
+    delete globalThis.textTotal;
+    delete globalThis.selectorValue;
+    __now = saveNow; __env_c = saveC; __rng = saveRng; __gauss = saveGauss; __rngBase = saveBase;
+    __offset = saveOffset; __timeless = saveTl;
+  }
+}
 
 // ---- object model ----
 // A keyframe (AE's Key) stands for its value in arithmetic and String(key).
@@ -1659,10 +1707,20 @@ Layer.prototype = {
       if (["Effect Opacity", "效果不透明度", "ADBE Effect Mask Opacity"].indexOf(name) < 0) throw __noMember(name, "Group");
       return __prop(c, l, p, "ae:ADBE_Effect_Built_In_Params:ADBE_Effect_Mask_Opacity");
     }
+    var __pk, __pa;
     var fx = function (param) {
       if (param === "Compositing Options" || param === "合成选项" || param === "ADBE Effect Built In Params") return options;
       if (effect.puppet && (param === 4 || param === "arap" || param === "ADBE FreePin3 ARAP Group")) return arap();
-      var a = __h.param(c, l, p, param);
+      var a;
+      if (param === __pk && __pa !== undefined) {
+        a = __pa;
+      } else {
+        a = __h.param(c, l, p, param);
+        if (a != null && (typeof param === "string" || typeof param === "number")) {
+          __pk = param;
+          __pa = a;
+        }
+      }
       if (a == null) throw __noMember(param, "Group");
       // One that is a layer is that layer; None is undefined (AE 26.2.1).
       if (effect.layers && effect.layers.indexOf(a) >= 0) {

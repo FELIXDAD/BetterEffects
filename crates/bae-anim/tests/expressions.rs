@@ -4969,3 +4969,202 @@ fn one_of_ten_thousand_keyframes_takes_no_longer() {
         "{few:?}, {many:?}"
     );
 }
+
+#[test]
+fn selector_batch_matches_fast_and_handles_edge_cases() {
+    let text_100 = "BetterEffects2027_ExpressionSelectorBatchingParityTest_100Chars_ABCDEFGHIJKLMNOPQRSTUVWXYZ_012345678";
+    assert_eq!(text_100.len(), 100);
+
+    // 1. 100-char Expression Selector with Range Selector above + random() + value reads:
+    //    Fast vs QuickJS bit-for-bit parity and traced FrameReads parity.
+    let s = stage(|b| {
+        let l = b.layer(MAIN, "Title", "text");
+        b.set(&l, "text:source", doc(text_100));
+        let fxs = format!("{l}/effects");
+        b.prim(&fxs, PrimType::FOLDER);
+        let fx = format!("{fxs}/ctrl");
+        b.prim(&fx, PrimType::EFFECT)
+            .set(&fx, "name", "Ctrl")
+            .set(&fx, "match_name", "ADBE Slider Control")
+            .set(&fx, "enabled", true)
+            .set(&fx, "param:0001", 60.0);
+        let anims = format!("{l}/animators");
+        b.prim(&anims, PrimType::FOLDER);
+        let a1 = format!("{anims}/Animator_1");
+        b.prim(&a1, PrimType::TEXT_ANIMATOR);
+        b.set(&a1, "animator:position", [0.0, 50.0, 0.0]);
+        let r1 = format!("{a1}/Range_Selector_1");
+        b.prim(&r1, PrimType::TEXT_SELECTOR);
+        b.set(&r1, "selector_type", Value::Enum("range".into()));
+        b.set(&r1, "start", 15.0);
+        b.set(&r1, "end", 85.0);
+        let s1 = format!("{a1}/Expression_Selector_1");
+        b.prim(&s1, PrimType::TEXT_SELECTOR);
+        b.set(&s1, "selector_type", Value::Enum("expression".into()));
+        b.expr(
+            &s1,
+            "expression_amount",
+            [80.0, 40.0, 20.0],
+            "var g = thisLayer.effect('Ctrl')('Slider');\n\
+             [selectorValue[0] * (g / 100), value[1] + random(0, 20), (textIndex / textTotal) * 100]",
+        );
+    });
+    for t in [0.0, 0.75] {
+        let run = |on: bool| {
+            bae_anim::set_compiled_expressions(on);
+            let mut ev = Evaluator::new();
+            let (ec, reads) = ev.evaluate_comp_traced(&s, &p(MAIN), secs(t)).unwrap();
+            bae_anim::set_compiled_expressions(true);
+            let vals = match ec.layers[0].text_animators[0].children[1].get("values") {
+                Some(Value::FloatList(v)) => v.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                other => panic!("unexpected values: {other:?}"),
+            };
+            let errs: Vec<_> = ec
+                .errors
+                .iter()
+                .map(|e| (e.message.clone(), e.line))
+                .collect();
+            let ctrl_touch = reads.touched_by(&bae_model::Change::AttrChanged {
+                path: p(&format!("{MAIN}/layers/Title/effects/ctrl")),
+                attr: "param:0001".into(),
+                range: bae_model::TimeRange::ALL,
+            });
+            (vals, errs, ctrl_touch)
+        };
+        let (js, fast) = (run(false), run(true));
+        assert_eq!(js, fast, "100-char selector mismatch at t={t}");
+        assert!(fast.1.is_empty());
+        assert_eq!(fast.0.len(), 300);
+    }
+
+    // 2. Mutation isolation, mid-batch fallback (mixed string-number array, runtime error,
+    //    NaN, empty array), and no leaked selector globals to subsequent expressions.
+    let s2 = stage(|b| {
+        let l = b.layer(MAIN, "Edge", "text");
+        b.set(&l, "text:source", doc("ABCDEFGH"));
+        let anims = format!("{l}/animators");
+        b.prim(&anims, PrimType::FOLDER);
+        let a1 = format!("{anims}/Animator_1");
+        b.prim(&a1, PrimType::TEXT_ANIMATOR);
+        b.set(&a1, "animator:position", [0.0, 10.0, 0.0]);
+        let s1 = format!("{a1}/Expression_Selector_1");
+        b.prim(&s1, PrimType::TEXT_SELECTOR);
+        b.set(&s1, "selector_type", Value::Enum("expression".into()));
+        b.expr(
+            &s1,
+            "expression_amount",
+            [50.0, 60.0, 70.0],
+            "var base = value[0];\n\
+             value[0] = -999; selectorValue[0] = -999;\n\
+             var res = [base, textIndex * 10, selectorValue[1]];\n\
+             if (textIndex == 5) { res = unknownVar; }\n\
+             if (textIndex == 3) { res = [10, '20', 30]; }\n\
+             if (textIndex == 6) { res = [NaN, 0, 0]; }\n\
+             res",
+        );
+        // Runs after the text layer: selector globals must not leak outside selectors.
+        let probe = b.layer(MAIN, "Probe", "null");
+        b.expr(
+            &probe,
+            "transform:rotation",
+            -1.0,
+            "(typeof textIndex === 'undefined' && typeof textTotal === 'undefined' && typeof selectorValue === 'undefined') ? 42 : 0",
+        );
+    });
+    let run_s2 = |on: bool| {
+        bae_anim::set_compiled_expressions(on);
+        let ec = eval(&s2, 0.5);
+        bae_anim::set_compiled_expressions(true);
+        let vals = match ec.layers[0].text_animators[0].children[0].get("values") {
+            Some(Value::FloatList(v)) => v.clone(),
+            other => panic!("unexpected values: {other:?}"),
+        };
+        let errs: Vec<_> = ec
+            .errors
+            .iter()
+            .map(|e| (e.message.clone(), e.line))
+            .collect();
+        (vals, ec.layers[1].transform.rotation.z, errs)
+    };
+    let (js_s2, fast_s2) = (run_s2(false), run_s2(true));
+    assert_eq!(js_s2, fast_s2);
+    let (vals, probe_val, errs) = fast_s2;
+    assert_eq!(probe_val, 42.0);
+    assert_eq!(errs.len(), 1);
+    assert!(
+        errs[0].0.contains("unknownVar"),
+        "unexpected error: {:?}",
+        errs[0]
+    );
+    assert_eq!(errs[0].1, Some(4));
+    assert_eq!(vals.len(), 24);
+    // Unit 1 (idx 0): [50, 10, 100] / 100
+    assert_eq!(&vals[0..3], &[0.5, 0.1, 1.0]);
+    // Unit 2 (idx 1): value[0] must still be 50 (not -999) and selectorValue[1] still 100
+    assert_eq!(&vals[3..6], &[0.5, 0.2, 1.0]);
+    // Unit 3 (idx 2): [10, '20', 30] parsed via fallback
+    assert_eq!(&vals[6..9], &[0.1, 0.2, 0.3]);
+    // Unit 4 (idx 3): batch resumed cleanly after fallback
+    assert_eq!(&vals[9..12], &[0.5, 0.4, 1.0]);
+    // Unit 5 (idx 4): runtime error -> fallback [100, 100, 100] / 100
+    assert_eq!(&vals[12..15], &[1.0, 1.0, 1.0]);
+    // Unit 6 (idx 5): NaN -> fallback [100, 100, 100] / 100
+    assert_eq!(&vals[15..18], &[1.0, 1.0, 1.0]);
+    // Unit 7 (idx 6): batch resumed cleanly after errors
+    assert_eq!(&vals[18..21], &[0.5, 0.7, 1.0]);
+    // Unit 8 (idx 7)
+    assert_eq!(&vals[21..24], &[0.5, 0.8, 1.0]);
+}
+
+#[test]
+fn js_param_cache_matches_fast_and_reports_errors() {
+    let s = stage(|b| {
+        let ctrl = b.layer(MAIN, "Ctrl", "null");
+        let fxs = format!("{ctrl}/effects");
+        b.prim(&fxs, PrimType::FOLDER);
+        let fx = format!("{fxs}/s1");
+        b.prim(&fx, PrimType::EFFECT)
+            .set(&fx, "name", "S1")
+            .set(&fx, "match_name", "ADBE Slider Control")
+            .set(&fx, "enabled", true)
+            .set(&fx, "param:0001", 25.0);
+
+        let ok = b.layer(MAIN, "Ok", "null");
+        b.expr(
+            &ok,
+            "transform:rotation",
+            0.0,
+            "var fx = thisComp.layer('Ctrl').effect('S1');\n\
+             fx('Slider') + fx('Slider') + fx(1) + fx(1) + thisComp.layer('Ctrl').effect('S1')('Slider')",
+        );
+
+        let bad = b.layer(MAIN, "Bad", "null");
+        b.expr(
+            &bad,
+            "transform:rotation",
+            -1.0,
+            "var fx = thisComp.layer('Ctrl').effect('S1');\n\
+             fx('NoSuchParam')",
+        );
+    });
+
+    let run = |on: bool| {
+        bae_anim::set_compiled_expressions(on);
+        let ec = eval(&s, 0.5);
+        bae_anim::set_compiled_expressions(true);
+        let vals = (
+            ec.layers[1].transform.rotation.z.to_bits(),
+            ec.layers[2].transform.rotation.z.to_bits(),
+        );
+        let errs: Vec<_> = ec
+            .errors
+            .iter()
+            .map(|e| (e.prim.clone(), e.attr.clone(), e.message.clone(), e.line))
+            .collect();
+        (vals, errs)
+    };
+    let (js, fast) = (run(false), run(true));
+    assert_eq!(js, fast);
+    assert_eq!(f64::from_bits(fast.0.0), 125.0);
+    assert_eq!(fast.1.len(), 1);
+}
