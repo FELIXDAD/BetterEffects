@@ -30,6 +30,7 @@ pub mod crash;
 pub mod curl;
 pub mod dirs;
 pub mod disk;
+pub mod download;
 pub mod links;
 pub mod logging;
 pub mod memory;
