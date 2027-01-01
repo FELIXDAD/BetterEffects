@@ -1,0 +1,121 @@
+name: Windows release diagnostics
+on:
+  push:
+    branches: [tmp/size-019-probes]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  PYTHONUTF8: '1'
+  BAE_BUILD_SHA: 75c4ee01d3081008237d6f7798ba572bc78f7f03
+jobs:
+  cold:
+    runs-on: windows-latest
+    timeout-minutes: 230
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          cp tools/ci/size019*.py "$RUNNER_TEMP/"
+          git switch --detach "$BAE_BUILD_SHA"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        if: success()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" base
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: cold-base
+          path: ${{ runner.temp }}/reports/base/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure icf
+        if: always() && !cancelled()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" icf
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: cold-icf
+          path: ${{ runner.temp }}/reports/icf/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure log
+        if: always() && !cancelled()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: cold-log
+          path: ${{ runner.temp }}/reports/log/
+          retention-days: 3
+          if-no-files-found: error
+  measure:
+    needs: cold
+    if: always() && !cancelled()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { series: core, a: loro, b: ui, c: group }
+          - { series: import, a: ai, b: psd, c: '' }
+    runs-on: windows-latest
+    timeout-minutes: 230
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: |
+          cp tools/ci/size019*.py "$RUNNER_TEMP/"
+          git switch --detach "$BAE_BUILD_SHA"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        if: success()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" base
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ${{ matrix.series }}-base
+          path: ${{ runner.temp }}/reports/base/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure ${{ matrix.a }}
+        if: always() && !cancelled()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" ${{ matrix.a }}
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: ${{ matrix.series }}-${{ matrix.a }}
+          path: ${{ runner.temp }}/reports/${{ matrix.a }}/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure ${{ matrix.b }}
+        if: always() && !cancelled()
+        run: python -u "$RUNNER_TEMP/size019_probes.py" ${{ matrix.b }}
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: ${{ matrix.series }}-${{ matrix.b }}
+          path: ${{ runner.temp }}/reports/${{ matrix.b }}/
+          retention-days: 3
+          if-no-files-found: error
+      - name: Measure ${{ matrix.c }}
+        if: always() && !cancelled() && matrix.c != ''
+        run: python -u "$RUNNER_TEMP/size019_probes.py" ${{ matrix.c }}
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled() && matrix.c != ''
+        with:
+          name: ${{ matrix.series }}-${{ matrix.c }}
+          path: ${{ runner.temp }}/reports/${{ matrix.c }}/
+          retention-days: 3
+          if-no-files-found: error
