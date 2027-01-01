@@ -1,0 +1,75 @@
+name: Market desktop w6
+on:
+  push:
+    branches: ['tmp/sdk-c-market-w6']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  desktop:
+    runs-on: windows-2025
+    timeout-minutes: 48
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Preserve example package bytes
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          New-Item -ItemType Directory -Force walk-out | Out-Null
+          git rev-parse HEAD^ | Set-Content walk-out/revision.txt
+          python -m pip install pillow comtypes --quiet
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Prepare disposable catalog credentials
+        run: |
+          cargo build --locked -p xtask
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          python .github/sdk_market/flow.py init out target/debug/xtask.exe
+      - name: Build the integrated app against the loopback catalog
+        run: |
+          if ($env:BAE_MARKET_CATALOG -ne 'http://127.0.0.1:8137/catalog.signed') {throw 'Expected the test catalog'}
+          if (!$env:BAE_MARKET_KEY) {throw 'Expected a test verification key'}
+          cargo build --locked -p bae
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          python .github/sdk_market/flow.py prepare out target/debug/bae.exe
+          $code = $LASTEXITCODE
+          Get-ChildItem out -Filter 'submission-*.md' | Copy-Item -Destination walk-out
+          exit $code
+      - name: Prepare disposable ScriptUI and CEP panels in a separate test profile
+        continue-on-error: true
+        run: cargo run --locked -p bae-cep --features test-signing --example market_fixture -- out/tabs-home out/tabs-ae/Scripts
+      - name: Exercise the market on the interactive desktop
+        timeout-minutes: 19
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -u .github/sdk_market/market_walk.py
+      - name: Retain the actual frames and outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-w6
+          retention-days: 7
+          path: |
+            walk-out/*.png
+            walk-out/*.json
+            walk-out/*.jsonl
+            walk-out/*.txt
+            walk-out/submission-*.md
+            walk-out/catalog.log
+            walk-out/launch-*/bae.txt
