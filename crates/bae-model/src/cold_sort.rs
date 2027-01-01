@@ -113,7 +113,12 @@ mod tests {
             by_key.cold_sort_by_key(|i| i.0);
             assert_eq!(by_key, want);
             let mut cached = items.clone();
-            cached.cold_sort_by_cached_key(|i| i.0.to_string());
+            let mut visits = vec![0; len];
+            cached.cold_sort_by_cached_key(|i| {
+                visits[i.1] += 1;
+                i.0.to_string()
+            });
+            assert_eq!(visits, vec![1; len]);
             assert_eq!(cached, want);
             let mut by = items.clone();
             by.cold_sort_by(|a, b| b.0.cmp(&a.0));
