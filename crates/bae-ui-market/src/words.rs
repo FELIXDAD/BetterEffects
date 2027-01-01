@@ -1,6 +1,7 @@
 //! The Chinese.
 
 pub(crate) const ZH: &[(&str, &str)] = &[
+    ("{name} {version} can:", "{name} {version} 能够："),
     ("Plug-in Market", "插件市场"),
     ("Plug-in Market...", "插件市场..."),
     ("All Plug-ins", "全部插件"),
@@ -33,6 +34,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Animation Presets", "动画预设"),
     ("Project Template", "工程模板"),
     ("Script", "脚本"),
+    ("AE Extension Panel", "AE 扩展面板"),
     ("Asking the plug-in market...", "正在读取插件市场……"),
     ("The plug-in market is empty.", "插件市场里还没有东西。"),
     ("Try Again", "重试"),
@@ -102,6 +104,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         "BAE lets it do nothing else. Another version that wants more asks again.",
         "别的事 BAE 不让它做。以后的版本想要更多，会再问你。",
+    ),
+    (
+        "Install it only from somebody you trust. Another version asks again.",
+        "只装你信得过的人做的。换一个版本会再问你。",
     ),
     ("Allow and Install", "同意并安装"),
     ("Comes with BAE", "自带"),
