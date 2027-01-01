@@ -1,0 +1,68 @@
+name: Market release bytes and docked Windows panels
+on: { push: { branches: ['tmp/market019-pair-b'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: '1', BAE_GPU_VALIDATION: '0' }
+jobs:
+  market:
+    runs-on: windows-latest
+    timeout-minutes: 125
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 3, persist-credentials: false }
+      - run: |
+          cp tools/ci/market-pair.py tools/windows/narrow_desktop.py "$RUNNER_TEMP/"
+          git rev-parse HEAD^ > "$RUNNER_TEMP/narrow-ref"
+          git rev-parse HEAD^^ > "$RUNNER_TEMP/base-ref"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Current release build
+        id: after
+        run: python -u "$RUNNER_TEMP/market-pair.py" narrow
+      - uses: actions/checkout@v4
+        with:
+          ref: 9d18dd8dbc51755c2a9d9c3a86bcca523f5e5bca
+          path: catalog4
+          persist-credentials: false
+          sparse-checkout: |
+            pictures
+      - run: python -m pip install comtypes pillow
+      - name: Chinese fonts
+        shell: powershell
+        run: |
+          if (!(Test-Path "$env:WINDIR\Fonts\msyh.ttc")) {
+            Add-WindowsCapability -Online -Name 'Language.Fonts.Hans~~~und-HANS~0.0.1.0' | Out-String
+          }
+      - name: Real desktop, Chinese labels and panel widths
+        run: |
+          cp "$RUNNER_TEMP/narrow_desktop.py" tools/windows/
+          python -u tools/windows/narrow_desktop.py
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: market-desktop
+          path: |
+            proof/*.png
+            proof/*.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Baseline release build on the same runner
+        if: "!cancelled() && steps.after.outcome == 'success'"
+        run: python -u "$RUNNER_TEMP/market-pair.py" base
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: market-bytes
+          path: ${{ runner.temp }}/market-reports
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.after.outcome == 'success'"
+        with:
+          name: market-programs
+          path: ${{ runner.temp }}/market-pair
+          retention-days: 2
+          if-no-files-found: error
+      - name: Check program growth
+        run: python -c "import json,os,pathlib; b=json.loads((pathlib.Path(os.environ['RUNNER_TEMP'])/'market-reports/difference.json').read_text());print(b);assert b['increase']<=12000"
