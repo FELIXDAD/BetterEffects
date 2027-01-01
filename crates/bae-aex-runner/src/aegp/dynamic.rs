@@ -83,10 +83,11 @@ unsafe fn placed<'a>(h: ae::AEGP_StreamRefH) -> Option<(&'a TreeEntry, u32, u32)
     // SAFETY: the previous call borrows have ended. During a render this only
     // uses the current frame and never asks the scripting host for a tree.
     let frame = unsafe { scene::frame_of(layer) }?;
-    let Some(nodes) = tree(frame, layer).filter(|nodes| !nodes.is_empty()) else {
+    if !frame.slot(layer).is_some_and(|slot| slot.tree.is_sent()) {
         frame.want_layers(LayerDetail::Trees);
         return None;
-    };
+    }
+    let nodes = tree(frame, layer)?;
     let index = match source {
         StreamRef::Tree { index, .. } => index,
         StreamRef::Layer { which, .. } => {
