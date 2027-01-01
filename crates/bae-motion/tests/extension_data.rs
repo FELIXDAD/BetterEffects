@@ -15,6 +15,40 @@ fn write(stage: &mut Stage, key: &str, value: Option<&Value>) {
 }
 
 #[test]
+fn extension_data_public_keys_do_not_alias_model_attributes() {
+    let mut stage = Stage::new();
+    let plugin = "org.bae.bspline";
+    let keys = [
+        "pen.1d488f6f3e53449d",
+        "pen_1d488f6f3e53449d",
+        ".",
+        "_",
+        "..",
+        "._",
+        "A-b.",
+    ];
+    for (i, key) in keys.iter().enumerate() {
+        stage
+            .transact(&author(), "Write", |tx| {
+                set(tx, plugin, None, key, Some(&json!(i)))
+            })
+            .unwrap();
+    }
+    for (i, key) in keys.iter().enumerate() {
+        assert_eq!(get(&stage, plugin, None, key).unwrap(), Some(json!(i)));
+        assert_eq!(get(&stage, "org.bae-bspline", None, key).unwrap(), None);
+    }
+    let id = format!("org.{}", "a".repeat(124));
+    let key = ".".repeat(64);
+    stage
+        .transact(&author(), "Write", |tx| {
+            set(tx, &id, None, &key, Some(&json!(1)))
+        })
+        .unwrap();
+    assert_eq!(get(&stage, &id, None, &key).unwrap(), Some(json!(1)));
+}
+
+#[test]
 fn extension_data_round_trip_undo_and_namespace() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("example.bae");
