@@ -513,7 +513,11 @@ fn pipeline(
                 .concat()
                 .replace("WORKING_FORMAT", crate::blur::format_name(format)?)
                 .replace("SAMPLE_COLOR", color),
-            entry: "warp",
+            entry: if color == "turbulent_color" {
+                "warp_turbulent"
+            } else {
+                "warp"
+            },
             bindings: vec![
                 (0, Binding::Uniform(UNIFORM_SIZE as u32)),
                 (1, Binding::Texture),
