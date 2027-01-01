@@ -1,0 +1,6 @@
+[plugin]
+name = "小节点图"
+description = "给图层加上增益和反相，逐个预览节点并读取中心像素。"
+
+[panel.node-graph]
+name = "小节点图"

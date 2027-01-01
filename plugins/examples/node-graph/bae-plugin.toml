@@ -3,7 +3,7 @@ schema_version = 1
 [plugin]
 id = "com.example.node-graph"
 name = "Node graph"
-description = "小节点图 · Apply a gain and invert effect, preview each stage and sample a pixel."
+description = "Apply a gain and invert effect, preview each stage and sample a pixel."
 version = "1.0.0"
 license = "Apache-2.0"
 api = "1.2"
