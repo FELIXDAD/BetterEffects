@@ -398,7 +398,12 @@ impl AppModule for MotionUiModule {
         let scripts_dir = dirs.map(|d| d.data.join("Scripts"));
         // (Those added in the preferences come once these are read.)
         let folders = dirs.map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
-        let folders = folders.unwrap_or_default();
+        let mut folders = folders.unwrap_or_default();
+        let excluded = app
+            .resource::<bae_aex::ExcludedFolders>()
+            .cloned()
+            .unwrap_or_default();
+        excluded.filter(&mut folders);
         let disabled = std::sync::Arc::new(
             app.remove_resource::<scripts::DisabledScripts>()
                 .unwrap_or_default(),
@@ -436,6 +441,7 @@ impl AppModule for MotionUiModule {
         let windows = windows.cloned().unwrap_or_default();
         let panels = app.registry::<PanelKind>();
         app.insert_resource(scripts::ScriptMenus {
+            excluded,
             disabled,
             menu: menu.clone(),
             panels: panels.clone(),

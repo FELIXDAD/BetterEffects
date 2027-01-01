@@ -544,10 +544,15 @@ impl SettingsDialog {
         self.notes.push((title, notes));
     }
 
+    /// Index into the host's data, independent of the translated cells.
+    pub fn chosen_index(&self, label: &str) -> Option<usize> {
+        self.chosen.filter(|(of, _)| *of == label).map(|(_, i)| i)
+    }
+
     /// The row chosen in the table called `label`.
     pub fn chosen_row(&self, label: &str) -> Option<&TableRow> {
-        let (of, at) = self.chosen.filter(|(of, _)| *of == label)?;
-        let (_, rows) = self.tables.iter().find(|(l, _)| *l == of)?;
+        let at = self.chosen_index(label)?;
+        let (_, rows) = self.tables.iter().find(|(l, _)| *l == label)?;
         rows.get(at)
     }
 

@@ -85,7 +85,7 @@ fn file_association_waits_for_the_default_app() {
 }
 
 /// Plug-in & Script Folders: the shell is asked for the folders when the page is shown; Remove
-/// and Open Folder are for the row chosen, and only a folder of the user's can be removed.
+/// and Open Folder are for the row chosen. BAE's own folders stay in the list.
 #[test]
 fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
     use crate::folders::{ADD, Folder, LIST, OPEN, REMOVE};
@@ -100,7 +100,7 @@ fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
     assert_eq!(requests(&mut h), [LIST], "once, when the page is shown");
     let folder = |path: &str, whose, found| Folder {
         path: path.into(),
-        scripts: false,
+        kind: crate::folders::Kind::Plugins,
         found,
         whose,
     };
@@ -129,7 +129,8 @@ fn folders_are_listed_and_buttons_are_for_the_row_chosen() {
     assert!(greyed(&h, "Remove") && greyed(&h, "Open Folder"));
     h.get_by_label_contains("/ae, ").click();
     settle(&mut h);
-    assert!(greyed(&h, "Remove") && !greyed(&h, "Open Folder"));
+    assert!(!greyed(&h, "Remove") && !greyed(&h, "Open Folder"));
+    assert!(h.state().workspace.automatic_folder_chosen());
     h.get_by_label("Open Folder").click();
     settle(&mut h);
     h.get_by_label_contains("/mine, ").click();
@@ -385,4 +386,16 @@ fn startup_choices_inline_in_folders() {
     settle(&mut h);
     h.get_by_label("Plug-in Startup");
     assert!(h.query_by_label("Plug-in Startup...").is_none());
+}
+
+#[test]
+fn startup_choices_remove_discovered_scripts() {
+    use crate::folders::{Folder, REMOVE, rows};
+    let scripts = Folder {
+        path: "AE/Scripts".into(),
+        kind: crate::folders::Kind::Scripts,
+        found: Some(1),
+        whose: bae_aex::Whose::AfterEffects,
+    };
+    assert!(rows(&[scripts])[0].buttons.contains(&REMOVE));
 }

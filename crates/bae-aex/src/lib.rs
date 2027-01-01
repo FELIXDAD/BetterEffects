@@ -59,6 +59,27 @@ pub enum Whose {
     Environment,
 }
 
+/// Startup snapshot. Only automatic roots are filtered, so a separate
+/// user-added folder (even a child of an excluded root) is still available.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct ExcludedFolders(pub Arc<std::collections::BTreeSet<PathBuf>>);
+
+impl ExcludedFolders {
+    pub fn filter(&self, folders: &mut Vec<(Whose, PathBuf)>) {
+        if !self.0.is_empty() {
+            folders
+                .retain(|(source, path)| *source != Whose::AfterEffects || !self.0.contains(path));
+        }
+    }
+
+    pub fn extensions(&self, mut folders: Vec<PathBuf>) -> Vec<PathBuf> {
+        if !self.0.is_empty() {
+            folders.retain(|path| !self.0.contains(path));
+        }
+        folders
+    }
+}
+
 /// How long the folders the user added may take to say that they are there. (A disk of a server
 /// that sleeps takes some seconds; one that is away half a minute, each time it is asked.)
 const ANSWERS: std::time::Duration = std::time::Duration::from_secs(10);
@@ -141,8 +162,9 @@ pub fn script_folders(dirs: &bae_platform::AppDirs, added: &[PathBuf]) -> Vec<(W
 }
 
 /// The paths of [`plugin_folders`] with the folders added as they are now.
-fn searched(dirs: &bae_platform::AppDirs) -> Vec<PathBuf> {
-    let folders = plugin_folders(dirs, &added_folders());
+fn searched(dirs: &bae_platform::AppDirs, excluded: &ExcludedFolders) -> Vec<PathBuf> {
+    let mut folders = plugin_folders(dirs, &added_folders());
+    excluded.filter(&mut folders);
     folders.into_iter().map(|(_, folder)| folder).collect()
 }
 
@@ -239,6 +261,7 @@ pub struct Again {
     runner: PathBuf,
     dirs: bae_platform::AppDirs,
     known: catalog::Known,
+    excluded: ExcludedFolders,
     /// The list of all effects.
     installed: Option<bae_app::InstalledEffects>,
     /// One search at a time; the first one is that of the start.
@@ -287,7 +310,7 @@ impl Again {
     fn search_again(&self) -> catalog::Changes {
         let (found, gone) = (self.packages).search_again(&bae_plugin::plugin_dirs(&self.dirs));
         let cache = catalog::CacheFile::new(self.dirs.cache.join("aex-plugins.json"));
-        let folders = searched(&self.dirs);
+        let folders = searched(&self.dirs, &self.excluded);
         let changes = catalog::search_again(
             &self.registries,
             &self.notices,
@@ -368,6 +391,10 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         dirs: dirs.clone(),
         known,
         installed: app.resource::<bae_app::InstalledEffects>().cloned(),
+        excluded: app
+            .resource::<ExcludedFolders>()
+            .cloned()
+            .unwrap_or_default(),
         turn: Arc::default(),
     };
     let installed = again.installed.clone();
@@ -381,7 +408,7 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     }
     let register = move || {
         let done = again.while_scanning(|| {
-            let folders = searched(&dirs);
+            let folders = searched(&dirs, &again.excluded);
             catalog::register_first(
                 &registries,
                 &notices,

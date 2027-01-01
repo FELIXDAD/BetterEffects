@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use bae_aex::ExcludedFolders;
 use bae_aex::startup::{Failure, Startup};
 use bae_platform::AppDirs;
 use bae_plugin::{PluginHost, PluginSettings};
@@ -59,10 +60,11 @@ impl Row {
 pub(super) struct Files {
     pub ae: BTreeMap<PathBuf, Vec<String>>,
     pub scripts: HashSet<PathBuf>,
+    pub extensions: Vec<bae_cep::Bundle>,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Inventory(Vec<Row>);
+pub(crate) struct Inventory(Vec<Row>, ExcludedFolders);
 
 impl Inventory {
     pub(super) fn read(
@@ -70,8 +72,9 @@ impl Inventory {
         files: Files,
         startup: &Startup,
         unused: &mut Vec<bae_aex::catalog::Unused>,
+        settings: &PluginSettings,
+        excluded: ExcludedFolders,
     ) -> Self {
-        let settings = PluginSettings::file(&dirs.config).load().value;
         let mut rows = Vec::new();
         let mut issues = HashMap::new();
         // Keep folder errors (for example an inaccessible drive) in the notes.
@@ -86,7 +89,19 @@ impl Inventory {
             }
             false
         });
+        // A saved failure may still belong to an excluded root. Keep it
+        // only if another (explicitly added) root also supplied the file.
+        let overlap: HashSet<_> = files
+            .ae
+            .keys()
+            .filter(|file| excluded.0.iter().any(|root| file.starts_with(root)))
+            .cloned()
+            .collect();
         for f in startup.choices(files.ae) {
+            if excluded.0.iter().any(|root| f.path.starts_with(root)) && !overlap.contains(&f.path)
+            {
+                continue;
+            }
             let path = &f.path;
             let name = file_name(path);
             let mut row = Row::new(
@@ -113,9 +128,7 @@ impl Inventory {
                 "",
             ));
         }
-        let folders = crate::cep::folders(dirs);
-        let found = crate::cep::discover(&folders, crate::cep::debug_mode());
-        for bundle in found.bundles {
+        for bundle in files.extensions {
             for e in bundle
                 .extensions
                 .into_iter()
@@ -154,7 +167,7 @@ impl Inventory {
                 .cmp(&b.issue.is_empty())
                 .then_with(|| a.search.cmp(&b.search))
         });
-        Self(rows)
+        Self(rows, excluded)
     }
 }
 
@@ -175,11 +188,16 @@ struct Table {
     ae_edits: HashMap<PathBuf, Failure>,
     reset_scroll: bool,
     loaded: bool,
+    excluded: ExcludedFolders,
+    folders_changed: bool,
 }
 
 impl Table {
     fn replace(&mut self, inventory: Inventory) {
         self.rows = inventory.0;
+        if !self.folders_changed {
+            self.excluded = inventory.1;
+        }
         self.loaded = true;
         self.filter();
     }
@@ -214,7 +232,7 @@ impl Table {
     }
 
     fn save(&mut self, resources: &bae_app::Resources) -> std::io::Result<()> {
-        if self.edits.is_empty() {
+        if self.edits.is_empty() && !self.folders_changed {
             return Ok(());
         }
         let Some(dirs) = resources.get::<AppDirs>() else {
@@ -228,8 +246,11 @@ impl Table {
                 .unwrap_or_else(|| Arc::new(Startup::for_app(dirs)));
             startup.save(&ae)?;
         }
-        if self.edits.len() > ae.len() {
+        if self.folders_changed || self.edits.len() > ae.len() {
             PluginSettings::update(&PluginSettings::file(&dirs.config), |settings| {
+                if self.folders_changed {
+                    settings.excluded_folders.clone_from(&self.excluded.0);
+                }
                 for (key, &enabled) in &self.edits {
                     match key {
                         Key::Ae(_) => {}
@@ -246,6 +267,30 @@ impl Table {
             }
         }
         Ok(())
+    }
+
+    fn restore(&mut self, ui: &mut Ui) -> Option<&'static str> {
+        if self.excluded.0.is_empty() {
+            return None;
+        }
+        let button = dialog::button(ui, tr("Restore Folder"), 0.0).on_hover_text(tr(
+            "Choose a folder for BAE to search again at next startup.",
+        ));
+        let mut selected = None;
+        bae_ui::native_menu::show_popup(egui::Popup::menu(&button), &mut |ui| {
+            for path in self.excluded.0.iter() {
+                if ui.button(path.display().to_string()).clicked() {
+                    selected = Some(path.clone());
+                    ui.close();
+                }
+            }
+        });
+        self.restore_folder(&selected?);
+        Some(super::LIST)
+    }
+
+    fn restore_folder(&mut self, path: &Path) {
+        self.folders_changed |= Arc::make_mut(&mut self.excluded.0).remove(path);
     }
 
     fn show(&mut self, ui: &mut Ui) {
@@ -379,9 +424,22 @@ impl Manager {
     pub fn page(&self) -> bae_ui::settings::HostPage {
         let page = self.clone();
         Box::new(move |ui| {
-            ui.scope(|ui| page.0.lock().unwrap().show(ui));
-            None
+            let mut table = page.0.lock().unwrap();
+            let request = table.restore(ui);
+            ui.scope(|ui| table.show(ui));
+            request
         })
+    }
+
+    pub fn exclude(&self, path: PathBuf) {
+        let mut table = self.0.lock().unwrap();
+        Arc::make_mut(&mut table.excluded.0).insert(path);
+        table.folders_changed = true;
+    }
+
+    pub fn excluded(&self) -> Option<ExcludedFolders> {
+        let table = self.0.lock().unwrap();
+        table.folders_changed.then(|| table.excluded.clone())
     }
 
     pub fn replace(&self, inventory: Inventory) {
@@ -401,6 +459,43 @@ impl Manager {
 mod tests {
     use super::*;
 
+    #[test]
+    fn excluded_folders_keep_manual_sources_and_restore_one_at_a_time() {
+        use bae_aex::Whose::{Added, AfterEffects, Bae, Environment};
+        let tmp = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under_root(tmp.path());
+        let file = PluginSettings::file(&dirs.config);
+        let mut resources = bae_app::Resources::new();
+        resources.insert(dirs);
+        let manager = Manager::default();
+        let path = PathBuf::from("ae/Scripts");
+        let cep = PathBuf::from("CEP/extensions");
+        manager.exclude(path.clone());
+        manager.close(false, &resources).unwrap();
+        assert!(file.load().value.excluded_folders.is_empty());
+
+        manager.exclude(path.clone());
+        manager.exclude(cep.clone());
+        let mut roots = [Bae, Added, AfterEffects, Environment]
+            .map(|s| (s, path.clone()))
+            .to_vec();
+        let draft = manager.excluded().unwrap();
+        draft.filter(&mut roots);
+        assert_eq!(
+            roots.iter().map(|f| f.0).collect::<Vec<_>>(),
+            [Bae, Added, Environment]
+        );
+        assert!(draft.extensions(vec![cep.clone()]).is_empty());
+        manager.close(true, &resources).unwrap();
+        let saved = file.load().value.excluded_folders;
+        assert_eq!(saved.len(), 2);
+
+        manager.replace(Inventory(Vec::new(), ExcludedFolders(Arc::new(saved))));
+        manager.0.lock().unwrap().restore_folder(&cep);
+        manager.close(true, &resources).unwrap();
+        assert_eq!(file.load().value.excluded_folders, [path].into());
+    }
+
     fn scripts(n: usize) -> Inventory {
         Inventory(
             (0..n)
@@ -409,6 +504,7 @@ mod tests {
                     Row::new(Key::Script(path.clone()), file_name(&path), &path, true, "")
                 })
                 .collect(),
+            ExcludedFolders::default(),
         )
     }
 

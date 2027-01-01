@@ -353,7 +353,11 @@ pub fn install(app: &mut AppBuilder) {
         return;
     };
     let debug_mode = debug_mode();
-    let folders = folders(&dirs);
+    let folders = app
+        .resource::<bae_aex::ExcludedFolders>()
+        .cloned()
+        .unwrap_or_default()
+        .extensions(folders(&dirs));
     let mut found = discover(&folders, debug_mode);
     if let Some(settings) = app.resource::<bae_plugin::PluginSettings>()
         && !settings.extensions.is_empty()

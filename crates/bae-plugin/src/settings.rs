@@ -18,6 +18,9 @@ pub struct PluginSettings {
     /// Disabled CEP extension IDs, independent of the bundle version.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions: BTreeSet<String>,
+    /// Automatically discovered AE and CEP roots the user removed.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub excluded_folders: BTreeSet<PathBuf>,
     /// How long their effects take ([`crate::trial::Outcome`]).
     pub tried: BTreeMap<String, String>,
 }

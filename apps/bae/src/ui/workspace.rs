@@ -494,6 +494,7 @@ pub struct Workspace {
     /// A project is open or being opened / imported: Home no longer shows.
     project_requested: bool,
     pub(crate) plugin_choices: crate::folders::plugins::Manager,
+    folder_sources: Vec<(std::path::PathBuf, bae_aex::Whose)>,
     /// AE's Clear Disk Cache / Clear 3D Cache question before a purge.
     clear_cache: Option<super::clear_cache::ClearCache>,
     /// Import from After Effects.
@@ -599,6 +600,7 @@ impl Workspace {
             ae_to_offer: None,
             project_requested: false,
             plugin_choices: plugin_choices.clone(),
+            folder_sources: Vec::new(),
             clear_cache: None,
             ae_import: None,
             ae_import_asked: false,
@@ -712,6 +714,7 @@ impl Workspace {
         folders: &[crate::folders::Folder],
         unused: &[bae_aex::catalog::Unused],
     ) {
+        self.folder_sources = folders.iter().map(|f| (f.path.clone(), f.whose)).collect();
         let rows = crate::folders::rows(folders);
         self.settings.set_table(crate::folders::TABLE, rows);
         let notes = crate::folders::notes(unused);
@@ -720,8 +723,15 @@ impl Workspace {
 
     /// The folder chosen there.
     pub fn chosen_folder(&self) -> Option<std::path::PathBuf> {
-        let row = self.settings.chosen_row(crate::folders::TABLE)?;
-        row.cells.first().map(Into::into)
+        let i = self.settings.chosen_index(crate::folders::TABLE)?;
+        self.folder_sources.get(i).map(|(path, _)| path.clone())
+    }
+
+    pub fn automatic_folder_chosen(&self) -> bool {
+        self.settings
+            .chosen_index(crate::folders::TABLE)
+            .and_then(|i| self.folder_sources.get(i))
+            .is_some_and(|(_, source)| *source == bae_aex::Whose::AfterEffects)
     }
 
     pub fn preferences_open(&self) -> bool {

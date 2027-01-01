@@ -70,6 +70,39 @@ fn startup_choices_apply_before_panel_registration_and_warmup() {
 }
 
 #[test]
+fn excluded_folders_skip_extensions_and_scripts_on_rescan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(tmp.path());
+    let scripts = tmp.path().join("AE/Scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(scripts.join("FolderExample.jsx"), "1").unwrap();
+    write_extension(tmp.path(), "example.one", "FolderPanel");
+    let settings = bae_plugin::PluginSettings::file(&dirs.config);
+    for off in [true, false] {
+        let mut choices = bae_plugin::PluginSettings::default();
+        if off {
+            choices
+                .excluded_folders
+                .extend([dirs.data.join("CEP/extensions"), scripts.clone()]);
+        }
+        settings.save(&choices).unwrap();
+        let mut builder = AppBuilder::new();
+        builder.insert_resource(dirs.clone());
+        let mut app = crate::assemble_modules(builder).build();
+        let menu = app.registry::<bae_ui::MenuItemSpec>();
+        let menus = app
+            .resource::<bae_ui_motion::scripts::ScriptMenus>()
+            .unwrap();
+        menus.search(|| vec![(bae_aex::Whose::AfterEffects, scripts.clone())]);
+        let has = |title: &str| menu.snapshot().iter().any(|e| e.item().title == title);
+        assert_eq!(has("FolderPanel"), !off);
+        assert_eq!(has("FolderExample.jsx"), !off);
+        menus.search(|| vec![(bae_aex::Whose::Added, scripts.clone())]);
+        assert!(has("FolderExample.jsx"));
+    }
+}
+
+#[test]
 fn third_party_panel_names_in_chinese() {
     if !in_child(
         "acceptance::cep::third_party_panel_names_in_chinese",

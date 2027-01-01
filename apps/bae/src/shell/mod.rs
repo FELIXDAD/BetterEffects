@@ -211,6 +211,9 @@ impl AppModule for ShellModule {
             app.insert_resource(bae_ui_motion::scripts::DisabledScripts(std::mem::take(
                 &mut settings.scripts,
             )));
+            app.insert_resource(bae_aex::ExcludedFolders(Arc::new(std::mem::take(
+                &mut settings.excluded_folders,
+            ))));
             app.insert_resource(settings);
         }
         // Agent panels: tool-call log and proposals (bae-agent, workstream 17).
@@ -3261,10 +3264,14 @@ impl Shell {
                 }
                 None
             }
-            REMOVE => {
-                let folder = self.workspace.chosen_folder();
-                folder.map(|f| folders::without(draft, &f))
-            }
+            REMOVE => self.workspace.chosen_folder().and_then(|path| {
+                if self.workspace.automatic_folder_chosen() {
+                    self.workspace.plugin_choices.exclude(path);
+                    None
+                } else {
+                    Some(folders::without(draft, &path))
+                }
+            }),
             ADD => {
                 let _away = dialogs::in_a_window();
                 let mut dialog = rfd::FileDialog::new();
@@ -3279,7 +3286,10 @@ impl Shell {
             self.workspace
                 .set_setting(bae_prefs::keys::ADDED_FOLDERS, text);
         }
-        searcher.list(folders::added(self.workspace.settings_draft()));
+        searcher.list(
+            folders::added(self.workspace.settings_draft()),
+            self.workspace.plugin_choices.excluded(),
+        );
         self.request_redraw();
         true
     }

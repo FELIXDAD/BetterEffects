@@ -706,6 +706,12 @@ const ZH: &[(&str, &str)] = &[
     ("BAE Plug-in", "BAE 插件"),
     ("Script", "脚本"),
     ("Extension", "扩展"),
+    ("Extensions", "扩展"),
+    ("Restore Folder", "恢复文件夹"),
+    (
+        "Choose a folder for BAE to search again at next startup.",
+        "选择下次启动时要重新搜索的文件夹。",
+    ),
     ("Enabled", "启用"),
     ("File Path", "文件路径"),
     ("Could not load", "载入失败"),

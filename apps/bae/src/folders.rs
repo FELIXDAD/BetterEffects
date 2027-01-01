@@ -7,8 +7,8 @@ pub(crate) mod plugins;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bae_aex::Whose;
 use bae_aex::catalog::Unused;
+use bae_aex::{ExcludedFolders, Whose};
 use bae_platform::AppDirs;
 use bae_prefs::{Preferences, keys};
 use bae_ui::settings::{Note, TableRow};
@@ -34,11 +34,17 @@ pub const LIST: &str = "folders.list";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder {
     pub path: PathBuf,
-    /// For scripts; else for plug-ins.
-    pub scripts: bool,
+    pub kind: Kind,
     /// How many are in it; `None`: it is not there.
     pub found: Option<usize>,
     pub whose: Whose,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Scripts,
+    Plugins,
+    Extensions,
 }
 
 /// The folders added in `prefs`.
@@ -78,15 +84,21 @@ pub fn without(prefs: &Preferences, path: &Path) -> String {
 }
 
 /// List and inventory share one directory walk, off the UI thread.
-fn list(dirs: &AppDirs, added: &[PathBuf], files: &mut plugins::Files) -> Vec<Folder> {
+fn list(
+    dirs: &AppDirs,
+    added: &[PathBuf],
+    excluded: &ExcludedFolders,
+    files: &mut plugins::Files,
+) -> Vec<Folder> {
     let mut all = Vec::new();
-    for (scripts, paths) in [
-        (false, bae_aex::plugin_folders(dirs, added)),
-        (true, bae_aex::script_folders(dirs, added)),
+    for (kind, mut paths) in [
+        (Kind::Plugins, bae_aex::plugin_folders(dirs, added)),
+        (Kind::Scripts, bae_aex::script_folders(dirs, added)),
     ] {
+        excluded.filter(&mut paths);
         for (whose, path) in paths {
             let found = path.is_dir().then(|| {
-                if scripts {
+                if kind == Kind::Scripts {
                     let paths = script_files(&path);
                     let count = paths.len();
                     files.scripts.extend(paths);
@@ -106,7 +118,7 @@ fn list(dirs: &AppDirs, added: &[PathBuf], files: &mut plugins::Files) -> Vec<Fo
                 }
             });
             all.push(Folder {
-                scripts,
+                kind,
                 whose,
                 path,
                 found,
@@ -116,10 +128,10 @@ fn list(dirs: &AppDirs, added: &[PathBuf], files: &mut plugins::Files) -> Vec<Fo
     // A folder of the user's is looked through for both: one line, for what is in it.
     let both = all.clone();
     all.retain(|f| {
-        let more = |o: &&Folder| o.path == f.path && o.scripts != f.scripts;
+        let more = |o: &&Folder| o.path == f.path && o.kind != f.kind;
         let other = both.iter().find(more).map(|o| o.found);
         let empty = f.found.is_none_or(|n| n == 0);
-        let needless = other.is_some_and(|o| f.scripts || o.is_some_and(|n| n > 0));
+        let needless = other.is_some_and(|o| f.kind == Kind::Scripts || o.is_some_and(|n| n > 0));
         !(f.whose == Whose::Added && empty && needless)
     });
     // One that does not answer was passed over: it is there to be removed.
@@ -127,12 +139,30 @@ fn list(dirs: &AppDirs, added: &[PathBuf], files: &mut plugins::Files) -> Vec<Fo
         if !all.iter().any(|f| f.path.starts_with(folder)) {
             all.push(Folder {
                 path: folder.clone(),
-                scripts: false,
+                kind: Kind::Plugins,
                 found: None,
                 whose: Whose::Added,
             });
         }
     }
+    let roots = excluded.extensions(crate::cep::folders(dirs));
+    let found = crate::cep::discover(&roots, crate::cep::debug_mode());
+    for path in roots.into_iter().filter(|p| p.is_dir()) {
+        let count = found
+            .bundles
+            .iter()
+            .filter(|b| b.folder.parent() == Some(path.as_path()))
+            .flat_map(|b| &b.extensions)
+            .filter(|e| e.main_path.is_some())
+            .count();
+        all.push(Folder {
+            path,
+            kind: Kind::Extensions,
+            whose: Whose::AfterEffects,
+            found: Some(count),
+        });
+    }
+    files.extensions = found.bundles;
     all
 }
 
@@ -173,7 +203,12 @@ pub fn rows(folders: &[Folder]) -> Vec<TableRow> {
     let row = |f: &Folder| TableRow {
         cells: vec![
             f.path.display().to_string(),
-            tr(if f.scripts { "Scripts" } else { "Plug-ins" }).to_owned(),
+            tr(match f.kind {
+                Kind::Scripts => "Scripts",
+                Kind::Plugins => "Plug-ins",
+                Kind::Extensions => "Extensions",
+            })
+            .to_owned(),
             f.found.map_or_else(|| "—".to_owned(), |n| n.to_string()),
             match f.whose {
                 Whose::Bae => "BAE".to_owned(),
@@ -184,6 +219,8 @@ pub fn rows(folders: &[Folder]) -> Vec<TableRow> {
         ],
         buttons: match f.whose {
             Whose::Added => ROW_BUTTONS,
+            Whose::AfterEffects if f.found.is_none() => &[REMOVE],
+            Whose::AfterEffects => ROW_BUTTONS,
             // (BAE's own are made when they are opened.)
             Whose::Bae => &[OPEN],
             _ if f.found.is_some() => &[OPEN],
@@ -261,21 +298,44 @@ impl Searcher {
     }
 
     /// Tells the folders there are with those `added`.
-    pub fn list(&self, added: Vec<PathBuf>) {
+    pub fn list(&self, added: Vec<PathBuf>, draft: Option<ExcludedFolders>) {
         use std::sync::atomic::Ordering;
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         self.run("bae-folders", move |me| {
             let mut files = plugins::Files::default();
-            let folders = list(&me.dirs, &added, &mut files);
+            let mut settings = bae_plugin::PluginSettings::file(&me.dirs.config)
+                .load()
+                .value;
+            let excluded = draft.unwrap_or_else(|| {
+                ExcludedFolders(Arc::new(std::mem::take(&mut settings.excluded_folders)))
+            });
+            let folders = list(&me.dirs, &added, &excluded, &mut files);
             if let Some(again) = &me.plug_ins {
-                files.ae.extend(again.effect_files());
+                for (path, names) in again.effect_files() {
+                    if let Some(current) = files.ae.get_mut(&path) {
+                        *current = names;
+                    }
+                }
             }
             let mut unused = bae_aex::unused(me.plug_ins.as_ref());
+            if !excluded.0.is_empty() {
+                unused.retain(|file| {
+                    files.ae.contains_key(&file.path)
+                        || !excluded.0.iter().any(|root| file.path.starts_with(root))
+                });
+            }
             let startup = me
                 .startup
                 .clone()
                 .unwrap_or_else(|| Arc::new(bae_aex::startup::Startup::for_app(&me.dirs)));
-            let inventory = plugins::Inventory::read(&me.dirs, files, &startup, &mut unused);
+            let inventory = plugins::Inventory::read(
+                &me.dirs,
+                files,
+                &startup,
+                &mut unused,
+                &settings,
+                excluded,
+            );
             if generation != me.generation.load(Ordering::Relaxed) {
                 return Told::Superseded;
             }
@@ -374,14 +434,19 @@ mod tests {
         make(&format!("{inner}/Scripts/b.jsx"), false);
         make(&format!("{inner}/Plug-ins"), true);
         let mine = ["scripts", "empty", "ae"].map(|f| root.path().join(f));
-        let all = list(&dirs, &mine, &mut plugins::Files::default());
+        let all = list(
+            &dirs,
+            &mine,
+            &ExcludedFolders::default(),
+            &mut plugins::Files::default(),
+        );
         let own: Vec<_> = all.iter().filter(|f| f.whose == Whose::Bae).collect();
         assert!(
             own.iter()
                 .any(|f| f.path == dirs.user_plugins && f.found.is_none())
         );
         let of: Vec<_> = (all.iter().filter(|f| f.whose == Whose::Added))
-            .map(|f| (f.path.clone(), f.scripts, f.found))
+            .map(|f| (f.path.clone(), f.kind == Kind::Scripts, f.found))
             .collect();
         let inner = root.path().join(inner);
         assert_eq!(

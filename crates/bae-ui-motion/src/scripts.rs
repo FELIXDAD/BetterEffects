@@ -279,6 +279,7 @@ impl DisabledScripts {
 /// The scripts and panels in the menus, to look for them again while the app runs.
 #[derive(Clone)]
 pub struct ScriptMenus {
+    pub(crate) excluded: bae_aex::ExcludedFolders,
     pub(crate) disabled: Arc<DisabledScripts>,
     pub(crate) menu: Arc<Registry<MenuItemSpec>>,
     pub(crate) panels: Arc<Registry<bae_ui::PanelKind>>,
@@ -293,7 +294,8 @@ impl ScriptMenus {
     /// have what they had until all is read.
     pub fn search(&self, folders: impl FnOnce() -> Vec<(Whose, PathBuf)>) -> usize {
         let _turn = self.turn.lock();
-        let folders = folders();
+        let mut folders = folders();
+        self.excluded.filter(&mut folders);
         let items = menu_items(&folders, &self.disabled);
         let panels = crate::scriptui::panel_files(&folders, &self.disabled);
         let old = self.menu.snapshot();
@@ -892,6 +894,7 @@ mod tests {
             std::fs::write(file, "1").unwrap();
         };
         let menus = ScriptMenus {
+            excluded: Default::default(),
             disabled: Default::default(),
             menu: Arc::new(Registry::new()),
             panels: Arc::new(Registry::new()),
