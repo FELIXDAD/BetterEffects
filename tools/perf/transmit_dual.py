@@ -40,6 +40,10 @@ def require(ok, message):
 
 
 def desktop():
+    session = W.DWORD()
+    require(K.ProcessIdToSessionId(os.getpid(), C.byref(session))
+            and session.value == K.WTSGetActiveConsoleSessionId()
+            and not U.GetSystemMetrics(0x1000), "need the active physical console")
     handle = U.OpenInputDesktop(0, 0, 1)  # DESKTOP_READOBJECTS
     require(handle, "input desktop not available")
     try:
@@ -187,6 +191,27 @@ def on_top(hwnd, rect):
     return hwnd and U.WindowFromPoint(W.POINT((x + right) // 2, (y + bottom) // 2)) == hwnd
 
 
+def unobscured(video, rect):
+    """Reject screenshots if any visible window overlaps the real output."""
+    clear = False
+
+    @ENUM
+    def visit(hwnd, _):
+        nonlocal clear
+        if hwnd == video:
+            clear = True
+            return False
+        if U.IsWindowVisible(hwnd) and (box := rectangle(hwnd)):
+            if box[0] < rect[2] and box[1] < rect[3] and box[2] > rect[0] and box[3] > rect[1]:
+                cloaked = W.DWORD()
+                C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 14, C.byref(cloaked), 4)
+                return bool(cloaked.value)
+        return True
+
+    U.EnumWindows(visit, 0)
+    return clear
+
+
 def wait(guard, test, what, seconds=30):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -198,8 +223,15 @@ def wait(guard, test, what, seconds=30):
     raise RuntimeError(f"timeout waiting for {what}")
 
 
-def focus(guard, window):
+def owned_window(guard, window):
     guard.check()
+    owner = W.DWORD()
+    U.GetWindowThreadProcessId(window, C.byref(owner))
+    require(owner.value in (os.getpid(), guard.proc.pid), "lost ownership of test window")
+
+
+def focus(guard, window):
+    owned_window(guard, window)
     if U.GetForegroundWindow() != window:
         U.SetForegroundWindow(window)
     wait(guard, lambda: U.GetForegroundWindow() == window, "test window focus", 5)
@@ -361,10 +393,11 @@ def frame_sample(guard, pair, rect, dest, previous=None):
 
     def sample():
         win = pair()[1]
-        require(on_top(win, rect), "video not on top")
+        require(on_top(win, rect) and (not guard.live or unobscured(win, rect)), "video obscured")
         image = ImageGrab.grab(bbox=rect, include_layered_windows=True, all_screens=True).convert("RGB")
         guard.check()
-        require(pair()[1] == win and image.size == (width, height), "video window changed")
+        require(pair()[1] == win and image.size == (width, height)
+                and (not guard.live or unobscured(win, rect)), "video window changed")
         row = [image.getpixel((x, height // 2)) for x in range(width)]
         red = [x for x, (r, g, b) in enumerate(row) if r > 165 and g < 95 and b < 95]
         blue = sum(b > 165 and g < 95 and r < 95 for r, g, b in row)
@@ -452,13 +485,13 @@ def behavior(test, project, report):
             time.sleep(1)
             motion("covered")
             require(U.GetForegroundWindow() == main, "non-activating cover stole focus")
-        guard.check()
+        owned_window(guard, main)
         U.ShowWindow(main, 6)
         wait(guard, lambda: U.IsIconic(main), "minimize")
         time.sleep(1)
         motion("minimized")
         require(U.IsIconic(main), "editor unexpectedly restored")
-        guard.check()
+        owned_window(guard, main)
         U.ShowWindow(main, 9)
         focus(guard, main)
         with cover(guard, (12, 12, 132, 108), True) as other:
