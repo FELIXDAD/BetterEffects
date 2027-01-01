@@ -1,0 +1,25 @@
+name: Timeline collaboration before paint changes
+on:
+  push:
+    branches: [checks/peer-paint-red18]
+permissions:
+  contents: read
+jobs:
+  before:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Confirm both regressions against the original painters
+        run: |
+          set -o pipefail
+          if cargo test --locked -p bae-ui-motion --lib timeline::tests::peer_ -- --nocapture 2>&1 | tee before.log; then exit 1; fi
+          grep -F 'remote edit snapped to its end' before.log
+          grep -F 'drag edited missing contents' before.log
