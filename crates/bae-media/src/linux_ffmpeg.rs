@@ -48,15 +48,80 @@ fn not_started(error: io::Error) -> MediaError {
     MediaError::NoEncoder(MISSING)
 }
 
-/// What is missing to write `codec`.
-pub(crate) fn missing(codec: VideoCodec) -> Option<&'static str> {
-    encoder_of(codec).err()
+/// The output dialog never waits for a process. A first, pending check has no warning.
+pub(crate) fn missing(codec: VideoCodec, redraw: fn()) -> Option<&'static str> {
+    FOUND
+        .lock()
+        .poll(Encoders::query, redraw)?
+        .encoder(codec)
+        .err()
 }
 
-/// The program's encoder of `codec`, or what is missing.
-fn encoder_of(codec: VideoCodec) -> Result<&'static str, &'static str> {
-    let encoders = Encoders::get().ok_or(MISSING)?;
-    encoders.of(codec).ok_or(LIMITED)
+/// A completed check distinguishes a missing program from a limited build.
+#[derive(Clone, Copy)]
+struct Check(Option<Encoders>);
+
+impl Check {
+    fn encoder(self, codec: VideoCodec) -> Result<&'static str, &'static str> {
+        self.0.ok_or(MISSING)?.of(codec).ok_or(LIMITED)
+    }
+}
+
+#[derive(Default)]
+struct Probe {
+    last: Option<(Instant, Check)>,
+    pending: Option<mpsc::Receiver<Check>>,
+}
+
+static FOUND: Mutex<Probe> = Mutex::new(Probe {
+    last: None,
+    pending: None,
+});
+
+impl Probe {
+    fn fresh(&self) -> Option<Check> {
+        let (asked, check) = self.last?;
+        (check.0.is_some_and(Encoders::all) || asked.elapsed() < Duration::from_secs(3))
+            .then_some(check)
+    }
+
+    fn record(&mut self, check: Check) {
+        self.last = Some((Instant::now(), check));
+        self.pending = None;
+    }
+
+    fn poll(
+        &mut self,
+        query: impl FnOnce() -> Check + Send + 'static,
+        redraw: impl FnOnce() + Send + 'static,
+    ) -> Option<Check> {
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok(check) => self.record(check),
+                Err(mpsc::TryRecvError::Empty) => return self.last.map(|(_, check)| check),
+                Err(mpsc::TryRecvError::Disconnected) => self.pending = None,
+            }
+        }
+        if let Some(check) = self.fresh() {
+            return Some(check);
+        }
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::Builder::new().name("bae-ffmpeg-encoders".into());
+        match worker.spawn(move || {
+            if tx.send(query()).is_ok() {
+                redraw();
+            }
+        }) {
+            Ok(_) => self.pending = Some(rx),
+            Err(error) => {
+                tracing::warn!("could not start FFmpeg detection: {error}");
+                if let Some((at, _)) = &mut self.last {
+                    *at = Instant::now();
+                }
+            }
+        }
+        self.last.map(|(_, check)| check)
+    }
 }
 
 /// The encoders of that program BAE uses, by their names in it.
@@ -68,23 +133,24 @@ struct Encoders {
 }
 
 impl Encoders {
-    /// `None`: there is no program. While anything is missing it is asked again every few
-    /// seconds: that may be installed meanwhile.
-    fn get() -> Option<Self> {
-        static FOUND: Mutex<Option<(Instant, Option<Encoders>)>> = Mutex::new(None);
-        let mut found = FOUND.lock();
-        if let Some((asked, encoders)) = *found
-            && (encoders.is_some_and(Self::all) || asked.elapsed() < Duration::from_secs(3))
-        {
-            return encoders;
+    /// Exports and command-line trimming need a definite answer even without a UI.
+    /// Never hold the cache lock while waiting for FFmpeg.
+    fn get() -> Check {
+        if let Some(check) = FOUND.lock().fresh() {
+            return check;
         }
+        let check = Self::query();
+        FOUND.lock().record(check);
+        check
+    }
+
+    fn query() -> Check {
         let list = ffmpeg().arg("-encoders").stdin(Stdio::null()).output();
         let encoders = list
             .inspect_err(|error| tracing::debug!("ffmpeg: {error}"))
             .ok()
             .map(|list| Self::in_list(&String::from_utf8_lossy(&list.stdout)));
-        *found = Some((Instant::now(), encoders));
-        encoders
+        Check(encoders)
     }
 
     fn all(self) -> bool {
@@ -284,7 +350,9 @@ struct FfmpegEncoder {
 
 impl FfmpegEncoder {
     fn new(settings: &EncodeSettings) -> Result<Self, MediaError> {
-        let encoder = encoder_of(settings.codec).map_err(MediaError::NoEncoder)?;
+        let encoder = Encoders::get()
+            .encoder(settings.codec)
+            .map_err(MediaError::NoEncoder)?;
         if settings.codec == VideoCodec::Hevc && settings.has_alpha() {
             return Err(MediaError::NoEncoder(NO_ALPHA));
         }
@@ -683,7 +751,7 @@ impl Trimmer for FfmpegTrimmer {
 
     /// Without the program the movie goes into the package whole.
     fn supports(&self, info: &MediaInfo) -> bool {
-        info.kind == MediaKind::Movie && Encoders::get().is_some()
+        info.kind == MediaKind::Movie && Encoders::get().0.is_some()
     }
 
     fn trim(&self, request: &TrimRequest) -> Result<TrimResult, MediaError> {
@@ -842,6 +910,47 @@ mod tests {
         assert!(MovieOutput::new(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
         assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_output_dialog_never_waits_for_an_encoder_probe() {
+        let mut probe = Probe::default();
+        let (finish, release) = mpsc::channel();
+        let (draw, redrawn) = mpsc::channel();
+        let openh264 = Check(Some(Encoders::in_list(" V....D libopenh264")));
+        let wait = Duration::from_secs(5);
+        let first = probe.poll(
+            move || {
+                release.recv_timeout(wait).unwrap();
+                openh264
+            },
+            move || draw.send(()).unwrap(),
+        );
+        assert!(first.is_none());
+        let again = || panic!("duplicate probe");
+        assert!(probe.poll(again, || {}).is_none());
+        finish.send(()).unwrap();
+        redrawn.recv_timeout(wait).unwrap();
+        let answer = probe.poll(again, || {}).unwrap();
+        assert_eq!(answer.encoder(VideoCodec::H264), Ok("libopenh264"));
+        assert_eq!(answer.encoder(VideoCodec::Hevc), Err(LIMITED));
+        probe.last.as_mut().unwrap().0 -= Duration::from_secs(4);
+        let (finish, release) = mpsc::channel();
+        let (draw, redrawn) = mpsc::channel();
+        let stale = probe.poll(
+            move || {
+                release.recv_timeout(wait).unwrap();
+                Check(None)
+            },
+            move || draw.send(()).unwrap(),
+        );
+        assert_eq!(stale.unwrap().encoder(VideoCodec::Hevc), Err(LIMITED));
+        let current = probe.poll(again, || {}).unwrap();
+        assert_eq!(current.encoder(VideoCodec::H264), Ok("libopenh264"));
+        finish.send(()).unwrap();
+        redrawn.recv_timeout(wait).unwrap();
+        let gone = probe.poll(again, || {}).unwrap();
+        assert_eq!(gone.encoder(VideoCodec::H264), Err(MISSING));
     }
 
     #[test]

@@ -169,10 +169,11 @@ pub fn builtin_encoders() -> Vec<Arc<dyn EncoderFormat>> {
 
 /// What is missing on this computer to write `codec`, in English: only Linux
 /// writes movies with a program that may not be installed. Cheap enough to ask
-/// in every frame.
+/// in every frame. The first call schedules detection and returns no warning.
+/// The worker calls `redraw` when its answer is ready.
 #[cfg(target_os = "linux")]
-pub fn missing_encoder(codec: VideoCodec) -> Option<&'static str> {
-    linux_ffmpeg::missing(codec)
+pub fn missing_encoder(codec: VideoCodec, redraw: fn()) -> Option<&'static str> {
+    linux_ffmpeg::missing(codec, redraw)
 }
 
 /// The trimmers compiled into this crate for the current platform.

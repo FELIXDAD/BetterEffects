@@ -451,7 +451,7 @@ pub(crate) fn cannot_encode(format: ExportFormat) -> Option<&'static str> {
         ExportFormat::Hevc | ExportFormat::QuickTimeHevc => VideoCodec::Hevc,
         _ => return None,
     };
-    bae_media::missing_encoder(codec)
+    bae_media::missing_encoder(codec, bae_gpu::warm_up::request_redraw)
 }
 
 #[cfg(windows)]
