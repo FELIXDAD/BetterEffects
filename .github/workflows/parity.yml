@@ -1,0 +1,85 @@
+name: AE parity focused Windows checks
+on:
+  push:
+    branches: ['tmp/ae-parity0218-win03']
+permissions:
+  contents: read
+env:
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 83
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 15
+      - name: Toolchain
+        run: |
+          mkdir -p results
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          echo "RUSTUP_TOOLCHAIN=1.100" >> "$GITHUB_ENV"
+          rustc +1.100 -vV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Check zoom on the base version with the portable host test
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/desktop-old"
+          git restore --source=HEAD~10 --worktree -- crates/bae-ui-motion/src/actions.rs crates/bae-ui-motion/src/catalog/mod.rs
+          cargo test --locked -p bae-shell --lib period_and_comma_zoom_the_composition_from_the_two_editing_panels -- --nocapture 2>&1 | tee results/baseline.log || true
+          grep -q '^test result: FAILED. 0 passed; 1 failed' results/baseline.log
+      - name: Desktop host tests
+        if: (success() || failure()) && hashFiles('results/baseline.log') != ''
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/desktop-review"
+          git restore --source=HEAD --worktree -- crates/
+          status=0
+          cargo fmt -p bae-shell -p bae-ui-motion -p bae-ui -p bae-render -- --check --config newline_style=Auto 2>&1 | tee results/format.log || status=1
+          cargo clippy --locked -p bae-shell --all-targets --no-deps -- -D warnings 2>&1 | tee results/clippy.log || status=1
+          cargo test --locked -p bae-shell --lib -- --nocapture --test-threads=1 period_and_comma_zoom_the_composition_from_the_two_editing_panels output_folder_field_follows_the_checkbox_and_keeps_its_text walking_into_a_project_is_refused_and_picks_it duplicate_without_a_selection_does_nothing_and_split_is_disabled 2>&1 | tee results/candidate.log || status=1
+          exit "$status"
+      - name: Desktop build with presentation timestamps
+        id: candidate_build
+        if: (success() || failure()) && hashFiles('results/candidate.log') != ''
+        run: |
+          set -eo pipefail
+          python tools/ci/instrument.py
+          cargo build --locked -p bae --bin bae 2>&1 | tee results/desktop.log
+      - name: Native render destination and continuous 4K drags
+        if: (success() || failure()) && steps.candidate_build.outcome == 'success'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install pillow comtypes --quiet
+          python -u tools/ci/review_window.py target/debug/bae.exe results/review timing folder 2>&1 | Tee-Object results/review.log
+          exit $LASTEXITCODE
+      - name: Zoom and mask drags on the software adapter
+        if: (success() || failure()) && steps.candidate_build.outcome == 'success'
+        shell: pwsh
+        run: |
+          python -u tools/ci/zoom-mask-window.py target/debug/bae.exe results/window masks zoom 2>&1 | Tee-Object results/window.log
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: parity-windows
+          path: |
+            results/*.log
+            results/*.diff
+            results/review/*/*.txt
+            results/review/*/*.png
+            results/review/*/OutputParent/Delivery/*.gif
+            results/window/*.txt
+            results/window/*.png
+          retention-days: 5
