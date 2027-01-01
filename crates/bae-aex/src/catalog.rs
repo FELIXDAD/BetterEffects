@@ -502,14 +502,19 @@ impl Known {
             .map(|f| f.descriptor.match_name.as_str())
             .collect();
         let held = self.products.held();
+        let keep = |name: &String| {
+            held.contains(name)
+                || names.contains(name.as_str())
+                || PLUGIN_FIRST.contains(&name.as_str())
+        };
+        if self.effects.lock().keys().all(keep) {
+            return 0;
+        }
+        self.products.wait_idle();
         let mut known = self.effects.lock();
         let before = known.len();
         known.retain(|name, _| {
-            // (BAE's own effect is behind these.)
-            if held.contains(name)
-                || names.contains(name.as_str())
-                || PLUGIN_FIRST.contains(&name.as_str())
-            {
+            if keep(name) {
                 return true;
             }
             let id = registry_id(name);
@@ -794,9 +799,6 @@ fn register_known(
         }
     }
     known.products.keep(&found, &done.general, registries);
-    if again {
-        known.products.wait_idle();
-    }
     let gone = known.drop_missing(registries, &found);
     found.retain(|f| !known.has(f));
     let mut files: BTreeMap<PathBuf, Vec<Installed>> = BTreeMap::new();
@@ -1153,6 +1155,9 @@ impl Scan {
                 None => continue,
             };
             let name = installed.descriptor.match_name.as_str();
+            if self.again && self.known.effects.lock().contains_key(name) {
+                self.known.products.wait_idle();
+            }
             match register(
                 &self.registries,
                 &self.notices,
