@@ -25,6 +25,8 @@ mod modes;
 pub(crate) mod navigation;
 mod no_comp;
 mod panel_menu;
+mod peer_motion;
+pub(crate) use peer_motion::AgentEdits;
 mod rows;
 pub(crate) use rows::frame_blending_switch;
 mod search;
@@ -647,6 +649,10 @@ pub struct TimelinePanel {
     bar_plan: Option<layer_bar::BarPlan>,
     /// The layer bars drawn this frame (a time-graph marquee selects them).
     bars: Vec<(Rect, PrimPath)>,
+    peer_motion: Option<Box<peer_motion::Motion>>,
+    painted_revision: u64,
+    fold_line: Option<f32>,
+    reflow: Option<Box<drags::RowMotion>>,
     /// Last frame's time axis, for tests.
     #[cfg(test)]
     pub(crate) last_axis: Option<TimeAxis>,
@@ -729,7 +735,7 @@ pub struct TimelinePanel {
 /// Time zoom per Alt + wheel notch.
 const ALT_WHEEL_ZOOM: f32 = 1.25;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct TimeAxis {
     pub(crate) left: f32,
     pub(crate) width: f32,
@@ -2152,10 +2158,15 @@ impl TimelinePanel {
             self.last_axis = Some(axis);
         }
         // While a preview runs the indicator stays, and `now` is the picture shown.
-        let (now, indicator, preview) = {
+        let (now, indicator, preview, agent_active) = {
             let s = session.lock();
             let comp = &info.path;
-            (s.time(comp), s.indicator(comp), s.preview_time(comp))
+            (
+                s.time(comp),
+                s.indicator(comp),
+                s.preview_time(comp),
+                s.agent_edits.as_ref().is_some_and(|a| a.active()),
+            )
         };
         let (pointer_x, shift) =
             ui.input(|i| (i.pointer.interact_pos().map(|p| p.x), i.modifiers.shift));
@@ -2257,11 +2268,51 @@ impl TimelinePanel {
         let mut drop_slot = None;
         let mut last_row_bottom = body.top();
         let mut key_rects: Vec<(Rect, KeyRef)> = Vec::new();
-        self.bars.clear();
         let mut layer_rows: Vec<(Rect, PrimPath)> = Vec::new();
         // The other rows (properties, groups …) and their layers.
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
+        let people = crate::presence::others(cx.resources);
+        if (people.is_empty() && !agent_active)
+            || self.graph_mode
+            || ui.style().animation_time <= 0.
+            || bae_gpu::level::level() == bae_gpu::level::Level::Low
+            || session.lock().is_playing()
+        {
+            self.peer_motion = None;
+        } else {
+            // Hold the local edit without freezing unrelated remote rows.
+            let state = session.lock();
+            let busy = if let Some((path, _)) = self.rename.as_ref().or(self.comment_edit.as_ref())
+            {
+                std::slice::from_ref(path)
+            } else if let Some((path, ..)) = &self.expr_edit {
+                std::slice::from_ref(path)
+            } else if self.drag.is_some()
+                || self.switch_drag.is_some()
+                || self.rename_group.is_some()
+                || ui.ctx().egui_is_using_pointer()
+                || ui.ctx().text_edit_focused()
+            {
+                state.selected_layers.as_slice()
+            } else {
+                &[]
+            };
+            self.peer_motion.get_or_insert_with(Default::default).begin(
+                cx,
+                &info.path,
+                &people,
+                body,
+                &axis,
+                self.rows_offset,
+                ui,
+                busy,
+                state.agent_edits.as_deref(),
+                (self.painted_revision, &self.bars),
+            );
+        }
+        self.painted_revision = stage.revision();
+        self.bars.clear();
         self.around.update(cx.stage, &info.path);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body));
         // show_rows measures the stride on its parent before allocating the visible rows.
@@ -2276,6 +2327,7 @@ impl TimelinePanel {
         let mut area = egui::ScrollArea::vertical()
             .id_salt("timeline_rows")
             .auto_shrink([false, false]);
+        let auto_scroll = self.pan_rows.is_some() || self.scroll_to_selected;
         if let Some(y) = self.pan_rows.take() {
             area = area.vertical_scroll_offset(y);
         }
@@ -2298,6 +2350,24 @@ impl TimelinePanel {
             cx.resources,
             ui.ctx(),
         );
+        let mut reflow = self.reflow.take();
+        if reflow.as_ref().is_some_and(|m| {
+            auto_scroll
+                || self.drag.is_some()
+                || self.graph_mode
+                || m.axis != axis
+                || m.revision.is_some_and(|r| r != stage.revision())
+                || m.offset != self.rows_offset
+                || m.count != rows.len() && m.fold.is_none()
+                || ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO)
+        }) {
+            reflow = None;
+        }
+        if let Some(m) = &mut reflow {
+            m.revision = Some(stage.revision());
+            m.prepare(ui, rows.len());
+        }
+        let mut moving = false;
         let scrolled = area.show_rows(&mut child, row_h, rows.len(), |ui, range| {
             let mut outline = ui.new_child(egui::UiBuilder::new().id_salt("outline_rows"));
             let mut clip = ui.clip_rect();
@@ -2336,6 +2406,12 @@ impl TimelinePanel {
                         });
                     }
                 }
+                let shift = reflow.as_mut().and_then(|state| {
+                    let path = &layers.paths[row.layer_index];
+                    let (dy, bounds) = state.position(ui, row, rect, path)?;
+                    moving = true;
+                    Some((bae_ui::motion::PaintStart::here(ui), dy, bounds))
+                });
                 self.row_ui(
                     &mut outline,
                     ui,
@@ -2354,6 +2430,9 @@ impl TimelinePanel {
                     &parent_items,
                     &mut key_rects,
                 );
+                if let Some((paint, dy, bounds)) = shift {
+                    paint.shift(ui, dy, bounds);
+                }
                 // (An expression's row is an empty place: nothing in it is selected.)
                 if !matches!(row.kind, RowKind::Layer | RowKind::Expression { .. }) {
                     content_rows.push((rect, layers.paths[row.layer_index].clone()));
@@ -2387,10 +2466,27 @@ impl TimelinePanel {
         });
         session.lock().timeline_hover = hovered_layer;
         self.rows_offset = scrolled.state.offset.y;
+        if let Some(y) = self.fold_line.take() {
+            let carry = reflow
+                .and_then(|m| m.fold)
+                .filter(|(at, _)| *at == y)
+                .and_then(|(_, g)| g);
+            self.reflow = Some(Box::new(drags::RowMotion::fold(
+                y,
+                rows.len(),
+                self.rows_offset,
+                axis,
+                carry,
+            )));
+        } else if moving {
+            self.reflow = reflow;
+        }
 
         // A shared project: the layers others selected and the properties
         // they edit, outlined in their colors with their names.
-        let people = crate::presence::others(cx.resources);
+        if let Some(motion) = &mut self.peer_motion {
+            motion.finish(ui, body);
+        }
         if !people.is_empty() {
             let p = ui.painter().with_clip_rect(body);
             for (rect, layer) in &layer_rows {
@@ -2495,6 +2591,8 @@ impl TimelinePanel {
             },
             comp_layers,
         );
+        // Retain the already collected hit rectangles for the first agent edit.
+        self.bars = bars;
 
         if ui.input(|i| i.pointer.primary_released()) {
             self.empty_press = None;

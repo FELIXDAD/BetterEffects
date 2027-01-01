@@ -676,6 +676,7 @@ pub struct Session {
     /// This user's mouse pointer (in which panel, where), for the others on
     /// a shared project ([`Session::my_pointer`]).
     pub my_pointer: Option<(bae_ui::PanelId, bae_ui::pointers::PointerAt)>,
+    pub(crate) agent_edits: Option<Box<crate::timeline::AgentEdits>>,
     pub(crate) channel_frame: Option<Arc<crate::gpu_preview::ChannelFrame>>,
     /// Last UI frame in which a visible timeline requested per-layer CPU timings.
     pub(crate) timing_column_frame: Option<u64>,
@@ -1045,6 +1046,7 @@ impl Session {
             held_viewer_time: _,
             follow_view: _,
             my_pointer: _,
+            agent_edits: _,
             channel_frame: _,
             timing_column_frame: _,
             layer_times: _,

@@ -1184,6 +1184,7 @@ name = "bae-prefs"
 version = "0.2.18"
 dependencies = [
  "bae-platform",
+ "image",
  "kurbo",
  "roxmltree",
  "serde",

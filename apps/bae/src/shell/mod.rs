@@ -1491,6 +1491,10 @@ impl Shell {
             });
         }
         bae_ui::theme::apply(&egui_ctx);
+        bae_ui::motion::install_policy(|| {
+            bae_gpu::level::level() != bae_gpu::level::Level::Low
+                && !bae_platform::system::reduced_motion()
+        });
         // Double-clicks follow the system setting, as in AE (egui's 0.3 s,
         // measured between frames, missed ordinary double-clicks, #735).
         egui_ctx.options_mut(|o| o.input_options.max_double_click_delay = double_click_time());
@@ -1693,6 +1697,21 @@ impl Shell {
             bae_ui::skin::USE => {
                 if let Some(skin) = inv.params.get("skin").and_then(|s| s.as_str()) {
                     self.use_skin(skin);
+                }
+            }
+            bae_ui::skin::USE_MOTION => {
+                if let Some(id) = inv.params.get("skin").and_then(|v| v.as_str()) {
+                    let mut prefs = (*self.prefs.current()).clone();
+                    if (matches!(id, "follow" | "default")
+                        || bae_ui::skin::by_id(&prefs, id).is_some_and(|s| s.has_motion()))
+                        && prefs.set(bae_prefs::keys::MOTION_SKIN, id)
+                    {
+                        if let Err(error) = self.prefs.set(prefs) {
+                            tracing::warn!("could not save motion skin: {error}");
+                        }
+                        bae_ui::settings::apply(&self.prefs.current());
+                        self.request_redraw();
+                    }
                 }
             }
             crate::plugin_failures::SHOW => {
@@ -2965,12 +2984,20 @@ impl Shell {
                 .unwrap_or_default()
         };
         let app = &self.app;
+        // These edits may share the person's author and undo stack.
+        let before = self.document.stage().revision();
+        let _ = self.document.stage().changes_since(before);
         let ((), labels) = self.document.with_agent_workspace(&selection, |ws| {
             crate::agent_host::await_saves(ws, app);
             for job in jobs {
                 job(ws);
             }
         });
+        if let Some(session) = session {
+            session
+                .lock()
+                .agent_batch(before, self.document.stage().revision());
+        }
         // The agent's pointer goes to what it changed last.
         if let Some(touch) = self.document.take_agent_touch() {
             let time = session
@@ -4898,7 +4925,11 @@ impl Shell {
         if self.smoke.is_none()
             && let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>()
         {
-            let ordered = session.lock().ordered_preview();
+            let ordered = {
+                let s = session.lock();
+                bae_ui::motion::preview(s.is_playing());
+                s.ordered_preview()
+            };
             let refresh = if ordered {
                 view.surface
                     .set_present_mode(PresentModePreference::Ordered);
@@ -4949,6 +4980,7 @@ impl Shell {
             if native_floating {
                 bae_ui::color_picker::aim_in_window(ui.ctx());
             }
+            bae_ui::motion::finish(ui.ctx());
         });
         self.ui_passes += 1;
         let ui_took = before_ui.elapsed();

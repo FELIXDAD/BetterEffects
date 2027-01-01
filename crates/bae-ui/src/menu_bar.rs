@@ -354,10 +354,12 @@ impl MenuBar {
             chosen: None,
         };
         let room = ctx.content_rect().bottom() - title.rect.bottom() - EDGE;
-        let popup = Popup::menu(title)
-            .open(true)
-            .close_behavior(PopupCloseBehavior::IgnoreClicks)
-            .show(|ui| drawn.level(ui, lines, 0, room));
+        let popup = crate::motion::show_menu(
+            Popup::menu(title)
+                .open(true)
+                .close_behavior(PopupCloseBehavior::IgnoreClicks),
+            |ui| drawn.level(ui, lines, 0, room),
+        );
         let mut close = drawn.chosen.is_some();
         if let Some(popup) = popup {
             drawn.pointer_on |= is_on(&popup.response);
@@ -475,23 +477,25 @@ impl Drawn<'_> {
         let mut at = line.clone();
         at.interact_rect = at.interact_rect.expand2(vec2(0.0, margin.y / 2.0));
         let room = ui.ctx().content_rect().height() - 2.0 * EDGE;
-        let popup = Popup::from_response(&at)
-            .id(line.id.with("submenu"))
-            .kind(PopupKind::Menu)
-            .open(true)
-            .align(RectAlign::RIGHT_START)
-            .layout(Layout::top_down_justified(Align::Min))
-            .gap(margin.x / 2.0 + 2.0)
-            .style(menu_style)
-            .frame(frame)
-            .close_behavior(PopupCloseBehavior::IgnoreClicks)
-            .show(|ui| {
+        let popup = crate::motion::show_menu(
+            Popup::from_response(&at)
+                .id(line.id.with("submenu"))
+                .kind(PopupKind::Menu)
+                .open(true)
+                .align(RectAlign::RIGHT_START)
+                .layout(Layout::top_down_justified(Align::Min))
+                .gap(margin.x / 2.0 + 2.0)
+                .style(menu_style)
+                .frame(frame)
+                .close_behavior(PopupCloseBehavior::IgnoreClicks),
+            |ui| {
                 // A press on the line brings its own menu to the front.
                 if line.is_pointer_button_down_on() || line.clicked() {
                     ui.ctx().move_to_top(ui.layer_id());
                 }
                 self.level(ui, lines, level, room);
-            });
+            },
+        );
         if let Some(popup) = popup {
             self.pointer_on |= is_on(&popup.response);
             // (Deeper ones are in already.)

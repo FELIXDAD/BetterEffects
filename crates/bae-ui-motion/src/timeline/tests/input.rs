@@ -699,6 +699,75 @@ fn timeline_scrollbar_graph_editor_uses_the_same_navigator_and_clamps_the_smalle
 }
 
 #[test]
+fn disclosure_moves_paint_only_and_stops_when_scrolling() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    let mut tl = h.bars();
+    let (path, bar) = tl.last_bars[1].clone();
+    let hit = pos2(75., tl.last_bars[0].1.center().y);
+    h.click(&mut tl, hit, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let goal = bar_rect(&tl, &path);
+    assert!(goal.top() > bar.top());
+    let displayed = |h: &H| {
+        h.painted_fills.iter().any(|(r, _)| {
+            r.width() == goal.width()
+                && r.height() == goal.height()
+                && r.top() > bar.top()
+                && r.top() < goal.top()
+        })
+    };
+    assert!(
+        displayed(&h),
+        "the first frame must move the paint, not the hit region"
+    );
+    h.frame(&mut tl, vec![wheel(-2., Modifiers::NONE)], Modifiers::NONE);
+    assert!(!displayed(&h));
+}
+
+#[test]
+fn reorder_tracks_only_the_other_rows_and_cancels_on_undo() {
+    let mut h = H::new();
+    for _ in 0..5 {
+        h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    }
+    let mut tl = h.bars();
+    h.painted_text = Some(Vec::new());
+    let (dragged, bar) = tl.last_bars[1].clone();
+    let other = tl.last_bars[2].clone();
+    let mods = Modifiers::NONE;
+    h.session().lock().selected_layers = vec![dragged.clone()];
+    let from = pos2(182., bar.center().y);
+    let to = pos2(from.x, tl.last_bars[4].1.center().y - 3.);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+    h.frame(&mut tl, vec![button(from, true, mods)], mods);
+    h.frame(&mut tl, vec![Event::PointerMoved(to)], mods);
+    let drop = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+    assert_eq!(drop.invocations.len(), 1);
+    h.apply(&drop);
+    h.frame(&mut tl, vec![], mods);
+    let goal = bar_rect(&tl, &other.0);
+    assert!(goal.top() < other.1.top());
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| *r == bar_rect(&tl, &dragged))
+    );
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| r.width() == goal.width()
+                && r.top() > goal.top()
+                && r.top() < other.1.top()),
+        "neighboring rows must make room"
+    );
+    h.undo();
+    h.frame(&mut tl, vec![], mods);
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == other.1));
+}
+
+#[test]
 fn skin_playhead_handle_and_both_line_segments_follow_scrubbing() {
     use bae_ui::{skin::Playhead, theme};
     crate::timeline::register(&mut bae_app::AppBuilder::new());

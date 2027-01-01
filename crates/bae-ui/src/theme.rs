@@ -343,7 +343,7 @@ type BindStyle = fn(SkinStyle);
 thread_local! {
     // The workbench and its floating windows draw on the UI thread. A Copy
     // snapshot lets a widget read one field without locking the palette.
-    static LOW_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static LOW_END: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STYLE: std::cell::Cell<SkinStyle> = const { std::cell::Cell::new(SkinStyle::CLASSIC) };
     static BINDINGS: std::cell::RefCell<Vec<BindStyle>> = const { std::cell::RefCell::new(Vec::new()) };
 }

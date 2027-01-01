@@ -410,7 +410,7 @@ fn grid_and_safe_margins_follow_preferences() {
 #[test]
 fn skin_picker_stays_on_one_line_then_opens_four_columns() {
     let mut h = harness_in(900., "appearance", &Preferences::default());
-    let change = h.get_by_label("Change...").rect();
+    let change = h.query_all_by_label("Change...").next().unwrap().rect();
     assert!(h.query_by_label("Duplicate as Custom Skin").is_none());
     assert!(h.query_by_label("BAE").is_none());
     assert_eq!(
@@ -418,7 +418,7 @@ fn skin_picker_stays_on_one_line_then_opens_four_columns() {
         h.get_by_label("Light").rect().top()
     );
     assert!(h.get_by_label("Light").rect().top() > change.bottom());
-    h.get_by_label("Change...").click();
+    h.query_all_by_label("Change...").next().unwrap().click();
     h.run();
     let cards: Vec<_> = crate::skin::presets()
         .iter()
@@ -445,7 +445,7 @@ fn picker_keeps_selection_until_preferences_cancel() {
     let prefs = Preferences::default();
     let mut h = harness("appearance", &prefs);
     let next = &crate::skin::presets()[1];
-    h.get_by_label("Change...").click();
+    h.query_all_by_label("Change...").next().unwrap().click();
     h.run();
     h.get_by_label(next.display_name()).click();
     h.run();
@@ -472,7 +472,7 @@ fn picker_keeps_custom_editor_and_file_actions_inside() {
     // Color Theme is the Classic skin's.
     assert!(h.get_by_label("Light").accesskit_node().is_disabled());
 
-    h.get_by_label("Change...").click();
+    h.query_all_by_label("Change...").next().unwrap().click();
     h.run();
     h.get_by_label("Duplicate as Custom Skin").click();
     h.run();
@@ -677,7 +677,7 @@ fn picker_suggested_layout_shares_the_file_action_row() {
     assert!(prefs.set_custom_skin(&id, skin.to_json()));
     prefs.set(keys::SKIN, id);
     let mut h = harness_in(900., "appearance", &prefs);
-    h.get_by_label("Change...").click();
+    h.query_all_by_label("Change...").next().unwrap().click();
     h.run();
     let actions = h.get_by_label("Duplicate as Custom Skin").rect();
     let suggest = h.get_by_label("Suggested Layout...").rect();

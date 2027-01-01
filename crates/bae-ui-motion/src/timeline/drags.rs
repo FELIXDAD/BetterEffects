@@ -1,6 +1,77 @@
 //! Drags that span rows: keyframes, marquee, pick whip, reorder.
 
 use super::*;
+use bae_ui::motion::{Glide, Kind};
+
+// Created only by a user disclosure or a committed row drag. The actual row
+// list changes at once, as do the hit regions in the outline and time graph.
+pub(super) struct RowMotion {
+    pub revision: Option<u64>,
+    pub axis: TimeAxis,
+    pub offset: f32,
+    pub count: usize,
+    pub fold: Option<(f32, Option<Glide>)>,
+    layers: Vec<(PrimPath, Glide)>,
+    dy: f32,
+}
+
+impl RowMotion {
+    pub fn fold(y: f32, count: usize, offset: f32, axis: TimeAxis, carry: Option<Glide>) -> Self {
+        Self {
+            revision: None,
+            axis,
+            offset,
+            count,
+            fold: Some((y, carry)),
+            layers: Vec::new(),
+            dy: 0.,
+        }
+    }
+
+    pub fn prepare(&mut self, ui: &Ui, count: usize) {
+        if let Some((_, position)) = &mut self.fold {
+            let g = position.get_or_insert_with(|| Glide::from(Pos2::ZERO));
+            if self.count != count {
+                g.shown.y += (self.count as f32 - count as f32) * row_height();
+                self.count = count;
+            }
+            self.dy = g
+                .advance(ui.ctx(), Pos2::ZERO, Kind::Move, ui.pixels_per_point())
+                .y;
+        }
+    }
+
+    pub fn position(
+        &mut self,
+        ui: &Ui,
+        row: &Row,
+        rect: Rect,
+        path: &PrimPath,
+    ) -> Option<(f32, Rect)> {
+        let mut bounds = ui.clip_rect();
+        if let Some((line, _)) = &self.fold {
+            if rect.top() < *line - 0.1 {
+                return None;
+            }
+            bounds.min.y = bounds.top().max(*line);
+        } else if matches!(row.kind, RowKind::Layer) {
+            self.dy = self
+                .layers
+                .iter_mut()
+                .find(|(p, _)| p == path)
+                .map_or(0., |(_, g)| {
+                    g.advance(
+                        ui.ctx(),
+                        pos2(0., rect.top()),
+                        Kind::Move,
+                        ui.pixels_per_point(),
+                    )
+                    .y - rect.top()
+                });
+        }
+        (self.dy != 0.).then_some((self.dy, bounds))
+    }
+}
 
 /// What this frame drew where, for drags that end over it.
 pub(super) struct Hits<'a> {
@@ -455,6 +526,22 @@ impl TimelinePanel {
                         let mut current: Vec<usize> = layers.iter().filter_map(number).collect();
                         current.sort_unstable();
                         if !current.iter().copied().eq(index..index + current.len()) {
+                            if bae_ui::motion::enabled(ui.ctx()) {
+                                let stay = layer_rows
+                                    .iter()
+                                    .filter(|(_, path)| !layers.contains(path))
+                                    .map(|(r, p)| (p.clone(), Glide::from(pos2(0., r.top()))))
+                                    .collect();
+                                self.reflow = Some(Box::new(RowMotion {
+                                    revision: None,
+                                    axis,
+                                    offset: self.rows_offset,
+                                    count: rows.len(),
+                                    fold: None,
+                                    layers: stay,
+                                    dy: 0.,
+                                }));
+                            }
                             cx.invoke_with(
                                 "layer.reorder",
                                 json!({"layers": layers, "index": index}),

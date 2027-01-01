@@ -1517,10 +1517,12 @@ fn combo(
         );
         icons::paint(p, chev, Icon::ChevronDown, fg);
     }
-    egui::Popup::menu(&resp)
-        .id(ui.id().with(id_salt))
-        .width(width)
-        .show(|ui| crate::native_menu::scroll_within_window(ui, items));
+    crate::motion::show_menu(
+        egui::Popup::menu(&resp)
+            .id(ui.id().with(id_salt))
+            .width(width),
+        |ui| crate::native_menu::scroll_within_window(ui, items),
+    );
     resp
 }
 

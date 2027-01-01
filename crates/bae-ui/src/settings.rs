@@ -147,11 +147,19 @@ pub fn label_color(prefs: &Preferences, index: usize) -> Color32 {
 /// for it (the Classic skin: as measured on screen in AE, `theme::LABELS`); a
 /// changed one is drawn as chosen.
 pub fn apply(prefs: &Preferences) {
-    apply_with_skin(prefs, crate::skin::selected(prefs));
+    let skin = crate::skin::selected(prefs);
+    let id = prefs.str(bae_prefs::keys::MOTION_SKIN);
+    match id {
+        "follow" | "" => crate::pointers::apply_profile(skin.as_ref()),
+        "default" => crate::pointers::apply_profile(None),
+        _ => crate::pointers::apply_profile(crate::skin::by_id(prefs, id).as_ref()),
+    }
+    apply_with_skin(prefs, skin);
 }
 
 /// Use the saved color theme and labels without opening the selected skin.
 pub fn apply_classic(prefs: &Preferences) {
+    crate::pointers::apply_profile(None);
     apply_with_skin(prefs, None);
 }
 
@@ -400,6 +408,8 @@ pub struct SettingsDialog {
     memory_bar: MemoryBar,
     /// The [`Item::Fold`]s that are open, by title.
     open_folds: Vec<&'static str>,
+    details_height: f32,
+    details_motion: Option<crate::motion::Fold>,
     cache_root: Option<std::path::PathBuf>,
     open: bool,
     confirm_reset: bool,
@@ -893,6 +903,11 @@ impl SettingsDialog {
                 let items = PAGES[self.page].items;
                 self.page_columns(ui, items);
                 self.items(ui, items);
+                if let Some(slide) = &mut self.details_motion
+                    && !slide.finish(ui)
+                {
+                    self.details_motion = None;
+                }
                 if self.page() == "appearance" {
                     ui.add_space(12.);
                 }
@@ -1113,8 +1128,19 @@ impl SettingsDialog {
                     (false, false) => self.open_folds.retain(|open| open != title),
                     _ => {}
                 }
+                if open == shut && self.details_motion.is_none() {
+                    self.details_motion = Some(crate::motion::Fold::from(self.details_height));
+                }
+                let y = ui.cursor().top();
+                if let Some(slide) = &mut self.details_motion {
+                    slide.begin(ui, y);
+                }
                 if open {
                     self.items(ui, list);
+                }
+                self.details_height = ui.cursor().top() - y;
+                if let Some(slide) = &mut self.details_motion {
+                    slide.to(self.details_height);
                 }
             }
             Item::Button(id, _) if self.left_out.iter().any(|out| out == id) => {}
@@ -1354,8 +1380,8 @@ impl SettingsDialog {
     }
 
     fn pref(&mut self, ui: &mut Ui, p: &'static Pref) {
-        if p.key == bae_prefs::keys::SKIN {
-            self.skin_control(ui);
+        if matches!(p.key, bae_prefs::keys::SKIN | bae_prefs::keys::MOTION_SKIN) {
+            self.skin_control(ui, p.key);
             return;
         }
         // Color Theme is the Classic skin's (other skins have their own shades).

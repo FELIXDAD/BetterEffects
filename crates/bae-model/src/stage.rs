@@ -228,6 +228,18 @@ impl Stage {
     /// version outside the bounded journal requires rebuilding the consumer.
     /// Tracking starts on the first read, so unopened projects pay no event-copy cost.
     pub fn changes_since(&self, revision: u64) -> Option<impl Iterator<Item = &StageEvent>> {
+        Some(
+            self.changes_with_revisions_since(revision)?
+                .map(|(_, event)| event),
+        )
+    }
+
+    /// The same journal with each event's preceding revision. A host can
+    /// recognize a batch even when an agent writes on a person's undo stack.
+    pub fn changes_with_revisions_since(
+        &self,
+        revision: u64,
+    ) -> Option<impl Iterator<Item = (u64, &StageEvent)>> {
         let entries = self.changes.get_or_init(VecDeque::new);
         let from = if revision == self.revision {
             entries.len()
@@ -236,7 +248,12 @@ impl Stage {
                 .iter()
                 .position(|(previous, _)| *previous == revision)?
         };
-        Some(entries.iter().skip(from).map(|(_, event)| event))
+        Some(
+            entries
+                .iter()
+                .skip(from)
+                .map(|(prev, event)| (*prev, event)),
+        )
     }
 
     /// Whether what was worked out at `revision` still holds: no change since

@@ -10,16 +10,23 @@ fn location(dirs: &AppDirs, key: &str) -> PathBuf {
     dirs.data.join("Skins").join(format!("{key}.zip"))
 }
 
-/// Startup runs on the window thread. Resolve at most the selected archive.
+/// Read only selected resources. A combined skin may supply both profiles.
 pub(super) fn restore(dirs: Option<&AppDirs>, prefs: &Preferences) -> Option<String> {
-    let id = prefs.str(bae_prefs::keys::SKIN);
-    let value = prefs.custom_skin(id)?;
-    let key = Skin::resource_key(value)?;
-    if let Some(skin) = dirs.and_then(|dirs| load(dirs, id, key)) {
-        skin.keep_resources();
-        return None;
+    use bae_prefs::keys;
+    let mut warning = None;
+    for field in [keys::SKIN, keys::MOTION_SKIN] {
+        let id = prefs.str(field);
+        let Some(value) = prefs.custom_skin(id) else { continue };
+        let Some(key) = Skin::resource_key(value) else { continue };
+        if !Skin::resources_loaded(key) {
+            if let Some(skin) = dirs.and_then(|dirs| load(dirs, id, key)) {
+                skin.keep_resources();
+            } else {
+                warning.get_or_insert_with(|| missing(id, value, field == keys::SKIN));
+            }
+        }
     }
-    Some(missing(id, value, true))
+    warning
 }
 
 fn missing(id: &str, value: &serde_json::Value, selected: bool) -> String {
@@ -293,7 +300,7 @@ impl Watch {
 }
 
 fn may_replace(prefs: &Preferences, id: &str, last: &serde_json::Value) -> bool {
-    prefs.str(bae_prefs::keys::SKIN) == id && prefs.custom_skin(id) == Some(last)
+    (prefs.str(bae_prefs::keys::SKIN) == id || prefs.str(bae_prefs::keys::MOTION_SKIN) == id) && prefs.custom_skin(id) == Some(last)
 }
 
 impl Shell {

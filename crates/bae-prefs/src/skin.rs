@@ -1,9 +1,11 @@
 //! Data-only UI skin files shared by the workbench and the market checker.
 //! Resolution never opens paths supplied by a skin. The host resolves the
 //! returned asset names inside its package, before switching the UI.
+mod actors;
 mod checks;
 mod icon;
 mod style;
+pub use actors::{ACTOR_BYTES, Actor, ActorAtlas, Sequence, actor_for, decode_actors};
 pub use checks::{contrast, difference, luminance, oklab};
 pub use icon::{IconLayer, SkinIcon, parse_icon};
 pub use style::*;
@@ -89,6 +91,8 @@ pub type Colors = BTreeMap<String, [u8; 3]>;
 /// Values not needed by drawing code stay outside the per-thread snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Extension {
+    pub motion_only: bool,
+    pub actors: Vec<Actor>,
     pub style: SkinStyle,
     pub family: String,
     pub layout: Layout,
@@ -112,6 +116,7 @@ pub struct Layout {
 
 #[derive(Debug)]
 pub struct ResolvedSkin {
+    pub motion_only: bool,
     pub version: u8,
     pub name: String,
     pub name_zh: String,
@@ -302,8 +307,11 @@ pub fn resolve_extension(tables: Table) -> Result<Extension, String> {
         icons.insert(key, path);
     }
     let layout = layout(root.take("layout")?)?;
+    let actors = actors::parse(root.values.remove("actor"))?;
     root.done()?;
     Ok(Extension {
+        motion_only: false,
+        actors,
         style,
         family,
         background_file: file,
@@ -337,6 +345,13 @@ pub fn resolve_package(text: &str) -> Result<ResolvedSkin, String> {
 }
 
 fn resolve(values: Table, package: bool) -> Result<ResolvedSkin, String> {
+    let motion_only = (values.contains_key("actor") || values.contains_key("motion"))
+        && values.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "skin_version" | "actor" | "motion" | "name" | "name_zh"
+            )
+        });
     let mut root = Section {
         name: "skin",
         values,
@@ -381,14 +396,22 @@ fn resolve(values: Table, package: bool) -> Result<ResolvedSkin, String> {
     if !strict && !root.values.is_empty() {
         issues.push("extended fields require skin_version = 2".into());
     }
-    let extension = resolve_extension(if strict { root.values } else { Table::new() })?;
-    let assets = extension
+    let mut extension = resolve_extension(if strict { root.values } else { Table::new() })?;
+    extension.motion_only = strict && motion_only;
+    let mut assets: Vec<_> = extension
         .icons
         .values()
         .chain(extension.background_file.iter())
         .cloned()
         .collect();
+    let mut seen = BTreeSet::new();
+    for path in actors::paths(&extension.actors) {
+        if seen.insert(path) {
+            assets.push(path.clone());
+        }
+    }
     let mut skin = ResolvedSkin {
+        motion_only: strict && motion_only,
         version: version as u8,
         name,
         name_zh,
@@ -400,6 +423,27 @@ fn resolve(values: Table, package: bool) -> Result<ResolvedSkin, String> {
         issues,
         assets,
     };
-    checks::readability(&mut skin);
+    if !skin.motion_only {
+        checks::readability(&mut skin);
+    }
     Ok(skin)
+}
+
+#[cfg(test)]
+#[test]
+fn accepts_named_actors_and_a_shared_response_profile() {
+    let source = r#"skin_version=2
+[motion]
+movement=0.11
+[[actor]]
+who="agent:sample"
+idle={file="actors/rest.png"}
+move={file="actors/walk-{n}.png",frames=2,fps=12}
+"#;
+    let skin = resolve_toml(source).expect("a motion skin with numbered PNG frames");
+    assert_eq!(
+        skin.assets,
+        ["actors/rest.png", "actors/walk-0.png", "actors/walk-1.png"]
+    );
+    assert!(skin.issues.is_empty());
 }

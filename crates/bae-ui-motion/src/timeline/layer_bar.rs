@@ -441,10 +441,19 @@ impl TimelinePanel {
         self.bars.push((bar, layer.clone()));
         #[cfg(test)]
         self.last_bars.push((layer.clone(), bar));
-        let c = theme::layer_bar_color(label_of(stage, layer), selected);
-        let p = ui.painter().with_clip_rect(graph);
-        let (paint, radius) = PAINT.get();
-        paint(&p, bar, c, selected, radius);
+        {
+            let mut c = theme::layer_bar_color(label_of(stage, layer), selected);
+            let bar = if let Some(motion) = &mut self.peer_motion {
+                motion.bar(layer, bar, &mut c)
+            } else {
+                bar
+            };
+            let p = ui.painter().with_clip_rect(graph.union(bar));
+            if bar.height() > 0. {
+                let (paint, radius) = PAINT.get();
+                paint(&p, bar, c, selected, radius);
+            }
+        }
         let edge = 5.0;
         // An edge is caught from just outside the bar, too.
         let resp = ui

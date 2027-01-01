@@ -35,6 +35,7 @@ pub mod keylocks;
 pub mod keymap;
 pub mod menu;
 pub mod menu_bar;
+pub mod motion;
 pub mod names;
 pub mod native_menu;
 pub mod panel;

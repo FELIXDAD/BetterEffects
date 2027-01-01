@@ -386,10 +386,23 @@ impl Skin {
         }
     }
 
+    pub fn motion_only(&self) -> bool {
+        self.extension.as_ref().is_some_and(|e| e.motion_only)
+    }
+
+    pub fn has_motion(&self) -> bool {
+        self.extension
+            .as_ref()
+            .is_some_and(|e| !e.actors.is_empty() || e.tables.contains_key("motion"))
+    }
+
     /// The skin as JSON, as the preferences file keeps it.
     pub fn to_json(&self) -> serde_json::Value {
         let mut file = serde_json::to_value(self.to_file()).unwrap_or_default();
         if let (Some(extra), Some(map)) = (&self.extension, file.as_object_mut()) {
+            if extra.motion_only {
+                map.retain(|key, _| matches!(key.as_str(), "name" | "name_zh"));
+            }
             map.insert("skin_version".to_owned(), 2.into());
             if let Some(key) = self.keep_resources() {
                 map.insert(archive::KEY.to_owned(), key.into());
@@ -413,6 +426,13 @@ impl Skin {
         }
         if !self.name_zh.is_empty() {
             out += &format!("name_zh = {}\n", quote(&self.name_zh));
+        }
+        if let Some(extra) = &self.extension
+            && extra.motion_only
+        {
+            out += "skin_version = 2\n";
+            out += &extra.tables.to_string();
+            return out;
         }
         if !self.base.is_empty() {
             out += &format!("base = {}\n", quote(&self.base));
@@ -648,7 +668,12 @@ pub fn preset(id: &str) -> Option<&'static Skin> {
 /// The skin Preferences selects: `None` for the Classic skin (drawn by Color
 /// Theme as AE draws it), or when the selected custom skin is gone.
 pub fn selected(prefs: &bae_prefs::Preferences) -> Option<Skin> {
-    let id = prefs.str(bae_prefs::keys::SKIN);
+    by_id(prefs, prefs.str(bae_prefs::keys::SKIN)).filter(|skin| !skin.motion_only())
+}
+
+pub const USE_MOTION: &str = "app.use_motion_skin";
+
+pub fn by_id(prefs: &bae_prefs::Preferences, id: &str) -> Option<Skin> {
     if id == ADOBE {
         return None;
     }
