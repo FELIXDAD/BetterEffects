@@ -32,6 +32,10 @@ fn a_camera_drag_reaches_effect_layer_queries_before_release() {
     let release = h.release((370.0, 200.0), Modifiers::NONE);
     assert_eq!(release.invocations.len(), 1);
     assert_eq!(release.invocations[0].id, "attr.set_many");
+    assert_eq!(
+        h.viewer.last_view.as_ref().unwrap().camera.unwrap().0.world,
+        shown.view_camera().world
+    );
 }
 
 #[test]
