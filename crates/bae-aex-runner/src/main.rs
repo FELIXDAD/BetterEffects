@@ -925,6 +925,11 @@ impl State {
                     bae_aex_runner::tracker::track(frame, memory)
                 })
             }
+            Request::Arbitrary(index, keys) => Reply::Arbitrary(
+                self.module
+                    .as_ref()
+                    .and_then(|module| module.arbitrary_keys(index, keys)),
+            ),
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
