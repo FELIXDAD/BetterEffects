@@ -102,7 +102,7 @@ const PACKED: &str = "app/market/packages/org.bae.halftone-1.0.0.baeplugin";
 fn open_with(root: &Path, shipped: bool, built_in: bool) -> Harness<'static, App> {
     let market = root.join("market");
     let author = Store::new(&AppDirs::under_root(root.join("author")));
-    for name in ["halftone", "stagger"] {
+    for name in std::iter::empty::<&str>() {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR"));
         let staged = author
             .stage(&plugin.join("../../plugins/market").join(name))
@@ -159,11 +159,11 @@ fn open_with(root: &Path, shipped: bool, built_in: bool) -> Harness<'static, App
         asked: Vec::new(),
     };
     Harness::builder()
-        .with_size([1060.0, 720.0])
+        .with_size([1110.0, 464.0]).with_pixels_per_point(1.75).wgpu()
         .with_max_steps(1)
         .build_ui_state(
             |ui, app: &mut App| {
-                if !bae_ui::testing::first_pass_installs_fonts(ui.ctx()) {
+                if bae_ui::testing::first_pass_installs_fonts(ui.ctx()) { bae_ui::theme::apply(ui.ctx()); } else {
                     app.ui(ui);
                 }
             },
@@ -177,7 +177,7 @@ fn publish(market: &Path, number: u64) {
         .map(|e| serde_json::from_slice(&fs::read(e.unwrap().path()).unwrap()).unwrap())
         .collect();
     let json = serde_json::json!({
-        "format": 1, "number": number, "published": "2026-12-28", "plugins": entries, "withdrawn": {},
+        "format": 1, "number": number, "published": "2026-12-28", "plugins": entries, "withdrawn": {}, "groups":serde_json::from_str::<serde_json::Value>(include_str!("../../../market/kinds.json")).unwrap(),
     });
     let text = sign(&json.to_string(), number, SEED);
     fs::write(market.join("catalog.signed"), text).unwrap();
@@ -645,4 +645,36 @@ fn a_plug_in_is_searched_for_and_looked_at() {
     h.state_mut().panel.search = "no such thing".into();
     h.step();
     assert!(h.query_by_label("Halftone").is_none());
+}
+
+#[test]
+fn preview_submissions() {
+    crate::register_words();
+    let root = tempfile::tempdir().unwrap();
+    let market=root.path().join("market");
+    let source=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/market/preview");
+    for folder in ["entries","pictures"] {
+        fs::create_dir_all(market.join(folder)).unwrap();
+        for path in fs::read_dir(source.join(folder)).unwrap() {
+            let path=path.unwrap().path();
+            fs::copy(&path,market.join(folder).join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    let mut h=open(root.path());
+    until(&mut h,"three entries and three pictures",|h|{
+        let service=&h.state().service;
+        let catalog=service.state().catalog.clone();
+        let Some(catalog)=catalog else {return false;};
+        assert_eq!(catalog.plugins.len(),3);
+        catalog.plugins.iter().all(|l|{
+            assert!(l.available(),"{}",l.id);
+            matches!(service.picture(l.cover.as_ref().unwrap()), crate::service::Picture::Ready(_, _))
+        })
+    });
+    let out=std::env::var("RUNNER_TEMP").unwrap();
+    for (lang,name) in [(bae_ui::Lang::Zh,"zh"),(bae_ui::Lang::En,"en")] {
+        bae_ui::i18n::set_lang(lang);
+        for _ in 0..4 {h.step();}
+        h.render().unwrap().save(format!("{out}/market-{name}.png")).unwrap();
+    }
 }

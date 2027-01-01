@@ -1,0 +1,40 @@
+name: Market cards in the actual panel
+on:
+  push:
+    branches: [tmp/market018-preview]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  WGPU_BACKEND: vulkan
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -p tools/market/preview/pictures
+          curl --retry 3 -fsSL https://raw.githubusercontent.com/hymbig666-debug/bae-physics-drop/d342a5981c549365399dc141755e52956fa06940/images/cover.jpg -o tools/market/preview/pictures/hymbig666-debug.physics-drop-0f8c71d7.jpg
+          echo '0f8c71d78ab7575509fc36a662aabda25a35c05ebc19b28577c346d8b186b9f6  tools/market/preview/pictures/hymbig666-debug.physics-drop-0f8c71d7.jpg' | sha256sum -c -
+          curl --retry 3 -fsSL https://raw.githubusercontent.com/LEAFCHINA/yz-depth-pro-2/4be37b8c8f98f02341ebbf14b23442be14892709/docs/images/depth_pro_2_preview.png -o tools/market/preview/pictures/com.leafchina.yz-depth-pro-2-36dc64bf.png
+          echo '36dc64bf9aad3867ad4bfec33bc421b3c659868d7282690d0b87d7314e797ebf  tools/market/preview/pictures/com.leafchina.yz-depth-pro-2-36dc64bf.png' | sha256sum -c -
+          cp market/pictures/com.loyoi.xfxc-cc9be399.jpg tools/market/preview/pictures/com.loyoi.xfxc-cc9be399.jpg
+          echo 'cc9be3996676b27991623772375ed616b67cc4f4e786408088b8089e390373f6  tools/market/preview/pictures/com.loyoi.xfxc-cc9be399.jpg' | sha256sum -c -
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers fonts-noto-cjk >/dev/null
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: market-chk-tests
+          save-if: false
+      - run: cargo test -p bae-ui-market --lib preview_submissions -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cards
+          path: ${{ runner.temp }}/market-*.png
