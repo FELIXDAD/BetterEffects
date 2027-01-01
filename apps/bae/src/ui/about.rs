@@ -12,6 +12,8 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
 
 use crate::i18n::tr;
 
+mod qq_codes;
+
 /// Who makes BAE, by the names they go by in public, in the Chinese program and in others:
 /// these two and no other. Then what their site calls itself.
 const MAKER: [&str; 2] = ["爱学习的LLLL", "FELIXDAD"];
@@ -53,19 +55,10 @@ pub const PAGE: &str = "about";
 pub const REPORT: &str = "about.report";
 pub const LOGS: &str = "about.logs";
 
-/// QQ's original codes in fewer colours, in the order of [`links::QQ_GROUPS`].
-const GROUPS: [(&str, &[u8]); links::QQ_GROUPS.len()] = [
-    (
-        "BAE Users Group 2 (in Chinese)",
-        include_bytes!("../../../../assets/about/qq-group-2.png"),
-    ),
-    (
-        "BAE Users Group 1 (in Chinese)",
-        include_bytes!("../../../../assets/about/qq-group-1.png"),
-    ),
-];
-/// How large it is shown, in points: its own pixels where a point has two.
-const GROUP_SIZE: f32 = 180.0;
+const GROUPS: [&str; links::QQ_GROUPS.len()] = ["BAE Group 2 (Chinese)", "BAE Group 1 (Chinese)"];
+const SCAN: &str = "Scan the code with QQ, or click it.";
+const GROUP_HEIGHT: f32 = 116.0;
+const CODE_SIDE: f32 = 112.0;
 const ICON_SIZE: f32 = 84.0;
 /// A card is at least this wide, and this high.
 const CARD: egui::Vec2 = vec2(168.0, 52.0);
@@ -114,15 +107,12 @@ pub const ZH: &[(&str, &str)] = &[
     ),
     ("Video Introduction (in Chinese)", "视频介绍"),
     ("QQ Group", "QQ 群"),
-    (GROUPS[0].0, links::QQ_GROUPS[0].name),
-    (GROUPS[1].0, links::QQ_GROUPS[1].name),
+    (GROUPS[0], links::QQ_GROUPS[0].name),
+    (GROUPS[1], links::QQ_GROUPS[1].name),
     ("Join", "加入"),
-    (
-        "Scan the code with QQ, or click it.",
-        "用 QQ 扫这个码，或者点它。",
-    ),
-    ("Group number: {number}", "群号：{number}"),
-    ("Copy Number", "复制群号"),
+    (SCAN, "用 QQ 扫这个码，或者点它。"),
+    ("Group ID: {number}", "群号：{number}"),
+    ("Copy", "复制"),
 ];
 
 pub fn page() -> HostPage {
@@ -132,7 +122,6 @@ pub fn page() -> HostPage {
 
 #[derive(Default)]
 struct About {
-    pictures: [Option<TextureHandle>; GROUPS.len()],
     face: Option<TextureHandle>,
     /// What was copied last, and when.
     copied: Option<(&'static str, f64)>,
@@ -256,6 +245,10 @@ fn rim_light(ui: &mut Ui, side: f32) {
     }
 }
 
+fn card_width(room: f32, columns: usize) -> f32 {
+    ((room - GAP * (columns as f32 - 1.0)) / columns as f32).floor()
+}
+
 /// The cards of `links`, up to three side by side where there is room.
 fn cards(ui: &mut Ui, links: &[Link]) {
     let room = ui.available_width();
@@ -263,7 +256,7 @@ fn cards(ui: &mut Ui, links: &[Link]) {
     // (Full rows where that is possible.)
     let full = (2..=fit).rev().find(|n| links.len().is_multiple_of(*n));
     let columns = full.unwrap_or(fit);
-    let width = ((room - GAP * (columns as f32 - 1.0)) / columns as f32).floor();
+    let width = card_width(room, columns);
     ui.spacing_mut().item_spacing = egui::Vec2::splat(GAP);
     for row in links.chunks(columns) {
         ui.horizontal(|ui| {
@@ -365,27 +358,13 @@ impl About {
         ui.add(egui::Label::new(dim(tr(HOW_TO_REPORT)).font(theme::small())).wrap());
 
         heading(ui, tr("QQ Group"));
-        let (fill, line) = plate(false);
-        let frame = egui::Frame::new()
-            .fill(fill)
-            .stroke(line)
-            .corner_radius(6.0);
-        for (index, group) in links::QQ_GROUPS.iter().enumerate() {
-            let (name, code) = GROUPS[index];
-            let name = tr(name);
-            frame.inner_margin(12.0).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    Self::picture(ui, &mut self.pictures[index], group, name, code);
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width());
-                        ui.add_space(34.0);
-                        self.group(ui, group, name);
-                    });
-                });
-            });
-            ui.add_space(GAP);
-        }
+        let width = card_width(ui.available_width(), PROJECT.len());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (index, group) in links::QQ_GROUPS.iter().enumerate() {
+                self.group(ui, width, index, group);
+            }
+        });
         pressed
     }
 
@@ -463,20 +442,50 @@ impl About {
         });
     }
 
-    /// The group's name and number, beside its picture.
-    fn group(&mut self, ui: &mut Ui, group: &links::QqGroup, name: &str) {
-        let name = egui::RichText::new(name).font(bold(ui, 12.5));
-        ui.label(name.color(color::TEXT_STRONG));
-        let scan = dim(tr("Scan the code with QQ, or click it."));
-        ui.add(egui::Label::new(scan).wrap());
-        ui.add_space(4.0);
-        ui.label(tr("Group number: {number}").replace("{number}", group.number));
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+    fn group(&mut self, ui: &mut Ui, width: f32, index: usize, group: &links::QqGroup) {
+        let (card, response) = ui.allocate_exact_size(vec2(width, GROUP_HEIGHT), Sense::hover());
+        let (fill, stroke) = plate(false);
+        let painter = ui.painter();
+        painter.rect(card, 6.0, fill, stroke, egui::StrokeKind::Inside);
+
+        let center = pos2(card.left() + GROUP_HEIGHT / 2.0, card.center().y);
+        let code = Rect::from_center_size(center, egui::Vec2::splat(CODE_SIDE));
+        if ui.is_rect_visible(code) {
+            paint_code(ui, code, &qq_codes::ROWS[index]);
+        }
+        let scan = ui
+            .interact(code, response.id.with("qr"), Sense::click())
+            .labeled(egui::WidgetType::Link, tr(SCAN))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tr(SCAN));
+        if scan.clicked() {
+            open(group.join);
+        }
+
+        let name = painter.layout_no_wrap(
+            tr(GROUPS[index]).to_owned(),
+            bold(ui, 12.5),
+            color::TEXT_STRONG,
+        );
+        let number = tr("Group ID: {number}").replace("{number}", group.number);
+        let number = painter.layout_no_wrap(number, theme::body(), color::TEXT);
+        let space = 6.0;
+        let height = name.size().y + number.size().y + 2.0 * space + dialog::CONTROL_H;
+        let top = pos2(code.right() + space, center.y - height / 2.0);
+        let mut text = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(group.number)
+                .max_rect(Rect::from_min_max(top, card.right_bottom()))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        text.spacing_mut().item_spacing = egui::Vec2::splat(space);
+        text.label(name);
+        text.label(number);
+        text.horizontal(|ui| {
             if dialog::button(ui, tr("Join"), 0.0).clicked() {
                 open(group.join);
             }
-            if dialog::button(ui, tr("Copy Number"), 0.0).clicked() {
+            if dialog::button(ui, tr("Copy"), 0.0).clicked() {
                 self.copy(ui, group.number, group.number.to_owned());
             }
             self.say_copied(ui, group.number);
@@ -498,40 +507,29 @@ impl About {
                 .request_repaint_after(std::time::Duration::from_secs_f64(left));
         }
     }
+}
 
-    /// The group's picture; a click opens the group in QQ.
-    fn picture(
-        ui: &mut Ui,
-        texture: &mut Option<TextureHandle>,
-        group: &links::QqGroup,
-        name: &str,
-        code: &[u8],
-    ) {
-        if texture.is_none() {
-            let image = decoded(code);
-            let how = egui::TextureOptions::LINEAR;
-            *texture = image.map(|i| ui.ctx().load_texture(group.number, i, how));
-        }
-        let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(GROUP_SIZE), Sense::click());
-        // (Whole pixels of the screen: a camera reads the dots better.)
-        let ppp = ui.ctx().pixels_per_point();
-        let corner = pos2(
-            (rect.min.x * ppp).round() / ppp,
-            (rect.min.y * ppp).round() / ppp,
-        );
-        let rect = Rect::from_min_size(corner, rect.size());
-        let resp = resp.labeled(egui::WidgetType::Link, name);
-        if let Some(texture) = texture {
-            let all = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
-            ui.painter().image(texture.id(), rect, all, Color32::WHITE);
-        }
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if resp.clicked() {
-            open(group.join);
+/// One mesh in the normal text colour, with a quiet zone of at least four modules.
+/// Snap to physical pixels before drawing so fractional scaling cannot blur the edges.
+fn paint_code(ui: &Ui, rect: Rect, rows: &[u32; 29]) {
+    let scale = ui.ctx().pixels_per_point();
+    let unit = (rect.width() * scale / (29.0 + 8.0)).floor().max(1.0);
+    let offset = |mid: f32| (mid * scale - 29.0 * unit / 2.0).round();
+    let origin = pos2(offset(rect.center().x), offset(rect.center().y));
+    let mut mesh = egui::Mesh::default();
+    for (y, &row) in rows.iter().enumerate() {
+        let mut bits = row;
+        while bits != 0 {
+            let x = bits.trailing_zeros();
+            bits &= bits - 1;
+            let at = (origin + vec2(x as f32, y as f32) * unit) / scale;
+            mesh.add_colored_rect(
+                Rect::from_min_size(at, egui::Vec2::splat(unit / scale)),
+                color::TEXT,
+            );
         }
     }
+    ui.painter().add(mesh);
 }
 
 fn decoded(file: &[u8]) -> Option<egui::ColorImage> {
@@ -592,7 +590,7 @@ mod tests {
         }
         let mut page = page();
         let mut h = egui_kittest::Harness::builder()
-            .with_size(vec2(600.0, 1050.0))
+            .with_size(vec2(600.0, 740.0))
             .build_ui_state(
                 move |ui, state: &mut State| state.pressed.extend(page(ui)),
                 State::default(),
@@ -640,20 +638,21 @@ mod tests {
         assert!(h.query_by_label(tr(INDEPENDENT)).is_some());
         assert!(h.query_by_label(tr("Copied")).is_none());
         for (index, group) in links::QQ_GROUPS.iter().enumerate() {
-            let number = tr("Group number: {number}").replace("{number}", group.number);
+            let number = tr("Group ID: {number}").replace("{number}", group.number);
+            let above = h.get_by_label(tr(PROJECT[index].0)).rect();
+            let code = h.query_all_by_label(tr(SCAN)).nth(index).unwrap().rect();
+            assert!((code.left() - above.left() - 2.0).abs() <= 1.0);
+            assert!(code.bottom() <= 740.0 && code.height() == CODE_SIDE);
             h.get_by_label(&number);
-            for (label, position) in [(tr(GROUPS[index].0), 0), (tr("Join"), index)] {
-                h.query_all_by_label(label).nth(position).unwrap().click();
+            for label in [tr(SCAN), tr("Join")] {
+                h.query_all_by_label(label).nth(index).unwrap().click();
                 h.run_steps(3);
                 assert_eq!(
                     bae_platform::take_launches(),
                     [Launch::Open(group.join.into())]
                 );
             }
-            h.query_all_by_label(tr("Copy Number"))
-                .nth(index)
-                .unwrap()
-                .click();
+            h.query_all_by_label(tr("Copy")).nth(index).unwrap().click();
             let mut copied = Vec::new();
             for _ in 0..3 {
                 h.step();
@@ -671,25 +670,47 @@ mod tests {
     /// A picture instead of the ball: it is read once, and small enough.
     #[test]
     fn there_is_a_place_for_a_face() {
+        let mut image = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut image, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[127, 127, 127, 255]).unwrap();
+        }
         let mut texture = None;
         let mut h = egui_kittest::Harness::new_ui(move |ui| {
-            face(ui, &mut texture, GROUPS[0].1);
-            assert_eq!(texture.as_ref().map(TextureHandle::size), Some([360, 360]));
+            face(ui, &mut texture, &image);
+            assert_eq!(texture.as_ref().map(TextureHandle::size), Some([1, 1]));
         });
         h.run();
         assert!(FACE.is_none_or(|file| file.len() <= 40_000 && decoded(file).is_some()));
     }
 
-    /// It is there, with its corners cut and its dots light on dark.
     #[test]
-    fn the_picture_is_read() {
-        assert!(GROUPS.iter().map(|(_, code)| code.len()).sum::<usize>() <= 30_000);
-        for (_, code) in GROUPS {
-            let image = decoded(code).unwrap();
-            assert_eq!(image.size, [360, 360]);
-            assert_eq!(image.pixels[0].a(), 0);
-            let (dark, light) = (image[(180, 20)], image[(62, 25)]);
-            assert!(light.g() > 150 && dark.g() < 60, "{dark:?} {light:?}");
+    fn the_qr_codes_match_the_group_links() {
+        use qrcodegen::{QrCode, QrCodeEcc, QrSegment, Version};
+        let version = Version::new(3);
+        for (group, rows) in links::QQ_GROUPS.iter().zip(qq_codes::ROWS) {
+            let code = QrCode::encode_segments_advanced(
+                &[QrSegment::make_bytes(group.join.as_bytes())],
+                QrCodeEcc::Quartile,
+                version,
+                version,
+                None,
+                false,
+            )
+            .unwrap();
+            assert_eq!(code.size(), rows.len() as i32);
+            for (y, row) in rows.into_iter().enumerate() {
+                let actual = (0..code.size()).fold(0u32, |bits, x| {
+                    bits | (u32::from(code.get_module(x, y as i32)) << x)
+                });
+                assert_eq!(
+                    actual, row,
+                    "Run tools/icons/qq_codes.py for {}",
+                    group.name
+                );
+            }
         }
     }
 }
