@@ -330,6 +330,51 @@ impl Floats {
         }
         let mut actions = Vec::new();
         egui_winit::process_viewport_commands(ctx, &mut f.info, commands, &f.window, &mut actions);
+        // Test-only observer. Copy painted labels so X11 can target the actual text.
+        if let Some(path) = std::env::var_os("BAE_OBSERVE_LABELS") {
+            fn walk(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(f32, f32, f32, f32, String)>) {
+                match shape {
+                    egui::Shape::Text(t) => {
+                        let rect = t.galley.rect.translate(t.pos.to_vec2()).intersect(clip);
+                        if rect.is_positive() {
+                            out.push((rect.min.x, rect.min.y, rect.max.x, rect.max.y, t.galley.text().to_owned()));
+                        }
+                    }
+                    egui::Shape::Vec(v) => {
+                        for s in v {
+                            walk(s, clip, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut rows = Vec::new();
+            for s in &output.shapes {
+                walk(&s.shape, s.clip_rect, &mut rows);
+            }
+            let kind = if rows.iter().any(|r| r.4 == "All Plug-ins") {
+                "market.json"
+            } else if rows.iter().any(|r| r.4.contains("extension panels are not yet supported") || r.4.contains("Extension panels are not yet supported")) {
+                "extension.json"
+            } else {
+                "other.json"
+            };
+            let dest = std::path::PathBuf::from(path).with_file_name(kind);
+            if let Ok(p) = f.window.inner_position() {
+                for r in &mut rows {
+                    r.0 += p.x as f32;
+                    r.2 += p.x as f32;
+                    r.1 += p.y as f32;
+                    r.3 += p.y as f32;
+                }
+            }
+            let tmp = dest.with_extension("tmp");
+            if let Ok(data) = serde_json::to_vec(&rows) {
+                if std::fs::write(&tmp, data).is_ok() {
+                    let _ = std::fs::rename(tmp, &dest);
+                }
+            }
+        }
         self.drawn.push(Drawn {
             id,
             shapes: output.shapes,

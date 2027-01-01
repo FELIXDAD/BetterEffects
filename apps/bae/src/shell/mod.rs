@@ -5408,6 +5408,36 @@ impl Shell {
         // Screenshots the UI asked for (the color picker's eyedropper): the
         // frame is drawn a second time offscreen and read back below.
         let screenshots = screenshots_asked(&output.viewport_output, egui::ViewportId::ROOT);
+        // Test-only observer. Copy painted labels so X11 can target the actual text.
+        if let Some(path) = std::env::var_os("BAE_OBSERVE_LABELS") {
+            fn walk(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(f32, f32, f32, f32, String)>) {
+                match shape {
+                    egui::Shape::Text(t) => {
+                        let rect = t.galley.rect.translate(t.pos.to_vec2()).intersect(clip);
+                        if rect.is_positive() {
+                            out.push((rect.min.x, rect.min.y, rect.max.x, rect.max.y, t.galley.text().to_owned()));
+                        }
+                    }
+                    egui::Shape::Vec(v) => {
+                        for s in v {
+                            walk(s, clip, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let mut rows = Vec::new();
+            for s in &output.shapes {
+                walk(&s.shape, s.clip_rect, &mut rows);
+            }
+            let dest = std::path::PathBuf::from(path);
+            let tmp = dest.with_extension("tmp");
+            if let Ok(data) = serde_json::to_vec(&rows) {
+                if std::fs::write(&tmp, data).is_ok() {
+                    let _ = std::fs::rename(tmp, &dest);
+                }
+            }
+        }
         let screenshot_shapes = (!screenshots.is_empty()).then(|| output.shapes.clone());
         if let Some(root) = output.viewport_output.get(&egui::ViewportId::ROOT) {
             let cancel = root
