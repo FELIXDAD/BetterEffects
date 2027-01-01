@@ -1,0 +1,70 @@
+name: Windows audio conversion via Animation menu and executable size
+on:
+  push:
+    branches: [tmp/flac-019-size*]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  PYTHONUTF8: "1"
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 160
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes imageio-ffmpeg
+          Copy-Item tools/ci/window.py "$env:RUNNER_TEMP/window.py"
+          python -u tools/ci/make.py "$env:RUNNER_TEMP/signal"
+      - name: Compare both executables on the same host
+        run: |
+          mkdir -p reports
+          before=$(git rev-parse HEAD~3)
+          after=$(git rev-parse HEAD^)
+          failed=0
+          for phase in before after; do
+            if [[ "$phase" == before ]]; then commit=$before;else commit=$after;fi
+            git switch --detach "$commit"
+            export BAE_BUILD_SHA="$commit"
+            cargo xtask size --no-breakdown --json "reports/$phase.json" || test -s "reports/$phase.json"
+            cat "reports/$phase.json"
+            python -u "$RUNNER_TEMP/window.py" "$phase" 2>&1 | tee "reports/$phase.log" || failed=1
+          done
+          python - <<'PY'
+          import json,os
+          a,b=[json.load(open("reports/"+x+".json")) for x in ("before","after")]
+          for data in (a,b):
+              assert data['target']=='x86_64-pc-windows-msvc' and data['profile']=='release'
+              assert data['bytes']==data['built_bytes']
+          print("Difference in bytes",b['bytes']-a['bytes'])
+          PY
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: audio-menu
+          path: |
+            reports/*.json
+            reports/*/*.png
+            reports/*/*.json
+            reports/*.log
+            reports/*/bae.txt
+          retention-days: 3
