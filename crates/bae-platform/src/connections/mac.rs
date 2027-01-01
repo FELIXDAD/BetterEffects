@@ -1,0 +1,87 @@
+//! macOS generic passwords in the user's login keychain.
+use super::{Error, Keys, SystemKeys};
+use objc2::rc::Retained;
+use objc2::runtime::NSObject;
+use objc2_foundation::{NSData, NSDictionary, NSString, ns_string};
+use std::ffi::c_void;
+use std::ptr;
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    static kSecClass: *const NSString;
+    static kSecClassGenericPassword: *const NSString;
+    static kSecAttrAccount: *const NSString;
+    static kSecAttrService: *const NSString;
+    static kSecValueData: *const NSString;
+    static kSecReturnData: *const NSString;
+    fn SecItemAdd(query: *const c_void, result: *mut *mut c_void) -> i32;
+    fn SecItemCopyMatching(query: *const c_void, result: *mut *mut NSData) -> i32;
+    fn SecItemDelete(query: *const c_void) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFBooleanTrue: *const NSObject;
+}
+
+type Query = NSDictionary<NSString, NSObject>;
+
+fn query(id: &str, extra: Option<(&NSString, &NSObject)>) -> Retained<Query> {
+    let id = NSString::from_str(id);
+    // SAFETY: Security exports these constants as immortal CFStrings,
+    // toll-free bridged to NSString. The dictionary retains its objects.
+    unsafe {
+        let keys = [&*kSecClass, &*kSecAttrService, &*kSecAttrAccount];
+        let values: [&NSObject; 3] = [
+            &*kSecClassGenericPassword,
+            ns_string!("studio.rimlight.bae.teams"),
+            &id,
+        ];
+        match extra {
+            Some((k, v)) => Query::from_slices(
+                &[keys[0], keys[1], keys[2], k],
+                &[values[0], values[1], values[2], v],
+            ),
+            None => Query::from_slices(&keys, &values),
+        }
+    }
+}
+
+impl Keys for SystemKeys {
+    fn insert(&self, id: &str, secret: &[u8]) -> Result<(), Error> {
+        let data = NSData::with_bytes(secret);
+        // SAFETY: kSecValueData is a CFString. The dictionary is alive
+        // throughout the call and we request no result.
+        let status = unsafe {
+            let q = query(id, Some((&*kSecValueData, &data)));
+            SecItemAdd(Retained::as_ptr(&q).cast(), ptr::null_mut())
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(Error::Keychain)
+        }
+    }
+    fn read(&self, id: &str) -> Result<Vec<u8>, Error> {
+        let mut data = ptr::null_mut();
+        // SAFETY: kSecReturnData is the only return flag and the match
+        // limit defaults to one. The copied CFData is owned on success.
+        unsafe {
+            let q = query(id, Some((&*kSecReturnData, &*kCFBooleanTrue)));
+            if SecItemCopyMatching(Retained::as_ptr(&q).cast(), &mut data) != 0 {
+                return Err(Error::Keychain);
+            }
+            Retained::from_raw(data)
+                .map(|d| d.to_vec())
+                .ok_or(Error::Keychain)
+        }
+    }
+    fn delete(&self, id: &str) -> Result<(), Error> {
+        let q = query(id, None);
+        // SAFETY: q is a live CFDictionary with a specific service and account.
+        match unsafe { SecItemDelete(Retained::as_ptr(&q).cast()) } {
+            0 | -25300 => Ok(()), // errSecItemNotFound is already gone.
+            _ => Err(Error::Keychain),
+        }
+    }
+}

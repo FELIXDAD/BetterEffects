@@ -1,85 +1,162 @@
-//! File ▸ Collaborate ▸ Share Project to Hub… and Join Hub Project…: the
-//! hub's address, the project's ID on it and a token. The token is typed
-//! each time and goes to the shell through [`HubLogin`], never in an
-//! invocation's parameters (they are logged and replayed).
-
-use std::sync::Mutex;
-
+//! Connection details stay out of logged, replayable invocations.
+use crate::versions::ids;
+use bae_platform::{
+    AppDirs,
+    connections::{Book, Error, Place, hub_address},
+};
 use bae_ui::Accessible as _;
 use bae_ui::dialog::{self, Outcome};
 use bae_ui::theme::color;
 use bae_ui::{PanelContext, tr};
 use egui::Ui;
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use uuid::Uuid;
 
-use crate::versions::ids;
+pub(crate) type Answer = Option<Option<(&'static str, serde_json::Value)>>;
+type Job = Box<dyn FnOnce() + Send>;
+type Details = (Place, String, Option<String>);
 
-/// The token typed in the hub dialog, until the shell takes it, and the
-/// address and project last used (an app resource).
 #[derive(Default)]
 pub struct HubLogin {
-    token: Mutex<Option<String>>,
-    last: Mutex<(String, String)>,
+    pending: Mutex<Option<(String, Details)>>,
+    queue: OnceLock<Option<mpsc::Sender<Job>>>,
+    notice: Arc<Mutex<Option<Error>>>,
+    pub(crate) active: Mutex<Option<(Place, String)>>,
 }
 
 impl HubLogin {
-    /// The token the dialog was answered with (once).
-    pub fn take_token(&self) -> Option<String> {
-        self.token.lock().unwrap().take()
+    pub fn is_hub_request(&self, request: &serde_json::Value) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(id, (place, _, _))| {
+                matches!(place, Place::Hub(_)) && Some(id.as_str()) == request.as_str()
+            })
+    }
+
+    pub fn take(&self, request: &serde_json::Value) -> Option<Details> {
+        let id = request.as_str()?;
+        let mut pending = self.pending.lock().unwrap();
+        if pending.as_ref()?.0 != id {
+            return None;
+        }
+        pending.take().map(|(_, details)| details)
+    }
+
+    pub(crate) fn prepare(&self, details: Details) -> serde_json::Value {
+        let id = Uuid::new_v4().simple().to_string();
+        *self.pending.lock().unwrap() = Some((id.clone(), details));
+        id.into()
+    }
+
+    /// Keep a single writer. Opening the keychain may prompt, and even a
+    /// settings folder can be a network volume.
+    pub(crate) fn submit(&self, job: Job) -> Result<(), Error> {
+        let queue = self.queue.get_or_init(|| {
+            let (send, recv) = mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("bae-teams".into())
+                .spawn(move || {
+                    for job in recv {
+                        job()
+                    }
+                })
+                .ok()
+                .map(|_| send)
+        });
+        queue
+            .as_ref()
+            .ok_or(Error::Settings)?
+            .send(job)
+            .map_err(|_| Error::Settings)
+    }
+
+    pub fn remember(
+        &self,
+        dirs: AppDirs,
+        place: Place,
+        project: String,
+        secret: Option<String>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        *self.active.lock().unwrap() = Some((place.clone(), project.clone()));
+        let notice = self.notice.clone();
+        let queued = self.submit(Box::new(move || {
+            let name = match &place {
+                Place::Hub(_) => project.clone(),
+                Place::Folder(path) => path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&project)
+                    .to_owned(),
+            };
+            let save = Book::open(&dirs)
+                .and_then(|mut book| book.remember(&name, place, &project, secret.as_deref()));
+            if let Err(error) = save {
+                *notice.lock().unwrap() = Some(error);
+                wake();
+            }
+        }));
+        if let Err(error) = queued {
+            *self.notice.lock().unwrap() = Some(error);
+        }
+    }
+
+    pub fn disconnected(&self) {
+        *self.active.lock().unwrap() = None;
+    }
+
+    pub(crate) fn take_notice(&self) -> Option<Error> {
+        self.notice.lock().unwrap().take()
     }
 }
 
-/// The hub dialog's fields.
-#[derive(Clone, Debug)]
+#[derive(Default)]
 pub(crate) struct HubForm {
     join: bool,
     address: String,
     project: String,
     token: String,
     focused: bool,
+    folder: bool,
 }
 
 impl HubForm {
-    pub(crate) fn new(join: bool, login: Option<&HubLogin>) -> Self {
-        let (address, project) =
-            login.map_or_else(Default::default, |l| l.last.lock().unwrap().clone());
-        HubForm {
+    pub(crate) fn new(join: bool) -> Self {
+        Self {
             join,
-            address,
-            project,
-            token: String::new(),
-            focused: false,
+            ..Self::default()
         }
     }
-
     pub(crate) fn ui(
         &mut self,
         ctx: &egui::Context,
         id: egui::Id,
         cx: &PanelContext<'_>,
-    ) -> Option<Option<(&'static str, serde_json::Value)>> {
+    ) -> Answer {
         let title = if self.join {
-            tr("Join Hub Project")
+            tr("Connect Manually")
         } else {
             tr("Share Project to Hub")
         };
-        let ready = !self.address.trim().is_empty() && !self.project.trim().is_empty();
-        match dialog::window(ctx, id, title, |ui| self.form(ui, ready)) {
-            Some(Outcome::Ok) if ready => {
-                let (address, project) = (self.address.trim(), self.project.trim());
-                if let Some(login) = cx.resources.get::<std::sync::Arc<HubLogin>>() {
-                    *login.token.lock().unwrap() =
-                        Some(self.token.trim().to_owned()).filter(|t| !t.is_empty());
-                    *login.last.lock().unwrap() = (address.to_owned(), project.to_owned());
-                }
+        let shown = dialog::window(ctx, id, title, |ui| self.form(ui));
+        if self.folder {
+            return Some(Some((ids::JOIN_FOLDER, serde_json::Value::Null)));
+        }
+        match shown {
+            Some(Outcome::Ok) => {
+                let login = cx.resources.get::<Arc<HubLogin>>()?;
+                let project = self.project.trim().to_owned();
+                let place = Place::Hub(hub_address(&self.address));
+                place.validate(&project).ok()?;
+                let token = Some(self.token.trim().to_owned()).filter(|s| !s.is_empty());
                 let what = if self.join {
                     ids::JOIN_HUB
                 } else {
                     ids::SHARE_HUB
                 };
-                Some(Some((
-                    what,
-                    serde_json::json!({ "address": address, "project": project }),
-                )))
+                Some(Some((what, login.prepare((place, project, token)))))
             }
             Some(Outcome::Cancel) => Some(None),
             None if dialog::closed_by_title_bar(ctx, id) => Some(None),
@@ -87,9 +164,8 @@ impl HubForm {
         }
     }
 
-    /// Address, Project and Token, AE's label column at the left.
-    fn form(&mut self, ui: &mut Ui, ready: bool) -> Outcome {
-        ui.set_width(420.0);
+    fn form(&mut self, ui: &mut Ui) -> Outcome {
+        ui.set_width(420.);
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let focus = !self.focused;
         self.focused = true;
@@ -104,14 +180,15 @@ impl HubForm {
             (tr("Token:"), &mut self.token, "", true),
         ] {
             dialog::line(ui, dialog::CONTROL_H, |ui| {
-                dialog::label_to(ui, 72.0, label);
-                dialog::at_x(ui, 80.0);
+                dialog::label_to(ui, 72., label);
+                dialog::at_x(ui, 80.);
                 let r = ui
                     .add(
                         egui::TextEdit::singleline(value)
-                            .desired_width(320.0)
+                            .desired_width(320.)
                             .hint_text(hint)
                             .password(secret)
+                            .char_limit(2560)
                             .text_color(color::TEXT_STRONG),
                     )
                     .labeled(egui::WidgetType::TextEdit, label);
@@ -119,30 +196,51 @@ impl HubForm {
                     r.request_focus();
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(8.);
         }
-        ui.label(
-            egui::RichText::new(tr(
-                "Connects over ws:// without encryption: use it on your own network or a VPN such as Tailscale.",
-            ))
-            .color(color::TEXT_DIM),
-        );
-        ui.add_space(10.0);
-        dialog::buttons(ui, ready)
+        let address = hub_address(&self.address);
+        let ready = Place::Hub(address.clone())
+            .validate(self.project.trim())
+            .is_ok();
+        if !self.address.trim().is_empty() && !self.project.trim().is_empty() && !ready {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("Check the address and project ID."),
+            );
+        } else if !self.address.trim().is_empty() && crate::teams::route(&address) == "My Server" {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("This legacy connection is not encrypted. Use a private network."),
+            );
+        }
+        ui.add_space(10.);
+        let mut result = Outcome::None;
+        dialog::line(ui, dialog::CONTROL_H, |ui| {
+            if self.join && dialog::button(ui, tr("Shared Folder..."), 0.).clicked() {
+                self.folder = true;
+            }
+            result = dialog::button_row(ui, ready, tr("Connect"), tr("Cancel"));
+        });
+        result
     }
 }
 
-/// Chinese strings.
 pub(crate) const ZH: &[(&str, &str)] = &[
-    ("Join Hub Project", "加入 Hub 上的项目"),
+    ("Connect Manually", "手动连接"),
+    ("Connect Manually...", "手动连接…"),
+    ("Shared Folder...", "共享文件夹…"),
     ("Share Project to Hub", "共享项目到 Hub"),
-    ("Join Hub Project...", "加入 Hub 上的项目..."),
     ("Share Project to Hub...", "共享项目到 Hub..."),
     ("Address:", "地址:"),
     ("Project:", "项目:"),
     ("Token:", "令牌:"),
+    ("Connect", "连接"),
     (
-        "Connects over ws:// without encryption: use it on your own network or a VPN such as Tailscale.",
-        "经 ws:// 连接，不加密：请在自己的网络或 Tailscale 等 VPN 里使用。",
+        "Check the address and project ID.",
+        "请检查地址和工程编号。",
+    ),
+    (
+        "This legacy connection is not encrypted. Use a private network.",
+        "旧版连接未加密，请在专用网络内使用。",
     ),
 ];

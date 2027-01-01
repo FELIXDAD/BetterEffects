@@ -291,12 +291,21 @@ impl Named {
 }
 
 /// Where a project is shared.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SharedPlace {
     /// Where it is, a file or a `.bae` folder (on a NAS or any disk).
     Folder(PathBuf),
     /// A project on a hub (`services/bae-hub`): `host:port` and the ID.
     Hub { address: String, project: String },
+}
+
+impl std::fmt::Debug for SharedPlace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Folder(_) => "Folder(..)",
+            Self::Hub { .. } => "Hub(..)",
+        })
+    }
 }
 
 impl SharedPlace {
@@ -351,6 +360,7 @@ struct Placing {
 /// A shared project's link to its folder or hub.
 pub struct Sharing {
     pub place: SharedPlace,
+    pub remember_team: bool,
     /// What [`Sharing::place`] is connected through (a hub's token too).
     target: Target,
     /// `None` while working offline (File ▸ Collaborate ▸ Work Offline).
@@ -554,30 +564,9 @@ fn current_layout(project: &Project) -> bae_sync::Layout {
     }
 }
 
-/// The port `bae-hub` listens on unless told otherwise (its
-/// `config::DEFAULT_PORT`; `deploy/README.md`).
-pub const HUB_PORT: u16 = 7341;
-
-/// A hub's address as typed in the dialog, as `host:port`: without a port
-/// the hub's own ([`HUB_PORT`]; ws:// would mean 80). Spaces, a `ws://` in
-/// front and a `/` after are dropped; a bare IPv6 address gets brackets.
-pub fn hub_address(typed: &str) -> String {
-    let a = typed.trim();
-    let a = a.strip_prefix("ws://").unwrap_or(a).trim_end_matches('/');
-    if let Some(rest) = a.strip_prefix('[') {
-        // [v6] or [v6]:port
-        return match rest.split_once(']') {
-            Some((_, port)) if port.starts_with(':') => a.to_owned(),
-            _ => format!("{a}:{HUB_PORT}"),
-        };
-    }
-    match a.matches(':').count() {
-        0 => format!("{a}:{HUB_PORT}"),
-        1 => a.to_owned(),
-        // A bare IPv6 address (no brackets, so no port).
-        _ => format!("[{a}]:{HUB_PORT}"),
-    }
-}
+#[cfg(test)]
+use bae_platform::connections::HUB_PORT;
+pub use bae_platform::connections::hub_address;
 
 /// What one [`Document::pump_sync`] brought.
 pub struct SyncPump {
@@ -2362,7 +2351,7 @@ impl Document {
     }
 
     /// Share the project as `project` on the hub at `address` (`host:port`,
-    /// over ws://; without a port the hub's own, [`HUB_PORT`]): the hub gets
+    /// over ws://; without a port the hub's own): the hub gets
     /// what it does not have, and everyone on that project gets the edits as
     /// they happen. In a new project this joins it. `token`: the hub's, if
     /// it asks for one.
@@ -2431,6 +2420,7 @@ impl Document {
             ..Placing::default()
         };
         self.sharing = Some(Sharing {
+            remember_team: matches!(place, SharedPlace::Hub { .. }),
             place,
             target,
             connection: Some(connection),
