@@ -718,6 +718,7 @@ impl SettingsDialog {
             let ok = shown == Some(dialog::Outcome::Ok) || enter;
             if ok {
                 self.draft = self.draft.factory_defaults();
+                self.skin_hover.cards = None;
                 self.request_disk_measurement();
                 self.display_changed = true;
             }
@@ -741,6 +742,7 @@ impl SettingsDialog {
         }
         self.preview_language(outcome == Outcome::Cancel);
         if outcome != Outcome::None {
+            self.skin_hover.cards = None;
             self.open = false;
         }
         outcome
