@@ -37,7 +37,7 @@ replaces = ["com.example.old-vignette"]           # 可选：取代的旧插件 
 icon = "icons/vignette.svg"         # 可选，只用自己绘制的 SVG
 ```
 
-`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。现在的宿主是 API 1.0（M1 起稳定）；按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。原生插件的 `abi_required` 必须等于这里的值。
+`api`：宿主接受"主版本相同、宿主次版本 ≥ 插件次版本"的插件。BAE 0.2.14 开始接受清单 API 1.1。皮肤需要 `host = ">=0.2.18"`。原生 BAE 插件仍用 API 和 ABI 1.0，`abi_required` 必须等于 `api`。按 0.1 预发布版写的插件（`api = "0.1"`）布局相同，仍然接受。
 
 ## `[[effect]]`
 
@@ -222,9 +222,16 @@ description = "..."
 id = "lower-third"
 name = "Lower Third"
 file = "templates/lower-third.baez" # .bae 或 .baez；素材要在里面，用 .baez
+
+[[skin]]                            # 界面皮肤（API 1.1）：出现在 首选项 ▸ 外观 ▸ 皮肤 里
+id = "night-harbor"
+name = "Night Harbor"
+file = "skins/night-harbor.toml"    # 格式见 docs/ui/skins.md，和“导出皮肤…”存出来的一样
 ```
 
-只有效果、预设、模板的插件不带代码，安装时不用问用户。
+安装后在“首选项 ▸ 外观 ▸ 皮肤”里选择，卸载正在使用的皮肤会恢复经典外观。
+
+只有效果、预设、模板、皮肤的插件不带代码，安装时不用问用户。
 
 `[[shape_operator]]`、`[[importer]]`、`[[exporter]]`、`[[codec]]`、`[[panel]]`、`[[workspace]]`、`[[keymap]]`、`[[expression_library]]` 的格式见规格 §5.3.8；API 1.0 的宿主会解析它们，但还不加载（给出警告）。
 
