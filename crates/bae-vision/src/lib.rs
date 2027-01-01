@@ -28,16 +28,43 @@ pub const VIEW_OVERLAY: i64 = 2;
 pub const VIEW_COLOR: u32 = 50_008;
 /// Refine Edge X-ray: the refined region shows its matte in grey (`Bool`).
 pub const XRAY: u32 = 50_009;
-/// One mode per STROKES segment. Through 0.2.17: Object Matte 0 (also
-/// absent), exact Selection Brush 1, local Quick Selection 2. Keep these
-/// values when reopening or trimming. Older readers treat unknown modes
-/// as Object Matte, retaining the sign and geometry of the stroke.
+/// One mode per STROKES segment. Old readers interpret every mode except
+/// 1 and 2 as Object Matte (originally 0 or absent).
 pub const STROKE_MODES: u32 = 50_010;
-/// Object Matte, Quick Selection and Selection Brush with motion constraints.
+pub const SELECTION_BRUSH: f64 = 1.;
+pub const QUICK_SELECTION: f64 = 2.;
+/// Object Matte with motion constraints.
 pub const KEEPS_NEAR: f64 = 3.;
-pub const KEEPS_QUICK: f64 = 4.;
-pub const KEEPS_MANUAL: f64 = 5.;
 pub const SEGMENT_SHADER: &str = include_str!("segment.wgsl");
+
+const TAG_MASK: u64 = (1 << 20) - 1;
+const TRACKING_TAG: u64 = 0xbae18;
+
+/// Only for newly drawn segments. Keep modes 1 and 2 exact for older readers.
+/// They copy the signed f64 radius intact when trimming or saving, so the tag
+/// stays with its segment. It sits below the precision of the GPU radius.
+pub fn stroke_radius(mode: f64, radius: f64) -> f64 {
+    if ![SELECTION_BRUSH, QUICK_SELECTION].contains(&mode) {
+        return radius;
+    }
+    let bits = (radius.to_bits() & !TAG_MASK) | TRACKING_TAG;
+    let tagged = f64::from_bits(bits);
+    if tagged as f32 == radius as f32 {
+        tagged
+    } else {
+        // An exact f32 midpoint rounded down. Put the tag just below it.
+        f64::from_bits(bits - (TAG_MASK + 1))
+    }
+}
+
+/// Untagged Selection Brush and Quick Selection strokes retain their original
+/// propagation. Never interpret radius bits on ordinary or refine strokes.
+#[inline]
+pub fn carries_correction(mode: f64, radius: f64) -> bool {
+    mode == KEEPS_NEAR
+        || ([SELECTION_BRUSH, QUICK_SELECTION].contains(&mode)
+            && radius.to_bits() & TAG_MASK == TRACKING_TAG)
+}
 
 /// Consecutive segments preserve pen order and the source time of each seed.
 /// Layout: layer time in flicks, signed brush radius, start.xy, end.xy.
@@ -178,6 +205,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn signed_radii_keep_the_legacy_gpu_width_and_only_new_strokes_are_tagged() {
+        let check = |radius: f64| {
+            assert_eq!(stroke_radius(KEEPS_NEAR, radius), radius);
+            for mode in [SELECTION_BRUSH, QUICK_SELECTION] {
+                assert!(!carries_correction(mode, radius));
+                let tagged = stroke_radius(mode, radius);
+                assert!(carries_correction(mode, tagged));
+                assert_eq!(tagged as f32, radius as f32);
+                assert_eq!(stroke_radius(mode, tagged), tagged);
+                assert!(!carries_correction(0., tagged));
+            }
+        };
+        let mut state = 1_u64;
+        for _ in 0..10_000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let exponent = 1022 + state % 12;
+            let radius = f64::from_bits((exponent << 52) | (state >> 12));
+            check(radius);
+            check(-radius);
+        }
+        for radius in [0.5, 10.5, 1. + f64::from(f32::EPSILON) / 2.] {
+            check(radius);
+            check(-radius);
+        }
+    }
+
+    #[test]
     fn one_more_stroke_on_the_base_frame_renews_the_selection() {
         let base = |modes: &[f64], times: &[i64]| {
             let mut data = Vec::new();
@@ -193,7 +249,7 @@ mod tests {
         // brush and Quick Selection are as ever.
         assert!(base(&[0., KEEPS_NEAR], &[5, 7]));
         assert!(!base(&[], &[]));
-        for mode in [1., 2., KEEPS_MANUAL, KEEPS_QUICK] {
+        for mode in [SELECTION_BRUSH, QUICK_SELECTION] {
             assert!(!base(&[mode], &[5]));
             assert!(base(&[0., mode], &[5, 5]));
         }

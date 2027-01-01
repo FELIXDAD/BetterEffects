@@ -12,7 +12,9 @@ use std::{
 use bae_gpu::{GpuContext, wgpu};
 use bae_model::{PrimPath, Time, Value};
 use bae_render::{EffectParams, GpuImage, RenderPurpose};
-use bae_vision::{KEEPS_MANUAL, KEEPS_NEAR, KEEPS_QUICK, SEGMENT_LEN, STROKES, Span, segments};
+use bae_vision::{
+    KEEPS_NEAR, QUICK_SELECTION, SEGMENT_LEN, SELECTION_BRUSH, STROKES, Span, segments,
+};
 use parking_lot::Mutex;
 use rustc_hash::FxHasher;
 
@@ -89,7 +91,7 @@ impl<'a> Route<'a> {
             .chunk_by(|a, b| a.0[0] == b.0[0])
             .map(|group| {
                 for (s, mode, edge) in group {
-                    persistent |= [KEEPS_NEAR, KEEPS_QUICK, KEEPS_MANUAL].contains(mode);
+                    persistent |= bae_vision::carries_correction(*mode, s[1]);
                     s.map(f64::to_bits).hash(&mut h);
                     (mode.to_bits(), edge).hash(&mut h);
                 }
@@ -166,7 +168,7 @@ impl<'a> Route<'a> {
         for g in &self.groups[before..self.reach(t)] {
             for (s, mode, edge) in &g.strokes {
                 let adds = s[1] > 0.;
-                let manual = *mode == 1. || *mode == KEEPS_MANUAL;
+                let manual = *mode == SELECTION_BRUSH;
                 let mark = match (*edge, manual, adds) {
                     (true, _, true) => Mark::Refined,
                     (true, _, false) => Mark::Smoothed,
@@ -179,7 +181,7 @@ impl<'a> Route<'a> {
                     ends: [s[2], s[3], s[4], s[5]].map(|v| (v / grid) as f32),
                     radius: (s[1].abs() / grid) as f32,
                     mark,
-                    quick: *mode == 2. || *mode == KEEPS_QUICK,
+                    quick: *mode == QUICK_SELECTION,
                     near: *mode == KEEPS_NEAR,
                 });
             }
@@ -626,18 +628,20 @@ mod tests {
     fn new_corrections_leave_earlier_frames_and_the_other_arrow_unchanged() {
         use bae_vision::{STROKE_MODES, append_stroke};
         let at = |i: i64| Time(i * 100);
-        let mut strokes = Vec::new();
-        for (frame, radius) in [(0, 3.), (3, -2.), (5, 1.)] {
-            append_stroke(&mut strokes, at(frame), radius, &[[50., 50.]]);
-        }
-        let instance = |mode| bae_render::RenderEffect {
-            path: PrimPath::new("/comps/main/layers/a/effects/roto").unwrap(),
-            effect: bae_vision::ROTO.to_owned(),
-            enabled: true,
-            params: vec![
-                (STROKES, Value::FloatList(strokes.clone())),
-                (STROKE_MODES, Value::FloatList(vec![0., mode, 1.])),
-            ],
+        let instance = |mode, eraser| {
+            let mut strokes = Vec::new();
+            for (frame, radius) in [(0, 3.), (3, eraser), (5, 1.)] {
+                append_stroke(&mut strokes, at(frame), radius, &[[50., 50.]]);
+            }
+            bae_render::RenderEffect {
+                path: PrimPath::new("/comps/main/layers/a/effects/roto").unwrap(),
+                effect: bae_vision::ROTO.to_owned(),
+                enabled: true,
+                params: vec![
+                    (STROKES, Value::FloatList(strokes)),
+                    (STROKE_MODES, Value::FloatList(vec![0., mode, 1.])),
+                ],
+            }
         };
         let route = |effect: &bae_render::RenderEffect, base, end| {
             let p = EffectParams {
@@ -659,14 +663,18 @@ mod tests {
         };
         for (legacy, current, mark, quick) in [
             (0., KEEPS_NEAR, Mark::Background, false),
-            (1., KEEPS_MANUAL, Mark::Erased, false),
-            (2., KEEPS_QUICK, Mark::Background, true),
+            (1., SELECTION_BRUSH, Mark::Erased, false),
+            (2., QUICK_SELECTION, Mark::Background, true),
         ] {
-            let (old, new) = (instance(legacy), instance(current));
+            let old = instance(legacy, -2.);
+            let new = instance(current, bae_vision::stroke_radius(current, -2.));
             let before = route(&old, 0, 9);
             assert!(before.iter().all(|(_, retention, _)| *retention == 0));
             let forward = route(&new, 0, 9);
             assert_eq!(before[..3], forward[..3]);
+            if legacy == current {
+                assert_eq!(before[3].2, forward[3].2);
+            }
             for cut in [&before[3], &forward[3]] {
                 let s = &cut.2[0];
                 assert_eq!((s.mark, s.quick), (mark, quick));

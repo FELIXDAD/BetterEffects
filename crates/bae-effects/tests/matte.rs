@@ -1042,7 +1042,7 @@ fn roto_carries_ordinary_corrections_along_both_arrows_until_replaced_or_hidden(
 /// as the cut travels with the subject, and leave the neighbouring ink.
 #[test]
 fn roto_manual_cut_keeps_both_half_pixel_edges_on_an_ordinary_selection() {
-    use bae_vision::{KEEPS_MANUAL, KEEPS_NEAR, append_stroke};
+    use bae_vision::{KEEPS_NEAR, SELECTION_BRUSH, append_stroke, stroke_radius};
     let Some(mut renderer) = renderer() else {
         return;
     };
@@ -1050,7 +1050,8 @@ fn roto_manual_cut_keeps_both_half_pixel_edges_on_an_ordinary_selection() {
     let step = bae_model::FrameRate::FPS_30.frame_duration().0;
     let mut strokes = Vec::new();
     append_stroke(&mut strokes, Time::ZERO, 9., &[[56., 32.], [56., 82.]]);
-    append_stroke(&mut strokes, Time(step), -6.5, &[[57., 34.], [57., 79.]]);
+    let eraser = stroke_radius(SELECTION_BRUSH, -6.5);
+    append_stroke(&mut strokes, Time(step), eraser, &[[57., 34.], [57., 79.]]);
     let scene = |t: Time| {
         let dx = (t.0 / step) as u32;
         let block = |x, y, w, h, v: f32| ([x + dx, y], [w, h], [v / 255.; 3]);
@@ -1061,7 +1062,7 @@ fn roto_manual_cut_keeps_both_half_pixel_edges_on_an_ordinary_selection() {
             block(24, 15, 86, 82, 150.),
             ([0, 0], SIZE, [65. / 255.; 3]),
         ];
-        let modes = vec![KEEPS_NEAR, KEEPS_NEAR, KEEPS_MANUAL, KEEPS_MANUAL];
+        let modes = vec![KEEPS_NEAR, KEEPS_NEAR, SELECTION_BRUSH, SELECTION_BRUSH];
         blocks_with_strokes(SIZE, &blocks, [strokes.clone(), modes], t)
     };
     for f in [0, 1, 2, 4] {
@@ -1129,18 +1130,19 @@ fn roto_uses_the_source_colour_between_cells_on_thin_edges() {
 /// bar outside it. Both textured patches travel one pixel per frame.
 #[test]
 fn roto_quick_and_exact_corrections_travel_with_their_patches() {
-    use bae_vision::{KEEPS_MANUAL, KEEPS_QUICK, append_stroke};
+    use bae_vision::{QUICK_SELECTION, SELECTION_BRUSH, append_stroke, stroke_radius};
     let Some(mut renderer) = renderer() else {
         return;
     };
     const SIZE: [u32; 2] = [192, 112];
     let step = bae_model::FrameRate::FPS_30.frame_duration().0;
     let at = |i: i64| Time(i * step);
-    let mut strokes = Vec::new();
-    append_stroke(&mut strokes, at(0), 16., &[[51., 35.], [51., 74.]]);
-    append_stroke(&mut strokes, at(1), -4., &[[52., 40.], [52., 72.]]);
-    append_stroke(&mut strokes, at(1), 4., &[[111., 40.], [111., 72.]]);
-    for mode in [KEEPS_QUICK, KEEPS_MANUAL] {
+    for mode in [QUICK_SELECTION, SELECTION_BRUSH] {
+        let mut strokes = Vec::new();
+        let radius = |r| stroke_radius(mode, r);
+        append_stroke(&mut strokes, at(0), radius(16.), &[[51., 35.], [51., 74.]]);
+        append_stroke(&mut strokes, at(1), radius(-4.), &[[52., 40.], [52., 72.]]);
+        append_stroke(&mut strokes, at(1), radius(4.), &[[111., 40.], [111., 72.]]);
         let scene = |t: Time| {
             let dx = (t.0 / step) as u32;
             let block = |x, y, w, h, grey: f32| ([x + dx, y], [w, h], [grey / 255.; 3]);

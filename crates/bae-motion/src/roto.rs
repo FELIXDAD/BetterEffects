@@ -132,19 +132,19 @@ impl Command for Stroke {
             ranges.cold_sort_by_key(|s| s.start);
             set(tx, &path, &param_attr(SPAN), span_value(&ranges))?;
         }
+        let mut radius = if p.background { -p.radius } else { p.radius };
         if !p.refine {
+            let mode = if p.manual {
+                bae_vision::SELECTION_BRUSH
+            } else if p.quick {
+                bae_vision::QUICK_SELECTION
+            } else {
+                bae_vision::KEEPS_NEAR
+            };
+            radius = bae_vision::stroke_radius(mode, radius);
             let n = data.len() / bae_vision::SEGMENT_LEN;
             modes.resize(n, 0.);
-            modes.resize(
-                n + p.points.len(),
-                if p.manual {
-                    bae_vision::KEEPS_MANUAL
-                } else if p.quick {
-                    bae_vision::KEEPS_QUICK
-                } else {
-                    bae_vision::KEEPS_NEAR
-                },
-            );
+            modes.resize(n + p.points.len(), mode);
             set(
                 tx,
                 &path,
@@ -152,12 +152,7 @@ impl Command for Stroke {
                 Value::FloatList(modes),
             )?;
         }
-        bae_vision::append_stroke(
-            &mut data,
-            p.time,
-            if p.background { -p.radius } else { p.radius },
-            &p.points,
-        );
+        bae_vision::append_stroke(&mut data, p.time, radius, &p.points);
         set(tx, &path, &attr, Value::FloatList(data))?;
         // AE 26's undo strings (BEE LStr/0795, 0796); a Refine Edge stroke
         // has none of its own there.

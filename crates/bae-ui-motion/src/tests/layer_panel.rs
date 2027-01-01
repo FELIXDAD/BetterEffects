@@ -766,8 +766,14 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     assert_eq!(b[1].start, t(8));
     assert_eq!(b[1].base, t(10));
     assert!(!b[1].reaches(t(4), t(8)));
+    let segments = |stage: &Stage| {
+        let prim = stage.prim(&fx).unwrap();
+        bae_vision::segments(prim.value(&param_attr(STROKES))).to_vec()
+    };
+    let before = segments(&h.stage);
     h.run("roto.span", json!({"effect":fx,"base":t(4)}));
     assert_eq!(read(&h.stage), b[1..]);
+    assert_eq!(segments(&h.stage), before[2..]);
     h.stage.undo(&h.author).unwrap();
     assert_eq!(read(&h.stage), b);
     let mut split = stroke(3);
@@ -775,11 +781,7 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     h.run("roto.stroke", split);
     assert_eq!(read(&h.stage).len(), 3);
     h.stage.undo(&h.author).unwrap();
-    let segments = |stage: &Stage| {
-        let prim = stage.prim(&fx).unwrap();
-        bae_vision::segments(prim.value(&param_attr(STROKES))).to_vec()
-    };
-    let before = segments(&h.stage);
+    assert_eq!(segments(&h.stage), before);
     let correction = json!({
         "layer":layer, "time":t(5), "points":[[81.,39.],[82.,44.]],
         "radius":3., "background":true
@@ -810,14 +812,12 @@ fn roto_spans_roundtrip_with_undo_and_frozen_strokes_stay_locked() {
     let prim = h.stage.prim(&fx).unwrap();
     assert_eq!(
         prim.value(&param_attr(STROKE_MODES)),
-        Some(&Value::FloatList(vec![
-            bae_vision::KEEPS_NEAR,
-            bae_vision::KEEPS_MANUAL,
-            bae_vision::KEEPS_QUICK,
-            bae_vision::KEEPS_NEAR,
-            bae_vision::KEEPS_NEAR,
-        ]))
+        Some(&Value::FloatList(vec![3., 1., 2., 3., 3.]))
     );
+    for (mode, segment) in [1., 2.].into_iter().zip(&corrected[1..3]) {
+        assert!(bae_vision::carries_correction(mode, segment[1]));
+        assert_eq!(segment[1] as f32, 4.);
+    }
     assert!(
         prim.value(&param_attr(FROZEN))
             .and_then(Value::as_prim_ref)
