@@ -437,7 +437,7 @@ pub struct SettingsDialog {
     /// Width of the current group's label column (0: labels stand before
     /// their fields).
     column: f32,
-    /// Labels longer than half the page have their own line.
+    /// Labels wider than 40% of the page have their own line.
     above: Vec<&'static str>,
     choice: f32,
     /// The same for the second fields of its rows of two.
@@ -907,7 +907,7 @@ impl SettingsDialog {
                     } else {
                         continue;
                     };
-                    if width > ui.available_width() * 0.5 {
+                    if width > ui.available_width() * 0.4 {
                         self.above.push(label);
                     } else {
                         self.column = self.column.max(inset + width);
@@ -1337,6 +1337,7 @@ impl SettingsDialog {
                 let digits = if v.fract() == 0. { 0 } else { 2 };
                 let r = ui.add(
                     widgets::HotNumber::new(&mut v)
+                        .flush_left()
                         .decimals(digits)
                         .range(min as f64..=max as f64)
                         .label(a11y_name(p))
@@ -1352,6 +1353,7 @@ impl SettingsDialog {
                 let mut v = draft.float(p.key);
                 let r = ui.add(
                     widgets::HotNumber::new(&mut v)
+                        .flush_left()
                         .range(min..=max)
                         .decimals(decimals as usize)
                         .label(a11y_name(p))
