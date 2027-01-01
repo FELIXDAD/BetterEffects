@@ -210,6 +210,60 @@ fn truncated_aiff() {
     short_pcm("aiff");
 }
 
+fn write_flac(file: &Path, total: u64) {
+    use symphonia::core::checksum::{Crc8Ccitt, Crc16Ansi};
+    use symphonia::core::io::Monitor;
+
+    // STREAMINFO: 48 kHz mono, 16 bits, fixed 192-sample blocks and a short tail.
+    let mut bytes = b"fLaC\x80\0\0\x22".to_vec();
+    bytes.extend([0, 192, 0, 192, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(((u64::from(RATE) << 44) | (15 << 36) | total).to_be_bytes());
+    bytes.extend([0; 16]);
+    for (number, samples) in [(0, 192), (1, 192), (2, 73)] {
+        let mut frame = vec![0xff, 0xf8, 0x6a, 0x08, number, samples - 1];
+        let mut header = Crc8Ccitt::new(0);
+        header.process_buf_bytes(&frame);
+        frame.extend([header.crc(), 0, 0x20, 0]); // Constant 0.25.
+        let mut crc = Crc16Ansi::new(0);
+        crc.process_buf_bytes(&frame);
+        bytes.extend(frame);
+        bytes.extend(crc.crc().to_be_bytes());
+    }
+    std::fs::write(file, bytes).unwrap();
+}
+
+#[test]
+fn flac_without_a_sample_count_includes_the_short_last_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stream.flac");
+    write_flac(&file, 0);
+    let mut source = FileAudio::open(&file).unwrap();
+    assert_eq!(source.info().frame_count, Some(457));
+    assert_eq!(audio::probe(&file)[0], *source.info());
+    assert_eq!(source.read(3 * u64::from(RATE), 1).unwrap().frames(), 0);
+    assert_eq!(source.read(0, 512).unwrap().samples, [0.25; 457]);
+}
+
+#[test]
+fn rewinding_a_short_flac_reads_past_the_first_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("rewind.flac");
+    write_flac(&file, 457);
+    let mut source = FileAudio::open(&file).unwrap();
+    assert_eq!(source.read(384, 73).unwrap().frames(), 73);
+    assert_eq!(source.read(0, 457).unwrap().samples, [0.25; 457]);
+}
+
+#[test]
+fn truncated_flac_keeps_complete_blocks_and_mixes_silence_after_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("short.flac");
+    write_flac(&file, 4 * u64::from(RATE));
+    let mut source = FileAudio::open(&file).unwrap();
+    assert_eq!(source.read(3 * u64::from(RATE), 1).unwrap().frames(), 0);
+    check_short_mix(&file, &[0.25; 2 * 457]);
+}
+
 #[test]
 fn truncated_mp3() {
     let dir = tempfile::tempdir().unwrap();

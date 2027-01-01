@@ -207,7 +207,7 @@ pub fn file_info(path: &std::path::Path) -> Option<crate::MediaInfo> {
 }
 
 /// Audio streams of a file (empty when it has none or the container is not
-/// supported). Reads headers only.
+/// supported). Reads headers and, for streams without a length, packet durations.
 pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
     let Ok(format) = open_format(path) else {
         return Vec::new();
@@ -234,26 +234,77 @@ pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
         .collect()
 }
 
-/// The sample frames of an MP3 file that does not say how long it is. The demuxer guesses
-/// from its first packets then, which is far off when the bit rate varies. Counted once for
-/// each file.
+/// Find the length once for streams without one. FLAC permits an unknown
+/// sample count in STREAMINFO. For MP3 the demuxer's guess from the first
+/// packets can be far off when the bit rate varies.
 fn counted(path: &std::path::Path, info: &AudioInfo) -> Option<u64> {
     static KNOWN: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
-    if info.codec != "mp3" || says_its_length(path)? {
-        return None;
+    match info.codec.as_str() {
+        "flac" if info.frame_count.is_none() => {}
+        "mp3" if !says_its_length(path)? => {}
+        _ => return None,
     }
     let id = crate::source_id_for(path);
     if let Some(&known) = KNOWN.lock().get(&id) {
         return Some(known);
     }
     let mut format = open_format(path).ok()?;
+    if info.codec == "flac" {
+        // A movie may have other tracks on different clocks.
+        if format.format_info().short_name != "flac" {
+            return None;
+        }
+        if let Some(length) = flac_end(format) {
+            return Some(*KNOWN.lock().entry(id).or_insert(length));
+        }
+        // Unusually large blocks can leave no complete packet in the tail.
+        format = open_format(path).ok()?;
+    }
     let time_base = format.tracks().first()?.time_base;
     let mut length = 0;
-    while let Ok(Some(packet)) = format.next_packet() {
-        length += packet.dur.get() as i64;
+    loop {
+        match format.next_packet() {
+            Ok(Some(packet)) => length += packet.dur.get() as i64,
+            // Don't cache a partial scan on an I/O failure. MP3 may end
+            // with a truncated packet after the last complete one.
+            Err(_) if info.codec == "flac" => return None,
+            _ => break,
+        }
     }
     let length = frames_from_ts(length, time_base, info.sample_rate) as u64;
     (length > 0).then(|| *KNOWN.lock().entry(id).or_insert(length))
+}
+
+/// FLAC packet timestamps are absolute sample offsets. Give the same reader
+/// STREAMINFO and a bounded tail, starting no earlier than the first audio
+/// frame. It resynchronizes and checks the frame CRCs without decoding PCM.
+fn flac_end(format: Box<dyn FormatReader>) -> Option<u64> {
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::default::formats::FlacReader;
+
+    let params = format.tracks().first()?.codec_params.as_ref()?.audio()?;
+    let info: &[u8; 34] = params.extra_data.as_deref()?.try_into().ok()?;
+    // STREAMINFO's 24-bit maximum frame size may be zero (unknown).
+    // Allow two frames for multichannel audio, but bound untrusted sizes.
+    let max_frame = u32::from_be_bytes([0, info[7], info[8], info[9]]);
+    let limit = (2 * u64::from(max_frame)).clamp(64 * 1024, 1024 * 1024);
+    let mut bytes = b"fLaC\x80\0\0\x22".to_vec(); // STREAMINFO is the only metadata block.
+    bytes.extend_from_slice(info);
+    let mut input = format.into_inner();
+    let first = input.stream_position().ok()?;
+    let end = input.seek(SeekFrom::End(0)).ok()?;
+    let tail = end.checked_sub(first)?.min(limit);
+    input.seek(SeekFrom::Start(end - tail)).ok()?;
+    let header = bytes.len();
+    bytes.resize(header + tail as usize, 0);
+    input.read_exact(&mut bytes[header..]).ok()?;
+    let input = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    let mut reader = FlacReader::try_new(input, Default::default()).ok()?;
+    let mut length = None;
+    while let Some(packet) = reader.next_packet().ok()? {
+        length = Some(u64::try_from(packet.pts.get()).ok()? + packet.dur.get());
+    }
+    length
 }
 
 /// Whether the first frame of an MP3 file is one that has the length (Xing, Info, VBRI).
@@ -721,10 +772,10 @@ impl NativeAudio {
             },
         ) {
             Ok(seeked) => seeked,
-            // Accurate MP3 seeks scan frames. Inside the declared duration
-            // a missing frame header gives OutOfRange, a partial body EOF.
+            // Inside the declared duration a missing frame header gives
+            // OutOfRange, a partial body EOF.
             Err(e)
-                if self.format.format_info().short_name == "mp3"
+                if matches!(self.format.format_info().short_name, "mp3" | "flac")
                     && self.info.frame_count.is_some_and(|n| wanted < n)
                     && (matches!(e, Error::SeekError(SeekErrorKind::OutOfRange))
                         || unexpected_eof(&e)) =>
@@ -736,9 +787,15 @@ impl NativeAudio {
             }
             Err(e) => return Err(MediaError::decode(&self.path, e)),
         };
+        let sought = seeked.actual_ts.get();
+        // On an exact rewind to the first FLAC block, Symphonia can retain
+        // the previous block number and reject the following headers as
+        // out of order. Reset the packet reader as well as the decoder.
+        if sought == 0 && wanted < self.start && self.format.format_info().short_name == "flac" {
+            self.format = open_format(&self.path)?;
+        }
         self.decoder.reset();
         self.window.clear();
-        let sought = seeked.actual_ts.get();
         self.start = match wanted < self.delay {
             true => wanted,
             false => self
@@ -765,7 +822,7 @@ impl NativeAudio {
         if !self.warned_short
             && matches!(
                 self.format.format_info().short_name,
-                "wave" | "aiff" | "mp3"
+                "wave" | "aiff" | "mp3" | "flac"
             )
             && self.info.frame_count.is_some_and(|n| self.window_end() < n)
         {
@@ -791,7 +848,10 @@ impl NativeAudio {
                 }
                 Err(e)
                     if unexpected_eof(&e)
-                        && matches!(self.format.format_info().short_name, "wave" | "aiff") =>
+                        && matches!(
+                            self.format.format_info().short_name,
+                            "wave" | "aiff" | "flac"
+                        ) =>
                 {
                     self.finish_stream();
                     return Ok(());
