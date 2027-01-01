@@ -5535,6 +5535,12 @@ pub(crate) fn check_direct_callbacks() {
     handed.smart_cb.check_tail();
 }
 
+// The old utility entry has no published prototype anymore. Never infer
+// arguments or write to a guessed output. Modern samplers use the suite.
+extern "C" fn unavailable_batch_callback() -> ae::PF_Err {
+    crate::aegp::missing_called("in_data.utils.get_batch_func_is_deprecated", &[0; 8])
+}
+
 fn util_callbacks() -> ae::_PF_UtilCallbacks {
     // SAFETY: an all-null callback table is a valid value; every slot is
     // filled in below.
@@ -5542,6 +5548,7 @@ fn util_callbacks() -> ae::_PF_UtilCallbacks {
     u.begin_sampling = Some(sampling_bracket);
     u.subpixel_sample = Some(subpixel_sample8);
     u.area_sample = Some(area_sample8);
+    u.get_batch_func_is_deprecated = unavailable_batch_callback as *mut c_void;
     u.end_sampling = Some(sampling_bracket);
     u.composite_rect = Some(composite_rect);
     u.blend = Some(blend);
@@ -8671,6 +8678,10 @@ pub(crate) mod tests {
                 .unwrap();
             assert_eq!(SEEN.lock().unwrap().take(), Some(Vec::new()));
         }
+        assert_eq!(
+            unavailable_batch_callback(),
+            ae::PF_Err_INVALID_CALLBACK as ae::PF_Err
+        );
         module.forget(instance);
     }
 
