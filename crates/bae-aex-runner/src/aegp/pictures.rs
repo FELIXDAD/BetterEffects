@@ -446,7 +446,7 @@ pub(super) unsafe extern "C" fn render(
     let time = f64::from(asked.time.value) / f64::from(asked.time.scale.max(1));
     let every = factor(asked.down);
     // Rendering this comp through the script would wait for the same editor.
-    // Take the input just before its effect, then use the normal crop and receipt.
+    // Use the editor channel for an item render and the normal crop and receipt.
     // SAFETY: the plug-in is in a callback and no call or frame is borrowed.
     let editor = unsafe { crate::host::running() }
         .filter(|c| {
@@ -461,7 +461,11 @@ pub(super) unsafe extern "C" fn render(
             time: asked.time.value,
             scale: asked.time.scale,
         };
-        let Some((size, bytes)) = editor.pixels(at, every.max(1) as u32) else {
+        let view = bae_aex_host::ipc::ItemView {
+            draft: asked.quality == ae::AEGP_ItemQuality_DRAFT as ae::AEGP_ItemQuality,
+            guides: asked.guides != 0,
+        };
+        let Some((size, bytes)) = editor.preview(at, every.max(1) as u32, Some(view)) else {
             return bad();
         };
         Drawn::editor(size, bytes)
