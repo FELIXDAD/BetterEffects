@@ -2974,6 +2974,73 @@ mod tests {
         assert_eq!(std::fs::read(file).unwrap(), b"external");
     }
 
+    #[test]
+    fn in_place_rewrite_skipping_a_parameter_names_the_exact_backup() {
+        use bae_model::{AuthorId, CommandRegistry, Value};
+        use serde_json::json;
+
+        // Before AE 15 the file cannot be patched, even with fitted settings.
+        let fixture = include_bytes!("../../bae-interop-ae/tests/aep/ae18.aep.gz");
+        let mut original = Vec::new();
+        let mut packed = flate2::read::GzDecoder::new(&fixture[..]);
+        std::io::Read::read_to_end(&mut packed, &mut original).unwrap();
+        let head = original.windows(4).position(|w| w == b"head").unwrap() + 8;
+        original[head..head + 8].copy_from_slice(&[0, 0x58, 0, 1, 0x07, 0x30, 0x06, 0x01]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Original.aep");
+        std::fs::write(&path, &original).unwrap();
+        let defs = |m: &str| bae_effects::get(m).map(|d| d.registered_def());
+        let (mut opened, (source, _)) = load_ae(&path, &defs).unwrap();
+        let stage = &mut opened.project.stage;
+        let comp = bae_motion::query::comps(stage)[0].clone();
+        let sliders = std::sync::Arc::new(bae_app::Registry::new());
+        let name = "ADBE Slider Control";
+        sliders
+            .register(
+                bae_app::Owner::plugin("test"),
+                "slider",
+                defs(name).unwrap(),
+            )
+            .unwrap();
+        let mut commands = CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut commands);
+        bae_motion::effect::register_effect_commands(&mut commands, sliders);
+        let mut run = |cmd: &str, data| {
+            commands
+                .execute(stage, &AuthorId::system(), cmd, data)
+                .unwrap()
+                .output
+        };
+        let layer = run("layer.create", json!({"comp":comp,"kind":"solid"}))["path"].clone();
+        let effect =
+            run("effect.apply", json!({"layers":[layer],"match_name":name}))["effects"][0].clone();
+        run(
+            "attr.set",
+            json!({"path":effect,"attr":"param:10158087","value":Value::Float(42.)}),
+        );
+
+        let (_, notes) = write_aep_with(
+            Saving::of(&opened.project, None),
+            Some(&source),
+            false,
+            &path,
+            defs,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(notes.iter().any(|n| n.contains("10158087")), "{notes:?}");
+        let backup = std::fs::read_dir(dir.path().join(tr("BAE Backups")))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|file| file.extension().is_some_and(|s| s == "aep"))
+            .expect("original AEP");
+        assert_eq!(std::fs::read(&backup).unwrap(), original);
+        let relative = backup.strip_prefix(dir.path()).unwrap().to_str().unwrap();
+        assert!(notes.iter().any(|n| n.contains(relative)), "{notes:?}");
+        let (_, (saved, _)) = load_ae(&path, &defs).unwrap();
+        assert!(saved.converted().is_none());
+    }
+
     /// Changes that cannot be put into the AE file: the project is written
     /// anew, and the user is told which file has what BAE does not know of
     /// the old one.
