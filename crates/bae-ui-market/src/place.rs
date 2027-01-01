@@ -11,6 +11,18 @@ use crate::panel::name_of;
 /// The panel of effects and presets.
 const EFFECTS: &str = "effects";
 
+/// Keep the usual actions for mixed packages, including tools with an optional panel.
+#[cfg(target_os = "linux")]
+pub(crate) fn panels_only(listing: &bae_market::Listing) -> bool {
+    if listing.shelves.is_empty() {
+        return listing.kind.id() == "ae-extension";
+    }
+    listing
+        .shelves
+        .iter()
+        .all(|shelf| matches!(shelf.kind(), "panel" | "ae-extension"))
+}
+
 /// One thing a plug-in has in it.
 pub(crate) struct Place {
     /// What it is called there.

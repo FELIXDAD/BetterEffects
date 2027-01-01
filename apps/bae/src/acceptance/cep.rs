@@ -8,9 +8,12 @@ use super::*;
 use egui_kittest::kittest::Queryable as _;
 
 fn check_webview_notice(h: &Ui) {
-    let message =
-        bae_ui::tr("This panel needs a WebView, which BAE for Linux does not support yet.");
-    assert!(h.query_by_label(message).is_some());
+    let message = "Extension panels are not yet supported on Linux.";
+    assert_eq!(
+        bae_ui::i18n::translation(message),
+        Some("Linux 版暂不支持扩展面板")
+    );
+    assert!(h.query_by_label(bae_ui::tr(message)).is_some());
 }
 
 /// A signed AE extension with a panel, in `<home>/data/CEP/extensions`.

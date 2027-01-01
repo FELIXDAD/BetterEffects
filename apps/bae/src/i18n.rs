@@ -471,11 +471,6 @@ const ZH: &[(&str, &str)] = &[
         "Chinese fonts are missing. Install Noto Sans CJK (Ubuntu: fonts-noto-cjk) and restart BAE.",
         "缺少中文字体，请安装 Noto Sans CJK（Ubuntu 上为 fonts-noto-cjk）后重启 BAE。",
     ),
-    #[cfg(target_os = "linux")]
-    (
-        "This panel needs a WebView, which BAE for Linux does not support yet.",
-        "此面板需要 WebView，Linux 版 BAE 暂不支持。",
-    ),
     ("Checking the extension’s signature…", "正在检查扩展的签名…"),
     (
         "This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.",
