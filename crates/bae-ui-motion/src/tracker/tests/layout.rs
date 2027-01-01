@@ -83,7 +83,13 @@ fn check_layout(lang: bae_ui::Lang) {
             // Resize in both directions. The scrollbar may come and go,
             // but no control should disappear or change rows, even for one frame.
             let mut rows = None;
-            for width in [35.0, 174.0, 245.0, 520.0, 245.0, 174.0, 35.0] {
+            let minimum = std::cell::Cell::new(0.0);
+            for step in [35, 174, -1, 0, 1, 245, 520, 245, 1, 0, -1, 174, 35] {
+                let width = if step <= 1 {
+                    minimum.get() + step as f32
+                } else {
+                    step as f32
+                };
                 let mut raw = egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 420.0))),
                     ..Default::default()
@@ -104,6 +110,7 @@ fn check_layout(lang: bae_ui::Lang) {
                             &mut requests,
                         );
                         panel.ui(ui, &mut cx);
+                        minimum.set(panel.tab(&cx).min_size.x);
                         if width == 174.0 {
                             assert_eq!(
                                 panel.tab(&cx).min_size.x <= width,
@@ -135,9 +142,11 @@ fn check_layout(lang: bae_ui::Lang) {
                 if width == 174.0 {
                     assert_eq!(scrolling, lang == bae_ui::Lang::En, "{lang:?} at {scale}x");
                 }
-                if width == 245.0 || width == 520.0 {
-                    assert!(!scrolling);
-                }
+                assert_eq!(
+                    scrolling,
+                    width < minimum.get(),
+                    "{lang:?} at {width}pt, {scale}x"
+                );
                 let source = field("Motion Source:", Role::ComboBox).bounds().unwrap();
                 for label in ["Current Track:", "Track Type:"] {
                     let control = field(label, Role::ComboBox);
@@ -197,7 +206,7 @@ fn check_layout(lang: bae_ui::Lang) {
                 }
                 for shape in out.shapes {
                     if let egui::Shape::Text(t) = shape.shape {
-                        if width < 245.0
+                        if width < 520.0
                             && [
                                 source,
                                 field("Current Track:", Role::ComboBox).bounds().unwrap(),
