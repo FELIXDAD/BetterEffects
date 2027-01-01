@@ -355,7 +355,7 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             refreshed: drawn::refreshed(),
         },
     };
-    own.step(ui, cx, asked, response.contains_pointer());
+    let _ = own.step(ui, cx, asked, response.contains_pointer());
     if (response.contains_pointer() || own.is_held())
         && let Some(icon) = own.icon()
     {
@@ -453,6 +453,29 @@ impl Own {
         }
     }
 
+    /// A handle is hit-tested approximately from its drawing. If the owner
+    /// declines the actual click, let the selection tool have the press once.
+    fn declined(&mut self, answer: &UiAnswer, now: f64) -> Option<Pos2> {
+        let (at, since, _) = self.clicked?;
+        if !self.keyed
+            || !matches!(self.waiting, Some((_, UiEventKind::Click)))
+            || answer.handled
+            || answer.drag
+            || answer.window
+            || answer.holds_picture
+            || now - since > 0.4
+        {
+            return None;
+        }
+        self.keyed = false;
+        self.held = false;
+        self.clicked = None;
+        self.step = None;
+        self.events
+            .retain(|e| !matches!(e.kind, UiEventKind::Drag { .. }));
+        Some(at)
+    }
+
     /// Takes the plug-in's answer, and tells it what the user does. `takes`: a
     /// press now is for it.
     pub(crate) fn step(
@@ -461,7 +484,8 @@ impl Own {
         cx: &mut PanelContext<'_>,
         asked: Asked<'_>,
         takes: bool,
-    ) {
+    ) -> Option<(Pos2, Modifiers)> {
+        let mut declined = None;
         let panel = panel_id(cx);
         if self.waiting.is_some() {
             screen_sample(ui, panel);
@@ -477,6 +501,15 @@ impl Own {
                     && !answer.handled
                 {
                     self.not_wanted(cx, key);
+                }
+                if asked.param == drawn::HANDLES
+                    && asked.enabled
+                    && !ui.input(|i| i.pointer.primary_pressed())
+                    && let Some(DialogAction::Event(click)) =
+                        self.asked.as_ref().map(|(_, r)| r.action)
+                    && let Some(at) = self.declined(&answer, now)
+                {
+                    declined = Some((at, click.modifiers));
                 }
                 self.answered(ui, &answer);
             }
@@ -555,7 +588,7 @@ impl Own {
             // Finish a pending gesture even when the row has scrolled out.
             // Never schedule a key, idle event or repaint just for a hidden row.
             if !asked.visible && next.is_none() {
-                return;
+                return declined;
             }
             // (What the user pressed comes before a drawing that is due.)
             let next = next.or_else(|| self.next_key(now, event));
@@ -589,6 +622,7 @@ impl Own {
             // (It may ask for a colour meanwhile.)
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
+        declined
     }
 
     /// Draws it at `origin`. `over`: how the panel shows the composition now;
@@ -1379,6 +1413,41 @@ fn line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_declined_handle_press_reaches_the_selection_tool_once() {
+        let point = pos2(43., 29.);
+        let press = || Own {
+            keyed: true,
+            held: true,
+            clicked: Some((point, 1., 1)),
+            waiting: Some((1., UiEventKind::Click)),
+            ..Own::default()
+        };
+        let mut pending = press();
+        let reply = UiAnswer::default();
+        for accepted in [
+            UiAnswer {
+                handled: true,
+                ..UiAnswer::default()
+            },
+            UiAnswer {
+                window: true,
+                ..UiAnswer::default()
+            },
+            UiAnswer {
+                drag: true,
+                ..UiAnswer::default()
+            },
+        ] {
+            assert_eq!(pending.declined(&accepted, 1.05), None);
+            assert!(pending.is_held());
+        }
+        assert_eq!(pending.declined(&reply, 1.1), Some(point));
+        assert_eq!(pending.declined(&reply, 1.2), None);
+        assert!(!pending.is_held());
+        assert_eq!(press().declined(&reply, 2.), None);
+    }
 
     #[test]
     fn screen_area_averages_physical_pixels_and_clips_at_the_window() {
