@@ -15,6 +15,20 @@ use common::*;
 
 const PROJECT: &str = "film";
 
+#[cfg(not(feature = "standalone"))]
+#[test]
+fn desktop_keeps_sync_without_administrative_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start(config(dir.path()));
+    let addr = hub.local_addr();
+    for route in ["/healthz", "/v1/info", "/v1/status", "/v1/projects"] {
+        assert_eq!(http_get(addr, route, Some(WRITE)).status, 404);
+    }
+    let link = connect(addr, PROJECT, Some(WRITE)).expect("writer can still sync");
+    drop(link);
+    hub.shutdown();
+}
+
 #[test]
 fn clients_converge_and_the_hub_keeps_the_project() {
     let data = tempfile::tempdir().unwrap();

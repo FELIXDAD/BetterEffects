@@ -222,7 +222,7 @@ fn hub_client() {
 /// leave a hub running, holding its port and data directory: like a client,
 /// it exits when its stdin closes, and kills the hub first.
 ///
-/// Answers `listening addr=<address>` once the hub logged the address it got,
+/// Answers `listening addr=<address>` once the hub reports readiness,
 /// or, if the hub exited before that (the port or the data directory's lock
 /// still held), its log as `log <line>` answers and then `listening
 /// addr=none`. With `BAE_MP_HIDE_LISTENING` set it answers `running
@@ -231,11 +231,17 @@ fn hub_client() {
 /// the hub, no shutdown runs in it; answers `killed`).
 fn hub_guard() {
     let hide = std::env::var_os("BAE_MP_HIDE_LISTENING").is_some();
+    // The production log never contains an address. Choose the port in
+    // the test process and let Hub::start retry a bind race.
+    let mut addr: SocketAddr = env("BAE_MP_LISTEN").parse().unwrap();
+    if addr.port() == 0 {
+        addr = TcpListener::bind(addr).unwrap().local_addr().unwrap();
+    }
     let mut hub = Command::new(env!("CARGO_BIN_EXE_bae-hub"))
         .arg("serve")
         .arg("--data")
         .arg(env("BAE_MP_DATA"))
-        .args(["--listen", &env("BAE_MP_LISTEN"), "--log", "info"])
+        .args(["--listen", &addr.to_string(), "--log", "info"])
         .env("BAE_HUB_TOKEN", WRITE)
         .env_remove("BAE_HUB_CONFIG")
         .env_remove("BAE_HUB_READ_TOKEN")
@@ -252,10 +258,8 @@ fn hub_guard() {
         while matches!(stderr.read_until(b'\n', &mut buf), Ok(n) if n > 0) {
             let line = String::from_utf8_lossy(&buf).trim_end().to_owned();
             buf.clear();
-            if line.contains("listening")
-                && let Some(addr) = line.split("addr=").nth(1)
-            {
-                let addr = addr.split_whitespace().next().unwrap_or_default();
+            if line.contains("listening") {
+                assert!(!line.contains(&addr.to_string()) && !line.contains(WRITE));
                 let kind = if hide { "running" } else { "listening" };
                 reply(kind, &format!("addr={addr}"));
                 // Keep reading, or the hub would block on a full pipe.
@@ -293,8 +297,7 @@ struct Hub {
 }
 
 impl Hub {
-    /// Start a hub on `data` listening on `listen` (port 0: any free port; it
-    /// logs the address it got). Tries again while the port or the data
+    /// Start a hub on `data` listening on `listen` (port 0: any free port). Tries again while the port or the data
     /// directory's lock is still held: after a kill the OS releases them with
     /// the dead process (on Windows a moment later).
     fn start(data: &Path, listen: SocketAddr) -> Hub {

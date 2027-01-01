@@ -14,24 +14,33 @@ workspace = true
 [[bin]]
 name = "bae-hub"
 path = "src/main.rs"
+required-features = ["standalone"]
+
+[features]
+default = ["standalone"]
+# An embedded transport can serve fixed tokens without invite management.
+team = []
+standalone = ["team", "dep:anyhow", "dep:clap", "dep:libc", "dep:toml", "dep:tracing-subscriber"]
 
 [dependencies]
+# Reuse the text JSON parser already used by the desktop and sync.
+bae-model.workspace = true
 # `hub`: HubTransport, the WebSocket transport the clients use as well.
 bae-sync = { workspace = true, features = ["hub"] }
 serde.workspace = true
 serde_json.workspace = true
-toml.workspace = true
+toml = { workspace = true, optional = true }
 thiserror.workspace = true
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 tracing.workspace = true
-tracing-subscriber.workspace = true
-clap = { workspace = true, features = ["derive", "env"] }
+tracing-subscriber = { workspace = true, optional = true }
+clap = { workspace = true, optional = true, features = ["derive", "env"] }
 uuid.workspace = true
 blake3.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc.workspace = true
+libc = { workspace = true, optional = true }
 
 [dev-dependencies]
-bae-model.workspace = true
 tempfile.workspace = true
+tracing-subscriber.workspace = true
