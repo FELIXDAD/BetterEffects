@@ -79,7 +79,10 @@ impl SettingsDialog {
         // The page already scrolls vertically. Keep each thumbnail and its
         // hit target together, including the last row of installed skins.
         let gap = ui.spacing().item_spacing.x;
-        let available = ui.available_width();
+        // A long translated option above the group can expand its layout
+        // beyond the page clip. Preserve the group's 10 pt right inset.
+        let visible = ui.clip_rect().right() - ui.cursor().left() - 10.;
+        let available = ui.available_width().min(visible).max(16.);
         let columns = ((available + gap) / (102. + gap)).floor().clamp(1., 5.) as usize;
         let width = ((available + gap) / columns as f32 - gap).floor().min(122.);
         for (row, group) in skins.chunks(columns).enumerate() {
@@ -110,6 +113,7 @@ impl SettingsDialog {
         }
         let selected = skins[index].clone();
         ui.horizontal_wrapped(|ui| {
+            ui.set_max_width(available);
             if dialog::button(ui, tr("Duplicate as Custom Skin"), 0.0).clicked() {
                 self.duplicate_skin(&selected);
             }
