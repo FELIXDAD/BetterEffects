@@ -144,7 +144,7 @@ pub fn label_color(prefs: &Preferences, index: usize) -> Color32 {
 /// Applies the preferences the UI shell draws with: the skin and color theme
 /// (Appearance), label colors and names (Labels page). Call at startup and
 /// after OK. A label color left at AE's value is drawn in the skin's color
-/// for it (the Adobe skin: as measured on screen in AE, `theme::LABELS`); a
+/// for it (the Classic skin: as measured on screen in AE, `theme::LABELS`); a
 /// changed one is drawn as chosen.
 pub fn apply(prefs: &Preferences) {
     use bae_prefs::keys;
@@ -1197,7 +1197,7 @@ impl SettingsDialog {
             self.skin_control(ui);
             return;
         }
-        // Color Theme is the Adobe skin's (other skins have their own shades).
+        // Color Theme is the Classic skin's (other skins have their own shades).
         let adobe = p.key != bae_prefs::keys::COLOR_THEME
             || self.draft.str(bae_prefs::keys::SKIN) == crate::skin::ADOBE;
         let enabled = !p.unsupported && self.draft.enabled(p) && adobe;

@@ -388,7 +388,7 @@ pub fn with_skin_style<T>(style: SkinStyle, draw: impl FnOnce() -> T) -> T {
     draw()
 }
 
-/// Draws the UI in `skin` from the next frame on; `None` (or the Adobe
+/// Draws the UI in `skin` from the next frame on; `None` (or the Classic
 /// skin): AE's colors, with Color Theme.
 pub fn set_skin(skin: Option<crate::skin::Skin>) {
     let skin = skin.filter(|s| s.id != crate::skin::ADOBE);
@@ -418,7 +418,7 @@ pub fn set_skin(skin: Option<crate::skin::Skin>) {
     bind_style(style);
 }
 
-/// The skin in use; `None`: the Adobe skin.
+/// The skin in use; `None`: the Classic skin.
 pub fn active_skin() -> Option<std::sync::Arc<ActiveSkin>> {
     SKIN.read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -431,7 +431,7 @@ pub fn skin_generation() -> u64 {
 }
 
 /// Whether the UI is light (dark text on light panels): a light skin, or
-/// the Adobe skin's Light theme. The native title bar and menus follow.
+/// the Classic skin's Light theme. The native title bar and menus follow.
 pub fn is_light() -> bool {
     match active_skin() {
         Some(skin) => skin.skin.light,
@@ -546,7 +546,7 @@ pub fn set_appearance(a: Appearance) {
     APPEARANCE.store(a as u8, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The Color Theme in use: the Adobe skin's; with another skin the UI is
+/// The Color Theme in use: the Classic skin's; with another skin the UI is
 /// painted in Darkest's tokens and the skin recolors them, so Darkest.
 pub fn appearance() -> Appearance {
     if SKIN
@@ -639,7 +639,7 @@ fn map_gray(c: Color32, f: impl Fn(f32) -> f32) -> Color32 {
 /// Applies the skin, or the current [`Appearance`], and Accessibility Color
 /// Contrast to a tessellated frame. Only meshes drawn with egui's own texture
 /// (shapes and text) change; images, icons (tinted when drawn, `icons`) and
-/// the viewer are left alone. The Adobe skin's Darkest without accessible
+/// the viewer are left alone. The Classic skin's Darkest without accessible
 /// contrast (AE's default) is drawn as measured.
 pub fn apply_appearance(prims: &mut [egui::ClippedPrimitive]) {
     let skin = active_skin();

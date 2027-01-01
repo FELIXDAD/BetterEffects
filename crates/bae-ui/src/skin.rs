@@ -170,7 +170,7 @@ pub const CUSTOM_PREFIX: &str = "custom-";
 /// A skin: a preset or one the user made.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skin {
-    /// A preset's id (`bae`, `nord`, …) or `custom-<n>`.
+    /// A preset's id (`indigo-night`, `nord`, …) or `custom-<n>`.
     pub id: String,
     /// English name (a custom skin's only name).
     pub name: String,
@@ -231,7 +231,7 @@ pub fn hex(c: Color32) -> String {
 
 impl Skin {
     /// Reads a skin file (TOML). Colors it leaves out come from its `base`
-    /// preset, or BAE's own skin.
+    /// preset, or Indigo Night for an unversioned file.
     pub fn from_toml(id: &str, text: &str) -> Result<Skin, SkinError> {
         Self::read(id, text, false)
     }
@@ -247,7 +247,7 @@ impl Skin {
         let base = if builtin {
             None
         } else {
-            preset(&file.base).or_else(|| preset(LEGACY_BASE))
+            legacy_preset(&file.base)
         };
         Skin::from_file(id, file, base)
     }
@@ -297,7 +297,7 @@ impl Skin {
         }
         let file: SkinFile =
             serde_json::from_value(value.clone()).map_err(|e| SkinError::Syntax(e.to_string()))?;
-        let base = preset(&file.base).or_else(|| preset(LEGACY_BASE));
+        let base = legacy_preset(&file.base);
         Skin::from_file(id, file, base)
     }
 
@@ -550,7 +550,7 @@ impl KeyColor {
     }
 }
 
-/// AE's own colors, the source of every mapping (and the Adobe preset).
+/// AE's own colors, the source of every mapping (and the Classic preset).
 const ADOBE_PALETTE: Palette = Palette {
     window: rgb(0x00, 0x00, 0x00),
     panel: rgb(0x1d, 0x1d, 0x1d),
@@ -609,10 +609,25 @@ pub fn preset(id: &str) -> Option<&'static Skin> {
     presets().iter().find(|s| s.id == id)
 }
 
-/// The skin Preferences selects: `None` for the Adobe skin (drawn by Color
+/// Old color files used "bae" as their implicit base. It must keep its
+/// original colors even after a new preset takes that id.
+fn legacy_preset(id: &str) -> Option<&'static Skin> {
+    let base = if id == "bae" { LEGACY_BASE } else { id };
+    preset(base).or_else(|| preset(LEGACY_BASE))
+}
+
+/// Resolve an old selection without rewriting the saved preference.
+pub(crate) fn selection_id(prefs: &bae_prefs::Preferences) -> &str {
+    match prefs.str(bae_prefs::keys::SKIN) {
+        "bae" => LEGACY_BASE,
+        id => id,
+    }
+}
+
+/// The skin Preferences selects: `None` for the Classic skin (drawn by Color
 /// Theme as AE draws it), or when the selected custom skin is gone.
 pub fn selected(prefs: &bae_prefs::Preferences) -> Option<Skin> {
-    let id = prefs.str(bae_prefs::keys::SKIN);
+    let id = selection_id(prefs);
     if id == ADOBE {
         return None;
     }

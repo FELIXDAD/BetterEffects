@@ -6,8 +6,8 @@
 
 | 皮肤 | id | 说明 | 颜色来源 |
 |---|---|---|---|
-| Adobe（默认） | `adobe` | 就是原来的样子：AE 26 实测的颜色。只有这一套能选“颜色主题”（最暗 / 暗 / 亮）。 | AE 26 实测（`crates/bae-ui/src/theme.rs`） |
-| BAE | `bae` | BAE 自己的一套，取自应用图标：深蓝灰底（`#1b1f2e`），曲线的暖白，两个关键帧的青色 `#2fd2b8`（选中、焦点、可拖动的数值）和橙色 `#ff8a3d`（只用在当前时间指示器）。 | `assets/icons/app/bae.svg` |
+| 经典 / Classic（默认） | `adobe` | 就是原来的样子：AE 26 实测的颜色。只有这一套能选“颜色主题”（最暗 / 暗 / 亮）。 | AE 26 实测（`crates/bae-ui/src/theme.rs`） |
+| 靛夜 / Indigo Night | `indigo-night` | BAE 自己的一套，取自应用图标：深蓝灰底（`#1b1f2e`），曲线的暖白，两个关键帧的青色 `#2fd2b8`（选中、焦点、可拖动的数值）和橙色 `#ff8a3d`（只用在当前时间指示器）。 | `assets/icons/app/bae.svg` |
 | VS Code 深色+ 风格 | `vscode-dark` | 侧栏 `#252526`、编辑器 `#1e1e1e`、输入框 `#3c3c3c`、选中 `#04395e`、按钮 `#0e639c`。 | microsoft/vscode（MIT）：`src/vs/platform/theme/common/colors/*.ts`、`src/vs/workbench/common/theme.ts`、`extensions/theme-defaults/themes/dark_vs.json` |
 | VS Code 浅色+ 风格 | `vscode-light` | 侧栏 `#f3f3f3`、编辑器白、选中 `#0060c0`、文字 `#616161` 加深到 `#3b3b3b`（`#616161` 在悬停底色上不到 4.5:1）。 | 同上，`light_vs.json` 和浅色默认值 |
 | Codex 风格 | `codex` | 中性近黑（`#181818`、`#141414`），白字，白色主按钮配黑字，蓝色 `#339cff` 做焦点和数值，Codex 的紫色 `#ad7bf9` 做当前时间指示器。 | Codex 应用深色主题的设计令牌；openai/codex（Apache-2.0）`codex-rs/tui/styles.md`（Codex 用品红） |
@@ -17,7 +17,9 @@
 | Nord 风格 | `nord` | Polar Night 底（nord0–nord3），Snow Storm 文字，Frost `#88c0d0` 做强调和选中，Aurora 黄 `#ebcb8b` 做当前时间指示器。 | nordtheme/visual-studio-code（MIT） |
 | GitHub 深色风格 | `github-dark` | Primer 深色：`#0d1117`、`#151b23`、强调 `#4493f8` / `#1f6feb`，下划线导航的珊瑚色 `#f78166` 做当前时间指示器；图层标签用 Primer 的 display 颜色。 | primer/primitives 11.10.1（MIT）`dist/css/functional/themes/dark.css` |
 
-名字都写“××风格 / ×× style”，只用颜色，不用这些产品的标志、图标和字体。许可说明见 `assets/skins/NOTICE`（随安装包发在 `ThirdPartyNotices/UI-Skins/`）。
+旧设置里保存的 `bae` 目前仍显示靛夜，原设置值保留。想一直用这套深蓝灰配色，可以选择“靛夜”。
+
+参考其他产品配色的预设名字都写“××风格 / ×× style”，只用颜色，不用这些产品的标志、图标和字体。许可说明见 `assets/skins/NOTICE`（随安装包发在 `ThirdPartyNotices/UI-Skins/`）。
 
 ## 工作方式
 
@@ -28,11 +30,11 @@
 - **其他颜色不动**：图层标签色、图片、查看器的画面、拾色器和色块（画在一张单独的白纹理上，`theme::paint_true_color`）。
 - **图标**画的时候按同样的规则着色（`icons/vector.rs` 用 `theme::shade`），所以浅色皮肤里图标变深；图标里固定颜色的那一层不变。
 - 窗口的底色、Windows 的原生菜单和标题栏（深色 / 浅色跟着皮肤）、CEP 面板拿到的宿主颜色也用 `theme::shade` 换算。
-- egui 自己的选中颜色（列表选中、文字选中）每帧按皮肤设：Adobe 用 AE 的强调色，其他皮肤用 `accent_dim`。
+- egui 自己的选中颜色（列表选中、文字选中）每帧按皮肤设：经典用 AE 的强调色，其他皮肤用 `accent_dim`。
 
 ## 颜色令牌
 
-皮肤文件（TOML）的 `[colors]` 一节。预设每一项都写；自己写的文件缺的项从 `base` 指的预设取（没有就取 BAE 皮肤）。
+皮肤文件（TOML）的 `[colors]` 一节。预设每一项都写；自己写的文件缺的项从 `base` 指的预设取。旧文件省略 `base`、指定 `bae` 或指定找不到的预设时，从靛夜补齐颜色。
 
 | 令牌 | 用途 | AE 的值 |
 |---|---|---|
@@ -60,12 +62,12 @@
 
 ## 审美要求（自动测试）
 
-`crates/bae-ui/src/skin/tests.rs` 对 Adobe 以外的每套皮肤检查：
+`crates/bae-ui/src/skin/tests.rs` 对经典以外的每套皮肤检查：
 
 - 正文、强调文字、最亮文字在所有底色（面板、时间轴、输入框、悬停、按下、图层行、选中行、`accent_dim`）上 ≥ 4.5:1（WCAG AA 小字）；次要文字在面板、时间轴、输入框、图层行、悬停、选中行上 ≥ 4.5:1；可拖动的数值（强调色）在面板、时间轴、图层行、悬停上 ≥ 4.5:1；按钮文字、选中名称、标题栏文字 ≥ 4.5:1。
 - 当前时间指示器、关键帧、选中的关键帧、焦点框、缓存条、警告和错误图标 ≥ 3:1（WCAG 非文字）。禁用文字按 WCAG 不要求对比度，但 ≥ 2:1，并且比次要文字暗。
 - 16 个标签色两两的 OKLab 距离 ≥ 0.05（AE 自己的 Aqua 和 Sea Foam 只有 0.025），没选中的图层条（标签色和时间轴底色 62% 混合）和时间轴底色的对比 ≥ 1.35。
-- Adobe 皮肤保持 AE 的实测值，不做这些检查（AE 的次要文字在面板上是 4.27:1）；需要更高对比度时打开“辅助功能颜色对比度”，它对所有皮肤都有效。
+- 经典皮肤保持 AE 的实测值，不做这些检查（AE 的次要文字在面板上是 4.27:1）；需要更高对比度时打开“辅助功能颜色对比度”，它对所有皮肤都有效。
 
 ## 自定义皮肤
 
