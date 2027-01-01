@@ -19,6 +19,9 @@ use serde::{Deserialize, Serialize};
 /// What a runner asks while its plug-in waits for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Question {
+    /// Viewer conversion of premultiplied RGBA. IEEE words preserve float
+    /// channels verbatim across the JSON command channel.
+    View(Vec<[u32; 4]>),
     /// A change to a host panel outside a custom control's event.
     Panel(crate::windows::Panel),
     /// Progress of a long command in the runner.
@@ -46,7 +49,7 @@ impl Question {
     /// The answer where nothing is known of other plug-ins.
     pub fn unknown(&self) -> Answer {
         match self {
-            Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+            Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
             Question::Offered => Answer::Noted,
             Question::Effects { .. } => Answer::Effects(Vec::new()),
@@ -57,6 +60,8 @@ impl Question {
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
+    /// Current display transform key and the corresponding converted batch.
+    View(u64, Vec<[u32; 4]>),
     /// The user asked this particular operation to stop.
     Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
@@ -145,7 +150,7 @@ impl General {
     /// Answers `question`.
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
-            Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+            Question::View(_) | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
             }

@@ -115,7 +115,7 @@ out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也�
 AEGP Camera Suite	AEGP_SetCameraFilmSize	part	用摄像机命令保存胶片尺寸和量度方向，设置面板与脚本读回，渲染期跨进程的读回待核
 AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
-PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份
+PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	宿主按当前显示变换分批转换预乘颜色，未管理时原样复制。待 AE 实测
 AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
 AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给

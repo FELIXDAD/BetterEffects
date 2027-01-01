@@ -147,6 +147,18 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
         && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
 }
 
+/// Ask for the current view transform or apply it to a bounded pixel batch.
+pub(crate) fn view(pixels: Vec<[u32; 4]>) -> Option<(u64, Vec<[u32; 4]>)> {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_VIEW").is_some()) {
+        return None;
+    }
+    match ask(Question::View(pixels))? {
+        Answer::View(key, pixels) => Some((key, pixels)),
+        _ => None,
+    }
+}
+
 /// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
