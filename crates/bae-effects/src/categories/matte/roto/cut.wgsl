@@ -89,10 +89,12 @@ const FAR_OFF: f32 = 1000.0;
 const NEAR: u32 = 8u;
 // Not in the middle of its stroke: the part of the radius that is.
 const RIM: u32 = 16u;
+const CUT_RIM: u32 = 32u;
 // Motion costs are nonnegative. The spare sign bit on the second half
-// carries a manual base through reclassification until a correction wins.
-const BASE_FORECAST: u32 = 1u << 31u;
-const BASE_CELL: u32 = 1u << 10u;
+// tracks manual marks attached to the subject: the painted base (+),
+// or an eraser cutting into it (-). A later stroke replaces either.
+const SUBJECT_FORECAST: u32 = 1u << 31u;
+const SUBJECT_CELL: u32 = 1u << 10u;
 const CORE: f32 = 0.35;
 
 fn wide(v: vec2u) -> vec4f { return vec4f(unpack2x16float(v.x), unpack2x16float(v.y)); }
@@ -162,6 +164,7 @@ fn classify(@builtin(global_invocation_id) id: vec3u) {
     let p = u.origin + (vec2f(id.xy) + 0.5) * u.step;
     var kind = 0u;
     var rim = false;
+    var cut_rim = false;
     var near = 1e6;
     var cover = vec2f(0.0, 1.0);
     for (var i = 0u; i < u.count; i++) {
@@ -175,14 +178,20 @@ fn classify(@builtin(global_invocation_id) id: vec3u) {
         // Give the cell containing the point a vote without widening the pen.
         let dab = u.axis != 0u && s.radius < 0.71 * u.step
             && all(s.ends.xy == s.ends.zw) && all(floor((s.ends.xy - u.origin) / u.step) == vec2f(id.xy));
-        if d <= 0.0 || dab {
+        // A centre exactly on a half-pixel eraser can round just outside
+        // in distance(). The current frame and its saved vote must agree.
+        let eraser = u.axis != 0u && s.mode == ERASED;
+        // Limit motion uncertainty to one cell diagonal. Thin marks
+        // also cap it at a third of their radius.
+        cut_rim |= eraser && d <= min(1.414214 * u.step, s.radius / 3.0);
+        if d <= select(0.0, 1e-4 * u.step, eraser) || dab {
             kind = s.mode;
             rim = off > max(CORE * s.radius, 0.5 * u.step);
         }
     }
     let bounds = vec2u(round(cover * 255.0));
     marks_out[at(vec2i(id.xy))] = kind | select(0u, NEAR, near <= u.votes.z) | select(0u, RIM, rim)
-        | (bounds.x << 8u) | (bounds.y << 16u)
+        | select(0u, CUT_RIM, cut_rim) | (bounds.x << 8u) | (bounds.y << 16u)
         | (u32(clamp(near / longer() * FAR_OFF, 0.0, 255.0)) << 24u);
 }
 
@@ -804,7 +813,7 @@ fn mend(@builtin(global_invocation_id) id: vec3u) {
             // Direct hits are stronger and take precedence in keep().
             if u.axis != 0u {
                 let side = select(1u, 2u, held_label(i));
-                forecast_out[i].x &= ~BASE_FORECAST;
+                forecast_out[i].x &= ~SUBJECT_FORECAST;
                 forecast_out[i].y = (forecast_out[i].y & 0x07ffffffu) | (5u << 27u) | (side << 30u);
             }
             return;
@@ -896,10 +905,10 @@ fn keep(i: u32) -> u32 {
     var cover = 0.0;
     var brush = 0u;
     var level = 0u;
-    var base = false;
+    var attached = false;
     if u.flags.y != 0u {
         let f = forecast[i].y;
-        base = (forecast[i].x & BASE_FORECAST) != 0u;
+        attached = (forecast[i].x & SUBJECT_FORECAST) != 0u;
         expected = arrived(f);
         cover = f32((f >> 24u) & 7u) / 7.0;
         brush = f >> 30u;
@@ -908,11 +917,21 @@ fn keep(i: u32) -> u32 {
     let m = marks[i];
     cover = clamp(cover, f32((m >> 8u) & 255u) / 255.0, f32((m >> 16u) & 255u) / 255.0);
     let kind = m & KIND;
+    if kind == 0u && (m & CUT_RIM) != 0u && u.flags.y != 0u
+        && d > 0.0 && expected > 0.0 && !attached {
+        // A single motion estimate at a newly cut edge can be off by
+        // a cell on either side. Reserve a one-step vote, never changing
+        // this frame's distance or adding to the rim on subsequent frames.
+        brush = 2u;
+        attached = true;
+        level = 0u;
+    }
     if kind != 0u {
         if u.axis != 0u {
-            // The exact brush changes no colour model. Only its footprint
-            // travels, with the same strength as a direct selection hit.
-            base = kind >= PAINTED && u.flags.y == 0u;
+            // The sign and the motion owner are independent. A hole cut
+            // into the moving subject travels with it, not the backdrop.
+            attached = (kind == PAINTED && u.flags.y == 0u)
+                || (kind == ERASED && u.flags.y != 0u && expected > 0.0);
             brush = select(kind, kind - 2u, kind >= PAINTED);
             level = 7u;
         } else {
@@ -923,7 +942,7 @@ fn keep(i: u32) -> u32 {
     let near = u32(round(clamp(d / f32(2 * FAR) + 0.5, 0.0, 1.0) * 126.0));
     var then = u32(round(clamp(expected / 8.0 + 0.5, 0.0, 1.0) * 14.0));
     if u.axis != 0u && (brush == 1u || brush == 2u) {
-        then = level | select(0u, BASE_CELL >> 7u, base);
+        then = level | select(0u, SUBJECT_CELL >> 7u, attached);
     }
     return near | (then << 7u) | (u32(round(cover * 7.0)) << 11u) | (brush << 14u);
 }
@@ -957,6 +976,23 @@ fn vary(@builtin(global_invocation_id) id: vec3u) {
     if any(corner >= vec2i(u.size)) { return; }
     let own = kept_bits(at(corner)) & 0xffffu;
     let index = square(8u * id.xy);
+    // In the aligned interior, compare six packed words per row rather
+    // than unpacking and clamping twelve cells. Keep the clamped path
+    // for the border and for rows starting on alternate half-words.
+    if (u.size.x & 1u) == 0u && all(corner >= vec2i(2)) && all(corner + 9 < vec2i(u.size)) {
+        let start = at(corner - 2) >> 1u;
+        let pair = own | (own << 16u);
+        for (var j = 0u; j < 12u; j++) {
+            let k = start + j * (u.size.x >> 1u);
+            if any(vec3u(matte[k], matte[k + 1u], matte[k + 2u]) != vec3u(pair))
+                || any(vec3u(matte[k + 3u], matte[k + 4u], matte[k + 5u]) != vec3u(pair)) {
+                spans_out[index] = 1u;
+                return;
+            }
+        }
+        spans_out[index] = 0u;
+        return;
+    }
     for (var j = -2; j < 10; j++) {
         for (var i = -2; i < 10; i++) {
             if (kept_bits(held(corner + vec2i(i, j))) & 0xffffu) != own {
@@ -979,7 +1015,17 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
     let q = (p - u.origin) / u.step - 0.5;
     let c = vec2i(round(q));
     var v = kept(held(c));
-    if flags[square(vec2u(clamp(c, vec2i(0), vec2i(u.size) - 1)))] != 0u {
+    let fine = u.axis != 0u && u.step > 1.0;
+    let varies = flags[square(vec2u(clamp(c, vec2i(0), vec2i(u.size) - 1)))] != 0u;
+    if varies && fine && abs(v.x) > 3.5 && abs(v.z) > 3.5 && v.y == 0.0 {
+        // None of the 5 x 5 neighbours can be across the contour.
+        // Interpolate the distance for feathering without sampling RGB.
+        let a = vec2i(floor(q));
+        let f = fract(q);
+        v = mix(
+            mix(kept(held(a)), kept(held(a + vec2i(1, 0))), f.x),
+            mix(kept(held(a + vec2i(0, 1))), kept(held(a + vec2i(1, 1))), f.x), f.y);
+    } else if varies {
         var rgb = clamp(fx_sample(source, u.image, p, true).rgb, vec3f(0.0), vec3f(1.0));
         if u.flags.x != 0u { rgb = pow(rgb, vec3f(1.0 / 2.2)); }
         var sum = vec3f(0.0);
@@ -989,7 +1035,18 @@ fn enlarge(@builtin(global_invocation_id) id: vec3u) {
                 let cell = held(c + vec2i(i, j));
                 let away = vec2f(c + vec2i(i, j)) - q;
                 let delta = unpack4x8unorm(picture[cell]).rgb - rgb;
-                let w = exp(-0.5 * dot(away, away) * u.votes.w - dot(delta, delta) * u.gain.x) + 1e-6;
+                let spatial = dot(away, away) * u.votes.w;
+                let colour = dot(delta, delta) * u.gain.x;
+                var w: f32;
+                if fine {
+                    // A cell straddling a thin feature can be unlike the
+                    // pixel on either side. Give matching colours further
+                    // along the edge a say, without a uniform fallback.
+                    let range = 1.0 + colour;
+                    w = exp(-0.25 * spatial) / (range * range);
+                } else {
+                    w = exp(-0.5 * spatial - colour) + 1e-6;
+                }
                 sum += w * kept(cell);
                 weight += w;
             }
@@ -1130,6 +1187,11 @@ fn around(q: vec2f) -> Mix {
         array<f32, 4>((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y));
 }
 
+fn next_strength(support: f32) -> u32 {
+    let level = max(1u, u32(round(support)));
+    return select(level, level - 1u, u.axis == 2u && level > 3u);
+}
+
 // Where a cell was: its layer's motion, followed back from here.
 @compute @workgroup_size(8, 8)
 fn predict(@builtin(global_invocation_id) id: vec3u) {
@@ -1144,7 +1206,7 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
     var brush = 0u;
     var level = 0u;
     var best = 1e6;
-    var from_base = false;
+    var attached = false;
     for (var side = 0; side < 2; side++) {
         let start = around(q - select(wide(state[i]).xy, wide(other_state[i]).xy, side == 1));
         var v = vec2f(0.0);
@@ -1156,6 +1218,8 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
         var part = 0.0;
         var support = 0.0;
         var base_weight = 0.0;
+        var cut = 0.0;
+        var rim = 0.0;
         var edited = false;
         for (var k = 0; k < 4; k++) {
             let w = there.weight[k];
@@ -1164,9 +1228,16 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
             // Transport coverage at sub-cell precision. Rounding the motion
             // every frame pins a small dab to the grid during a slow pan.
             let bits = kept_bits(j);
-            if u.axis != 0u && ((bits >> 14u) & 3u) == u32(side + 1) {
-                support += w * f32((bits >> 7u) & 7u);
-                if (bits & BASE_CELL) != 0u { base_weight += w; }
+            let mark = (bits >> 14u) & 3u;
+            let strength = (bits >> 7u) & 7u;
+            if mark == 2u && (bits & SUBJECT_CELL) != 0u {
+                if side == 0 {
+                    cut += w * f32(strength);
+                    if strength == 0u { rim += w; }
+                }
+            } else if u.axis != 0u && mark == u32(side + 1) {
+                support += w * f32(strength);
+                if (bits & SUBJECT_CELL) != 0u { base_weight += w; }
                 else if w > 0.0 { edited = true; }
             }
             rgb += w * unpack4x8unorm(other_picture[j]).rgb;
@@ -1185,27 +1256,39 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
         if u.axis == 0u {
             if matches && cost < 24.0 { brush = nearest; }
         } else if inside(previous) && (picture[i] >> 24u) != 0u {
+            // Only spend the rim where the two motions disagree. Uniform
+            // translation and stills retain the actual stroke width.
+            if rim > 0.0 {
+                let disagreement = length(v - wide(other_state[i]).xy);
+                cut += 5.0 * rim * clamp(disagreement - 0.125, 0.0, 1.0);
+            }
+            if cut >= 0.5 && cost < 64.0 {
+                brush = 2u;
+                attached = true;
+                best = cost;
+                level = next_strength(cut);
+                continue;
+            }
             // Where both fields have the same motion, even a small fraction
             // of a painted base could win over the eraser at every step.
             // Transport that base by majority. Prefer the correction when
             // both arrive, subject to the same colour and occlusion checks.
             let base = !edited && base_weight > 0.0;
             if base && base_weight < 0.5 { continue; }
-            if select(cost >= best, base, brush != 0u && base != from_base) { continue; }
+            if select(cost >= best, base, brush != 0u && base != attached) { continue; }
             // Out-of-picture samples must not smear a brush along the
             // border. At an occlusion prefer the motion that fits here.
-            let exact = matches && (nearest == 3u || ((sample >> 7u) & 7u) == 0u);
+            let exact = matches && (nearest == 3u || ((sample >> 7u) & 15u) == 0u);
             if exact && cost < 24.0 {
                 best = cost;
                 brush = nearest;
-                from_base = false;
+                attached = false;
                 level = 0u;
             } else if support >= 0.5 && cost < 64.0 {
                 best = cost;
                 brush = u32(side + 1);
-                from_base = base;
-                level = max(1u, u32(round(support)));
-                if u.axis == 2u && level > 3u { level -= 1u; }
+                attached = base;
+                level = next_strength(support);
             }
         }
     }
@@ -1213,7 +1296,7 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
         brush = 0u;
         level = 0u;
     }
-    let origin = select(0u, BASE_FORECAST, from_base && brush != 0u);
+    let origin = select(0u, SUBJECT_FORECAST, attached && brush != 0u);
     let far = u32(round(clamp(arrives / f32(2 * FAR) + 0.5, 0.0, 1.0) * 254.0));
     let bits = vec2u(round(cover * 255.0));
     forecast_out[i] = vec2u(pack2x16float(costs) | origin, bits.x | (bits.y << 8u) | (far << 16u)
