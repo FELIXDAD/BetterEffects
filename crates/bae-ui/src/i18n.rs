@@ -58,6 +58,22 @@ macro_rules! tr {
 const ZH: &[(&str, &str)] = &[
     ("Switched to the backup server", "已换到备用下载点"),
     ("rimlight.studio Downloads", "rimlight.studio 下载页"),
+    (
+        "A collaborator changed this layer, {s} s left",
+        "对方改过这层，还剩 {s} 秒",
+    ),
+    ("Syncing, {s} s left", "正在同步，还剩 {s} 秒"),
+    (
+        "Syncing a collaborator's changes to this layer",
+        "正在同步对方对这层的改动",
+    ),
+    ("Syncing layer", "正在同步这层"),
+    ("Syncing layers", "正在同步图层"),
+    (
+        "Syncing, {size} left, {s} s",
+        "正在同步，还剩 {size}，约 {s} 秒",
+    ),
+    ("Syncing, {size} left", "正在同步，还剩 {size}"),
     ("Theme name", "主题名称"),
     (
         crate::read_only::READ_ONLY,
