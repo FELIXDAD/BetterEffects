@@ -365,6 +365,7 @@ const ZH: &[(&str, &str)] = &[
     ("{card}, {n} GB", "{card}，{n} GB"),
     ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
     ("Drawn layers", "画好的图层"),
+    ("Current budget at {n}%", "当前预算（设置为 {n}%）"),
     ("Decoded footage", "解码好的素材"),
     ("Most: {program}", "最多的是 {program}"),
     ("Other programs", "其他程序"),
@@ -471,6 +472,7 @@ const ZH: &[(&str, &str)] = &[
         "This extension’s signature does not match ({}), so it is not loaded. After Effects loads it only when PlayerDebugMode is on.",
         "此扩展的签名不符（{}），因此未加载。After Effects 只在打开 PlayerDebugMode 时加载它。",
     ),
+    ("Save in subfolder", "保存到子文件夹"),
     // File > Import > File: the options of the import dialog (AE 26's terms).
     ("{} Sequence", "{} 序列"),
     ("Sequence not available", "序列不可用"),

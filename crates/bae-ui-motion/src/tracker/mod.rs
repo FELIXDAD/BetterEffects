@@ -219,6 +219,10 @@ pub(crate) fn register(app: &mut AppBuilder) {
         ("Analyzing", "正在分析"),
         ("Analyzing in background", "正在后台分析"),
         ("Analysis cancelled", "分析已取消"),
+        (
+            "BAE reanalyzed this effect. Results may differ from After Effects.",
+            "这个效果重新跟踪过，可能和 AE 不完全一样。",
+        ),
         ("Analyze", "分析"),
         // Track Mask (AE 26's Chinese Tracker panel).
         ("Method:", "方法:"),

@@ -59,7 +59,7 @@ BAE_ITEMS = {
         'Item::Preview("graphics_memory"), '
         'Item::Fold("Details", &['
         'Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory:", 80, 20, 95).unit("%")'
-        '.hint("How much of the graphics card\'s memory previews may take")), '
+        '.hint("The bar shows actual use, while the preview budget depends on available graphics memory and the performance level.")), '
         'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache:", 512, 0, 32768).unit("MB")'
         '.hint("Graphics memory kept for layers that are drawn already")), '
         'Item::P(choice("memory_cpu.play_size", "Size While Playing:", '
@@ -88,7 +88,7 @@ BAE_ITEMS = {
             "GPU Memory:": "显存:",
             "Details": "细项",
             "Maximum GPU Memory:": "最大显存占用:",
-            "How much of the graphics card's memory previews may take": "预览最多用多少显存，不影响成片",
+            "The bar shows actual use, while the preview budget depends on available graphics memory and the performance level.": "上方显示实际占用，预览预算还受可用显存和性能档位影响。",
             "GPU Preview Cache:": "显存预览缓存:",
             "Graphics memory kept for layers that are drawn already": "显存里至少留多少给画好的图层",
             "Size While Playing:": "播放时画面:",

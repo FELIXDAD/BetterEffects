@@ -244,17 +244,18 @@ fn menu_enabled_state_follows_the_selection() {
         "motion.layer.new.camera",
         "motion.composition.trim",
         "motion.composition.render_queue",
+        "motion.edit.duplicate",
     ] {
         assert!(
             comp.iter().any(|e| e == id),
             "{id} disabled with a comp open"
         );
     }
-    for id in [
-        "motion.edit.duplicate",
-        "motion.layer.arrange.front",
-        "motion.animation.ease",
-    ] {
+    let revision = h.state().stage().revision();
+    assert!(native_menu(&mut h, "motion.edit.duplicate", ""));
+    settle(&mut h);
+    assert_eq!(h.state().stage().revision(), revision);
+    for id in ["motion.layer.arrange.front", "motion.animation.ease"] {
         assert!(
             !comp.iter().any(|e| e == id),
             "{id} enabled with nothing selected"

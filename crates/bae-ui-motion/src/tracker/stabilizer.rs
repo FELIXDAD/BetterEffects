@@ -4,7 +4,7 @@ use bae_model::{
     Change, PrimPath, Stage, Value,
     effect::{
         param_attr,
-        stabilizer::{MATCH_NAME, QUALITY},
+        stabilizer::{MATCH_NAME, QUALITY, saved},
     },
 };
 use bae_motion::{effect::effects_of, query};
@@ -139,6 +139,15 @@ pub(super) fn tick(ctx: &egui::Context, cx: &mut PanelContext<'_>) {
         s.stabilizers
             .insert(comp.path.clone(), (revision, stabilizers.clone()));
         for (layer, source, p) in &stabilizers {
+            let imported = cx
+                .stage
+                .prim(p)
+                .and_then(|fx| fx.value(saved::ORIGINAL))
+                .and_then(Value::as_f64);
+            let local = setting(cx.stage, p, QUALITY)
+                .as_ref()
+                .and_then(Value::as_f64);
+            let use_saved = imported.is_some() && local.is_none();
             let changed = previous
                 .as_ref()
                 .filter(|(c, _)| c == &comp.path)
@@ -148,20 +157,34 @@ pub(super) fn tick(ctx: &egui::Context, cx: &mut PanelContext<'_>) {
                         event
                             .changes
                             .iter()
-                            .any(|change| input_changed(change, p, layer, source.as_ref()))
+                            .any(|change| {
+                                if use_saved {
+                                    // Trimming, remapping and switching proxies select
+                                    // another frame of the same saved solution.
+                                    matches!(change, Change::AttrChanged {path,attr,..} if path == p && attr == "param:0020")
+                                } else {
+                                    input_changed(change, p, layer, source.as_ref())
+                                }
+                            })
                     })
                 });
             if changed {
                 if s.running.as_ref().is_some_and(|r| &r.job.tracker == p) {
                     s.running.take();
                 }
-                queue(&mut s, p);
-            } else if !s.statuses.contains_key(p)
+                if use_saved
+                    && setting(cx.stage, p, 20).as_ref().and_then(Value::as_f64) == imported
+                {
+                    // Undo while analysis is running must not replace the saved solution.
+                    s.pending.retain(|pending| pending != p);
+                    s.statuses.remove(p);
+                } else {
+                    queue(&mut s, p);
+                }
+            } else if !use_saved
+                && !s.statuses.contains_key(p)
                 && s.running.as_ref().is_none_or(|r| &r.job.tracker != p)
-                && setting(cx.stage, p, QUALITY)
-                    .as_ref()
-                    .and_then(Value::as_f64)
-                    != Some(worker::quality(cx.stage, p) as f64)
+                && local != Some(worker::quality(cx.stage, p) as f64)
             {
                 queue(&mut s, p);
             }
@@ -254,6 +277,15 @@ pub(crate) fn controls(ui: &mut Ui, cx: &PanelContext<'_>, p: &PrimPath) {
         }
         if let Some(msg) = s.statuses.get(p).filter(|s| !s.is_empty()) {
             ui.label(tr(msg));
+        } else if cx
+            .stage
+            .prim(p)
+            .is_some_and(|fx| fx.value(saved::ORIGINAL).is_some())
+            && setting(cx.stage, p, QUALITY).is_some()
+        {
+            ui.label(tr(
+                "BAE reanalyzed this effect. Results may differ from After Effects.",
+            ));
         }
     }
 }

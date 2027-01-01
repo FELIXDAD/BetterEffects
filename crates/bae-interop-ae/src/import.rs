@@ -97,7 +97,7 @@ pub fn plan_import(
         &Destination::of(stage),
         effects,
         options,
-        &mut Inputs::default(),
+        &mut Inputs::for_stage(stage),
     )
 }
 
@@ -134,8 +134,18 @@ impl Destination {
 pub(crate) struct Inputs {
     pub files: Option<Vec<Option<bae_model::asset::AssetFile>>>,
     tables: HashMap<String, Result<String, String>>,
+    saved: std::sync::Arc<bae_model::effect::stabilizer::saved::Cache>,
     styles: HashMap<PrimPath, BTreeMap<u32, Value>>,
     luts: HashMap<String, Option<AttrSpec>>,
+}
+
+impl Inputs {
+    pub(crate) fn for_stage(stage: &Stage) -> Self {
+        Self {
+            saved: stage.saved_stabilization().clone(),
+            ..Self::default()
+        }
+    }
 }
 
 pub(crate) fn plan_for(
@@ -177,6 +187,7 @@ pub(crate) fn plan_for(
         file,
         psd_layers: HashMap::new(),
         psd: None,
+        saved: &inputs.saved,
         styles: &mut inputs.styles,
         luts: &mut inputs.luts,
         effects,
@@ -568,6 +579,7 @@ impl LayerClock {
 }
 
 struct Importer<'a> {
+    saved: &'a bae_model::effect::stabilizer::saved::Cache,
     doc: &'a Interchange,
     /// The file it is from.
     file: &'a Path,
@@ -836,6 +848,25 @@ impl Importer<'_> {
         }
         if let Some(m) = &effect {
             crate::aep::arbitrary_map::show(m, &mut attrs);
+            use bae_model::effect::{
+                STATE_ATTR,
+                stabilizer::{MATCH_NAME, saved},
+            };
+            // Both Open Project and Import Project prepare this on a worker.
+            if m == MATCH_NAME
+                && let Some(state) = attrs.get(STATE_ATTR).and_then(|a| a.value.as_ref())
+                && self.saved.frame(state, bae_model::Time::ZERO).is_some()
+            {
+                let smooth = attrs
+                    .get("param:0020")
+                    .and_then(|a| a.value.as_ref())
+                    .and_then(Value::as_f64)
+                    .unwrap_or(50.);
+                attrs.insert(
+                    saved::ORIGINAL.into(),
+                    AttrSpec::with_value(Value::Float(smooth)),
+                );
+            }
             self.report.counts.effects += 1;
             if def.is_none() && bae_model::effect::left_out(m).is_none() {
                 self.report.add(

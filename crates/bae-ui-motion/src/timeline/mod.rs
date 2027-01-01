@@ -563,6 +563,8 @@ pub struct TimelinePanel {
     /// started from (a pick whip or the language menu changing the stored
     /// expression meanwhile replaces the text).
     expr_edit: Option<(PrimPath, String, String, String)>,
+    /// A menu click while typing finishes the draft before copying the layer.
+    duplicate_after_edit: Option<Invocation>,
     /// The field being edited: its text and selection (chars), for the pick whip
     /// and the language menu, which take its focus.
     expr_caret: Option<(PrimPath, String, String, std::ops::Range<usize>)>,
@@ -1821,6 +1823,14 @@ impl Panel for TimelinePanel {
             return true;
         }
         match action.id.as_str() {
+            actions::ids::DUPLICATE
+                if action.params["finish_expression"] == true
+                    && (self.expr_edit.is_some()
+                        || self.graph_mode && self.graph.settings.show_expression_editor) =>
+            {
+                self.duplicate_after_edit = Some(action.clone());
+                true
+            }
             id @ (actions::ids::TOGGLE_SWITCHES_MODES | actions::ids::TOGGLE_PARENT_COLUMN) => {
                 self.toggle_columns(id);
                 true
@@ -1864,6 +1874,29 @@ impl Panel for TimelinePanel {
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        if let Some(action) = self.duplicate_after_edit.take() {
+            // Let the usual focus-loss handler submit the draft first. Both
+            // the timeline rows and the graph expression strip use it.
+            if bae_ui::keymap::repeats_lines(ui.ctx()) {
+                ui.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
+            }
+            cx.one_step_of(&action, |cx| {
+                self.show_panel(ui, cx);
+                let session = common::session(cx.resources);
+                actions::handle(&action, cx, &session);
+            });
+        } else {
+            self.show_panel(ui, cx);
+        }
+    }
+}
+
+impl TimelinePanel {
+    fn show_panel(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         self.waveforms.cache = cx
             .resources
             .get::<std::sync::Arc<bae_media::conform::ConformedAudio>>()
@@ -1991,8 +2024,12 @@ impl TimelinePanel {
         let Some(info) = common::active_comp(stage, &session) else {
             return self.without_comp(ui, cx, full, cols, graph_left, graph_left + graph_w);
         };
-        session.lock().update_preview(cx, &info);
-        self.graph_mode = session.lock().graph_editor;
+        {
+            let mut s = session.lock();
+            s.defer_mask_preview = !self.display.live;
+            s.update_preview(cx, &info);
+            self.graph_mode = s.graph_editor;
+        }
         let mut axis = self.axis(&info, graph_left, graph_w);
         // Zoom time: Alt + mouse wheel anywhere over the timeline (AE, every
         // platform; the rows do not scroll), and on macOS a pinch or smart
@@ -2003,7 +2040,7 @@ impl TimelinePanel {
         let pinch = cfg!(target_os = "macos") && ui.rect_contains_pointer(graph_area);
         let smart = pinch && crate::viewer::smart_zoom(ui.ctx());
         let factor = if pinch {
-            ui.input(|i| i.zoom_delta())
+            ui.input(crate::zoom_input::pinch)
         } else {
             1.0
         } * ALT_WHEEL_ZOOM.powf(notches);
