@@ -45,7 +45,10 @@ impl bae_script::ScriptView for crate::SharedSession {
             groups: session
                 .selected_groups
                 .iter()
-                .filter_map(|g| crate::session::group_prim(g))
+                .filter_map(|g| match g.strip_suffix("#marker") {
+                    Some(path) => bae_model::PrimPath::new(path).ok(),
+                    None => crate::session::group_prim(g),
+                })
                 .collect(),
             keys: session.selected_keys.clone(),
             items: session.selected_items.clone(),
@@ -66,7 +69,15 @@ impl bae_script::ScriptView for crate::SharedSession {
             session.selected_groups = selection
                 .groups
                 .iter()
-                .filter_map(crate::session::group_id)
+                .filter_map(|p| {
+                    if p.parent()
+                        .is_some_and(|folder| folder.name() == bae_motion::query::MARKERS)
+                    {
+                        Some(format!("{p}#marker"))
+                    } else {
+                        crate::session::group_id(p)
+                    }
+                })
                 .collect();
             session.selected_keys = selection.keys;
         }

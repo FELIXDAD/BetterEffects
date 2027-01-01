@@ -139,6 +139,7 @@ pub(crate) struct Applied {
 
 /// One sublayer: prim specs keyed by path, backed by a Loro document.
 pub struct Sublayer {
+    archive: Option<std::path::PathBuf>,
     id: SublayerId,
     doc: LoroDoc,
     tree: LoroTree,
@@ -307,6 +308,7 @@ impl Sublayer {
         doc.set_record_timestamp(true);
         let tree = doc.get_tree(TREE);
         Sublayer {
+            archive: None,
             id,
             doc,
             tree,
@@ -344,9 +346,11 @@ impl Sublayer {
             };
             let doc = match aside && doc.state_frontiers() == version {
                 true => doc,
+                false if doc.is_shallow() => return Self::read_at(id, &doc, version),
                 false => doc.fork_at(&version)?,
             };
             let mut layer = Self {
+                archive: None,
                 tree: doc.get_tree(TREE),
                 doc,
                 id,
@@ -383,6 +387,19 @@ impl Sublayer {
         }
     }
 
+    /// A checkpoint reader shares immutable nodes, never the live Loro
+    /// handle or an uncommitted dialog preview. As for playback mirrors,
+    /// its backing document is empty: never use this to make an editable fork.
+    pub fn checkpoint_mirror(&self) -> Self {
+        let (mirror, meta) = match &self.preview {
+            Some(p) => (p.mirror.clone(), p.meta.clone()),
+            None => (self.mirror(), self.meta.clone()),
+        };
+        let mut reader = Self::from_mirror(mirror);
+        reader.meta = meta;
+        reader
+    }
+
     /// A read-only sublayer of `mirror` for a background reader: its specs
     /// without a Loro document (an empty one stands in), so nothing is
     /// decoded or copied. Only for reading; [`Sublayer::set_mirror`] moves it
@@ -390,6 +407,7 @@ impl Sublayer {
     pub fn from_mirror(mirror: SublayerMirror) -> Self {
         let doc = LoroDoc::new();
         Self {
+            archive: None,
             tree: doc.get_tree(TREE),
             doc,
             id: mirror.id,
@@ -469,12 +487,37 @@ impl Sublayer {
         changes
     }
 
+    /// Entries containing past states are read only when visiting a checkpoint.
+    pub fn checkpoint_archive(&self) -> Option<&std::path::Path> {
+        self.archive.as_deref()
+    }
+
+    pub fn use_checkpoint_archive(&mut self, path: &std::path::Path) {
+        self.archive = Some(path.to_owned());
+    }
+
     /// Load from a Loro snapshot (or any update blob).
     pub fn from_snapshot(id: SublayerId, bytes: &[u8]) -> Result<Self> {
         let mut layer = Sublayer::new(id);
         layer.doc.import(bytes)?;
         layer.rebuild();
         Ok(layer)
+    }
+
+    /// Materialize a read-only revision. Loro cannot fork a shallow log,
+    /// but can export its state at any retained frontier, preserving tree IDs.
+    pub fn read_at(id: SublayerId, doc: &LoroDoc, at: loro::Frontiers) -> Result<Self> {
+        let mode = if doc.is_shallow() {
+            ExportMode::state_only(Some(&at))
+        } else {
+            ExportMode::SnapshotAt {
+                version: std::borrow::Cow::Owned(at),
+            }
+        };
+        let bytes = doc
+            .export(mode)
+            .map_err(|e| ModelError::Storage(e.to_string()))?;
+        Self::from_snapshot(id, &bytes)
     }
 
     /// Encodes the document's new operations and containers for export on a
@@ -705,8 +748,124 @@ impl Sublayer {
         }
     }
 
+    /// Encode a checkpoint field exactly like a stored attribute. Share the
+    /// model's value encoder across all callers, including the archive.
+    #[inline(never)]
+    pub fn stored_value(value: &Value) -> String {
+        to_json(value)
+    }
+
+    /// Loro normally treats a snapshot imported into a nonempty document as
+    /// updates. Below its shallow floor those updates are missing dependencies.
+    /// Install a fresh, verified baseline only if it includes every local op.
+    pub fn incoming_baseline(doc: &LoroDoc, blob: &[u8]) -> Result<Option<LoroDoc>> {
+        if !loro_internal::encoding::is_shallow_snapshot(blob) {
+            return Ok(None);
+        }
+        let have = doc.oplog_vv();
+        if have.is_empty() {
+            return Ok(None);
+        }
+        let meta = LoroDoc::decode_import_blob_meta(blob, true)?;
+        if have.includes_vv(&meta.partial_start_vv) {
+            return Ok(None);
+        }
+        Self::check_replacement(doc, &have, &meta.partial_end_vv)?;
+        let base = LoroDoc::from_snapshot(blob)?;
+        if base.oplog_vv() != meta.partial_end_vv
+            || base.state_frontiers() != base.oplog_frontiers()
+        {
+            return Err(ModelError::OfflineHistory);
+        }
+        base.set_record_timestamp(true);
+        Ok(Some(base))
+    }
+
+    fn check_replacement(doc: &LoroDoc, have: &VersionVector, end: &VersionVector) -> Result<()> {
+        if !end.includes_vv(have) || doc.is_detached() {
+            return Err(ModelError::OfflineHistory);
+        }
+        // The empty detailed batch reads parked ranges without applying or
+        // committing anything. Like export_pending_updates, ignore ranges
+        // already covered by the log. No sorting or encoding of their data.
+        if let Some(pending) = doc.import_batch_detailed(&[])?.status.pending
+            && pending
+                .iter()
+                .any(|(peer, &(_, end))| end > have.get(peer).copied().unwrap_or(0))
+        {
+            return Err(ModelError::OfflineHistory);
+        }
+        Ok(())
+    }
+
+    /// Build the tree mirror on the link thread. The live document is
+    /// checked only by the owner, immediately before the swap.
+    pub fn from_baseline(id: SublayerId, doc: LoroDoc) -> Self {
+        let mut next = Self::new(id);
+        doc.set_record_timestamp(true);
+        next.tree = doc.get_tree(TREE);
+        next.doc = doc;
+        next.rebuild();
+        next
+    }
+
+    pub(crate) fn install(&mut self, next: Self) -> Result<Option<Vec<Change>>> {
+        let have = self.version();
+        if !have.is_empty() && have.includes_vv(&next.doc.shallow_since_vv().to_vv()) {
+            return Ok(None);
+        }
+        Self::check_replacement(&self.doc, &have, &next.version())?;
+        Ok(Some(self.adopt(next)))
+    }
+
+    fn adopt_baseline(&mut self, doc: LoroDoc) -> Vec<Change> {
+        self.adopt(Self::from_baseline(self.id.clone(), doc))
+    }
+
+    fn adopt(&mut self, mut next: Self) -> Vec<Change> {
+        // Keep a drag visible. Its saved mirror now points at the new
+        // baseline, so releasing/cancelling applies to the received state.
+        let changes = if let Some(mut preview) = self.preview.take() {
+            let visible = self.mirror();
+            self.set_mirror(preview.mirror);
+            preview.mirror = next.mirror();
+            preview.meta = std::mem::replace(&mut next.meta, std::mem::take(&mut self.meta));
+            let changes = self.set_mirror(next.mirror());
+            next.set_mirror(visible);
+            next.preview = Some(preview);
+            changes
+        } else {
+            self.set_mirror(next.mirror())
+        };
+        next.archive = self.archive.take();
+        next.own_deletes = std::mem::take(&mut self.own_deletes);
+        *self = next;
+        changes
+    }
+
+    pub(crate) fn replace_baseline<B: AsRef<[u8]>>(
+        &mut self,
+        blobs: &[B],
+    ) -> Result<Option<Vec<Change>>> {
+        for (index, blob) in blobs.iter().enumerate() {
+            if let Some(base) = Self::incoming_baseline(&self.doc, blob.as_ref())? {
+                // Logs can arrive out of order. Replay the rest on the copy
+                // before changing either the live layer or its mirror.
+                for (i, other) in blobs.iter().enumerate() {
+                    if i != index {
+                        base.import(other.as_ref())?;
+                    }
+                }
+                return Ok(Some(self.adopt_baseline(base)));
+            }
+        }
+        Ok(None)
+    }
     /// Import several update blobs, updating the mirror once.
     pub(crate) fn import_batch(&mut self, blobs: &[Vec<u8>]) -> Result<Vec<Change>> {
+        if let Some(changes) = self.replace_baseline(blobs)? {
+            return Ok(changes);
+        }
         // As one update, if they are updates: `LoroDoc::import_batch` checks the
         // document out, and goes through its whole history the first time (27 ms
         // with 3000 layers).
@@ -722,6 +881,9 @@ impl Sublayer {
     }
 
     pub(crate) fn import(&mut self, bytes: &[u8]) -> Result<Vec<Change>> {
+        if let Some(base) = Self::incoming_baseline(&self.doc, bytes)? {
+            return Ok(self.adopt_baseline(base));
+        }
         self.import_with(|doc| doc.import(bytes).map(drop))
     }
 
@@ -2163,6 +2325,14 @@ fn prepare_to_merge(doc: &LoroDoc) {
     /// operations on the tree.
     const BLOCKS: usize = 1;
     const OPS: usize = 256;
+    let store = {
+        let oplog = doc.inner().oplog().lock();
+        if oplog.is_shallow() {
+            return;
+        }
+        oplog.change_store().clone()
+    };
+    store.prefetch_merge_blocks();
     in_steps(|| doc.inner().prepare_to_merge_step(BLOCKS, OPS));
 }
 
