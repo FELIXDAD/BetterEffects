@@ -3984,6 +3984,19 @@ impl Shell {
         bae_aex::effect::scripts::set_busy(drags || plays && front);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+            if asked.source == "/*BAE*/app.project.save()" {
+                let before = self.document.location().map(std::path::Path::to_owned);
+                let result = crate::view_state::save_for_effect(
+                    &mut self.app,
+                    &mut self.document,
+                    &mut self.workspace,
+                );
+                if result.is_ok() {
+                    self.after_file_command(true, before.as_deref());
+                    self.request_redraw();
+                }
+                return (result, self.document.stage().revision());
+            }
             let mut source = asked.source.clone();
             if let Some(step) = asked.step.as_ref().filter(|step| !step.name.is_empty()) {
                 // (It names the step the user undoes.)
