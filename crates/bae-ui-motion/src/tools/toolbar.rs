@@ -508,8 +508,9 @@ fn puppet_options(
         v.as_ref().and_then(Value::as_str) == Some(kind)
     });
     ui.label(small(tr("Mesh:")));
-    widgets::checkbox(ui, &mut o.puppet_show_mesh, tr("Show"))
-        .on_hover_text(tr("Show the underlying structure used by the Puppet tool"));
+    widgets::checkbox(ui, &mut o.puppet_show_mesh, tr("Show")).on_hover_text(tr(
+        "Show the mesh when you place a pin on the selected layer.",
+    ));
     let expansion = param(EXPANSION);
     let density = param(DENSITY);
     let triangles = param(TRIANGLES);
@@ -604,14 +605,13 @@ fn puppet_options(
         let whole = attr != "amount";
         let resp = ui
             .add(
-                egui::DragValue::new(&mut v)
+                widgets::HotNumber::new(&mut v)
                     .range(range)
-                    .clamp_existing_to_range(false)
                     .speed(if whole { 0.25 } else { 0.01 })
-                    .max_decimals(if whole { 0 } else { 2 })
+                    .decimals(if whole { 0 } else { 2 })
+                    .label(tr(label.trim_end_matches(':')))
                     .suffix(if attr == "in_front" { "%" } else { "" }),
             )
-            .labeled(egui::WidgetType::DragValue, tr(label.trim_end_matches(':')))
             .on_hover_text(tr(tip));
         // Live while it is dragged, one undo step at the end.
         let busy = resp.dragged() || resp.has_focus();

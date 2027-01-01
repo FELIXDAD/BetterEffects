@@ -1678,8 +1678,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Target number of mesh triangles", "网格的目标三角形数量"),
     ("Target mesh triangle density", "目标网格三角形密度"),
     (
-        "Show the underlying structure used by the Puppet tool",
-        "显示操控工具使用的基础结构",
+        "Show the mesh when you place a pin on the selected layer.",
+        "在所选图层上放置控点时显示网格。",
     ),
     ("In Front:", "置前:"),
     ("Extent:", "范围:"),

@@ -766,8 +766,21 @@ fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
     let original = edges(&h);
     assert!(original.len() > bare + 100, "missing layer-colored mesh");
     let edit = |h: &mut H, attr: &str, value: Value| {
+        h.session().lock().scrub = Some(crate::session::Scrub {
+            auto_key: false,
+            path: effect.clone(),
+            attr: attr.into(),
+            value: value.clone(),
+            peers: vec![],
+            time: bae_model::Time::ZERO,
+            committed: None,
+        });
+        h.frame(Vec::new(), Modifiers::NONE);
+        let preview = edges(h);
+        h.session().lock().scrub = None;
         h.run("attr.set", json!({"path":effect,"attr":attr,"value":value}));
         h.frame(Vec::new(), Modifiers::NONE);
+        assert_eq!(preview.len(), edges(h).len(), "{attr} during drag");
         edges(h)
     };
     let left = |lines: &[[Pos2; 2]]| {

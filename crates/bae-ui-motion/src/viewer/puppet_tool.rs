@@ -367,23 +367,38 @@ fn meshes(comp: &EvaluatedComp, layer: &EvaluatedLayer) -> Vec<Posed> {
 }
 
 /// Mesh ▸ Show: the `selected` layers' Puppet meshes, deformed by their pins.
-fn paint_meshes(selected: &[PrimPath], comp: &EvaluatedComp, view: &View, painter: &Painter) {
-    let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(250, 215, 40, 150));
+fn paint_meshes(
+    stage: &Stage,
+    selected: &[PrimPath],
+    comp: &EvaluatedComp,
+    view: &View,
+    painter: &Painter,
+) {
     for layer in crate::common::layers_in(comp, selected) {
         for mesh in meshes(comp, layer) {
+            if mesh.pins.is_empty() {
+                continue;
+            }
+            let stroke = Stroke::new(1.0, super::layer_label_color(stage, &layer.path));
+            let world = layer.effect_to_comp();
             let at: Vec<Pos2> = mesh
                 .to
                 .into_iter()
                 .map(|p| {
-                    let w = layer.effect_to_comp().transform_point3(p.extend(0.0));
+                    let w = world.transform_point3(p.extend(0.0));
                     view.to_screen(DVec2::new(w.x, w.y))
                 })
                 .collect();
-            for t in &mesh.rig.mesh.tris {
-                let [a, b, c] = t.map(|i| at[i as usize]);
-                painter.line_segment([a, b], stroke);
-                painter.line_segment([b, c], stroke);
-                painter.line_segment([c, a], stroke);
+            // Draw shared edges once. Double strokes make the diagonal edges
+            // heavier than the outline, particularly on a high-density mesh.
+            let mut edges = Vec::with_capacity(mesh.rig.mesh.tris.len() * 3);
+            for &[a, b, c] in &mesh.rig.mesh.tris {
+                edges.extend([(a, b), (b, c), (c, a)].map(|(i, j)| [i.min(j), i.max(j)]));
+            }
+            edges.sort_unstable();
+            edges.dedup();
+            for [a, b] in edges {
+                painter.line_segment([at[a as usize], at[b as usize]], stroke);
             }
         }
     }
@@ -400,6 +415,9 @@ fn paint_reach(
     painter: &Painter,
     kind: &str,
 ) {
+    if !matches!(kind, "starch" | "overlap") {
+        return;
+    }
     let grey = Stroke::new(1.0, Color32::from_gray(170));
     for layer in crate::common::layers_in(comp, selected) {
         for posed in meshes(comp, layer) {
@@ -509,7 +527,7 @@ pub(crate) fn frame(
         .options
         .puppet_show_mesh;
     if show_mesh && pin_type(tool).is_some() {
-        paint_meshes(selected, comp, view, painter);
+        paint_meshes(cx.stage, selected, comp, view, painter);
     }
     if let Some(kind) = pin_type(tool) {
         paint_reach(selected, comp, view, painter, kind);
@@ -772,7 +790,7 @@ pub(crate) fn frame(
             session.lock().set_time(&info, t);
         }
         if r.options.show_mesh && !show_mesh {
-            paint_meshes(selected, comp, view, painter);
+            paint_meshes(cx.stage, selected, comp, view, painter);
         }
         ui.ctx().request_repaint();
         if !down || t >= r.end {
