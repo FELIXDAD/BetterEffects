@@ -657,6 +657,38 @@ impl TextParts {
         all
     }
 }
+pub(crate) type CompSelection = (Vec<PrimPath>, Vec<(PrimPath, String)>, Vec<KeyRef>);
+
+/// Keep only selection entries that belong to `comp` and still exist on `stage`.
+fn retain_valid_selection(
+    stage: &Stage,
+    comp: &PrimPath,
+    layers: &mut Vec<PrimPath>,
+    props: &mut Vec<(PrimPath, String)>,
+    keys: &mut Vec<KeyRef>,
+) {
+    if query::comp_info(stage, comp).is_none() {
+        layers.clear();
+        props.clear();
+        keys.clear();
+        return;
+    }
+    let comp_layers = query::comp_layers(stage, comp);
+    let in_comp = |p: &PrimPath| {
+        p == comp || query::owning_layer(stage, p).is_some_and(|layer| comp_layers.contains(&layer))
+    };
+    layers.retain(|l| comp_layers.contains(l) && !query::is_locked(stage, l));
+    props.retain(|(p, a)| {
+        in_comp(p)
+            && query::locked_layer_of(stage, p).is_none()
+            && (a.is_empty() || query::attr_spec(stage, p, a).is_some())
+    });
+    keys.retain(|k| {
+        in_comp(&k.path)
+            && query::attr_spec(stage, &k.path, &k.attr)
+                .is_some_and(|s| s.keyframes.contains_key(&k.time))
+    });
+}
 
 #[derive(Debug, Default)]
 pub struct Session {
@@ -693,6 +725,8 @@ pub struct Session {
     /// How long the viewer's last rendered frame took (AE's Frame Render
     /// Time under the Timeline).
     pub(crate) frame_render_time: Option<std::time::Duration>,
+    /// Per-comp selection kept when switching tabs so the Graph Editor keeps its property (#4020).
+    pub(crate) comp_selections: HashMap<PrimPath, CompSelection>,
     /// Comp shown in the viewer and timeline.
     pub active_comp: Option<PrimPath>,
     /// The comp active before it (AE's Switch Between Current and Last
@@ -1151,6 +1185,7 @@ impl Session {
             flowchart_reveal: _,
             expr_errors: _,
             expression_checks: _,
+            comp_selections: _,
         } = self;
         let copied_here = clipboard.is_some()
             || !content_clipboard.is_empty()
@@ -1887,11 +1922,11 @@ impl Session {
 
     pub fn open_comp(&mut self, comp: &PrimPath) {
         if self.active_comp.as_ref() != Some(comp) {
-            self.last_comp = self.active_comp.clone();
+            let prev_comp = self.active_comp.clone();
+            self.save_selection_of(prev_comp.as_ref());
+            self.restore_selection_of(comp);
+            self.last_comp = prev_comp;
             self.mini_flow = None;
-            self.selected_layers.clear();
-            self.selected_keys.clear();
-            self.selected_props.clear();
             self.stop();
         }
         if !self.open_comps.contains(comp) {
@@ -1902,6 +1937,37 @@ impl Session {
             self.comp_flow = vec![comp.clone()];
         }
         self.active_comp = Some(comp.clone());
+    }
+
+    /// Keep the current selection for `prev` (if any) while switching comps.
+    fn save_selection_of(&mut self, prev: Option<&PrimPath>) {
+        if let Some(prev) = prev {
+            self.comp_selections.insert(
+                prev.clone(),
+                (
+                    std::mem::take(&mut self.selected_layers),
+                    std::mem::take(&mut self.selected_props),
+                    std::mem::take(&mut self.selected_keys),
+                ),
+            );
+        } else {
+            self.selected_layers.clear();
+            self.selected_props.clear();
+            self.selected_keys.clear();
+        }
+    }
+
+    /// Take the saved selection of `comp` out of the map so it cannot revive later.
+    fn restore_selection_of(&mut self, comp: &PrimPath) {
+        if let Some((layers, props, keys)) = self.comp_selections.remove(comp) {
+            self.selected_layers = layers;
+            self.selected_props = props;
+            self.selected_keys = keys;
+        } else {
+            self.selected_layers.clear();
+            self.selected_props.clear();
+            self.selected_keys.clear();
+        }
     }
 
     /// Open `comp` from a pre-comp layer in `parent`: the navigator's path runs
@@ -1935,12 +2001,23 @@ impl Session {
         self.open_comps.retain(|c| c != comp);
         if self.active_comp.as_ref() == Some(comp) {
             self.mini_flow = None;
-            let next = at.and_then(|at| self.open_comps.get(at));
-            self.active_comp = next.or(self.open_comps.last()).cloned();
-            self.selected_layers.clear();
-            self.selected_keys.clear();
-            self.selected_props.clear();
+            self.save_selection_of(Some(comp));
+            let next = at
+                .and_then(|at| self.open_comps.get(at))
+                .or_else(|| self.open_comps.last())
+                .cloned();
+            match &next {
+                Some(next) => self.restore_selection_of(next),
+                None => {
+                    self.selected_layers.clear();
+                    self.selected_keys.clear();
+                    self.selected_props.clear();
+                }
+            }
+            self.active_comp = next;
             self.stop();
+        } else {
+            self.comp_selections.remove(comp);
         }
     }
 
@@ -2236,13 +2313,39 @@ impl Session {
             .retain(|(p, _)| !stage.has_prim(p) && waiting.contains(p));
         self.open_comps
             .retain(|c| query::comp_info(stage, c).is_some());
+        for (c, (layers, props, keys)) in &mut self.comp_selections {
+            if query::comp_info(stage, c).is_some() {
+                retain_valid_selection(stage, c, layers, props, keys);
+            }
+        }
+        self.comp_selections
+            .retain(|c, _| query::comp_info(stage, c).is_some());
         if self
             .active_comp
             .as_ref()
             .is_some_and(|c| query::comp_info(stage, c).is_none())
         {
+            if let Some(prev) = self.active_comp.take() {
+                self.comp_selections.remove(&prev);
+            }
             self.active_comp = self.open_comps.last().cloned();
+            if let Some(next) = self.active_comp.clone() {
+                self.restore_selection_of(&next);
+            } else {
+                self.selected_layers.clear();
+                self.selected_props.clear();
+                self.selected_keys.clear();
+            }
             self.stop();
+        }
+        if let Some(comp) = self.active_comp.clone() {
+            retain_valid_selection(
+                stage,
+                &comp,
+                &mut self.selected_layers,
+                &mut self.selected_props,
+                &mut self.selected_keys,
+            );
         }
         // AE: a locked layer cannot be selected, so locking one deselects it.
         let gone = |owner: &PrimPath, time: Time| {
