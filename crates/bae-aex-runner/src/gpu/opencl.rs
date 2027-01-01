@@ -297,3 +297,30 @@ fn opencl_world_is_writable_by_an_external_queue_client() {
     device.free(src);
     device.free(dst);
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+#[ignore = "requires a CPU OpenCL ICD and BAE_TEST_OPENCL_CPU"]
+fn enumerate_opencl_before_gpu_device_setup() {
+    use after_effects_sys as ae;
+    use std::ptr::null_mut;
+    let basic = crate::host::suites();
+    let name = ae::kPFGPUDeviceSuite.as_ptr().cast();
+    let mut suite = std::ptr::null();
+    let mut count = 0;
+    // SAFETY: the suite is acquired from the live runner and used before
+    // release. These device queries do not require a render instance.
+    unsafe {
+        assert_eq!((*basic).AcquireSuite.unwrap()(name, 1, &mut suite), 0);
+        let s = &*suite.cast::<ae::PF_GPUDeviceSuite1>();
+        assert_eq!(s.GetDeviceCount.unwrap()(null_mut(), &mut count), 0);
+        assert_eq!(count, 1);
+        let mut info: ae::PF_GPUDeviceInfo = std::mem::zeroed();
+        assert_eq!(s.GetDeviceInfo.unwrap()(null_mut(), 0, &mut info), 0);
+        assert_eq!(info.device_framework, ae::PF_GPU_Framework_OPENCL as _);
+        assert!(!info.platformPV.is_null() && !info.devicePV.is_null());
+        assert!(!info.contextPV.is_null() && !info.command_queuePV.is_null());
+        assert_ne!(s.GetDeviceInfo.unwrap()(null_mut(), 1, &mut info), 0);
+        assert_eq!((*basic).ReleaseSuite.unwrap()(name, 1), 0);
+    }
+}
