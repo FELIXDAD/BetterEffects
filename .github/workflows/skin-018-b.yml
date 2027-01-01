@@ -1,0 +1,36 @@
+name: Skin B / red-1
+on:
+  push:
+    branches: ['tmp/skin-018-b-red-1']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  focused:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    strategy:
+      matrix:
+        target: [x86_64-pc-windows-msvc]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: bae-ui
+        if: always()
+        run: |
+          cargo test --locked -p bae-ui --lib -- skin::background::tests::skin_ --nocapture | tee bae-ui.log
+          grep -Eq "^test result: ok. [1-9]" bae-ui.log
+      - name: bae-ui-motion
+        if: always()
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- timeline::tests::layer_bars::skin_ timeline::tests::keyframes::skin_ timeline::tests::input::skin_ timeline::tests::frame_cells::skin_ --nocapture | tee bae-ui-motion.log
+          grep -Eq "^test result: ok. [1-9]" bae-ui-motion.log

@@ -564,3 +564,34 @@ fn reorder_scrolls_at_the_edges_and_drops_at_the_visible_slot() {
     h.undo();
     assert_eq!(query::comp_layers(&h.stage, &h.comp), original);
 }
+
+#[test]
+fn skin_playhead_handle_and_both_line_segments_follow_scrubbing() {
+    use bae_ui::{skin::Playhead, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut style = theme::skin_style();
+    style.timeline.playhead = Playhead::Triangle;
+    style.timeline.line = 3.;
+    theme::with_skin_style(style, || {
+        let mut h = H::new();
+        h.painted_text = Some(Vec::new());
+        let mut tl = h.bars();
+        let y = tl.last_work_area.unwrap().top() - 10.;
+        let to = pos2(x_of(&tl, 3.01), y);
+        h.click(&mut tl, to, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let x = x_of(&tl, 3.);
+        let color = theme::color::PLAYHEAD;
+        assert!(h.painted_shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Path(path) if path.fill == color && path.points.len() == 3
+                && path.points.iter().any(|p| (p.x - x).abs() < 0.5)
+        )));
+        let lines = h.painted_shapes.iter().filter(|s| {
+            matches!(&s.shape,
+                egui::Shape::LineSegment {points, stroke} if stroke.color == color
+                    && stroke.width == 3. && points.iter().all(|p| (p.x - x).abs() < 0.5)
+            )
+        });
+        assert_eq!(lines.count(), 2);
+    });
+}
