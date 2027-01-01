@@ -1,0 +1,33 @@
++++ b/crates/bae-aex-host/src/ipc.rs
+@@ -1761,0 +1762,10 @@ impl TrackFrame {
+@@ -1764,0 +1775,2 @@ pub enum Request {
+@@ -1928,0 +1941,2 @@ pub enum Reply {
+@@ -3291,0 +3306,12 @@ impl Runner {
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -59 +59 @@ command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	unused	Premiere 源设置效果与导
+@@ -73,6 +73,6 @@ out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用
++++ b/crates/bae-aex-runner/src/host/arbitrary.rs
+@@ -3,0 +4 @@ use super::*;
+@@ -5,0 +7,86 @@ impl Module {
+@@ -185,0 +273,29 @@ mod tests {
+@@ -277,0 +394,20 @@ mod tests {
++++ b/crates/bae-aex-runner/src/main.rs
+@@ -927,0 +928,5 @@ impl State {
++++ b/crates/bae-aex/src/effect/dialog.rs
+@@ -5 +5 @@ use super::*;
+@@ -168,0 +169,51 @@ fn plugin_of(stage: &Stage, effect: &PrimPath) -> Option<Arc<AexEffect>> {
++++ b/crates/bae-ui-motion/src/actions.rs
+@@ -3127 +3127 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
+@@ -5459,0 +5460,5 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+@@ -5463,0 +5469,5 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+@@ -5773,0 +5784,4 @@ pub(crate) const ZH: &[(&str, &str)] = &[
++++ b/crates/bae-ui-motion/src/arbitrary_keys.rs
+@@ -0,0 +1,294 @@
++++ b/crates/bae-ui-motion/src/artwork.rs
+@@ -205,0 +206,8 @@ impl Clipboard {
++++ b/crates/bae-ui-motion/src/lib.rs
+@@ -26,0 +27 @@ mod ae_shells;
++++ b/crates/bae-ui-motion/src/menus.rs
+@@ -99 +99 @@ impl Facts {
++++ b/docs/spec/aex-compat.md
+@@ -516,0 +517,2 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面
