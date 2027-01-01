@@ -162,7 +162,11 @@ fn render_offscreen(
     // in default preferences that are not saved.
     if let Ok(skin) = std::env::var("BAE_SMOKE_SKIN") {
         let mut prefs = bae_prefs::Preferences::default();
+        let market = skin.starts_with(bae_ui::skin::PLUGGED_PREFIX);
         prefs.set(bae_prefs::keys::SKIN, skin);
+        if market && bae_ui::skin::selected(&prefs).is_none() {
+            anyhow::bail!("the requested market skin is unavailable");
+        }
         bae_ui::settings::apply(&prefs);
         app.insert_resource(Arc::new(bae_prefs::PrefsStore::new(prefs)));
     }

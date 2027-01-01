@@ -10,6 +10,7 @@ Ends with 1 when something has to be mended. What a person has to look at is sai
 """
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from skin_previews import generate as skin_previews  # noqa: E402
 from mcp import Mcp, first, read_json  # noqa: E402
 
 HOSTS = ("https://github.com/", "https://raw.githubusercontent.com/")
@@ -233,7 +235,10 @@ def package(bae, entry, version, market, out, f):
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         file, home = folder / "a.baeplugin", folder / "home"
-        fetch(version["package"], market, file)
+        remote = version["package"]
+        data = fetch(remote, market, file)
+        if len(data) != remote["size"] or hashlib.sha256(data).hexdigest() != remote["sha256"]:
+            raise ValueError("the package differs from the listed size or digest")
         code, info = run(bae, home, "info", str(file))
         if code:
             f.wrong.append(info.get("message", "the package is not one"))
@@ -244,9 +249,12 @@ def package(bae, entry, version, market, out, f):
         for key, value in listed.items():
             if info[key] != value:
                 f.wrong.append(f"{key}: the entry says {value}, the package {info[key]}")
+                return
         asks = [a["key"] for a in info.get("asks", [])]
         if asks != version.get("permissions", []):
             f.wrong.append(f"permissions: the entry says {version.get('permissions')}, the package {asks}")
+        if f.wrong:
+            return
         if version["level"] != "content":
             f.look.append("it carries code: read all of it before this is merged. It could: "
                           + "; ".join(a["text"] for a in info["asks"]))
@@ -256,6 +264,7 @@ def package(bae, entry, version, market, out, f):
             f.wrong.append(done.get("message", "it cannot be installed"))
             return
         f.fine.append("installs")
+        skin_previews(Path(bae).resolve(), home, entry, info, out / "skins")
         draw(bae, home, entry, info, out, f)
         code, done = run(bae, home, "remove", entry["id"])
         if code:

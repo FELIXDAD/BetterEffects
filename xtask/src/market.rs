@@ -2,6 +2,7 @@
 //! (docs/spec/plugin-market.md). BAE reads it from the branch `market-catalog`, where [`publish`] puts it.
 
 mod publish;
+mod skin;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -66,12 +67,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
             only_look,
         });
     }
-    let plugins = entries(&dir)?;
+    let mut plugins = entries(&dir)?;
     let withdrawn = read_withdrawn(&dir)?;
     let groups = read_groups(&dir, &plugins)?;
     println!("{} plug-ins", plugins.len());
     if check {
         return Ok(());
+    }
+    for entry in &mut plugins {
+        skin::replace(entry, None, &dir)?;
     }
     let to = dir.join("catalog.signed");
     let before = fs::read_to_string(&to).ok().and_then(|text| read(&text));
