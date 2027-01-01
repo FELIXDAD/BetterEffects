@@ -748,9 +748,15 @@ impl NativeAudio {
             }
             Err(e) => return Err(MediaError::decode(&self.path, e)),
         };
+        let sought = seeked.actual_ts.get();
+        // On an exact rewind to the first FLAC block, Symphonia can retain
+        // the previous block number and reject the following headers as
+        // out of order. Reset the packet reader as well as the decoder.
+        if sought == 0 && wanted < self.start && self.format.format_info().short_name == "flac" {
+            self.format = open_format(&self.path)?;
+        }
         self.decoder.reset();
         self.window.clear();
-        let sought = seeked.actual_ts.get();
         self.start = match wanted < self.delay {
             true => wanted,
             false => self
