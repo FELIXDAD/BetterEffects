@@ -72,7 +72,7 @@ impl AppModule for ModelCliModule {
                 let text = if m.get_flag("compact") {
                     serde_json::to_string(&json)?
                 } else {
-                    serde_json::to_string_pretty(&json)?
+                    bae_model::pretty_json_value(&json)?
                 };
                 match m.get_one::<PathBuf>("out") {
                     Some(out) => std::fs::write(out, text + "\n")?,

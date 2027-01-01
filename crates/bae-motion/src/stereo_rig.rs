@@ -200,6 +200,7 @@ fn collapsed(
 
 impl Command for CreateStereoRig {
     type Params = CreateStereoRigParams;
+    bae_model::read_command_params!(CreateStereoRigParams { camera });
     type Output = StereoRigOutput;
     const ID: &'static str = "camera.create_stereo_rig";
     const TITLE: &'static str = "Create Stereo 3D Rig";

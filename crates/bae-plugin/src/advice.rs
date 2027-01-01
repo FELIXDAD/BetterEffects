@@ -492,7 +492,7 @@ fn others_effects(package: &Package) -> Option<Advice> {
     for preset in m.presets.iter().filter(|p| p.file.ends_with(".baepreset")) {
         let path = (preset.file.split('/')).fold(root.clone(), |path, part| path.join(part));
         let read = std::fs::read(path).ok();
-        let read = read.and_then(|text| bae_model::read_json::<Value>(&text).ok());
+        let read = read.and_then(|text| bae_model::read_json_value(&text).ok());
         let mut found = BTreeSet::new();
         match_names(&read.unwrap_or_default(), &mut found);
         let ids = found

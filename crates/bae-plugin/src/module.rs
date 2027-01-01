@@ -667,7 +667,7 @@ fn list(
             })).collect::<Vec<_>>(),
             "plugins": rows,
         });
-        println!("{}", serde_json::to_string_pretty(&json)?);
+        println!("{}", bae_model::pretty_json_value(&json)?);
         return Ok(ExitCode::SUCCESS);
     }
     println!("Plugin directories:");

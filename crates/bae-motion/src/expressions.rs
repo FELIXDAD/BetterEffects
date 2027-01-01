@@ -33,6 +33,7 @@ pub struct SetExpressionsParams {
 
 impl Command for SetExpressions {
     type Params = SetExpressionsParams;
+    bae_model::read_command_params!(SetExpressionsParams { items });
     type Output = ();
     const ID: &'static str = "attr.set_expressions";
     const TITLE: &'static str = "Set Expressions";
@@ -83,6 +84,7 @@ pub struct BakeExpressionParams {
 
 impl Command for BakeExpression {
     type Params = BakeExpressionParams;
+    bae_model::read_command_params!(BakeExpressionParams { items });
     type Output = ();
     const ID: &'static str = "attr.bake_expression";
     const TITLE: &'static str = "Convert Expression to Keyframes";

@@ -302,7 +302,7 @@ fn run(ctx: &mut SubcommandContext<'_>) -> anyhow::Result<ExitCode> {
     };
     let answer = done.unwrap_or_else(|problem| failed(&problem));
     if matches.get_flag("json") {
-        println!("{}", serde_json::to_string_pretty(&answer.json)?);
+        println!("{}", bae_model::pretty_json_value(&answer.json)?);
     } else if answer.code == ExitCode::SUCCESS {
         println!("{}", answer.text);
     } else {

@@ -89,6 +89,46 @@ fn eval(s: &Stage, t: f64) -> bae_anim::EvaluatedComp {
 }
 
 #[test]
+fn graph_samples_match_separate_comp_times_and_preview_overrides() {
+    const ATTR: &str = "transform:rotation";
+    let s = stage(|b| {
+        let target = b.layer(MAIN, "target", "null");
+        b.expr(&target, ATTR, 1., "value + time * 10");
+        let layer = b.layer(MAIN, "source", "null");
+        let mut spec = AttrSpec {
+            expression: Some(Expression::new(
+                r#"value + thisComp.layer("target").rotation"#,
+            )),
+            ..Default::default()
+        };
+        for (t, angle) in [(0., 0.), (2., 80.)] {
+            spec.keyframes
+                .insert(secs(t), Keyframe::linear(Value::Float(angle)));
+        }
+        b.set(&layer, "stretch", 200.).spec(&layer, ATTR, spec);
+    });
+    let mut evaluator = Evaluator::new();
+    let layer = p("/comps/main/layers/source");
+    let times = [secs(0.), secs(2.), secs(1.), secs(2.)];
+    for overrides in [
+        Vec::new(),
+        vec![bae_anim::AttrOverride {
+            prim: p("/comps/main/layers/target"),
+            attr: ATTR.into(),
+            spec: AttrSpec::with_value(Value::Float(42.)),
+        }],
+    ] {
+        evaluator.set_overrides(overrides);
+        let samples = evaluator
+            .evaluate_attribute_samples(&s, &layer, ATTR, &times)
+            .unwrap();
+        assert_ne!(samples[0], samples[1]);
+        let single = times.map(|t| evaluator.evaluate_attribute(&s, &layer, ATTR, t).unwrap());
+        assert_eq!(samples, single);
+    }
+}
+
+#[test]
 fn localized_pick_whip_lookups_read_the_same_property() {
     let s = stage(|b| {
         let target = b.layer(MAIN, "target", "null");

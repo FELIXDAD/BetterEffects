@@ -612,7 +612,7 @@ fn brush_controls(ui: &mut Ui, form: &Form, p: &mut PaintOptions) {
 /// The Paint and Brushes panels and their Chinese (AE's Paint workspace, in
 /// `workspaces`, lays them out).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    bae_ui::i18n::register(ZH);
+    bae_ui::i18n::register_table!(ZH);
     crate::register_panel(
         app,
         "paint",

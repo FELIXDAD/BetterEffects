@@ -850,7 +850,7 @@ fn run(
             .collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
+            bae_model::pretty_json_value(&serde_json::json!({
                 "comp": comp.as_str(),
                 "gpu": gpu.summary(),
                 "output": {
