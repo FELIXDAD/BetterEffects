@@ -176,6 +176,115 @@ fn removed_ae_cep_bundle_stays_removed_when_signed_upgraded_and_renamed() {
 }
 
 #[test]
+fn removed_ae_panels_close_live_tabs_and_return_with_fresh_instances() {
+    use bae_platform::discovered::{CEP, Discoveries, PANEL, SCRIPT};
+    use bae_ui_motion::scripts::{RUN_INSTALLED, RUN_SCRIPT_FILE, ScriptMenus, Whose};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("Scripts");
+    let file = root.join("Manual.jsx");
+    let panel = root.join("ScriptUI Panels/Counter.jsx");
+    fs::create_dir_all(panel.parent().unwrap()).unwrap();
+    fs::write(
+        &file,
+        "app.project.items.addComp('Manual', 64, 64, 1, 1, 24);",
+    )
+    .unwrap();
+    fs::write(
+        &panel,
+        include_str!("../../../../crates/bae-script/tests/compat/scriptui-panel.jsx"),
+    )
+    .unwrap();
+    write_extension(tmp.path(), "sample", "Sample");
+    let app = scanned_app(tmp.path());
+    let scripts = app.resource::<ScriptMenus>().unwrap().clone();
+    let windows = app.resource::<bae_script::ScriptWindows>().unwrap().clone();
+    let finder = app.resource::<Arc<crate::cep::Finder>>().unwrap().clone();
+    let list = app.resource::<Discoveries>().unwrap().clone();
+    let scan = || scripts.search(|| vec![(Whose::Added, root.clone())]);
+    assert_eq!(scan(), 2);
+    let ids = list
+        .get()
+        .active
+        .iter()
+        .filter(|p| matches!(p.kind, SCRIPT | PANEL | CEP))
+        .map(|p| p.id.clone())
+        .collect();
+    let script = bae_ui_motion::script_panel_id(&panel);
+    let cep = crate::cep::key_of("sample.panel");
+    let mut gui = Gui::with_app(app);
+    let (closed, receive) = std::sync::mpsc::channel();
+    gui.workspace
+        .watch_ae_panels(&gui.app, move |key| closed.send(key).unwrap());
+    let mut h = gui_with(gui);
+    let open = |h: &mut Ui| {
+        assert!(h.state_mut().menu(&format!("menu.window.{script}")));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while h.query_by_label("Add numbered comp").is_none() {
+            assert!(std::time::Instant::now() < until, "script did not start");
+            settle(h);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(h.state_mut().menu(&format!("menu.window.{cep}")));
+        settle(h);
+        for key in [&script, &cep] {
+            assert!(
+                h.state()
+                    .workspace
+                    .open_panels()
+                    .iter()
+                    .any(|id| id.kind() == key)
+            );
+        }
+    };
+    open(&mut h);
+    assert!(list.set_removed(&ids, true));
+    assert_eq!(scan(), 0);
+    finder.search();
+    assert!(windows.windows().is_empty());
+    for key in receive.try_iter() {
+        h.state_mut().workspace.retire_ae_panel(&key);
+    }
+    for key in [&script, &cep] {
+        assert!(
+            !h.state()
+                .workspace
+                .open_panels()
+                .iter()
+                .any(|id| id.kind() == key)
+        );
+        assert!(
+            !h.state_mut()
+                .workspace
+                .workbench()
+                .has_instance(&bae_ui::PanelId::new(key.as_str()))
+        );
+    }
+    // A queued menu click and Repeat cannot run it. An explicit file pick can.
+    h.state_mut().dispatch(Invocation::with_params(
+        RUN_INSTALLED,
+        serde_json::json!({"path": file}),
+    ));
+    settle(&mut h);
+    assert!(bae_motion::query::comps(h.state().stage()).is_empty());
+    h.state_mut()
+        .app
+        .insert_resource(bae_ui::files::SharedFilePicker::new(PickOnce(
+            vec![file].into(),
+        )));
+    h.state_mut().dispatch(Invocation::new(RUN_SCRIPT_FILE));
+    settle(&mut h);
+    h.state_mut()
+        .dispatch(Invocation::new("motion.file.recent_script"));
+    settle(&mut h);
+    assert_eq!(bae_motion::query::comps(h.state().stage()).len(), 1);
+    assert!(list.set_removed(&ids, false));
+    assert_eq!(scan(), 2);
+    finder.search();
+    open(&mut h);
+}
+
+#[test]
 fn third_party_panel_names_in_chinese() {
     if !in_child(
         "acceptance::cep::third_party_panel_names_in_chinese",

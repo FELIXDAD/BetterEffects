@@ -44,6 +44,8 @@ pub struct Rules<'a> {
 pub struct Skipped {
     pub folder: PathBuf,
     pub reason: String,
+    /// A readable manifest still identifies an incompatible or unsigned product.
+    pub identity: Option<(String, String)>,
 }
 
 /// The result of [`scan`].
@@ -53,18 +55,29 @@ pub struct Found {
     pub skipped: Vec<Skipped>,
 }
 
-/// The bundle in `dir`, or why it is not for this host.
-fn load(dir: &Path, rules: &Rules<'_>) -> Result<Bundle, String> {
-    let bundle = manifest::read(dir, rules.locale).map_err(|e| format!("manifest.xml: {e}"))?;
-    let host = bundle.hosts.iter().find(|(name, _)| name == crate::HOST);
-    match host {
-        None => Err("not an After Effects extension".into()),
-        Some((_, range)) if !range.contains(rules.host_version) => Err(format!(
-            "for After Effects {range:?}, not {}",
-            rules.host_version
-        )),
-        Some(_) => Ok(bundle),
+impl Skipped {
+    fn new(dir: &Path, reason: String, bundle: Option<Bundle>) -> Self {
+        Self {
+            folder: dir.to_owned(),
+            reason,
+            identity: bundle.map(|b| (b.id, b.version)),
+        }
     }
+}
+
+/// The bundle in `dir`, or why it is not for this host.
+fn load(dir: &Path, rules: &Rules<'_>) -> Result<Bundle, Skipped> {
+    let bundle = manifest::read(dir, rules.locale)
+        .map_err(|e| Skipped::new(dir, format!("manifest.xml: {e}"), None))?;
+    let host = bundle.hosts.iter().find(|(name, _)| name == crate::HOST);
+    let reason = match host {
+        None => "not an After Effects extension".into(),
+        Some((_, range)) if !range.contains(rules.host_version) => {
+            format!("for After Effects {range:?}, not {}", rules.host_version)
+        }
+        Some(_) => return Ok(bundle),
+    };
+    Err(Skipped::new(dir, reason, Some(bundle)))
 }
 
 impl Found {
@@ -73,14 +86,10 @@ impl Found {
     pub fn add_newer(&mut self, dirs: &[PathBuf], rules: &Rules<'_>) -> HashSet<String> {
         let mut used = HashSet::new();
         for dir in dirs {
-            let mut skip = |reason: String| {
-                let folder = dir.clone();
-                self.skipped.push(Skipped { folder, reason });
-            };
             let bundle = match load(dir, rules) {
                 Ok(bundle) => bundle,
-                Err(reason) => {
-                    skip(reason);
+                Err(skipped) => {
+                    self.skipped.push(skipped);
                     continue;
                 }
             };
@@ -89,7 +98,11 @@ impl Found {
                 let other = &self.bundles[at];
                 if crate::version::compare(&other.version, &bundle.version).is_gt() {
                     let (version, folder) = (&other.version, other.folder.display());
-                    skip(format!("{folder} has a newer one, {version}"));
+                    self.skipped.push(Skipped::new(
+                        dir,
+                        format!("{folder} has a newer one, {version}"),
+                        Some(bundle),
+                    ));
                     continue;
                 }
                 self.bundles.remove(at);
@@ -124,23 +137,21 @@ pub fn scan_if(
             .collect();
         dirs.sort();
         for dir in dirs {
-            let skip = |reason: String| Skipped {
-                folder: dir.clone(),
-                reason,
-            };
             let bundle = match load(&dir, rules) {
                 Ok(bundle) => bundle,
-                Err(reason) => {
-                    found.skipped.push(skip(reason));
+                Err(skipped) => {
+                    found.skipped.push(skipped);
                     continue;
                 }
             };
             // Whether the files match the signature is checked later, off
             // the UI thread (`signature::check`).
             if !rules.debug_mode && !dir.join(SIGNATURES).is_file() {
-                found
-                    .skipped
-                    .push(skip("unsigned, and PlayerDebugMode is off".into()));
+                found.skipped.push(Skipped::new(
+                    &dir,
+                    "unsigned, and PlayerDebugMode is off".into(),
+                    Some(bundle),
+                ));
                 continue;
             }
             // Folder names sort 2.16 before 2.7. Within the same root use

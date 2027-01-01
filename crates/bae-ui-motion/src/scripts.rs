@@ -665,11 +665,14 @@ pub struct ScriptActions {
 }
 
 impl ScriptActions {
-    fn run_file(&self, cx: &mut PanelContext<'_>, path: &Path) {
-        // A recent-file command or native menu click may already be queued.
-        if self.recent.lock().unwrap().blocked.contains(path) {
-            return;
+    fn run_from_menu(&self, cx: &mut PanelContext<'_>, path: &Path) {
+        // A native command may already be queued. Explicit file picks still run.
+        if !self.recent.lock().unwrap().blocked.contains(path) {
+            self.run_file(cx, path);
         }
+    }
+
+    fn run_file(&self, cx: &mut PanelContext<'_>, path: &Path) {
         let source = match bae_script::read_file(path) {
             Ok(s) => s,
             Err(e) => {
@@ -800,12 +803,12 @@ impl ActionHandler for ScriptActions {
                     .filter(|entry| entry.available.load(Ordering::Relaxed))
                     .map(|entry| entry.path.clone());
                 if let Some(path) = path {
-                    self.run_file(cx, &path);
+                    self.run_from_menu(cx, &path);
                 }
             }
             RUN_INSTALLED => {
                 if let Some(path) = inv.params.get("path").and_then(|p| p.as_str()) {
-                    self.run_file(cx, Path::new(path));
+                    self.run_from_menu(cx, Path::new(path));
                 }
             }
             INSTALL_SCRIPT_FILE => {

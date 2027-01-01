@@ -290,6 +290,7 @@ fn agent_selection(s: &bae_ui_motion::Session) -> bae_agent::Selection {
 /// Events delivered to the event loop from other threads.
 #[derive(Debug)]
 enum UserEvent {
+    RetireAePanel(Arc<str>),
     /// egui asked for a repaint after `delay`.
     Repaint {
         delay: Duration,
@@ -763,6 +764,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         session.lock().use_system_clipboard();
     }
     workspace.restore_project_workspace(&document);
+    let panels = Proxy::new(proxy.clone());
+    workspace.watch_ae_panels(&app, move |key| {
+        let _ = panels.send_event(UserEvent::RetireAePanel(key));
+    });
     #[cfg(target_os = "macos")]
     workspace.set_standard_system_shortcuts(
         prefs.current().bool("composition.use_system_shortcut_keys"),
@@ -6432,6 +6437,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             }
             UserEvent::AexDialog(result) => self.finish_aex_dialog(event_loop, *result),
             UserEvent::AexAnswer(result, step) => self.apply_aex_answer(*result, step),
+            UserEvent::RetireAePanel(key) => {
+                self.workspace.retire_ae_panel(&key);
+                self.request_redraw();
+            }
             UserEvent::Invoke(inv) => {
                 self.pending.push(inv);
                 self.request_redraw();
