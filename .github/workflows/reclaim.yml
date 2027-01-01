@@ -1,0 +1,73 @@
+name: Check Metal device context and interactive renderer in native windows
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-mac*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          rustup toolchain install || rustup show
+          mkdir -p .cargo
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          sed -i '' '/^\[profile.dev.package."\*"\]/{n;s/opt-level = 2/opt-level = 0/;}' Cargo.toml
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, save-if: false }
+      - name: Reproduce the missing CGL handle at the original call site
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          gpu=crates/bae-aex-runner/src/gpu.rs
+          trap 'git restore --source=HEAD --worktree -- "$gpu"' EXIT
+          git restore --source=7e8d1ce125e --worktree -- "$gpu"
+          if cargo test --locked -p bae-aex-runner --lib metal_device_lends_one_offscreen_context_without_binding_it 2>&1 |tee results/before.log; then exit 1; fi
+          grep -F 'assertion failed: !offscreen.is_null()' results/before.log
+      - name: Validate a separate context and preserve the current context
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib -- --test-threads=1 metal_device_lends_one_offscreen_context_without_binding_it a_context_is_current_but_in_frames 2>&1 |tee results/metal.log
+          grep -F '2 passed' results/metal.log
+      - name: Open a real renderer surface and a resident panel
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example artisan --example stays 2>&1 |tee results/examples.log
+          cargo test --locked --no-fail-fast -p bae-aex-runner --test artisan --test stays -- --test-threads=1 interactive_renderer_writes_blue_through_the_viewport_buffer interactive_draws_controls_between_prepare_and_swap isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly its_command_shows_its_panel 2>&1 |tee results/views.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/views.log").read_text(errors="replace").replace("\r", "")
+          wanted=set("interactive_renderer_writes_blue_through_the_viewport_buffer interactive_draws_controls_between_prepare_and_swap isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly its_command_shows_its_panel".split())
+          passed={n for n,b in re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (.*?)(?=^test |\Z)",s,re.M|re.S) if re.search(r"^ok\s*$",b,re.M)}
+          assert wanted <= passed, sorted(wanted - passed)
+          print("passed:",sorted(wanted))
+          PY
+      - name: Check the runner and its probes
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interfaces-mac
+          path: results
+          retention-days: 3
+          if-no-files-found: error
