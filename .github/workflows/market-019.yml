@@ -1,0 +1,62 @@
+name: Verify concurrent license preview and installation
+on:
+  push:
+    branches: [tmp/skin-019-market1]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+  BAE_LANG: en
+  XDG_RUNTIME_DIR: /tmp/bae-skin-runtime
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          echo "BAE_HOME=$RUNNER_TEMP/empty" >> "$GITHUB_ENV"
+          sudo apt-get -q update
+          sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth xdotool fonts-noto-cjk fonts-dejavu-core dbus-x11 ffmpeg > /dev/null
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-build
+          save-if: false
+      - name: Exercise the previous UI with the new motion fixture
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD^)
+          echo "CANDIDATE=$candidate" >> "$GITHUB_ENV"
+          tests=crates/bae-ui-market/src/tests.rs
+          git switch --detach 773158fc450
+          git show "$candidate:$tests" > "$tests"
+          if cargo test --locked -p bae-ui-market --lib -- motion_license_does_not_take_the_install_button > "$RUNNER_TEMP/red" 2>&1; then
+            echo "Baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -32 "$RUNNER_TEMP/red"
+          grep -E 'motion (card|details) destination' "$RUNNER_TEMP/red"
+          git restore -- "$tests"
+          git switch --detach "$candidate"
+          git diff --exit-code HEAD
+      - name: Preview the whole license while the installation runs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          cargo test --locked -p bae-market -p bae-ui-market --lib -- motion_license_does_not_take_the_install_button license_text_is_complete_and_bounded what_comes_with_bae_says_where_it_is
+      - name: Check both market crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git switch --detach "$CANDIDATE"
+          cargo clippy --locked -p bae-market -p bae-ui-market --all-targets --no-deps -- -D warnings
