@@ -148,6 +148,11 @@ pub(crate) unsafe extern "C" fn main_hwnd(out: *mut c_void) -> ae::A_Err {
     unsafe { get_platform_data(std::ptr::null_mut(), ae::PF_PlatData_MAIN_WND as _, out) }
 }
 
+/// Only UI runners have a host application to activate. Remember the original
+/// parent before loading a plug-in, not whoever adopts an orphaned process.
+#[cfg(target_os = "macos")]
+pub(crate) static HOST_APP: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+
 /// An application that can show windows, without an icon in the Dock.
 #[cfg(target_os = "macos")]
 pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
@@ -157,6 +162,7 @@ pub(crate) fn application() -> *mut objc2::runtime::AnyObject {
     // SAFETY: serve() runs on the process main thread. AppKit owns the
     // shared application.
     unsafe {
+        HOST_APP.get_or_init(|| libc::getppid());
         let app = msg_send![class!(NSApplication), sharedApplication];
         let _: bool = msg_send![app, setActivationPolicy: 1isize];
         app
