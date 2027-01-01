@@ -1,0 +1,39 @@
+name: Compile pinned inputs for offscreen preview timing
+on:
+  push:
+    branches: ['tmp/sdk-019-playback-*']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 215
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Keep the measurement patch outside the source checkout
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          cp .github/preview.patch .github/preview-sources .github/preview-recipient.pem .github/build-only.sh "$RUNNER_TEMP/"
+          test "$(git rev-parse HEAD^)" = "$(awk 'NR==1 {print $2}' "$RUNNER_TEMP/preview-sources")"
+          git switch --detach HEAD^
+          rustup toolchain install || rustup show
+          rustc -vV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Build sealed arm64 inputs without launching any app
+        run: bash "$RUNNER_TEMP/build-only.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-inputs-arm64
+          path: ${{ runner.temp }}/preview-inputs
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
