@@ -52,6 +52,8 @@ chmod +x BAE-0.2.18-x86_64-linux.AppImage
 
 BAE 用系统字体。缺中文字体时会用英文提示，Ubuntu 可运行 `sudo apt install fonts-noto-cjk` 后重启 BAE。先在系统里添加中文输入源，再用文字工具点进合成，输入拼音选字。
 
+在 Ubuntu 22.04 和 24.04 上，以下四种组合均已用拼音输入“你好”并保存重开。Wayland 用 Sway 搭配 Fcitx 5、GNOME 搭配 IBus。其他桌面的输入法支持取决于桌面和输入法的配合。
+
 | 桌面 | 输入法 | 设置与排查 |
 | --- | --- | --- |
 | X11 | Fcitx 5 | 启动 Fcitx 5 并启用中文输入法，确认 XIM 可用。可用 `XMODIFIERS=@im=fcitx ~/.local/bin/bae` 启动。 |
@@ -59,7 +61,7 @@ BAE 用系统字体。缺中文字体时会用英文提示，Ubuntu 可运行 `s
 | Wayland | Fcitx 5 | 在桌面设置中启用 Fcitx 5 作为输入法，桌面须能把输入法接到 Wayland 的 text-input-v3。参见 [Fcitx 5 设置](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland)。 |
 | Wayland | IBus | 在 GNOME 的键盘设置里添加中文输入源，切换到该输入源。需要桌面支持 text-input-v3。 |
 
-Wayland 下没有候选框时，有 XWayland 的桌面可用 `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XMODIFIERS=@im=fcitx ~/.local/bin/bae` 走 X11。IBus 把 `@im=fcitx` 换成 `@im=ibus`。表中是配置方法，候选框位置和选字还需在相应桌面实测。
+Wayland 下没有候选框时，有 XWayland 的桌面可用 `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XMODIFIERS=@im=fcitx ~/.local/bin/bae` 走 X11。IBus 把 `@im=fcitx` 换成 `@im=ibus`。
 
 ### 视频、插件和扩展面板
 

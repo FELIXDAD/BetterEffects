@@ -1,6 +1,24 @@
 # Linux 出包验收
 
-正式包由 `ci.yml` 的出包运行调用 `linux.yml`。它在 Ubuntu 22.04 编译同一份 x86_64 程序，输出 `bae-x86_64-unknown-linux-gnu`。包、`linux-commit.txt`、`SHA256SUMS-linux.txt` 和体积报告都在这里。运行摘要里的毫秒数包含取得并校验 AppImage 运行时和许可证、生成清单和压缩的时间。
+## 本机打包
+
+正式包和候选包在本机制作。目标为 `x86_64-unknown-linux-gnu`，使用 Ubuntu 22.04 对应的系统库（glibc 2.35）。macOS 上先安装 `brew install gnu-tar squashfs`，Linux 上需要 GNU tar 和 `squashfs-tools`。还要有 Python 3 和 curl。以下命令使用本机已经编好的 Linux 程序。构建时显式传 `--target x86_64-unknown-linux-gnu`，主程序位于 Cargo 构建目录的 `x86_64-unknown-linux-gnu/release/bae`。
+
+```sh
+version="${version:?set the release version without the v prefix}"
+dist="${CARGO_TARGET_DIR:-target}/dist"
+name="BAE-$version-x86_64-linux"
+cargo xtask dist --no-build --official --target x86_64-unknown-linux-gnu
+python3 tools/linux/check_payload.py "$dist/$name"
+tools/linux/appimage.sh "$dist/$name"
+(cd "$dist" && shasum -a 256 "$name.tar.gz" "$name.AppImage")
+```
+
+两种包使用同一份主程序。脚本校验 [AppImage 运行时及许可证](https://github.com/AppImage/type2-runtime/tree/20251108)，用 `mksquashfs` 制作文件系统，报告两个文件的字节数、差值和额外时间。签名前用 `cargo xtask list --check` 复查两个包。把两份文件都列入发布的 SHA256SUMS 和 `cargo xtask sign` 参数。不要把本机的字体或 FFmpeg 放进目录。
+
+## 验收草稿发布
+
+本机上传两个文件到同一份草稿发布后，手动运行 [Linux desktop check](../../.github/workflows/linux.yml)，填草稿的完整标签，如 `v0.2.18`。GitHub [只向有推送权限的调用者列出草稿](https://docs.github.com/en/rest/releases/releases#list-releases)，因此验收任务需要读取草稿所需的 `contents: write` 权限。令牌只显式传给下载步骤。工作流只发 GET 请求，按原名取两份文件，核对 GitHub 记录的 SHA-256，依次在 Ubuntu 22.04 和 24.04 检查。不编译、不打包、不改草稿。只上传验收记录和截图。
 
 ## 从用户下载的包开始
 

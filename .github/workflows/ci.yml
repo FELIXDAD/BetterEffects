@@ -323,11 +323,7 @@ jobs:
       - name: Package
         id: package
         run: |
-          if [[ "$PACKAGES_ONLY" == true ]]; then
-            cargo xtask dist --no-build --official
-          else
-            cargo xtask dist --no-build
-          fi
+          cargo xtask dist --no-build
           version="$(jq -er .version size-report.json)"
           if [[ "$RUNNER_OS" == macOS ]]; then
             archive="target/dist/BAE-$version-aarch64-macos.dmg"
@@ -441,11 +437,6 @@ jobs:
           save-if: false
       - name: Test with the D3D12 debug layer
         run: cargo test --workspace --locked --no-fail-fast
-
-  linux:
-    # Its package belongs to the release as well.
-    if: ${{ inputs.packages_only || github.ref_type == 'tag' }}
-    uses: ./.github/workflows/linux.yml
 
   window:
     # The packages are what people get: the keys are pressed in the very program
