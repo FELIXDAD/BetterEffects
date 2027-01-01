@@ -1,0 +1,50 @@
+name: Feedback 019 targeted checks and release size
+on: { push: { branches: ['tmp/market019-feedback-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: '1', BAE_GPU_VALIDATION: '0' }
+jobs:
+  feedback:
+    runs-on: windows-latest
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 15, persist-credentials: false }
+      - run: |
+          cp tools/ci/market-pair.py "$RUNNER_TEMP/"
+          git rev-parse HEAD^ > "$RUNNER_TEMP/narrow-ref"
+          git rev-parse HEAD~9 > "$RUNNER_TEMP/base-ref"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Eight changes in one build
+        env: { BAE_REQUIRE_GPU: '1' }
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast -p bae-ui-market -p bae-ui-motion --lib -- --test-threads=1 --nocapture paint_preview_at_4k brush_drag_in_the_layer_panel a_quick_stroke_in_a_slow_frame shift_continues_the_last paint_tool_modifiers discovered_products_are_virtualized 2>&1 | tee tests.log
+      - name: Clippy
+        if: "!cancelled()"
+        run: |
+          set -o pipefail
+          cargo clippy --locked --keep-going -p bae-shell -p bae-platform -p bae-ui-market -p bae-ui-motion -p bae-anim -p bae-motion -p bae-effects -p bae-media -p bae-aex -p bae-render --all-targets -- -D warnings 2>&1 | tee clippy.log
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: feedback-log
+          path: |
+            clippy.log
+            tests.log
+          retention-days: 4
+      - name: Release executable at the tip and base
+        if: "!cancelled()"
+        run: |
+          cargo clean --profile dev
+          python -u "$RUNNER_TEMP/market-pair.py" narrow
+          python -u "$RUNNER_TEMP/market-pair.py" base
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: feedback-size
+          path: ${{ runner.temp }}/market-reports
+          retention-days: 4
+          if-no-files-found: warn
