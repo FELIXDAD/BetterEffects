@@ -211,8 +211,7 @@ pub fn connect(app: &bae_app::App, market: &Arc<bae_ui_market::Service>) {
             let ids = match request {
                 Request::Check => return native.as_ref().is_some_and(|n| n.check_versions()),
                 Request::Search => None,
-                Request::Restore(id) => {
-                    let ids = std::collections::BTreeSet::from([id]);
+                Request::Restore(ids) => {
                     if !list.set_removed(&ids, false) {
                         return false;
                     }

@@ -18,7 +18,7 @@ pub enum Request {
     Check,
     Search,
     Remove(BTreeSet<String>),
-    Restore(String),
+    Restore(BTreeSet<String>),
     Update(BTreeSet<String>),
 }
 
@@ -36,6 +36,7 @@ pub(crate) struct View {
     vendor: String,
     expanded: BTreeSet<String>,
     selected: BTreeSet<String>,
+    restoring: BTreeSet<String>,
     removing: BTreeSet<String>,
     uses: Option<usize>,
     removed: bool,
@@ -297,12 +298,17 @@ impl View {
             .id_salt(("ae", which))
             .show_viewport(ui, |ui, view| {
                 let compact = ui.available_width() - 10. < INLINE_ACTIONS;
+                let buttons = if ui.available_width() < 276. {
+                    72.
+                } else {
+                    36.
+                };
                 let h = self.height(&rows, compact)
                     + if removed.is_empty() {
                         0.
                     } else {
                         36. + if self.removed {
-                            self.height(&removed, compact)
+                            buttons + self.height(&removed, compact)
                         } else {
                             0.
                         }
@@ -351,7 +357,32 @@ impl View {
                         self.removed = !self.removed;
                     }
                     if self.removed {
-                        let shift = vec2(0., top + 36.);
+                        // Both actions apply to the list under this header, including
+                        // rows outside the viewport but never those hidden by a filter.
+                        let bar = Rect::from_min_size(
+                            all.min + vec2(0., top + 36.),
+                            vec2(all.width(), buttons),
+                        );
+                        let actions = &mut ui.new_child(
+                            UiBuilder::new()
+                                .max_rect(bar)
+                                .layout(Layout::left_to_right(Align::Center).with_main_wrap(true)),
+                        );
+                        let any = removed.iter().any(|p| self.restoring.contains(&p.id));
+                        let selected =
+                            dialog::pill(actions, tr("Restore Selected"), true, any).clicked();
+                        let all_rows =
+                            dialog::pill(actions, tr("Restore All"), false, true).clicked();
+                        if selected || all_rows {
+                            let ids = removed
+                                .iter()
+                                .filter(|p| all_rows || self.restoring.contains(&p.id))
+                                .map(|p| p.id.clone())
+                                .collect();
+                            self.restoring.clear();
+                            service.scan(Request::Restore(ids));
+                        }
+                        let shift = vec2(0., top + 36. + buttons);
                         self.rows(
                             ui,
                             service,
@@ -405,7 +436,12 @@ impl View {
     }
 
     fn row(&mut self, ui: &mut Ui, service: &Arc<Service>, p: &Product, rect: Rect, removed: bool) {
-        let mut selected = !removed && self.selected.contains(&p.id);
+        let selection = if removed {
+            &mut self.restoring
+        } else {
+            &mut self.selected
+        };
+        let mut selected = selection.contains(&p.id);
         let bg = if selected {
             color::ROW_SELECTED
         } else if ui.rect_contains_pointer(rect) {
@@ -418,15 +454,22 @@ impl View {
         first.set_height(HEIGHT);
         let y = first.center().y;
         let x = first.left() + LEFT;
-        if !removed {
+        {
             let left = first.shrink2(vec2(13., 0.));
             let ui = &mut ui.new_child(
                 UiBuilder::new()
                     .max_rect(left)
                     .layout(Layout::left_to_right(Align::Center)),
             );
-            if widgets::checkbox_named(ui, &mut selected, "", &p.name, 0.).changed() {
-                toggle(&mut self.selected, &p.id);
+            let label;
+            let name = if removed {
+                label = tr("Select {name}").replace("{name}", &p.name);
+                &label
+            } else {
+                &p.name
+            };
+            if widgets::checkbox_named(ui, &mut selected, "", name, 0.).changed() {
+                toggle(selection, &p.id);
             }
         }
         let expanded = self.expanded.contains(&p.id);
@@ -472,7 +515,8 @@ impl View {
             .clicked()
         {
             if removed {
-                service.scan(Request::Restore(p.id.clone()));
+                self.restoring.remove(&p.id);
+                service.scan(Request::Restore([p.id.clone()].into()));
             } else {
                 self.removing = BTreeSet::from([p.id.clone()]);
             }
