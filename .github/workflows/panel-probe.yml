@@ -1,0 +1,29 @@
+name: Panel probe
+on: { push: { branches: ['tmp/feedback018-draw-window'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: |
+          export PYTHONUTF8=1
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p screenshots
+          cargo build --locked --release -p bae
+          mkdir -p dist/fixed
+          cp target/release/bae.exe dist/fixed/
+          python -u tools/windows/probe_draw.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: screenshots, retention-days: 2 }
