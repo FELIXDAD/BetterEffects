@@ -448,6 +448,7 @@ mod tests {
             flags: ParamFlags::default(),
             ui: ParamUiFlags::default(),
             custom_ui_size: None,
+            slider_info: None,
         }
     }
 
