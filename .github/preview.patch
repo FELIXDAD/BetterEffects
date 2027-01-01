@@ -1,0 +1,768 @@
+diff --git a/apps/bae/src/headless.rs b/apps/bae/src/headless.rs
+index 4e12e3f016f..7e8fe64ad49 100644
+--- a/apps/bae/src/headless.rs
++++ b/apps/bae/src/headless.rs
+@@ -18,6 +18,10 @@ use bae_platform::crash;
+ use crate::document::Document;
+ use crate::ui::{self, PlaceholderViewer, StatusInfo, UiOutput, UiRenderer, Workspace};
+
++mod preview_measure;
++
++pub(crate) static PROCESS_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++
+ /// Offscreen size of the headless smoke test.
+ const SMOKE_SIZE: [u32; 2] = [1280, 720];
+ /// When set, the headless smoke test writes its last frame to this path (BMP), for
+@@ -68,6 +72,19 @@ pub fn run(app: &mut App, global: &GlobalOptions) -> ExitCode {
+         tracing::warn!("only the first project is opened");
+     }
+     if let Some(frames) = global.smoke_test {
++        if std::env::var_os("BAE_MEASURE_PREVIEW").is_some() {
++            let Some(path) = project.filter(|_| global.open.len() == 1) else {
++                eprintln!("preview measurement needs exactly one project");
++                return ExitCode::FAILURE;
++            };
++            return match preview_measure::measure(app, &gpu, path) {
++                Ok(()) => ExitCode::SUCCESS,
++                Err(error) => {
++                    eprintln!("preview measurement failed: {error:#}");
++                    ExitCode::FAILURE
++                }
++            };
++        }
+         return smoke_test(app, &gpu, frames, project);
+     }
+     if let Some(path) = project {
+diff --git a/apps/bae/src/headless/preview_measure.rs b/apps/bae/src/headless/preview_measure.rs
+new file mode 100644
+index 00000000000..d82c1b795e0
+--- /dev/null
++++ b/apps/bae/src/headless/preview_measure.rs
+@@ -0,0 +1,365 @@
++//! Applied to test builds only. Drive the viewer with its own clock and collect
++//! host observations of whole UI submissions completing on the GPU.
++use super::*;
++use anyhow::{Context, ensure};
++use bae_ui::Invocation;
++use bae_ui_motion::SharedSession;
++use serde_json::json;
++use std::collections::VecDeque;
++use std::path::Path;
++use std::sync::mpsc::{self, Receiver};
++use std::time::Duration;
++
++const SIZE: [u32; 2] = [1920, 1080];
++const REFRESH: Duration = Duration::from_nanos(16_666_667);
++const LIMIT: Duration = Duration::from_secs(180);
++const IDLE: Duration = Duration::from_millis(200);
++
++fn ms(duration: Duration) -> f64 {
++    duration.as_secs_f64() * 1000.
++}
++
++fn check(gpu: &GpuContext, start: Instant) -> anyhow::Result<()> {
++    ensure!(start.elapsed() < LIMIT, "preview timed out");
++    ensure!(
++        !gpu.is_lost() && gpu.uncaptured_error_count() == 0,
++        "GPU failed"
++    );
++    Ok(())
++}
++
++fn wait(gpu: &GpuContext, start: Instant, until: Instant) -> anyhow::Result<()> {
++    while Instant::now() < until {
++        gpu.poll();
++        check(gpu, start)?;
++        let left = until.saturating_duration_since(Instant::now());
++        std::thread::sleep(left.min(Duration::from_micros(400)));
++    }
++    Ok(())
++}
++
++struct Pending {
++    drawn: Instant,
++    sent: Instant,
++    ready: Receiver<Instant>,
++    source: Option<u64>,
++}
++
++impl Pending {
++    fn finish(self, gpu: &GpuContext, start: Instant) -> anyhow::Result<Instant> {
++        loop {
++            check(gpu, start)?;
++            gpu.poll();
++            match self.ready.recv_timeout(Duration::from_micros(400)) {
++                Ok(at) => return Ok(at),
++                Err(mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("GPU callback lost"),
++                Err(mpsc::RecvTimeoutError::Timeout) => (),
++            }
++        }
++    }
++}
++
++// Inspect the mesh actually painted, not just textures that exist in the cache.
++fn picture(output: &egui::FullOutput, registry: &ViewportTextureRegistry) -> Option<[u32; 2]> {
++    fn gather(shape: &egui::Shape, ids: &mut Vec<u64>) {
++        let texture = match shape {
++            egui::Shape::Vec(shapes) => return shapes.iter().for_each(|s| gather(s, ids)),
++            egui::Shape::Mesh(mesh) if !mesh.indices.is_empty() => mesh.texture_id,
++            egui::Shape::Rect(rect) => rect.fill_texture_id(),
++            _ => return,
++        };
++        if let egui::TextureId::User(id) = texture {
++            ids.push(id);
++        }
++    }
++    let mut ids = Vec::new();
++    for shape in &output.shapes {
++        gather(&shape.shape, &mut ids);
++    }
++    if ids.is_empty() {
++        return None;
++    }
++    registry.snapshot().into_iter().find_map(|entry| {
++        if !matches!(
++            &*entry.label,
++            "motion composition viewer" | "playback frame" | "RAM preview frame"
++        ) || !ids.contains(&entry.display_handle?)
++        {
++            return None;
++        }
++        Some(entry.texture?.size)
++    })
++}
++
++fn sample(gpu: &GpuContext, texture: &wgpu::Texture) -> anyhow::Result<Vec<u8>> {
++    let image = transfer::read_texture(gpu, texture)?;
++    let mut result = Vec::new();
++    for y in (0..SIZE[1]).step_by(19) {
++        for x in (0..SIZE[0]).step_by(17) {
++            result.extend_from_slice(image.pixel(x, y));
++        }
++    }
++    ensure!(
++        result.chunks_exact(4).any(|p| p != &result[..4]),
++        "blank UI"
++    );
++    Ok(result)
++}
++
++struct Completed {
++    pressed: Instant,
++    cached_before: i64,
++    previous: Option<Instant>,
++    rows: Vec<[f64; 5]>,
++    redraws: usize,
++}
++
++impl Completed {
++    fn accept(&mut self, frame: Pending, gpu: &GpuContext, start: Instant) -> anyhow::Result<()> {
++        let Pending {
++            drawn,
++            sent,
++            source,
++            ..
++        } = frame;
++        let done = frame.finish(gpu, start)?;
++        self.redraws += 1;
++        if let Some(serial) = source {
++            ensure!(
++                serial == self.rows.len() as u64 + 1,
++                "missed source frame {serial}"
++            );
++            let previous = self.previous.replace(done).unwrap_or(self.pressed);
++            ensure!(done >= previous, "out-of-order completion");
++            self.rows.push([
++                serial as f64,
++                ms(drawn - self.pressed),
++                ms(sent - self.pressed),
++                ms(done - self.pressed),
++                ms(done - previous),
++            ]);
++        }
++        Ok(())
++    }
++}
++
++pub(super) fn measure(app: &mut App, gpu: &Arc<GpuContext>, path: &Path) -> anyhow::Result<()> {
++    let start = *super::PROCESS_START.get().context("missing entry time")?;
++    let registry = app
++        .resource::<Arc<ViewportTextureRegistry>>()
++        .cloned()
++        .context("no registry")?;
++    let session = app
++        .resource::<SharedSession>()
++        .cloned()
++        .context("no session")?;
++    let ctx = egui::Context::default();
++    bae_ui::theme::apply(&ctx);
++    let mut renderer = UiRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm);
++    let target = renderer.offscreen(gpu, SIZE);
++    let view = target.create_view(&Default::default());
++    let mut workspace = Workspace::new(app, bae_ui::WorkbenchState::default());
++    let mut doc = Document::new(app.resource::<Arc<bae_ui::history::HistoryLog>>().cloned());
++    doc.add_module_commands(app);
++    doc.open_with_logs(path)
++        .map_err(|e| anyhow::anyhow!(crate::file_error::describe_open(path, &e)))?;
++    crate::view_state::restore(app, &doc);
++    let compositions = bae_motion::query::comps(doc.stage());
++    ensure!(compositions.len() == 1, "expected one composition");
++    let info =
++        bae_motion::query::comp_info(doc.stage(), &compositions[0]).context("no composition")?;
++    let rate = info.frame_rate.as_f64();
++    let expected = match info.name.as_str() {
++        "Plain" if (info.width, info.height, rate) == (960, 540, 30.) => 180_u64,
++        "Heavy" if (info.width, info.height, rate) == (3840, 2160, 60.) => 360_u64,
++        _ => anyhow::bail!("unexpected project"),
++    };
++    ensure!(
++        info.frame_rate.time_to_frame(info.work_area.duration()) == expected as i64,
++        "work area"
++    );
++    {
++        let mut s = session.lock();
++        s.open_comp(&info.path);
++        s.set_time(&info, info.work_area.start);
++        s.set_window_seen(true);
++        s.fixed_resolution = true;
++        for profile in &mut s.preview.profiles {
++            profile.skip = 0;
++            profile.video = true;
++            profile.audio = false;
++            profile.cache_before = false;
++            profile.play_cached = false;
++            profile.fps = None;
++            profile.resolution = Some(1);
++            profile.repeat = true;
++            profile.from_current = false;
++        }
++    }
++    let mut status = StatusInfo {
++        size_px: SIZE,
++        pixels_per_point: 1.,
++        ..Default::default()
++    };
++    let mut first = None;
++    let mut settled = None;
++    let mut initial = Vec::new();
++    let mut started: Option<Completed> = None;
++    let mut pending = VecDeque::<Pending>::new();
++    let mut count = 0;
++    let mut sizes = std::collections::BTreeSet::new();
++    let fast = std::env::var_os("HEAVY_FAST").is_some();
++    eprintln!("HP config {:?} {} {}",gpu.features(),gpu.queue().get_timestamp_period(),fast);
++    let mut next = Instant::now();
++    loop {
++        check(gpu, start)?;
++        wait(gpu, start, next)?;
++        if let Some(deadline) = settled
++            && Instant::now() >= deadline
++            && started.is_none()
++        {
++            let cached_before = session
++                .lock()
++                .cached_frames(&info.path, doc.stage().revision())
++                .iter()
++                .map(|span| info.frame_rate.time_to_frame(span.duration()))
++                .sum::<i64>();
++            let (first_ms, _) = first.as_ref().context("missing initial frame")?;
++            eprintln!("preview-start first_ms={first_ms} cached_before={cached_before} cap_mib=2048");
++            let pressed = Instant::now();
++            let play = workspace.handle(Invocation::new("motion.play"), &doc, app.resources());
++            ensure!(
++                play.is_none() && session.lock().is_playing(),
++                "play was not handled"
++            );
++            started = Some(Completed {
++                pressed,
++                cached_before,
++                previous: None,
++                rows: Vec::new(),
++                redraws: 0,
++            });
++        }
++        let drawn = Instant::now();
++        {
++            let mut s = session.lock();
++            let ordered = s.ordered_preview();
++            s.set_preview_refresh(ordered.then_some(if fast {120_000} else {60_000}));
++        }
++        renderer.sync_viewports(gpu, &registry);
++        let input = egui::RawInput {
++            screen_rect: Some(egui::Rect::from_min_size(
++                egui::Pos2::ZERO,
++                egui::vec2(SIZE[0] as f32, SIZE[1] as f32),
++            )),
++            viewports: std::iter::once((
++                egui::ViewportId::ROOT,
++                egui::ViewportInfo {
++                    native_pixels_per_point: Some(1.),
++                    ..Default::default()
++                },
++            ))
++            .collect(),
++            time: Some(start.elapsed().as_secs_f64()),
++            max_texture_side: Some(gpu.limits().max_texture_dimension_2d as usize),
++            ..Default::default()
++        };
++        let mut actions = Vec::new();
++        let output = ctx.run_ui(input, |ui| {
++            actions = workspace.ui(ui, &status, &doc, app.resources());
++        });
++        renderer.sync_viewports(gpu, &registry);
++        let shown = picture(&output, &registry);
++        renderer.render(
++            gpu,
++            &ctx,
++            UiOutput {
++                shapes: output.shapes,
++                textures_delta: output.textures_delta,
++                pixels_per_point: output.pixels_per_point,
++            },
++            &view,
++            SIZE,
++            ctx.global_style().visuals.panel_fill,
++        );
++        let sent = Instant::now();
++        let (tx, ready) = mpsc::channel();
++        gpu.queue().on_submitted_work_done(move || {
++            let _ = tx.send(Instant::now());
++        });
++        let mut frame = Pending {
++            drawn,
++            sent,
++            ready,
++            source: None,
++        };
++        let serial = {
++            let mut s = session.lock();
++            s.frame_presented(sent);
++            s.preview_pictures()
++        };
++        if let Some(results) = &mut started {
++            let serial = serial.context("preview stopped before the end")?;
++            if serial != count {
++                ensure!(
++                    serial == count + 1,
++                    "skipped source after {count}, now {serial}"
++                );
++                let size = shown.with_context(|| format!("missing comp frame {serial}"))?;
++                sizes.insert(size);
++                frame.source = Some(serial);
++                count = serial;
++            }
++            pending.push_back(frame);
++            if pending.len() == 2 {
++                results.accept(pending.pop_front().unwrap(), gpu, start)?;
++            }
++            if count == expected {
++                while let Some(last) = pending.pop_front() {
++                    results.accept(last, gpu, start)?;
++                }
++                break;
++            }
++        } else {
++            // No other startup submission may overwrite the first validated image.
++            let done = frame.finish(gpu, start)?;
++            if first.is_none()
++                && let Some(size) = shown
++            {
++                first = Some((ms(done - start), size));
++                initial = sample(gpu, &target)?;
++                settled = Some(Instant::now() + Duration::from_secs(5));
++            }
++        }
++        for action in actions {
++            if let Some(inv) = workspace.handle(action, &doc, app.resources()) {
++                let _ = doc.run(&inv);
++            }
++        }
++        status.frames += 1;
++        status.frame_ms = ms(sent - drawn) as f32;
++        let delay = if settled.is_some() && started.is_none() {
++            IDLE
++        } else {
++            if fast { REFRESH / 2 } else { REFRESH }
++        };
++        next = (next + delay).max(Instant::now());
++    }
++    session.lock().stop();
++    check(gpu, start)?;
++    let r = started.context("missing results")?;
++    ensure!(r.rows.len() == expected as usize, "missing GPU completions");
++    ensure!(sample(gpu, &target)? != initial, "no visible change");
++    let (first_ms, first_texture) = first.context("missing first frame")?;
++    println!(
++        "{}",
++        json!({
++            "kind":"preview-v1","comp":info.name,"rate":rate,"expected":expected,
++            "size":[info.width,info.height],"ui":SIZE,"source_textures":sizes,"first_texture":first_texture,
++            "cached_before":r.cached_before,
++            "first_ms":first_ms,"gpu":gpu.summary(),"redraws":r.redraws,
++            "columns":["frame","draw_ms","submit_ms","complete_ms","gap_ms"],"frames":r.rows
++        })
++    );
++    Ok(())
++}
+diff --git a/apps/bae/src/main.rs b/apps/bae/src/main.rs
+index 8c51e2e9055..c800e7fe96e 100644
+--- a/apps/bae/src/main.rs
++++ b/apps/bae/src/main.rs
+@@ -69,6 +69,7 @@ use bae_app::AppBuilder;
+ use bae_host::file_error;
+
+ pub fn main() -> ExitCode {
++    let _ = headless::PROCESS_START.set(std::time::Instant::now());
+     bae_ui_collab::install_history_budget();
+     #[cfg(windows)]
+     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
+diff --git a/apps/bae/src/ui/renderer.rs b/apps/bae/src/ui/renderer.rs
+index 659e7efa205..bfa644822db 100644
+--- a/apps/bae/src/ui/renderer.rs
++++ b/apps/bae/src/ui/renderer.rs
+@@ -283,6 +283,7 @@ impl UiRenderer {
+         clear: egui::Color32,
+     ) {
+         let device = gpu.device();
++        bae_gpu::timer::measured::begin(gpu,"ui");
+         let queue = gpu.queue();
+         self.upload_textures(gpu, &mut output.textures_delta);
+         let mut paint_jobs = egui_ctx.tessellate(output.shapes, output.pixels_per_point);
+@@ -328,6 +329,7 @@ impl UiRenderer {
+         {
+             let mut pass = encoder
+                 .begin_render_pass(&wgpu::RenderPassDescriptor {
++                    timestamp_writes: bae_gpu::timer::measured::stamp("paint").as_ref().map(|m| m.render()),
+                     label: Some("bae.ui"),
+                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                         view: &ui_target,
+@@ -350,8 +352,10 @@ impl UiRenderer {
+             queue.write_buffer(&hdr.white, 0, &self.white.to_ne_bytes());
+             hdr.compose(&mut encoder, target, &hdr_meshes, size_in_pixels);
+         }
++        let meter = bae_gpu::timer::measured::resolve(&mut encoder);
+         commands.push(encoder.finish());
+         queue.submit(commands);
++        bae_gpu::timer::measured::poll(meter,"ui");
+         self.free_textures(&mut output.textures_delta);
+     }
+ }
+diff --git a/crates/bae-gpu/src/timer.rs b/crates/bae-gpu/src/timer.rs
+index e4900ba3d56..6a9ac85cb33 100644
+--- a/crates/bae-gpu/src/timer.rs
++++ b/crates/bae-gpu/src/timer.rs
+@@ -346,3 +346,88 @@ impl FrameClock {
+         ctx.queue().submit([encoder.finish()]);
+     }
+ }
++
++// Local diagnostic builds only. Keep the actual passes and deferred submission intact.
++pub mod measured {
++    use super::*;
++    use std::{cell::RefCell, sync::LazyLock, time::Instant};
++
++    static TRACE: LazyLock<bool> = LazyLock::new(|| std::env::var_os("HEAVY_TRACE").is_some());
++    static CAPTURE: LazyLock<bool> = LazyLock::new(|| std::env::var_os("HEAVY_DUMP").is_some());
++    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
++    thread_local! {
++        static TIMER: RefCell<Option<GpuTimer>> = const { RefCell::new(None) };
++        static WHAT: RefCell<String> = const { RefCell::new(String::new()) };
++    }
++    pub fn now() -> u128 { START.elapsed().as_micros() }
++    pub fn point(event:&str, seconds:f64, us:u128) {
++        if *TRACE { eprintln!("HP {} {event} {} {us}",now(),(seconds*60.).round() as i64); }
++    }
++    pub fn batch(number:u64, nodes:usize, waited:u128, issued:u128) {
++        if *TRACE { eprintln!("HB {} {number} {nodes} {waited} {issued}", now()); }
++    }
++    pub fn mark_current(name: &str) {
++        if *TRACE { WHAT.with(|s| {let mut s=s.borrow_mut();s.clear();s.push_str(name);}); }
++    }
++    pub fn begin(gpu:&GpuContext, name:&str) {
++        if !*TRACE {return;}
++        mark_current(name);
++        TIMER.with(|t| *t.borrow_mut() = GpuTimer::new(gpu,96));
++    }
++    pub struct Stamp(wgpu::QuerySet,u32);
++    impl Stamp {
++        pub fn render(&self) -> wgpu::RenderPassTimestampWrites<'_> {
++            wgpu::RenderPassTimestampWrites {query_set:&self.0,beginning_of_pass_write_index:Some(self.1),end_of_pass_write_index:Some(self.1+1)}
++        }
++        pub fn compute(&self) -> wgpu::ComputePassTimestampWrites<'_> {
++            wgpu::ComputePassTimestampWrites {query_set:&self.0,beginning_of_pass_write_index:Some(self.1),end_of_pass_write_index:Some(self.1+1)}
++        }
++    }
++    pub fn stamp(kind:&str) -> Option<Stamp> {
++        if !*TRACE {return None;}
++        TIMER.with(|t|{
++            let mut slot=t.borrow_mut();
++            let timer=slot.as_mut()?;
++            let label=WHAT.with(|s|format!("{}-{}",s.borrow().replace(' ',"_"),kind));
++            let i=timer.scope(label)?.begin();
++            Some(Stamp(timer.query_set.clone(),i))
++        })
++    }
++    pub fn resolve(encoder:&mut wgpu::CommandEncoder) -> Option<GpuTimer> {
++        if !*TRACE {return None;}
++        let timer=TIMER.with(|s|s.borrow_mut().take())?;
++        if timer.labels.is_empty() {return None;}
++        timer.resolve(encoder);
++        Some(timer)
++    }
++    pub fn poll(timer:Option<GpuTimer>, kind:&'static str) {
++        let Some(t)=timer else {return;};
++        let stamp=now();
++        let size=u64::from(t.used_queries())*8;
++        let buffer=t.readback_buffer.clone();
++        t.readback_buffer.slice(..size).map_async(wgpu::MapMode::Read,move |res|{
++            if res.is_err(){eprintln!("HP map-error");return;}
++            let word=buffer.get_mapped_range(..size).unwrap();
++            let mut line=format!("HG {stamp} {} {kind}",now());
++            for (name,pair) in t.labels.iter().zip(word.chunks_exact(16)) {
++                let a = u64::from_le_bytes(pair[..8].try_into().unwrap());
++                let b = u64::from_le_bytes(pair[8..].try_into().unwrap());
++                use std::fmt::Write as _;
++                write!(&mut line," {name}:{a}:{b}").unwrap();
++            }
++            eprintln!("{line}");
++        });
++    }
++    pub fn capture(gpu:&GpuContext,texture:&wgpu::Texture,seconds:f64) {
++        use std::{io::Write,sync::{Mutex,OnceLock}};
++        if !*CAPTURE {return;}
++        static SINK:OnceLock<Mutex<std::fs::File>>=OnceLock::new();
++        let sink=SINK.get_or_init(||Mutex::new(std::fs::OpenOptions::new().write(true).open("pixels.pipe").unwrap()));
++        let pixels=crate::transfer::read_texture(gpu,texture).unwrap();
++        let mut f=sink.lock().unwrap();
++        for n in [(seconds*60.).round() as u32,pixels.width,pixels.height,pixels.data.len() as u32] {
++            f.write_all(&n.to_le_bytes()).unwrap();
++        }
++        f.write_all(&pixels.data).unwrap();
++    }
++}
+diff --git a/crates/bae-render/src/color_pass.rs b/crates/bae-render/src/color_pass.rs
+index 48ada2e2000..33ce7b7ed9c 100644
+--- a/crates/bae-render/src/color_pass.rs
++++ b/crates/bae-render/src/color_pass.rs
+@@ -502,7 +502,7 @@ fn draw(
+             },
+         })],
+         depth_stencil_attachment: None,
+-        timestamp_writes: None,
++        timestamp_writes: bae_gpu::timer::measured::stamp("color_pass").as_ref().map(|m| m.render()),
+         occlusion_query_set: None,
+         multiview_mask: None,
+     });
+diff --git a/crates/bae-render/src/exec.rs b/crates/bae-render/src/exec.rs
+index bfc5fa334e0..8a98dca3697 100644
+--- a/crates/bae-render/src/exec.rs
++++ b/crates/bae-render/src/exec.rs
+@@ -371,6 +371,7 @@ pub(crate) fn execute(
+     // The node drawn now: where it stopped, when this fails.
+     drawing: &mut NodeId,
+ ) -> Result<Executed, RenderError> {
++    bae_gpu::timer::measured::begin(gpu,"setup");
+     let timed = timing.cpu;
+     let mut gpu_timer = timing.gpu;
+     let paced = timing.paced;
+@@ -594,6 +595,10 @@ pub(crate) fn execute(
+         let index = step.node;
+         *drawing = NodeId(index as u32);
+         let node = &graph.nodes[index];
++        bae_gpu::timer::measured::mark_current(match &node.kind {
++            NodeKind::Effect(fx) => fx.instance.effect.as_str(),
++            _ => node.kind.name(),
++        });
+         let started = timed.then(std::time::Instant::now);
+         if gpu_timed && let Some(t) = gpu_timer.as_deref() {
+             t.write(&mut encoder, position);
+@@ -1410,6 +1415,7 @@ pub(crate) fn execute(
+             .collect();
+         t.finish(&mut encoder, steps.len() + 1, &owners);
+     }
++    bae_gpu::timer::measured::mark_current("display");
+     let image = outputs[graph.output.index()]
+         .take()
+         .ok_or_else(|| RenderError::Other("graph produced no output".into()))?;
+@@ -1418,6 +1424,7 @@ pub(crate) fn execute(
+         out.record(device, ctx.pipelines, &mut encoder, &image, incomplete)
+     });
+     ctx.flush_writes();
++    let meter = bae_gpu::timer::measured::resolve(&mut encoder);
+     if in_parts {
+         submitter.send(gpu, encoder, recorded, paced, borrowed);
+         submitter.wait()?;
+@@ -1429,6 +1436,7 @@ pub(crate) fn execute(
+         drop(borrowed);
+     }
+     ctx.pipelines.forget_views(&mut once);
++    bae_gpu::timer::measured::poll(meter,"graph");
+     ctx.pipelines.end_frame();
+     if has_models(graph)
+         && let Some(models) = ctx.pipelines.mesh().lock().as_mut()
+@@ -2492,7 +2500,7 @@ impl ExecCtx<'_> {
+                     },
+                 })],
+                 depth_stencil_attachment: None,
+-                timestamp_writes: None,
++                timestamp_writes: bae_gpu::timer::measured::stamp("draw").as_ref().map(|m| m.render()),
+                 occlusion_query_set: None,
+                 multiview_mask: None,
+             });
+@@ -2664,7 +2672,7 @@ impl ExecCtx<'_> {
+                 },
+             })],
+             depth_stencil_attachment: None,
+-            timestamp_writes: None,
++            timestamp_writes: bae_gpu::timer::measured::stamp("fill").as_ref().map(|m| m.render()),
+             occlusion_query_set: None,
+             multiview_mask: None,
+         });
+@@ -2804,7 +2812,7 @@ fn clear(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+             },
+         })],
+         depth_stencil_attachment: None,
+-        timestamp_writes: None,
++        timestamp_writes: bae_gpu::timer::measured::stamp("over").as_ref().map(|m| m.render()),
+         occlusion_query_set: None,
+         multiview_mask: None,
+     });
+@@ -3078,7 +3086,7 @@ pub(crate) fn record_output_pass(
+             },
+         })],
+         depth_stencil_attachment: None,
+-        timestamp_writes: None,
++        timestamp_writes: bae_gpu::timer::measured::stamp("output").as_ref().map(|m| m.render()),
+         occlusion_query_set: None,
+         multiview_mask: None,
+     });
+diff --git a/crates/bae-render/src/exec/adjust.rs b/crates/bae-render/src/exec/adjust.rs
+index cc6a83d9701..c48fc70b8fa 100644
+--- a/crates/bae-render/src/exec/adjust.rs
++++ b/crates/bae-render/src/exec/adjust.rs
+@@ -201,7 +201,7 @@ pub(crate) fn encode(
+             },
+         })],
+         depth_stencil_attachment: None,
+-        timestamp_writes: None,
++        timestamp_writes: bae_gpu::timer::measured::stamp("adjust").as_ref().map(|m| m.render()),
+         occlusion_query_set: None,
+         multiview_mask: None,
+     });
+diff --git a/crates/bae-render/src/exec/masks.rs b/crates/bae-render/src/exec/masks.rs
+index dbad4ddbddd..658ddd23bed 100644
+--- a/crates/bae-render/src/exec/masks.rs
++++ b/crates/bae-render/src/exec/masks.rs
+@@ -689,7 +689,7 @@ pub(super) fn encode(
+                 },
+             })],
+             depth_stencil_attachment: None,
+-            timestamp_writes: None,
++            timestamp_writes: bae_gpu::timer::measured::stamp("masks").as_ref().map(|m| m.render()),
+             occlusion_query_set: None,
+             multiview_mask: None,
+         });
+diff --git a/crates/bae-render/src/exec/submitter.rs b/crates/bae-render/src/exec/submitter.rs
+index 5e6a91a3d86..4b0e4f4654d 100644
+--- a/crates/bae-render/src/exec/submitter.rs
++++ b/crates/bae-render/src/exec/submitter.rs
+@@ -227,15 +227,18 @@ fn run(gpu: &GpuContext, parts: &Mutex<mpsc::Receiver<Part>>, shared: &Shared) {
+         // This part's turn: nobody else is here.
+         let done = finished.and_then(|_| {
+             catch(&mut || {
++                let t0 = Instant::now();
+                 let ready = if part.paced {
+                     paced.ready(gpu, part.number, part.nodes, shared)
+                 } else {
+                     Ok(())
+                 };
++                let waited = t0.elapsed().as_micros();
+                 std::mem::take(&mut writes).put(gpu.queue());
+                 gpu.queue().submit(commands.take());
+                 if part.paced {
+                     paced.submitted(gpu);
++                    bae_gpu::timer::measured::batch(part.number,part.nodes,waited,t0.elapsed().as_micros()-waited);
+                 }
+                 ready
+             })
+diff --git a/crates/bae-render/src/source.rs b/crates/bae-render/src/source.rs
+index 41bf339de22..61477cf831f 100644
+--- a/crates/bae-render/src/source.rs
++++ b/crates/bae-render/src/source.rs
+@@ -380,7 +380,7 @@ impl EncodeContext<'_> {
+             encoder
+                 .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                     label: Some("bae-render.effect"),
+-                    timestamp_writes: None,
++                    timestamp_writes: bae_gpu::timer::measured::stamp("fx").as_ref().map(|m| m.compute()),
+                 })
+                 .forget_lifetime()
+         })
+diff --git a/crates/bae-ui-motion/src/playback.rs b/crates/bae-ui-motion/src/playback.rs
+index accf3a0e56e..368bf3e0a47 100644
+--- a/crates/bae-ui-motion/src/playback.rs
++++ b/crates/bae-ui-motion/src/playback.rs
+@@ -2792,6 +2792,7 @@ fn render_worker(
+             continue;
+         }
+         let started = Instant::now();
++        bae_gpu::timer::measured::point("draw",time.as_seconds(),0);
+         let stopped = bae_gpu::stopped_submissions();
+         let content = graph.as_ref().and_then(|graph| graph.key);
+         let same = last.as_ref().filter(|last| {
+@@ -2883,6 +2884,8 @@ fn render_worker(
+                 let rect = target.rect();
+                 let source = job.scene.key.scope_source.then_some(source);
+                 let texture = target.view().texture().clone();
++                bae_gpu::timer::measured::point("submit",time.as_seconds(),started.elapsed().as_micros());
++                bae_gpu::timer::measured::capture(&gpu,&texture,time.as_seconds());
+                 let channels = engine.channels.clone();
+                 let pick_bytes = channels
+                     .as_ref()
+@@ -3048,6 +3051,7 @@ fn render_worker(
+                         // completion.
+                         let now = Instant::now();
+                         let mut last = last_done.lock().unwrap();
++                        bae_gpu::timer::measured::point("done",time.as_seconds(),started.elapsed().as_micros());
+                         let took = now - started.max(*last);
+                         *last = now;
+                         drop(last);
+@@ -3099,6 +3103,7 @@ fn render_worker(
+                     cost,
+                     stopped,
+                 };
++                bae_gpu::timer::measured::point("cache",time.as_seconds(),started.elapsed().as_micros());
+                 if cache_tx.send(pending).is_err() {
+                     return;
+                 }
+@@ -3660,6 +3665,10 @@ fn ram_budget_now(shared: &Shared, reserved_gb: i64, explicit: bool) -> u64 {
+         held: sample.cached,
+         floor: preview_floor(installed),
+     });
++    // Keep room for Metal allocations in the isolated preview measurement.
++    static MEASURING: std::sync::LazyLock<bool> =
++        std::sync::LazyLock::new(|| std::env::var_os("BAE_MEASURE_PREVIEW").is_some());
++    let budget = if *MEASURING { budget.min(2 << 30) } else { budget };
+     behind.map_or(budget, |behind| behind.allows(budget))
+ }
+
+diff --git a/crates/bae-ui-motion/src/playback/lanes.rs b/crates/bae-ui-motion/src/playback/lanes.rs
+index d394ec35d56..8149537e690 100644
+--- a/crates/bae-ui-motion/src/playback/lanes.rs
++++ b/crates/bae-ui-motion/src/playback/lanes.rs
+@@ -283,6 +283,7 @@ impl Evaluate {
+         let stage = &version.stage;
+         let (started, had) = (Instant::now(), bae_platform::process::thread_cpu_time());
+         let (mut comp, mut rc, mut reads) = self.evaluate(stage, time)?;
++        bae_gpu::timer::measured::point("eval",time.as_seconds(),started.elapsed().as_micros());
+         self.share = had
+             .zip(bae_platform::process::thread_cpu_time())
+             .map(|(had, has)| (has.saturating_sub(had), started.elapsed()));
+@@ -702,6 +703,7 @@ fn run_lane(
+                         time.as_seconds(),
+                         started.elapsed().as_secs_f64() * 1e3
+                     );
++                    bae_gpu::timer::measured::point("prepared",time.as_seconds(),started.elapsed().as_micros());
+                     let _ = result.send(planned);
+                     local.look_ahead(&stage, time, &soon, shared);
+                 }
