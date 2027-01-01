@@ -1405,13 +1405,13 @@ impl TimelinePanel {
                 continue;
             };
             let stored = query::attr_spec(stage, path, attr).and_then(|s| s.expression.as_ref());
-            let source = match &self.expr_edit {
+            let (source, editing) = match &self.expr_edit {
                 Some((p, a, buf, base))
                     if p == path && a == attr && stored.is_some_and(|e| e.source == *base) =>
                 {
-                    buf.as_str()
+                    (buf.as_str(), true)
                 }
-                _ => stored.map_or("", |e| e.source.as_str()),
+                _ => (stored.map_or("", |e| e.source.as_str()), false),
             };
             let error = stored
                 .filter(|e| e.enabled)
@@ -1422,7 +1422,7 @@ impl TimelinePanel {
                 })
                 .map(Arc::new);
             let width = if error.is_some() { width - 12.0 } else { width };
-            let height = crate::expr_menu::field_height(ui, resources, source, width);
+            let height = crate::expr_menu::field_height(ui, resources, source, width, editing);
             let hard_lines = source.bytes().filter(|c| *c == b'\n').count() + 1;
             let lines = ((height / ROW_H).ceil() as usize)
                 .max(hard_lines)
