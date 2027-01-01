@@ -9,6 +9,7 @@
 //! programs and crates without a window word their messages with it too.
 
 pub mod find;
+pub mod packed;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};

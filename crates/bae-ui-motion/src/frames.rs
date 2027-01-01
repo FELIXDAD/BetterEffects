@@ -458,7 +458,7 @@ pub fn register_frame_gallery(app: &bae_app::App, folder: PathBuf) {
 }
 
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
-    i18n::register(ZH);
+    i18n::register_table!(ZH);
     let desktop = app.resource::<Desktop>().expect("script services").clone();
     let gallery = Arc::new(Gallery {
         desktop,

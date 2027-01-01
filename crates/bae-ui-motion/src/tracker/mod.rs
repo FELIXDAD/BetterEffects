@@ -228,8 +228,8 @@ pub(crate) fn register(app: &mut AppBuilder) {
         "tracker",
         PanelKind::new("Tracker", |_| Box::new(TrackerPanel::default())),
     );
-    bae_ui::i18n::register(dialogs::ZH);
-    bae_ui::i18n::register(menu::ZH);
+    bae_ui::i18n::register_table!(dialogs::ZH);
+    bae_ui::i18n::register_table!(menu::ZH);
 }
 fn configure(cx: &mut PanelContext<'_>, tracker: &PrimPath, values: BTreeMap<String, Value>) {
     cx.invoke_with(
