@@ -826,8 +826,10 @@
   Object.defineProperty(g.FootageItem.prototype, "__sound", {value: sound(function (i) { return {item:i._p}; })});
   // The composition as an AE plug-in is told of it, as JSON (`bae_aex_host::ipc::Scene`).
   // `whole`: the layers it is told all of, by their ids; `only`: those alone.
-  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time, whole, only) {
-    return host("scene", {comp:this._p, time:time === undefined ? this.time : Number(time), whole:whole || [], only:!!only});
+  Object.defineProperty(g.CompItem.prototype, "__scene", {value: function (time, whole, only, effects) {
+    var args = {comp:this._p, time:time === undefined ? this.time : Number(time), whole:whole || [], only:!!only};
+    if (effects) args.effects = true;
+    return host("scene", args);
   }});
   // The transform that puts a layer's upper left, upper right and lower left
   // corners at three points (AE 26.2.1).

@@ -68,6 +68,56 @@ pub fn of(
     scene
 }
 
+/// A resident plug-in requested an effect call. Only this query includes
+/// evaluated effect stacks and sequence data. Reuse the scene evaluation.
+pub fn for_call(
+    stage: &Stage,
+    comp: &PrimPath,
+    time: Time,
+    base: Option<PathBuf>,
+    whole: &[u32],
+) -> Result<(Scene, Vec<bae_aex_host::ipc::LayerStack>), String> {
+    let scene = of(stage, comp, time, base, whole, false)?;
+    let stacks = LAST.with_borrow_mut(|last| {
+        let last = last.as_mut().ok_or("no evaluated scene")?;
+        if last.of.0 != stage.revision() || &last.of.1 != comp || last.of.2 != time {
+            return Err("scene changed");
+        }
+        let frames = bae_render::eval::EvaluatorFrames {
+            stage,
+            evaluator: &mut last.evaluator,
+        };
+        let layers =
+            bae_render::graph::scene_layers(&last.drawn, Some(&frames), LayerDetail::Effects);
+        let mut stacks = Vec::new();
+        for l in &layers {
+            let Some(given) = l.given.as_deref() else {
+                continue;
+            };
+            let Some(first) = given.first() else {
+                continue;
+            };
+            let Some(id) = l.ae_id else {
+                continue;
+            };
+            let mut params = bae_render::EffectParams::new(&first.effect);
+            params.comp_time = time;
+            params.time = if l.time_scale == 0.0 {
+                Time::ZERO
+            } else {
+                Time::from_seconds((time - l.start_time).as_seconds() / l.time_scale)
+            };
+            params.comp_layers = &layers;
+            stacks.push(bae_aex_host::ipc::LayerStack {
+                layer: id,
+                effects: super::AexEffect::stack(&params, given),
+            });
+        }
+        Ok(stacks)
+    })?;
+    Ok((scene, stacks))
+}
+
 fn told(
     stage: &Stage,
     comp: &PrimPath,
