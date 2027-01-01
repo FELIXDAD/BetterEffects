@@ -1,0 +1,55 @@
+name: Panel API 1.2 native mac
+on:
+  push:
+    branches: [tmp/ext-panel-018-mac1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "false"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  BAE_GPU_VALIDATION: "0"
+  BAE_REQUIRE_GPU: "1"
+  PYTHONUTF8: "1"
+  RUST_BACKTRACE: "1"
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: aarch64-apple-darwin-build
+          save-if: false
+      - name: Prepare the disposable desktop
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install --quiet pillow
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+      - name: Build and collect viewer frame intervals in a real window
+        run: |
+          mkdir -p reports
+          python -u tools/windows/panel_api.py --instrument
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' build --locked -p bae 2>&1 | tee reports/build.log
+          git restore --source=HEAD --worktree -- apps/bae/src/shell/mod.rs crates/bae-ui-motion/src/panel_preview.rs crates/bae-ui-motion/src/pace_log.rs
+          python -u tools/windows/panel_api.py target/debug/bae out 2>&1 | tee reports/window.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: panel-mac
+          path: |
+            reports/*.log
+            out/bae.txt
+            out/*.png
+            out/probe.json
+          retention-days: 7
