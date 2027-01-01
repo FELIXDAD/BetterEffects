@@ -391,7 +391,7 @@ const ZH: &[(&str, &str)] = &[
         "点击“确定”后，临时使用推荐的面板和工具栏布局吗？已保存的工作区会保持原样。",
     ),
     ("Duplicate as Custom Skin", "复制为自定义皮肤"),
-    ("Customize Skin", "自己调"),
+    ("Skin Details", "细节"),
     ("Corner Radius", "圆角半径"),
     ("Spacing", "间距"),
     ("Compact", "紧凑"),
@@ -408,10 +408,6 @@ const ZH: &[(&str, &str)] = &[
     ("Background Color", "背景颜色"),
     ("Text Color", "文本颜色"),
     ("Current Time Indicator", "当前时间指示器"),
-    (
-        "Color Theme applies to the Classic skin.",
-        "颜色主题只用于经典皮肤。",
-    ),
     (
         "Text contrast: body {body}:1, secondary {secondary}:1",
         "文字对比度：正文 {body}:1，次要文字 {secondary}:1",

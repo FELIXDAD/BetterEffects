@@ -105,10 +105,20 @@ impl SettingsDialog {
             .iter()
             .find(|s| s.id == self.draft.str(keys::SKIN))
             .unwrap_or(&skins[0]);
-        ui.horizontal(|ui| {
+        let height = ui.spacing().interact_size.y.max(dialog::CONTROL_H);
+        dialog::line(ui, height, |ui| {
+            ui.spacing_mut().interact_size.y = height;
             self.label(ui, tr("Skin"));
+            ui.add_space(8.);
             let (rect, _) = ui.allocate_exact_size(vec2(47., 24.), egui::Sense::hover());
-            paint_skin_thumbnail(ui, current, rect);
+            paint_skin_thumbnail(ui, current, rect.shrink(1.));
+            ui.painter().rect_stroke(
+                rect,
+                3.,
+                egui::Stroke::new(1., color::DIVIDER),
+                egui::StrokeKind::Inside,
+            );
+            ui.add_space(8.);
             let name = current.display_name();
             let width = (ui.clip_rect().right() - ui.cursor().left() - 112.).clamp(64., 190.);
             let mut job = egui::text::LayoutJob::simple_singleline(
@@ -119,13 +129,15 @@ impl SettingsDialog {
             job.wrap.max_width = width;
             job.wrap.max_rows = 1;
             let label = ui.fonts_mut(|f| f.layout_job(job));
-            let (rect, response) = ui.allocate_exact_size(vec2(width, 24.), egui::Sense::hover());
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(label.size().x, 24.), egui::Sense::hover());
             ui.painter().galley(
                 rect.left_center() - vec2(0., label.size().y / 2.),
                 label,
                 color::TEXT_STRONG,
             );
             response.on_hover_text(name);
+            ui.add_space(16.);
             if dialog::button(ui, tr("Change..."), 0.).clicked() {
                 self.skin_hover.open = true;
             }
@@ -154,13 +166,14 @@ impl SettingsDialog {
                         .color(color::TEXT_STRONG),
                 );
                 let gap = ui.spacing().item_spacing.x;
-                let card_width = ((width - 3. * gap - 12.) / 4.).floor();
+                ui.spacing_mut().scroll.floating = false;
                 let room = (ctx.content_rect().height() - 158.).max(96.);
                 egui::ScrollArea::vertical()
                     .id_salt("skin-grid")
                     .max_height(room.min(580.))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
+                        let card_width = (ui.available_width() - 3. * gap) / 4.;
                         for group in skins.chunks(4) {
                             ui.horizontal_top(|ui| {
                                 for skin in group {
@@ -317,16 +330,22 @@ fn tune(skin: &mut Skin, section: &str, key: &str, value: toml::Value) -> Result
     Ok(())
 }
 
+fn detail_label(ui: &mut Ui, label: &str) {
+    let edge = ui.cursor().left();
+    ui.label(tr(label));
+    ui.add_space((edge + 126. - ui.cursor().left()).max(0.));
+}
+
 impl SettingsDialog {
     fn tune_skin(&mut self, ui: &mut Ui, skin: &mut Skin) {
         use skin::Density;
         let s = skin.style();
         let mut change = None;
-        ui.label(RichText::new(tr("Customize Skin")).color(color::TEXT_STRONG));
+        ui.label(RichText::new(tr("Skin Details")).color(color::TEXT_STRONG));
         let slider = |ui: &mut Ui, label: &str, mut v: f64, range, step: f64, unit: &str| {
             let mut changed = false;
             ui.horizontal(|ui| {
-                ui.add_sized(vec2(118., 20.), egui::Label::new(tr(label)));
+                detail_label(ui, label);
                 let (rect, _) = ui.allocate_exact_size(vec2(176., 20.), egui::Sense::hover());
                 changed = crate::widgets::ae_slider(ui, rect, &mut v, range, tr(label)).changed();
                 v = (v / step).round() * step;
@@ -350,7 +369,7 @@ impl SettingsDialog {
             Density::Roomy => 2,
         };
         ui.horizontal(|ui| {
-            ui.add_sized(vec2(118., 20.), egui::Label::new(tr("Spacing")));
+            detail_label(ui, "Spacing");
             if crate::widgets::dropdown(
                 ui,
                 "skin-density",
@@ -395,7 +414,7 @@ impl SettingsDialog {
     /// Name, key colors and the contrast of body text.
     fn custom_skin_editor(&mut self, ui: &mut Ui, mut skin: Skin) {
         ui.horizontal(|ui| {
-            ui.label(tr("Skin Name:"));
+            detail_label(ui, "Skin Name:");
             let mut name = skin.name.clone();
             if ui
                 .add(
@@ -410,22 +429,31 @@ impl SettingsDialog {
                 self.store_skin(&skin);
             }
         });
-        ui.horizontal(|ui| {
-            for key in KeyColor::ALL {
+        ui.columns(4, |columns| {
+            for (column, key) in columns.iter_mut().zip(KeyColor::ALL) {
                 let c = skin.key_color(key);
                 let rgb = [c.r(), c.g(), c.b()].map(|v| f64::from(v) / 255.0);
                 let mut picked = [rgb[0], rgb[1], rgb[2], 1.0];
                 let label = tr(key.label());
-                ui.label(label);
-                let edit = crate::color_picker::color_button(
-                    ui,
-                    ("skin-key", key.token()),
-                    &mut picked,
-                    vec2(28.0, 16.0),
-                    label,
-                    label,
-                );
-                ui.add_space(8.0);
+                let edit = column
+                    .horizontal(|ui| {
+                        let text = ui.painter().layout(
+                            label.to_owned(),
+                            crate::theme::body(),
+                            color::TEXT,
+                            (ui.available_width() - 36.).max(40.),
+                        );
+                        ui.label(text);
+                        crate::color_picker::color_button(
+                            ui,
+                            ("skin-key", key.token()),
+                            &mut picked,
+                            vec2(28., 16.),
+                            label,
+                            label,
+                        )
+                    })
+                    .inner;
                 use crate::color_picker::ColorEdit;
                 let chosen = match edit {
                     ColorEdit::Live(c) | ColorEdit::Commit(c) => Some(c),
