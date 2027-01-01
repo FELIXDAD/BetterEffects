@@ -223,6 +223,9 @@ pub(crate) const SHELL_ACTIONS: &[(&str, &str)] = &[
     ),
     (ids::MINIMIZE, "Minimize"),
     (ids::SET_LANGUAGE, "Language"),
+    (ids::INTERFACE_LARGER, "Increase Interface Size"),
+    (ids::INTERFACE_SMALLER, "Decrease Interface Size"),
+    (ids::INTERFACE_AUTO, "Reset Interface Size to Automatic"),
     (ids::HELP, "BAE Help"),
 ];
 

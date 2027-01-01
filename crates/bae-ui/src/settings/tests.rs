@@ -938,3 +938,60 @@ fn interface_size_stacks_with_dpi_and_restores_the_choice_after_resize() {
     assert!(apply_interface_size(&ctx, &prefs, large).is_none());
     assert_eq!(draw().pixels_per_point, 1.25);
 }
+
+#[test]
+fn interface_size_shortcuts_remember_the_request_even_when_limited() {
+    use crate::action::ids::{
+        INTERFACE_AUTO as RESET, INTERFACE_LARGER as UP, INTERFACE_SMALLER as DOWN,
+    };
+    let mut dialog = SettingsDialog::default();
+    let store = bae_prefs::PrefsStore::default();
+    let ctx = crate::testing::ctx_with_fonts();
+    let key = keys::INTERFACE_SIZE;
+    let size = vec2(800., 500.);
+    for (command, expected) in [
+        (UP, "110"),
+        (UP, "125"),
+        (UP, "150"),
+        (UP, "175"),
+        (UP, "200"),
+    ] {
+        assert_eq!(
+            dialog.step_interface_size(&store, command, 1.).unwrap(),
+            None
+        );
+        let prefs = store.current();
+        assert_eq!(prefs.str(key), expected);
+        let notice = apply_interface_size(&ctx, &prefs, size);
+        assert_eq!(notice.is_some(), matches!(expected, "150" | "175" | "200"));
+        let mut output = ctx.run_ui(Default::default(), |_| {});
+        output.textures_delta.clear();
+        assert!((ctx.zoom_factor() - if expected == "110" { 1.1 } else { 1.25 }).abs() < 0.001);
+    }
+    assert!(
+        dialog
+            .step_interface_size(&store, UP, 1.25)
+            .unwrap()
+            .is_some()
+    );
+    let saved = store.current().to_json();
+    let (reopened, fixed) = Preferences::from_json(&saved);
+    assert!(fixed.is_empty());
+    assert_eq!(reopened.str(key), "200");
+    for expected in ["175", "150", "125", "110", "100", "90", "90"] {
+        dialog.step_interface_size(&store, DOWN, 1.25).unwrap();
+        assert_eq!(store.current().str(key), expected);
+    }
+    for (command, expected) in [(UP, "125"), (DOWN, "110")] {
+        dialog.step_interface_size(&store, RESET, 1.).unwrap();
+        assert_eq!(store.current().str(key), "auto");
+        dialog.step_interface_size(&store, command, 1.2).unwrap();
+        assert_eq!(store.current().str(key), expected);
+    }
+    dialog.open(Some("appearance"), &store.current());
+    dialog.set(keys::COLOR_THEME, "light");
+    dialog.step_interface_size(&store, UP, 1.1).unwrap();
+    assert_eq!(dialog.draft().str(key), "125");
+    assert_eq!(store.current().str(key), "125");
+    assert_eq!(store.current().str(keys::COLOR_THEME), "darkest");
+}

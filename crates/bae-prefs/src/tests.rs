@@ -340,6 +340,8 @@ fn file_roundtrip_and_corrupt_fallback() {
     let mut p = (*store.current()).clone();
     p.set(keys::LEVELS_OF_UNDO, 12);
     p.set(keys::GRID_COLOR, "#123456");
+    p.set(keys::INTERFACE_SIZE, "150");
+    p.set(keys::SKIN, "bae");
     p.set(keys::EFFECT_DICTIONARY_TIPS, false);
     store.set(p.clone()).unwrap();
     // "Restart": read the file again.
