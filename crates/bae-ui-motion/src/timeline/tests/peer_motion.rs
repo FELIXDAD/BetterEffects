@@ -3,6 +3,7 @@ use bae_ui::presence::{Collaborator, Collaborators};
 
 fn shared() -> (H, TimelinePanel) {
     let mut h = H::new();
+    h.resources.insert(bae_gpu::level::Level::High);
     h.run(
         "layer.trim",
         json!({"layers":[h.layer],"in_point":SEC,"out_point":5*SEC}),
@@ -240,6 +241,22 @@ fn bulk_changes_across_the_viewport_fade_once() {
     h.time += 0.31;
     h.frame(&mut tl, vec![], Modifiers::NONE);
     assert_eq!(fade_count(&h), 0);
+}
+
+#[test]
+fn low_level_skips_remote_motion_even_when_animation_time_is_positive() {
+    let (mut h, mut tl) = shared();
+    assert!(tl.peer_motion.is_some());
+    h.resources.insert(bae_gpu::level::Level::Low);
+    let layer = h.layer.clone();
+    remote(
+        &mut h,
+        "layer.shift_time",
+        json!({"layers":[layer], "delta":SEC}),
+    );
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    assert!(tl.peer_motion.is_none());
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == tl.last_bars[0].1));
 }
 
 #[test]

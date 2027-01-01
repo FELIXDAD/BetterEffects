@@ -2334,10 +2334,19 @@ impl TimelinePanel {
         let mut content_rows: Vec<(Rect, PrimPath)> = Vec::new();
         let mut prop_rows: Vec<(Rect, PrimPath, String)> = Vec::new();
         let people = crate::presence::others(cx.resources);
+        let level = bae_gpu::level::level;
+        // A headless GPU test can change the process-wide automatic level.
+        #[cfg(test)]
+        let level = || {
+            cx.resources
+                .get::<bae_gpu::level::Level>()
+                .copied()
+                .unwrap_or_else(level)
+        };
         if (people.is_empty() && !agent_active)
             || self.graph_mode
             || ui.style().animation_time <= 0.
-            || bae_gpu::level::level() == bae_gpu::level::Level::Low
+            || level() == bae_gpu::level::Level::Low
             || session.lock().is_playing()
         {
             self.peer_motion = None;
