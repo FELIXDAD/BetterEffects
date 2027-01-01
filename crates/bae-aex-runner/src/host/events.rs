@@ -116,7 +116,8 @@ pub(super) static CUSTOM_UI_SUITE: ae::PF_EffectCustomUISuite2 = ae::PF_EffectCu
 // A runner handles one interactive command at a time. A selection made
 // by the plug-in is visible to subsequent queries in the same command.
 static TOOL: AtomicI32 = AtomicI32::new(ae::PF_ExtendedSuiteTool_ARROW as i32);
-static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(0);
+const UNCHANGED: i32 = -1;
+static CHOSEN_TOOL: AtomicI32 = AtomicI32::new(UNCHANGED);
 
 fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
     let choice = match id {
@@ -138,12 +139,21 @@ fn legacy_tool(id: i32) -> ae::PF_SuiteTool {
     choice as _
 }
 
+fn active_tool() -> i32 {
+    if !CAPTURING.load(Ordering::Relaxed)
+        && let Some(id) = crate::general::tool(None)
+    {
+        return id.into();
+    }
+    TOOL.load(Ordering::Relaxed)
+}
+
 unsafe extern "C" fn tool(out: *mut ae::PF_SuiteTool) -> ae::PF_Err {
     // SAFETY: the plug-in's output for this call.
     let Some(out) = (unsafe { out.as_mut() }) else {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     };
-    *out = legacy_tool(TOOL.load(Ordering::Relaxed));
+    *out = legacy_tool(active_tool());
     0
 }
 
@@ -152,17 +162,21 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
     let Some(out) = (unsafe { out.as_mut() }) else {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     };
-    *out = TOOL.load(Ordering::Relaxed) as _;
+    *out = active_tool() as _;
     0
 }
 
 unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
     let id = id as i32;
-    if !matches!(id, 1..=15 | 17..=27 | 29..=44) || !CAPTURING.load(Ordering::Relaxed) {
+    if !matches!(id, 0..=15 | 17..=27 | 29..=44) {
+        return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
+    }
+    if CAPTURING.load(Ordering::Relaxed) {
+        CHOSEN_TOOL.store(id, Ordering::Relaxed);
+    } else if crate::general::tool(Some(id as u8)) != Some(id as u8) {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
     TOOL.store(id, Ordering::Relaxed);
-    CHOSEN_TOOL.store(id, Ordering::Relaxed);
     0
 }
 
@@ -860,7 +874,7 @@ impl During {
             #[cfg(test)]
             _guard: ONE.lock().unwrap_or_else(|e| e.into_inner()),
         };
-        CHOSEN_TOOL.store(0, Ordering::Relaxed);
+        CHOSEN_TOOL.store(UNCHANGED, Ordering::Relaxed);
         CURSOR.store(0, Ordering::Relaxed);
         CAPTURING.store(true, Ordering::Relaxed);
         during
@@ -878,8 +892,8 @@ impl During {
         if set != 0 {
             answer.cursor = set;
         }
-        let selection = CHOSEN_TOOL.swap(0, Ordering::Relaxed);
-        if selection != 0 {
+        let selection = CHOSEN_TOOL.swap(UNCHANGED, Ordering::Relaxed);
+        if selection != UNCHANGED {
             answer.tool = Some(selection as u8);
         }
         answer.info = self.take_info();
@@ -1028,6 +1042,29 @@ pub(super) mod tests {
         CANVAS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn helper_tools_match_ae_26_and_none_is_an_explicit_choice() {
+        let interaction = During::begin();
+        let initial = TOOL.load(Ordering::Relaxed);
+        for (long, short) in [(13, 7), (14, 8), (4, 5), (19, 0), (2, 2), (28, 0), (1, 1)] {
+            assert_eq!(legacy_tool(long) as i32, short);
+        }
+        let mut answer = UiAnswer::default();
+        for (id, legacy) in [(13, 7), (0, 0)] {
+            let (mut current, mut old) = (99, 99);
+            // SAFETY: the suite writes only to the two live locals.
+            unsafe {
+                assert_eq!(set_tool(id), 0);
+                assert_eq!(extended_tool(&mut current), 0);
+                assert_eq!(tool(&mut old), 0);
+            }
+            assert_eq!((current, old), (id, legacy));
+        }
+        TOOL.store(initial, Ordering::Relaxed);
+        interaction.end(&mut answer);
+        assert_eq!(answer.tool, Some(0));
     }
 
     #[test]
