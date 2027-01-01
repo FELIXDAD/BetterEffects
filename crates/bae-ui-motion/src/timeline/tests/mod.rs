@@ -112,14 +112,20 @@ impl H {
 
     /// One frame of the timeline with `events` and modifiers held.
     fn frame(&mut self, tl: &mut dyn Panel, events: Vec<Event>, mods: Modifiers) -> PanelRequests {
-        let mut requests = PanelRequests::default();
-        let id = PanelId::new("timeline");
         // Modifiers first, as egui-winit sends them.
         let mut all = vec![Event::ModifiersChanged(mods)];
         all.extend(events);
+        self.raw_frame(tl, all)
+    }
+
+    // An empty event list models a genuinely idle window. Even sending the
+    // same modifiers again causes egui to request a repaint for input.
+    fn raw_frame(&mut self, tl: &mut dyn Panel, events: Vec<Event>) -> PanelRequests {
+        let mut requests = PanelRequests::default();
+        let id = PanelId::new("timeline");
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(self.width, 800.0))),
-            events: all,
+            events,
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
             ..Default::default()
