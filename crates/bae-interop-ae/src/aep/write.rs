@@ -925,7 +925,7 @@ impl<'a> Index<'a> {
             true => Some("advanced_3d"),
             false => string(t, "renderer"),
         };
-        out.list(b"PRin", renderer_record(t, drawn_by)?);
+        out.list(b"PRin", renderer_record(t, drawn_by, self.defs.app)?);
         for l in layers {
             let id = self.ids[&format!("{path}/layers/{}", l.name)];
             let zoom = super::default_zoom(w.into(), number(t, "pixel_aspect", 1.));
@@ -1708,7 +1708,7 @@ fn camera_defaults_left_out(t: &PrimTree, zoom: f64) -> PrimTree {
 
 /// An edited renderer must not inherit another one's private settings.
 /// The disk representation is a list of chunks, not a plug-in handle.
-fn renderer_record(t: &PrimTree, builtin: Option<&str>) -> Result<Chunks> {
+fn renderer_record(t: &PrimTree, builtin: Option<&str>, _defs: &dyn EffectDefs) -> Result<Chunks> {
     let external = string(t, "renderer_match_name").filter(|key| !key.is_empty());
     if let Some(Value::Bytes(original)) = value(t, super::KEPT_RENDERER) {
         let chunks = super::parse_chunks(original, 1)?;
@@ -2838,6 +2838,38 @@ fn encode_index(doc: &Interchange, mut index: Index<'_>) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn new_renderer_options_need_the_exact_registered_label() {
+        use super::super::{container, set};
+        use super::{Value, renderer_record};
+        struct Defs;
+        impl super::EffectDefs for Defs {
+            fn def(&self, _: &str) -> Option<bae_model::EffectDef> {
+                None
+            }
+            fn renderer_name(&self, key: &str) -> Option<&str> {
+                (key == "BAE Test Scene").then_some("BAE Scene")
+            }
+        }
+        let mut comp = container("Scene", Vec::new());
+        set(
+            &mut comp.spec,
+            "renderer_match_name",
+            Value::String("BAE Test Scene".into()),
+        );
+        assert!(renderer_record(&comp, None, &Defs).is_err());
+        set(
+            &mut comp.spec,
+            "renderer_options",
+            Value::Bytes(b"BAE3DR01\x01".to_vec().into()),
+        );
+        assert!(renderer_record(&comp, None, &|_: &str| None).is_err());
+        let chunks = renderer_record(&comp, None, &Defs).unwrap();
+        assert_eq!(&chunks.0[12..26], b"BAE Test Scene");
+        assert_eq!(&chunks.0[60..69], b"BAE Scene");
+        assert_eq!(&chunks.0[120..], b"BAE3DR01\x01\0");
+    }
+
     /// After Effects 26.2.1 has the same record for an FBX as for a GLB.
     #[test]
     fn files_of_3d_models_are_models() {

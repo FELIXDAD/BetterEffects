@@ -13,7 +13,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 pub(super) struct Definitions<'a> {
-    app: &'a dyn EffectDefs,
+    pub(super) app: &'a dyn EffectDefs,
     /// The AE project's own, by matchName.
     kept: HashMap<String, pard::Kept>,
     /// What the project's expressions have between quotes.
