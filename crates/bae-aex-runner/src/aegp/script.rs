@@ -4,7 +4,7 @@
 //! which answers with the result. Memory handles carry the result, as in AE.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -216,15 +216,29 @@ struct Block {
 
 /// The blocks there are: a plug-in can come with a handle it never got (it did not look at an
 /// error) or gave back before.
-static BLOCKS: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+// Only new_mem contributes to the per-plug-in totals. Other suites also
+// give out valid handles, for example to return a script's result.
+type Ledger = BTreeMap<usize, Option<(ae::AEGP_PluginID, ae::AEGP_MemSize)>>;
+static BLOCKS: Mutex<Ledger> = Mutex::new(BTreeMap::new());
+static REPORT: AtomicBool = AtomicBool::new(false);
 
-fn blocks() -> std::sync::MutexGuard<'static, BTreeSet<usize>> {
+fn blocks() -> std::sync::MutexGuard<'static, Ledger> {
     BLOCKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether an opaque handle is still owned by this memory suite.
+pub(super) fn live_block(handle: ae::AEGP_MemHandle) -> bool {
+    blocks().contains_key(&(handle as usize))
+}
+
 pub(super) fn new_block(bytes: Vec<u8>) -> ae::AEGP_MemHandle {
+    allocate(bytes, None)
+}
+
+fn allocate(bytes: Vec<u8>, id: Option<ae::AEGP_PluginID>) -> ae::AEGP_MemHandle {
+    let owner = id.map(|id| (id, bytes.len() as ae::AEGP_MemSize));
     let block = Box::into_raw(Box::new(Block { bytes }));
-    blocks().insert(block as usize);
+    blocks().insert(block as usize, owner);
     block.cast()
 }
 
@@ -244,7 +258,7 @@ pub(super) fn utf16_handle(text: &str) -> ae::AEGP_MemHandle {
 /// # Safety
 /// It is not freed while it is used.
 unsafe fn block<'a>(handle: ae::AEGP_MemHandle) -> Option<&'a mut Block> {
-    let there = blocks().contains(&(handle as usize));
+    let there = live_block(handle);
     // SAFETY: a block of `new_block`, as the caller accepts.
     there.then(|| unsafe { &mut *handle.cast::<Block>() })
 }
@@ -258,20 +272,27 @@ pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
     unsafe { block(handle) }.map(|b| b.bytes.clone())
 }
 
+/// Transfer one of our blocks to the host without copying its bytes.
+#[cfg(test)]
+pub(super) fn take_flat(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
+    blocks().remove(&(handle as usize))?;
+    // SAFETY: removing this live entry gives us exclusive ownership of
+    // the Box made by new_block. No plug-in code runs under the lock.
+    Some(unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes)
+}
+
 /// The bytes of `handle`, which is freed.
 ///
 /// # Safety
 /// As [`block`].
 #[cfg(test)]
 pub(super) unsafe fn taken_block(handle: ae::AEGP_MemHandle) -> Vec<u8> {
-    assert!(blocks().remove(&(handle as usize)));
-    // SAFETY: a box `new_block` made, freed once.
-    unsafe { Box::from_raw(handle.cast::<Block>()) }.bytes
+    take_flat(handle).expect("live allocation")
 }
 
 /// AEGP_NewMemHandle: zeroed.
 unsafe extern "C" fn new_mem(
-    _: ae::AEGP_PluginID,
+    id: ae::AEGP_PluginID,
     _: *const c_char,
     size: ae::AEGP_MemSize,
     _: ae::AEGP_MemFlag,
@@ -280,7 +301,7 @@ unsafe extern "C" fn new_mem(
     // SAFETY: the plug-in's out value.
     match unsafe { fresh(out) } {
         Some(out) => {
-            *out = new_block(vec![0; size as usize]);
+            *out = allocate(vec![0; size as usize], Some(id));
             ok()
         }
         None => bad(),
@@ -289,7 +310,7 @@ unsafe extern "C" fn new_mem(
 
 /// AEGP_FreeMemHandle.
 unsafe extern "C" fn free_mem(handle: ae::AEGP_MemHandle) -> ae::A_Err {
-    if !blocks().remove(&(handle as usize)) {
+    if blocks().remove(&(handle as usize)).is_none() {
         return bad();
     }
     // SAFETY: a block `new_block` made, freed once.
@@ -336,31 +357,54 @@ unsafe extern "C" fn resize_mem(
     size: ae::AEGP_MemSize,
     handle: ae::AEGP_MemHandle,
 ) -> ae::A_Err {
-    // SAFETY: a block.
-    match unsafe { block(handle) } {
-        Some(b) => {
-            b.bytes.resize(size as usize, 0);
-            ok()
-        }
-        None => bad(),
+    let mut live = blocks();
+    let Some(owner) = live.get_mut(&(handle as usize)) else {
+        return bad();
+    };
+    // SAFETY: allocate created this live block. Holding the ledger
+    // prevents a concurrent release or transfer during resize.
+    let bytes = unsafe { &mut (*handle.cast::<Block>()).bytes };
+    bytes.resize(size as usize, 0);
+    if let Some((_, n)) = owner {
+        *n = size;
     }
-}
-
-/// AEGP_SetMemReportingOn: BAE keeps no memory report.
-unsafe extern "C" fn mem_reporting(_: ae::A_Boolean) -> ae::A_Err {
     ok()
 }
 
-/// AEGP_GetMemStats: BAE does not count handles.
+unsafe extern "C" fn mem_reporting(on: ae::A_Boolean) -> ae::A_Err {
+    REPORT.store(on != 0, Ordering::Relaxed);
+    ok()
+}
+
+fn totals(owner: Option<ae::AEGP_PluginID>) -> (i32, i32) {
+    blocks()
+        .values()
+        .flatten()
+        .filter(|(id, _)| owner.is_none_or(|wanted| wanted == *id))
+        .fold((0i32, 0i32), |(n, size), (_, bytes)| {
+            (n.saturating_add(1), size.saturating_add_unsigned(*bytes))
+        })
+}
+
+/// Run after death hooks so they can free the plug-in's remaining data.
+pub(super) fn report_leaks() {
+    if REPORT.load(Ordering::Relaxed) {
+        let (n, size) = totals(None);
+        if n != 0 {
+            eprintln!("AEGP Memory Suite: {n} live handles ({size} bytes) after shutdown");
+        }
+    }
+}
+
 unsafe extern "C" fn mem_stats(
-    _: ae::AEGP_PluginID,
+    id: ae::AEGP_PluginID,
     count: *mut ae::A_long,
     size: *mut ae::A_long,
 ) -> ae::A_Err {
     // SAFETY: the plug-in's out values.
     match unsafe { (fresh(count), fresh(size)) } {
         (Some(c), Some(s)) => {
-            (*c, *s) = (0, 0);
+            (*c, *s) = totals(Some(id));
             ok()
         }
         _ => bad(),
@@ -600,6 +644,45 @@ pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_stats_follow_the_owner_through_resize_and_transfer() {
+        let (a, b) = (73431, 73432);
+        let stats = |id| {
+            let (mut count, mut bytes) = (-1, -1);
+            // SAFETY: both outputs live until the call returns.
+            assert_eq!(unsafe { mem_stats(id, &mut count, &mut bytes) }, ok());
+            (count, bytes)
+        };
+        let alloc = |id, size| {
+            let mut handle = std::ptr::null_mut();
+            // SAFETY: the name and output are valid for the call.
+            let result = unsafe { new_mem(id, c"probe".as_ptr(), size, 0, &mut handle) };
+            assert_eq!(result, ok());
+            handle
+        };
+        let hidden = new_block(vec![0; 31]);
+        let first = alloc(a, 13);
+        let next = alloc(a, 7);
+        let other = alloc(b, 5);
+        assert_eq!(stats(a), (2, 20));
+        assert_eq!(stats(b), (1, 5));
+        // SAFETY: these are independent live handles owned by this test.
+        unsafe {
+            assert_eq!(resize_mem(c"grow".as_ptr(), 17, first), ok());
+            assert_eq!(stats(a), (2, 24));
+            assert_eq!(resize_mem(c"shrink".as_ptr(), 3, first), ok());
+            assert_eq!(stats(a), (2, 10));
+            assert_eq!(take_flat(next).unwrap().len(), 7);
+            assert_eq!(stats(a), (1, 3));
+            assert_eq!(free_mem(first), ok());
+            assert_eq!(stats(a), (0, 0));
+            assert_eq!(stats(b), (1, 5));
+            assert_eq!(free_mem(other), ok());
+            assert_eq!(free_mem(hidden), ok());
+            assert_eq!(stats(b), (0, 0));
+        }
+    }
 
     /// An idle plug-in that needs each result, including zero and false,
     /// and keeps the first result until after the next script.

@@ -586,6 +586,11 @@ AE 26.2.1 未取消的 SMART_RENDER 中，`abort` 答 0。BAE 在预览过期后
 - AE（26.2.1）只给它有的 suite 和版本：用自己的探针插件问遍接口里的每个名字和第 1 到 40 版，AE 给的写在 `crates/bae-aex-runner/src/ae_suites.rs`，BAE 照这张表给，多一个少一个都不行（测试 `suites_are_given_as_ae_gives_them`）。不给时的错误码是 `S!Fd`。表里有而 BAE 还没有函数的 suite 也给：插件拿得到，只有真的调用那个函数时才得到“没有这个回调”，日志里有函数名。Premiere 才有的几个（`PF Utility Suite`、`PF Source Settings Suite`、`PF Transition Suite`、`PF Background Frame Suite`）和 `PF Pixel Format Suite`、`PF Cache On Load Suite` 在 AE 里不给，BAE 也不给。
 - 同一个函数，老版本里的参数常常不一样：名字从一个字节的文字变成 UTF-16，标记从四段定长的文字变成句柄，集合里的一项多了一个字段，有的函数少一个参数。`suite_table.rs` 带着每一版每个函数的参数形状（几个、各多大、是不是小数），测试 `a_versions_functions_take_what_they_take_in_ae` 拿它和 BAE 放进表里的函数对，形状不一样就报错。文字是哪种编码、句柄里装什么，形状看不出来，要看公开绑定里参数的名字，再用考官第 27 问在 AE 里问。
 
+AE 26.2.1 的自制插件另有三组记录。
+
+- 在队列监听器登记、注销、再次登记时都得到 0。脚本与手动输出各五帧，均未见回调。队列内容、缩略图等查询尚无实测。
+- 12×9 逐行图像，场选择设为 0、1、2 的图相同，未测渲染选项的场选择读回值。异步提交两帧，取消后一帧，先收到成功回执，再收到取消回执，错误码为 517，两个回执都能归还。
+
 ### 3.17 插件慢的时候：先找瓶颈，修不了再由 BAE 画
 
 加上一个插件，整个合成都慢下来，按这个顺序处理：
