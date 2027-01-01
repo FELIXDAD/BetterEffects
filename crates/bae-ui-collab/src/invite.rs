@@ -52,12 +52,11 @@ fn run(work: Work, dirs: &AppDirs) -> Response {
     match work {
         Work::Server(address, project, token, join) => {
             let channel = server(address).map_err(describe)?;
-            Ok(Done::Open(
-                Peer::new(vec![channel.address], channel.fingerprint),
-                project,
-                token,
-                join,
-            ))
+            let mut peer = Peer::new(vec![channel.address], channel.fingerprint);
+            if !join {
+                peer.share_name = Some(project.clone());
+            }
+            Ok(Done::Open(peer, project, token, join))
         }
         Work::Issue(team, route, write, hours, uses) => {
             let book = Book::open(dirs).map_err(teams::message)?;

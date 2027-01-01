@@ -336,4 +336,32 @@ mod tests {
             assert_eq!(server.join().unwrap(), matches);
         }
     }
+
+    #[test]
+    #[ignore = "requires an isolated OS credential store"]
+    fn generated_host_keeps_its_pin_and_accepts_a_verified_client() {
+        use crate::invitation::host::Identity;
+        let name = format!("test-{}", uuid::Uuid::new_v4());
+        let first = Identity::open(&name).expect("create identity").fingerprint;
+        let identity = Identity::open(&name).expect("reopen identity");
+        crate::connections::forget_identity(&name).unwrap();
+        assert_eq!(identity.fingerprint, first);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let stream = listener.accept().unwrap().0;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(8)))
+                .unwrap();
+            let mut stream = identity.accept(stream).unwrap();
+            let mut bytes = [0; 5];
+            stream.read_exact(&mut bytes).unwrap();
+            assert_eq!(&bytes, b"hello");
+        });
+        let (mut client, _) =
+            establish(TcpStream::connect(addr).unwrap(), "localhost", Some(&first)).unwrap();
+        client.write_all(b"hello").unwrap();
+        client.flush().unwrap();
+        server.join().unwrap();
+    }
 }

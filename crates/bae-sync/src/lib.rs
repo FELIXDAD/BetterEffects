@@ -36,6 +36,7 @@ mod dir;
 mod docs;
 mod error;
 pub mod history;
+pub mod http_head;
 #[cfg(feature = "hub")]
 mod hub;
 mod identity;

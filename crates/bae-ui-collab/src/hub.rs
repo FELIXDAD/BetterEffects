@@ -19,7 +19,7 @@ type Details = (Place, String, Option<String>);
 #[derive(Default)]
 pub struct HubLogin {
     pending: Mutex<Option<(String, Details)>>,
-    dialog: Mutex<Option<Box<crate::invite::Form>>>,
+    dialog: Arc<Mutex<Option<Box<crate::invite::Form>>>>,
     queue: OnceLock<Option<mpsc::Sender<Job>>>,
     notice: Arc<Mutex<Option<Error>>>,
     pub(crate) active: Mutex<Option<(Place, String)>>,
@@ -127,17 +127,29 @@ impl HubLogin {
     ) {
         *self.active.lock().unwrap() = Some((place.clone(), project.clone()));
         let notice = self.notice.clone();
+        let dialog = self.dialog.clone();
         let queued = self.submit(Box::new(move || {
+            let invite = matches!(&place, Place::Secure(p) if p.share_name.is_some());
             let name = match &place {
-                Place::Hub(_) | Place::Secure(_) => project.clone(),
+                Place::Secure(p) => p.share_name.clone().unwrap_or_else(|| project.clone()),
+                Place::Hub(_) => project.clone(),
                 Place::Folder(path) => path
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or(&project)
                     .to_owned(),
             };
-            let save = Book::open(&dirs)
-                .and_then(|mut book| book.remember(&name, place, &project, secret.as_deref()));
+            let save = Book::open(&dirs).and_then(|mut book| {
+                let id = book.remember(&name, place, &project, secret.as_deref())?;
+                if invite && let Some(team) = book.entries().iter().find(|t| t.id == id) {
+                    dialog
+                        .lock()
+                        .unwrap()
+                        .get_or_insert_with(|| Box::new(crate::invite::Form::issue(team.clone())));
+                    wake();
+                }
+                Ok(())
+            });
             if let Err(error) = save {
                 *notice.lock().unwrap() = Some(error);
                 wake();
@@ -160,6 +172,7 @@ impl HubLogin {
 #[derive(Default)]
 pub(crate) struct HubForm {
     join: bool,
+    publish: bool,
     address: String,
     project: String,
     token: String,
@@ -199,7 +212,10 @@ impl HubForm {
                 let token = Some(self.token.trim().to_owned()).filter(|s| !s.is_empty());
                 if tls {
                     login.queue_dialog(crate::invite::Form::server(
-                        address, project, token, self.join,
+                        address,
+                        project,
+                        token,
+                        self.join && !self.publish,
                     ));
                     return Some(None);
                 }
@@ -269,6 +285,14 @@ impl HubForm {
             ui.add_space(8.);
         }
         let (address, tls) = self.endpoint();
+        if self.join && tls {
+            dialog::line(ui, dialog::CONTROL_H, |ui| {
+                dialog::at_x(ui, 80.);
+                bae_ui::widgets::checkbox(ui, &mut self.publish, tr("Share This Project"));
+            });
+        } else {
+            self.publish = false;
+        }
         let ready = Place::Hub(address.clone())
             .validate(self.project.trim())
             .is_ok();

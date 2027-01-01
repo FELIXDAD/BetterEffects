@@ -39,7 +39,11 @@ impl Keys for SystemKeys {
         // the structure and blob until the matching CredFree.
         unsafe {
             if CredReadW(target(id).as_ptr(), CRED_TYPE_GENERIC, 0, &mut result) == 0 {
-                return Err(Error::Keychain);
+                return Err(if GetLastError() == ERROR_NOT_FOUND {
+                    Error::Missing
+                } else {
+                    Error::Keychain
+                });
             }
             let c = &*result;
             let data = if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {

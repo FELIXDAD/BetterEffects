@@ -52,8 +52,10 @@ impl bae_sync::HubStream for Channel {
 pub(crate) fn dialer(peer: Peer, project: String) -> HubDialer {
     #[cfg(any(windows, target_os = "macos"))]
     {
+        let server = crate::team_host::Server::default();
         Arc::new(move |token, limits| {
             use bae_platform::invitation::tls;
+            server.ensure(&peer, &project, token)?;
             let verified =
                 tls::race(&peer.addresses, &peer.fingerprint).map_err(|error| match error {
                     tls::Error::Fingerprint => SyncError::Hub("server key mismatch".into()),
