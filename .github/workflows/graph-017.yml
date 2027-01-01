@@ -1,0 +1,48 @@
+name: Graph checks
+on:
+  push:
+    branches: ['tmp/graph-017-*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: graph-linked
+          cache-all-crates: true
+          cache-on-failure: true
+      - name: Check formatting and lints
+        run: |
+          cargo fmt -p bae-ui-motion --check
+          cargo clippy --release --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings
+      - name: Confirm the original default time-remap handle failure
+        run: |
+          git restore --source=9ee8b4c2556 -- crates/bae-ui-motion/src/graph.rs
+          sed -i 's/^const BOX_MARGIN:/pub(crate) const BOX_MARGIN:/' crates/bae-ui-motion/src/graph.rs
+          code=0
+          cargo test --release --locked -p bae-ui-motion --lib direction_handles_edit_both_linear_time > default.log 2>&1 || code=$?
+          tail -32 default.log
+          git restore --source=HEAD -- crates/bae-ui-motion/src/graph.rs
+          test "$code" = 101 && grep -q 'not drawn' default.log
+      - name: Test the affected interactions with both fixes present
+        if: always()
+        run: |
+          cargo test --release --locked -p bae-ui-motion --lib -- direction_handles_edit_both_linear_time remap_drag_retimes_ remap_transform_box_changes_ remap_graph_ease_buttons_ speed_box_linear_handle_drag_
