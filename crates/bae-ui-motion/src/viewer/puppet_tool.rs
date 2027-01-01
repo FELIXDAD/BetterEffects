@@ -554,7 +554,8 @@ pub(crate) fn frame(
         .puppet_show_mesh;
     if show_mesh && pin_type(tool).is_some() {
         paint_meshes(&mut state.edges, cx.stage, selected, comp, view, painter);
-    } else if !state.edges.is_empty() {
+    } else if !state.edges.is_empty() && !state.record.as_ref().is_some_and(|r| r.options.show_mesh)
+    {
         state.edges.clear();
     }
     if let Some(kind) = pin_type(tool) {
@@ -818,7 +819,7 @@ pub(crate) fn frame(
             session.lock().set_time(&info, t);
         }
         if r.options.show_mesh && !show_mesh {
-            paint_meshes(cx.stage, selected, comp, view, painter);
+            paint_meshes(&mut state.edges, cx.stage, selected, comp, view, painter);
         }
         ui.ctx().request_repaint();
         if !down || t >= r.end {

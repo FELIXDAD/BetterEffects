@@ -337,6 +337,7 @@ fn a_marquee_selects_puppet_pins() {
 #[test]
 fn command_dragging_a_pin_records_its_motion() {
     let mut h = H::new();
+    h.tools().lock().options.puppet_record.show_mesh = true;
     let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
     h.select(&[&solid]);
     h.frame(Vec::new(), Modifiers::NONE);
@@ -354,6 +355,12 @@ fn command_dragging_a_pin_records_its_motion() {
         let r = h.move_to(b, m, Vec::new());
         assert!(r.invocations.is_empty(), "nothing written while recording");
     }
+    let color = super::super::layer_label_color(&h.stage, &solid);
+    let count = h.shapes.iter().filter(|s| {
+        matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
+    }).count();
+    assert!(count > 100, "recording has its own Show Mesh option");
+    assert!(!h.tools().lock().options.puppet_show_mesh);
     let comp = h.comp.clone();
     let now = h.session().lock().time(&comp);
     assert!(
