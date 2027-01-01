@@ -233,7 +233,7 @@ pub(crate) fn publish(s: &Session) {
 pub(crate) fn receive(s: &mut Session) {
     if let Some(board) = s.artwork.other_styles()
         && let Some(bytes) = board.read_styles()
-        && let Ok(clip) = serde_json::from_slice::<Transfer>(&bytes)
+        && let Ok(clip) = bae_model::read_json::<Transfer>(&bytes)
         && clip.install(s)
     {
         s.artwork.copied_here();
