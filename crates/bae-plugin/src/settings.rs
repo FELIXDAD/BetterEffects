@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 pub struct PluginSettings {
     /// Plug-ins that are there and are not loaded, by id (whatever the version).
     pub disabled: BTreeSet<String>,
-    /// Installed JSX files (including ScriptUI panels) and CEP extension IDs.
+    /// Disabled JSX files, including ScriptUI panels.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub scripts: BTreeSet<PathBuf>,
+    /// Disabled CEP extension IDs, independent of the bundle version.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions: BTreeSet<String>,
     /// How long their effects take ([`crate::trial::Outcome`]).
@@ -51,6 +52,7 @@ impl PluginSettings {
         crate::trial::change(file, edit)
     }
 
+    /// Apply a package choice to this snapshot. Returns whether the disabled set changed.
     pub fn set_enabled(&mut self, id: &str, enabled: bool) -> bool {
         if enabled {
             crate::trial::forget(&mut self.tried, id);
