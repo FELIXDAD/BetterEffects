@@ -936,6 +936,84 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     })
 }
 
+/// One painter for panel fields, dialog choices and their chevrons.
+#[derive(Clone, Copy)]
+pub(crate) struct DropdownStyle {
+    min_height: f32,
+    height: fn(f32, f32) -> f32,
+    pub dialog_height: f32,
+    field_radius: f32,
+    pub well_radius: f32,
+    pub border: f32,
+    pub paint: fn(&egui::Painter, Rect, f32, Color32, Stroke, bool),
+}
+
+impl DropdownStyle {
+    pub const CLASSIC: Self = Self {
+        min_height: 18.0,
+        height: |y, _| y.clamp(18.0, 24.0),
+        dialog_height: crate::dialog::CONTROL_H,
+        field_radius: 3.0,
+        well_radius: crate::dialog::WELL_RADIUS,
+        border: 1.0,
+        paint: classic_field,
+    };
+}
+
+thread_local! {
+    pub(crate) static DROPDOWN: std::cell::Cell<DropdownStyle> =
+        const { std::cell::Cell::new(DropdownStyle::CLASSIC) };
+}
+
+pub(crate) fn bind_dropdown(style: crate::skin::SkinStyle) {
+    let min_height = style.parts.control_height.unwrap_or(18.0);
+    DROPDOWN.set(DropdownStyle {
+        min_height,
+        height: if style.parts.control_height.is_some() {
+            |y, min| y.clamp(18.0, 24.0).max(min)
+        } else {
+            DropdownStyle::CLASSIC.height
+        },
+        dialog_height: min_height.max(crate::dialog::CONTROL_H),
+        field_radius: style.shape.radius.map_or(3.0, f32::from),
+        well_radius: style
+            .shape
+            .radius
+            .map_or(crate::dialog::WELL_RADIUS, f32::from),
+        border: style.shape.border,
+        paint: match style.parts.dropdown {
+            crate::skin::Dropdown::Classic => classic_field,
+            crate::skin::Dropdown::Flat => flat_field,
+        },
+    });
+}
+
+fn classic_field(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fill: Color32,
+    stroke: Stroke,
+    _: bool,
+) {
+    p.rect_filled(rect, radius, fill);
+    p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+}
+
+fn flat_field(
+    p: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fill: Color32,
+    stroke: Stroke,
+    open: bool,
+) {
+    p.rect_filled(rect, radius, fill);
+    if open {
+        p.rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
+    }
+}
+
 /// AE 26's dropdown well (Accessibility Color Contrast off): #0e0e0e with a
 /// 1 pt #303030 border (#8d8d8d with the contrast on), its value and chevron in
 /// body text color; all #303030 while disabled, its value #6a6a6a. Paints the well; returns the color for the value and the
@@ -948,13 +1026,9 @@ pub fn field_frame(p: &egui::Painter, rect: Rect, hovered: bool, enabled: bool) 
     } else {
         color::FIELD
     };
-    p.rect_filled(rect, 3.0, fill);
-    p.rect_stroke(
-        rect,
-        3.0,
-        Stroke::new(1.0, theme::field_border()),
-        egui::StrokeKind::Inside,
-    );
+    let style = DROPDOWN.get();
+    let line = Stroke::new(style.border, theme::field_border());
+    (style.paint)(p, rect, style.field_radius, fill, line, false);
     match (enabled, hovered) {
         (false, _) => DISABLED_INK,
         (true, true) => color::TEXT_STRONG,
@@ -1433,7 +1507,8 @@ fn line_menu(
 /// tall, or as tall as the other controls where `ui` makes them taller (a
 /// form's rows).
 fn dropdown_field(ui: &mut Ui, width: f32, text: &str, label: &str) -> Response {
-    let height = ui.spacing().interact_size.y.clamp(18.0, 24.0);
+    let style = DROPDOWN.get();
+    let height = (style.height)(ui.spacing().interact_size.y, style.min_height);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let resp = resp.labeled_value(egui::WidgetType::ComboBox, label, text);
     if ui.is_rect_visible(rect) {
