@@ -1,0 +1,55 @@
+name: Chrome 018 checks
+on:
+  push:
+    branches: [tmp/chrome-018-checks]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-unknown-linux-gnu-ui
+          save-if: false
+      - name: Confirm all seven old failures on the shared parent
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 06219527dc698b18e0311687fb027c4779f60828
+          git restore --source=FETCH_HEAD -- crates/bae-ui/src/{skin/chrome,titlebar,dock,dialog,form,widgets}.rs
+          git apply .github/chrome-tests.patch
+          rc=0
+          cargo test --locked -p bae-ui --lib -- --test-threads=1 tests::skin_header_ tests::skin_tabs_ tests::skin_button_ tests::skin_dropdown_ tests::skin_slider_ tests::skin_switch_ > red.log 2>&1 || rc=$?
+          tail -100 red.log
+          test "$rc" = 101
+          for part in header tabs button dropdown slider switch; do
+            grep -E "tests::skin_${part}_.* \.\.\. FAILED" red.log
+          done
+          grep -F '7 failed' red.log
+      - name: Candidate format and Clippy
+        if: always()
+        run: |
+          git restore --source=HEAD -- crates/bae-ui/src/{skin/chrome,titlebar,dock,dialog,form,widgets}.rs
+          git diff --exit-code HEAD -- crates/bae-ui
+          cargo fmt --check -p bae-ui
+          cargo clippy --locked -p bae-ui --all-targets -- -D warnings
+      - name: Candidate tests and related keyboard, pointer, layout checks
+        if: always()
+        run: |
+          cargo test --locked -p bae-ui --lib -- --test-threads=1 tests::skin_header_ tests::skin_tabs_ tests::skin_button_ tests::skin_dropdown_ tests::skin_slider_ tests::skin_switch_ \
+            dragging_a_splitter_resizes tabs_tighten_then_shorten the_wheel_over_the_tabs tab_row_drops_insert_at_the_pointer panels_can_open_floating_the_first_time \
+            oversized_dialog_keeps_both_buttons buttons_and_checks_share enter_is_ok_on_every_focused_control \
+            dropdown_menu_opens_above_the_dialog escape_closes_an_open_menu_first a_dropdowns_divider_counts only_the_primary_button_drags_values
