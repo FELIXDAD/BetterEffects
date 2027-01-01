@@ -408,36 +408,45 @@ fn grid_and_safe_margins_follow_preferences() {
 }
 
 #[test]
-fn skin_cards_wrap_inside_the_page_with_actions_on_the_same_margin() {
-    let h = harness_in(900., "appearance", &Preferences::default());
-    let edge = h.get_by_label("OK").rect().left();
+fn skin_picker_stays_on_one_line_then_opens_four_columns() {
+    let mut h = harness_in(900., "appearance", &Preferences::default());
+    let change = h.get_by_label("Change...").rect();
+    assert!(h.query_by_label("Duplicate as Custom Skin").is_none());
+    assert!(h.query_by_label("BAE").is_none());
+    assert_eq!(
+        h.get_by_label("Darkest").rect().top(),
+        h.get_by_label("Light").rect().top()
+    );
+    assert!(h.get_by_label("Light").rect().top() > change.bottom());
+    h.get_by_label("Change...").click();
+    h.run();
     let cards: Vec<_> = crate::skin::presets()
         .iter()
         .map(|s| h.get_by_label(s.display_name()).rect())
         .collect();
-    let first = cards[0];
-    let last = cards.last().unwrap();
-    assert!(last.top() > first.bottom(), "all cards are on one line");
-    for card in &cards {
-        assert!(
-            card.left() >= first.left() && card.right() < edge,
-            "{card:?}"
-        );
-        assert_eq!(card.size(), first.size());
+    for row in cards.chunks(4) {
+        for (i, card) in row.iter().enumerate() {
+            assert_eq!(card.top(), row[0].top());
+            assert_eq!(card.left(), cards[i].left());
+        }
     }
+    assert!(cards[4].top() > cards[0].bottom());
     let actions = h.get_by_label("Duplicate as Custom Skin").rect();
-    assert_eq!(actions.left(), first.left());
-    assert!(actions.top() > last.bottom());
-    for label in ["Import Skin...", "Export Skin..."] {
-        assert_eq!(h.get_by_label(label).rect().top(), actions.top());
-    }
+    assert_eq!(actions.left(), cards[0].left());
+    assert!(actions.top() > cards.last().unwrap().bottom());
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.state().dialog.is_open());
+    assert!(h.query_by_label("Duplicate as Custom Skin").is_none());
 }
 
 #[test]
-fn skin_cards_click_to_preview_and_cancel_without_saving() {
+fn picker_keeps_selection_until_preferences_cancel() {
     let prefs = Preferences::default();
     let mut h = harness("appearance", &prefs);
     let next = &crate::skin::presets()[1];
+    h.get_by_label("Change...").click();
+    h.run();
     h.get_by_label(next.display_name()).click();
     h.run();
     let dialog = &mut h.state_mut().dialog;
@@ -446,6 +455,8 @@ fn skin_cards_click_to_preview_and_cancel_without_saving() {
         dialog.take_display_preview().unwrap().str(keys::SKIN),
         next.id
     );
+    h.key_press(Key::Escape);
+    h.run();
     h.get_by_label("Cancel").click();
     h.run();
     assert_eq!(h.state().outcomes.last(), Some(&Outcome::Cancel));
@@ -453,7 +464,7 @@ fn skin_cards_click_to_preview_and_cancel_without_saving() {
 }
 
 #[test]
-fn skins_duplicate_export_import_and_delete() {
+fn picker_keeps_custom_editor_and_file_actions_inside() {
     use crate::skin::{self, Skin};
     let mut prefs = Preferences::default();
     prefs.set(keys::SKIN, "nord");
@@ -461,6 +472,8 @@ fn skins_duplicate_export_import_and_delete() {
     // Color Theme is the Classic skin's.
     assert!(h.get_by_label("Light").accesskit_node().is_disabled());
 
+    h.get_by_label("Change...").click();
+    h.run();
     h.get_by_label("Duplicate as Custom Skin").click();
     h.run();
     let draft = h.state().dialog.draft();
@@ -484,6 +497,8 @@ fn skins_duplicate_export_import_and_delete() {
     assert!(h.state_mut().dialog.import_skin("[colors\n").is_err());
     assert_eq!(h.state().dialog.draft().str(keys::SKIN), second);
 
+    h.run();
+    h.get_by_label("⋯").click();
     h.run();
     h.get_by_label("Delete Skin").click();
     h.run();
@@ -650,7 +665,7 @@ fn preference_columns_align_across_groups_and_languages() {
 }
 
 #[test]
-fn suggested_layout_shares_the_file_action_row() {
+fn picker_suggested_layout_shares_the_file_action_row() {
     let mut prefs = Preferences::default();
     let id = crate::skin::new_custom_id(&prefs);
     let skin = crate::skin::Skin::from_toml(
@@ -660,12 +675,14 @@ fn suggested_layout_shares_the_file_action_row() {
     .unwrap();
     assert!(prefs.set_custom_skin(&id, skin.to_json()));
     prefs.set(keys::SKIN, id);
-    let h = harness_in(900., "appearance", &prefs);
+    let mut h = harness_in(900., "appearance", &prefs);
+    h.get_by_label("Change...").click();
+    h.run();
     let actions = h.get_by_label("Duplicate as Custom Skin").rect();
     let suggest = h.get_by_label("Suggested Layout...").rect();
     assert_eq!(suggest.top(), actions.top());
-    assert!(suggest.left() > h.get_by_label("Export Skin...").rect().right());
-    assert!(suggest.right() < h.get_by_label("OK").rect().left());
+    assert!(suggest.left() > h.get_by_label("Import Skin...").rect().right());
+    assert!(suggest.right() < h.get_by_label("⋯").rect().left());
 }
 
 #[test]

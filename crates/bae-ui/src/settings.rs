@@ -16,7 +16,7 @@ mod memory_bar;
 mod skins;
 
 pub use memory_bar::MemoryBar;
-pub use skins::{EXPORT_SKIN, IMPORT_SKIN};
+pub use skins::{EXPORT_SKIN, IMPORT_SKIN, paint_skin_thumbnail};
 
 use bae_prefs::schema::{self, Item, Kind, PAGES, Pref, Style};
 use bae_prefs::{Preferences, parse_timecode};
@@ -722,6 +722,13 @@ impl SettingsDialog {
             outcome = o;
         } else if dialog::closed_by_title_bar(ctx, id) {
             window_open = false;
+        }
+        if self.skin_hover.open && !self.confirm_layout {
+            self.skin_picker(ctx);
+            if !self.skin_hover.seen {
+                self.restore_skin();
+            }
+            return Outcome::None;
         }
         if let Some(name) = &mut self.save_theme_name {
             let id = egui::Id::new("save-expression-theme");

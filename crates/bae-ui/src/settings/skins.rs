@@ -33,6 +33,7 @@ pub(super) struct Hover {
     // Do not decode and validate the user's skin files on every repaint.
     pub(super) cards: Option<std::sync::Arc<[Skin]>>,
     pub(super) seen: bool,
+    pub(super) open: bool,
     pending: Option<(String, f64)>,
     pub(super) preview: Option<bae_prefs::Preferences>,
 }
@@ -91,63 +92,131 @@ impl SettingsDialog {
         remaining
     }
 
-    pub(super) fn skin_control(&mut self, ui: &mut Ui) {
-        let skins = self
-            .skin_hover
+    fn skins(&mut self) -> std::sync::Arc<[Skin]> {
+        self.skin_hover
             .cards
             .get_or_insert_with(|| skin::all(&self.draft).into())
-            .clone();
-        let current = self.draft.str(keys::SKIN).to_owned();
-        let mut index = skins.iter().position(|s| s.id == current).unwrap_or(0);
-        ui.label(tr("Skin"));
-        // The page already scrolls vertically. Keep each thumbnail and its
-        // hit target together, including the last row of installed skins.
-        let gap = ui.spacing().item_spacing.x;
-        // A long translated option above the group can expand its layout
-        // beyond the page clip. Preserve the group's 10 pt right inset.
-        let visible = ui.clip_rect().right() - ui.cursor().left() - 10.;
-        let available = ui.available_width().min(visible).max(16.);
-        let columns = ((available + gap) / (102. + gap)).floor().clamp(1., 5.) as usize;
-        let width = ((available + gap) / columns as f32 - gap).floor().min(122.);
-        for (row, group) in skins.chunks(columns).enumerate() {
-            ui.horizontal(|ui| {
-                for (col, skin) in group.iter().enumerate() {
-                    let i = row * columns + col;
-                    let response = ui
-                        .push_id(&skin.id, |ui| card(ui, skin, index == i, width))
-                        .inner;
-                    if response.clicked() {
-                        self.restore_skin();
-                        self.skin_edit = None;
-                        index = i;
-                        self.set(keys::SKIN, skin.id.clone());
-                    } else if response.hovered()
-                        && index != i
-                        && (response.is_pointer_button_down_on()
-                            || !ui.input(|i| i.pointer.any_down()))
-                    {
-                        let delay = self.hover_skin(ui.input(|i| i.time), &skin.id);
-                        if delay > 0. {
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_secs_f64(delay));
-                        }
-                    }
-                }
-            });
-        }
-        let selected = skins[index].clone();
-        ui.horizontal_wrapped(|ui| {
-            ui.set_max_width(available);
-            if dialog::button(ui, tr("Duplicate as Custom Skin"), 0.0).clicked() {
-                self.duplicate_skin(&selected);
+            .clone()
+    }
+
+    pub(super) fn skin_control(&mut self, ui: &mut Ui) {
+        let skins = self.skins();
+        let current = skins
+            .iter()
+            .find(|s| s.id == self.draft.str(keys::SKIN))
+            .unwrap_or(&skins[0]);
+        ui.horizontal(|ui| {
+            self.label(ui, tr("Skin"));
+            let (rect, _) = ui.allocate_exact_size(vec2(47., 24.), egui::Sense::hover());
+            paint_skin_thumbnail(ui, current, rect);
+            let name = current.display_name();
+            let width = (ui.clip_rect().right() - ui.cursor().left() - 112.).clamp(64., 190.);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                name.into(),
+                crate::theme::body(),
+                color::TEXT_STRONG,
+            );
+            job.wrap.max_width = width;
+            job.wrap.max_rows = 1;
+            let label = ui.fonts_mut(|f| f.layout_job(job));
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 24.), egui::Sense::hover());
+            ui.painter().galley(
+                rect.left_center() - vec2(0., label.size().y / 2.),
+                label,
+                color::TEXT_STRONG,
+            );
+            response.on_hover_text(name);
+            if dialog::button(ui, tr("Change..."), 0.).clicked() {
+                self.skin_hover.open = true;
             }
-            for (id, label) in [
-                (IMPORT_SKIN, "Import Skin..."),
-                (EXPORT_SKIN, "Export Skin..."),
-            ] {
-                if button_enabled(ui, self.handles(id), tr(label)) {
-                    self.requests.push(id.to_owned());
-                }
+        });
+    }
+
+    pub(super) fn skin_picker(&mut self, ctx: &egui::Context) {
+        let skins = self.skins();
+        let current = self.draft.str(keys::SKIN);
+        let mut index = skins.iter().position(|s| s.id == current).unwrap_or(0);
+        let frame = egui::Frame::popup(&ctx.global_style())
+            .fill(dialog::DIALOG_BG)
+            .stroke(egui::Stroke::new(1., color::DIVIDER))
+            .inner_margin(16)
+            .corner_radius(6);
+        let picker = egui::Modal::new(egui::Id::new("bae-skin-picker"))
+            .frame(frame)
+            .backdrop_color(Color32::from_black_alpha(80))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = vec2(8., 8.);
+                let width = (ctx.content_rect().width() - 64.).clamp(360., 600.);
+                ui.set_width(width);
+                ui.label(
+                    RichText::new(tr("Skin"))
+                        .size(16.)
+                        .color(color::TEXT_STRONG),
+                );
+                let gap = ui.spacing().item_spacing.x;
+                let card_width = ((width - 3. * gap - 12.) / 4.).floor();
+                let room = (ctx.content_rect().height() - 158.).max(96.);
+                egui::ScrollArea::vertical()
+                    .id_salt("skin-grid")
+                    .max_height(room.min(580.))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for group in skins.chunks(4) {
+                            ui.horizontal_top(|ui| {
+                                for skin in group {
+                                    let response = ui
+                                        .push_id(&skin.id, |ui| {
+                                            card(ui, skin, skins[index].id == skin.id, card_width)
+                                        })
+                                        .inner;
+                                    if response.clicked() {
+                                        self.restore_skin();
+                                        self.skin_edit = None;
+                                        index = skins
+                                            .iter()
+                                            .position(|s| s.id == skin.id)
+                                            .unwrap_or(index);
+                                        self.set(keys::SKIN, skin.id.clone());
+                                    } else if response.hovered()
+                                        && skins[index].id != skin.id
+                                        && (response.is_pointer_button_down_on()
+                                            || !ui.input(|i| i.pointer.any_down()))
+                                    {
+                                        let delay = self.hover_skin(ui.input(|i| i.time), &skin.id);
+                                        if delay > 0. {
+                                            ctx.request_repaint_after(
+                                                std::time::Duration::from_secs_f64(delay),
+                                            );
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        if skins[index].is_custom() {
+                            ui.separator();
+                            self.custom_skin_editor(ui, skins[index].clone());
+                        }
+                    });
+                ui.separator();
+                self.skin_actions(ui, &skins[index]);
+            });
+        if !self.confirm_layout
+            && !crate::color_picker::open_last_pass(ctx)
+            && (picker.should_close() || !self.skin_hover.open)
+        {
+            self.skin_hover.open = false;
+            self.skin_edit = None;
+            self.restore_skin();
+        }
+    }
+
+    fn skin_actions(&mut self, ui: &mut Ui, selected: &Skin) {
+        ui.horizontal(|ui| {
+            if dialog::button(ui, tr("Duplicate as Custom Skin"), 0.).clicked() {
+                self.duplicate_skin(selected);
+            }
+            if button_enabled(ui, self.handles(IMPORT_SKIN), tr("Import Skin...")) {
+                self.requests.push(IMPORT_SKIN.to_owned());
             }
             if selected
                 .extension
@@ -162,21 +231,28 @@ impl SettingsDialog {
                     self.confirm_layout = true;
                 }
             }
-            if selected.is_custom() && dialog::button(ui, tr("Delete Skin"), 0.0).clicked() {
-                self.delete_skin(&selected);
-            }
+            ui.menu_button("⋯", |ui| {
+                if ui
+                    .add_enabled(
+                        self.handles(EXPORT_SKIN),
+                        egui::Button::new(tr("Export Skin...")),
+                    )
+                    .clicked()
+                {
+                    self.requests.push(EXPORT_SKIN.to_owned());
+                    ui.close();
+                }
+                if selected.is_custom() && ui.button(tr("Delete Skin")).clicked() {
+                    self.delete_skin(selected);
+                    ui.close();
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if dialog::button(ui, tr("Close"), 0.).clicked() {
+                    self.skin_hover.open = false;
+                }
+            });
         });
-        if selected.is_custom() {
-            self.custom_skin_editor(ui, selected);
-        } else if selected.id != skin::ADOBE {
-            ui.label(
-                RichText::new(tr("Color Theme applies to the Classic skin."))
-                    .color(color::TEXT_DIM),
-            );
-        }
-        // Separate the brightness group from the last line of the grid.
-        // The next heading should not peek through the bottom of the page.
-        ui.add_space(2. * ui.spacing().item_spacing.y);
     }
 
     /// A new custom skin from `from`, selected.
@@ -319,7 +395,7 @@ impl SettingsDialog {
     /// Name, key colors and the contrast of body text.
     fn custom_skin_editor(&mut self, ui: &mut Ui, mut skin: Skin) {
         ui.horizontal(|ui| {
-            self.label(ui, tr("Skin Name:"));
+            ui.label(tr("Skin Name:"));
             let mut name = skin.name.clone();
             if ui
                 .add(
@@ -451,50 +527,16 @@ impl SettingsDialog {
     }
 }
 
-/// A miniature of this skin, painted on a white texture to keep its own
-/// palette even when another skin or a brighter theme is active.
-fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32) -> egui::Response {
-    use egui::{Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType};
-    let scale = (width - 10.) / 112.;
-    let picture_h = (57. * scale).round();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, picture_h + 32.), Sense::click());
-    let name = skin.display_name();
-    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, name));
-    if skin.is_custom() {
-        crate::a11y::value_source(&response, crate::a11y::VERBATIM_VALUE);
-    }
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
+/// Paint the same miniature for the chooser and the first-launch window.
+pub fn paint_skin_thumbnail(ui: &Ui, skin: &Skin, rect: egui::Rect) {
+    use egui::Rect;
     let painter = ui.painter();
-    let border = if selected || response.has_focus() {
-        color::ACCENT
-    } else if response.hovered() {
-        color::TEXT
-    } else {
-        color::DIVIDER
-    };
-    painter.rect_filled(
-        rect,
-        5.,
-        if response.hovered() {
-            color::HOVER
-        } else {
-            color::FIELD
-        },
-    );
-    painter.rect_stroke(
-        rect,
-        5.,
-        Stroke::new(if selected { 2. } else { 1. }, border),
-        StrokeKind::Inside,
-    );
-
     let p = &skin.colors;
     let style = skin.style();
     let mut mesh = crate::theme::true_color_mesh(ui.ctx());
     let mut tile = |x: f32, y: f32, w: f32, h: f32, color: Color32| {
-        let point = |x: f32, y: f32| rect.min + vec2(5. + x * scale, 5. + y * scale);
+        let point =
+            |x: f32, y: f32| rect.min + vec2(x * rect.width() / 112., y * rect.height() / 57.);
         let area = Rect::from_min_max(point(x, y), point(x + w, y + h));
         mesh.add_rect_with_uv(
             area,
@@ -537,23 +579,67 @@ fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32) -> egui::Response 
     tile(63., 35., 1., 22., p.playhead);
     tile(61., 35., 5., 3., p.playhead);
     painter.add(egui::Shape::mesh(mesh));
+}
 
-    let mut job = egui::text::LayoutJob::simple_singleline(
+/// A miniature of this skin, painted on a white texture to keep its own
+/// palette even when another skin or a brighter theme is active.
+fn card(ui: &mut Ui, skin: &Skin, selected: bool, width: f32) -> egui::Response {
+    use egui::{Rect, Sense, Stroke, StrokeKind, WidgetInfo, WidgetType};
+    let scale = ((width - 10.) / 112.).min(1.);
+    let picture_h = (57. * scale).round();
+    let name = skin.display_name();
+    let mut job = egui::text::LayoutJob::simple(
         name.into(),
         crate::theme::small(),
         color::TEXT_STRONG,
+        width - 12.,
     );
-    job.wrap.max_width = rect.width() - 12.;
-    job.wrap.max_rows = 1;
+    job.halign = egui::Align::Center;
     let label = ui.fonts_mut(|f| f.layout_job(job));
-    let pos = rect.center_bottom() - vec2(0.5 * label.size().x, 14. + 0.5 * label.size().y);
-    let elided = label.elided;
-    painter.galley(pos, label, color::TEXT_STRONG);
-    if elided {
-        response.on_hover_text(name)
-    } else {
-        response
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width, picture_h + 16. + label.size().y.max(16.)),
+        Sense::click(),
+    );
+    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, name));
+    if skin.is_custom() {
+        crate::a11y::value_source(&response, crate::a11y::VERBATIM_VALUE);
     }
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let painter = ui.painter();
+    let border = if selected || response.has_focus() {
+        color::ACCENT
+    } else if response.hovered() {
+        color::TEXT
+    } else {
+        color::DIVIDER
+    };
+    painter.rect_filled(
+        rect,
+        5.,
+        if response.hovered() {
+            color::HOVER
+        } else {
+            color::FIELD
+        },
+    );
+    painter.rect_stroke(
+        rect,
+        5.,
+        Stroke::new(if selected { 2. } else { 1. }, border),
+        StrokeKind::Inside,
+    );
+
+    let thumb = Rect::from_center_size(
+        rect.center_top() + vec2(0., 5. + picture_h / 2.),
+        vec2(112. * scale, picture_h),
+    );
+    paint_skin_thumbnail(ui, skin, thumb);
+
+    let pos = rect.center_top() + vec2(0., picture_h + 10.);
+    painter.galley(pos, label, color::TEXT_STRONG);
+    response
 }
 
 #[cfg(test)]

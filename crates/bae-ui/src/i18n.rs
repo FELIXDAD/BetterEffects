@@ -252,6 +252,7 @@ const ZH: &[(&str, &str)] = &[
     ("Remote change", "远程更改"),
     ("Layer stack change", "工程层更改"),
     ("Change", "更改"),
+    ("Change...", "更换…"),
     // What has no name of its own there (`names`).
     ("Marker", "标记"),
     ("Markers", "标记"),
