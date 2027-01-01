@@ -195,6 +195,7 @@ mod tests {
     #[test]
     fn a_versioned_skin_can_inherit_the_entire_palette() {
         assert_eq!(problems("skin_version=2\n[shape]\nradius=12"), "");
+        assert!(problems("skin_version=2\n[shape]\nradius=500").contains("shape.radius"));
         assert!(problems("skin_version=1").contains("a skin needs [colors]"));
         assert!(problems("skin_version=7").contains("unsupported skin_version"));
     }

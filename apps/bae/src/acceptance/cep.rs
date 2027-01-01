@@ -8,7 +8,7 @@ use super::*;
 use egui_kittest::kittest::Queryable as _;
 
 /// A signed AE extension with a panel, in `<home>/data/CEP/extensions`.
-fn write_extension(home: &Path, id: &str, name: &str) {
+pub(super) fn write_extension(home: &Path, id: &str, name: &str) {
     let dir = home.join("data/CEP/extensions").join(format!("{id}.panel"));
     fs::create_dir_all(dir.join("CSXS")).unwrap();
     fs::write(dir.join("index.html"), "<p>panel</p>").unwrap();
