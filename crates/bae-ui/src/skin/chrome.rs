@@ -5,7 +5,7 @@ pub(crate) fn apply(style: SkinStyle) {
     let _ = style;
     // Header
 
-    // Tabs
+    crate::dock::bind_tabs(style);
 
     // Button
 
