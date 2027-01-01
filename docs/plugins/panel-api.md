@@ -1,8 +1,16 @@
 # 写一个扩展面板
 
+[English](panel-api.en.md) · BAE 0.2.18 · API 1.2
+
 从 BetterEffects 0.2.18 开始，网页面板可用 API 1.2。面板在「窗口 ▸ 扩展」里打开，可以停靠或浮动。Windows 用 WebView2，macOS 用 WKWebView。网页入口是扩展包内的 HTML，脚本用 `<script src="panel.js"></script>` 引入。宿主提供 `window.bae`。没有 Node.js、CEP 对象或宿主原生代码入口。
 
-先看两个完整的包。[位置对齐](../../plugins/examples/panel-align/)用一批命令对齐选中的图层。[小节点图](../../plugins/examples/node-graph/)能定义效果、保存连线、切换预览、拖动参数并读取中心像素。按[本地打包与安装说明](market.md)装好示例后，在「窗口 ▸ 扩展」里选它。宿主只加载已安装的网页面板，工程目录和 `BAE_PLUGIN_PATH` 中的网页不会执行。
+按[本地打包与安装说明](market.md)装好示例后，在「窗口 ▸ 扩展」里按清单中的英文标题打开。示例界面提供中文和英文。宿主只加载已安装的网页面板，工程目录和 `BAE_PLUGIN_PATH` 中的网页不会执行。
+
+| 菜单标题 | 最低版本 | 试一试 |
+|---|---|---|
+| [Align positions · 位置对齐](../../plugins/examples/panel-align/) | BAE 0.2.18，API 1.2 | 选两层以上，点「对齐 X」或「对齐 Y」，以首个选中图层为准。一次撤销整批改动。 |
+| [Node graph · 小节点图](../../plugins/examples/node-graph/) | BAE 0.2.18，API 1.2 | 选一层，点「应用节点图」，拖动增益，点「反相」切换旁路。点输入或输出查看画面，用「取中心色」读取像素。连线随图层保存。 |
+| [Stagger · 错开图层](../../plugins/examples/stagger/) | BAE 0.2.14，API 1.1 | 选两层以上，点「依次错开 0.1 秒」。这个样例特意保留 API 1.1，演示旧面板在新版宿主中继续使用。 |
 
 ## 声明需要的权限
 
@@ -155,7 +163,7 @@ if (layers.length) await bae.run([{id: "effect.apply", params: {layers, match_na
 | `comp.create`、`comp.create_from_items`、`comp.crop`、`comp.insert_time`、`comp.lift_work_area`、`comp.set_poster_time`、`comp.set_settings`、`comp.set_switch`、`comp.set_work_area`、`comp.trim_to_work_area` | — | 只编辑合成及其范围。 |
 | `content.delete`、`content.duplicate`、`content.reorder` | `content.paste` | 复制只能从本工程取源，伴随编辑逐项验证。外部粘贴能带任意属性。 |
 | — | `data.create_keyframes` | 涉及文件、外部数据、跟踪或渲染。 |
-| `effect.apply`、`effect.duplicate`、`effect.remove`、`effect.remove_all`、`effect.reorder`、`effect.reset`、`effect.set_enabled` | `effect.apply_preset`、`effect.paste`、`effect.renumber_params` | 应用已登记效果并管理实例，禁止预设文件、任意效果树和重编参数号。 |
+| `effect.apply`、`effect.duplicate`、`effect.remove`、`effect.remove_all`、`effect.reorder`、`effect.reset`、`effect.set_enabled`、`effect.set_masks` | `effect.apply_preset`、`effect.paste`、`effect.renumber_params` | 可应用已登记效果、管理实例、按顺序引用同层蒙版。禁止预设文件、任意效果树和重编参数号。 |
 | — | `essential.add`、`essential.add_comment`、`essential.add_group`、`essential.move`、`essential.remove`、`essential.rename`、`essential.replace_media` | 引用未限制的属性或资源。 |
 | `folder.create` | — | 工程内的领域命令，不引入文件或外部状态。 |
 | — | `footage.interpret` | 涉及文件、外部数据、跟踪或渲染。 |
