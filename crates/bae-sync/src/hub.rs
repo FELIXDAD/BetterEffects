@@ -495,16 +495,17 @@ impl HubTransport {
     /// the client `limits.max_incoming` ([`MAX_INCOMING_HEADER`]) and sends
     /// at most what the client said it takes.
     pub fn accept_granting(
-        stream: TcpStream,
+        stream: impl HubStream + 'static,
         token: Option<&str>,
         limits: HubLimits,
         access: Access,
     ) -> Result<Self, SyncError> {
-        stream.set_nonblocking(false).map_err(hub_err)?;
-        stream
+        let socket = stream.socket();
+        socket.set_nonblocking(false).map_err(hub_err)?;
+        socket
             .set_read_timeout(Some(Duration::from_secs(5)))
             .map_err(hub_err)?;
-        stream.set_nodelay(true).map_err(hub_err)?;
+        socket.set_nodelay(true).map_err(hub_err)?;
         let expected = token.map(|t| format!("Bearer {t}"));
         let mut peer_max_incoming = None;
         // The callback signature (and its large error type) is tungstenite's.

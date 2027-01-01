@@ -20,6 +20,14 @@ pub struct Peer {
     pub version: Option<String>,
     #[serde(skip)]
     pub bytes_per_second: Arc<std::sync::atomic::AtomicU64>,
+    /// Hosted locally only when this computer possesses the matching key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
+    /// Worker-only launch details. Never accept a data directory from disk.
+    #[serde(skip)]
+    pub host_dir: Option<PathBuf>,
+    #[serde(skip)]
+    pub share_name: Option<String>,
     /// The current connection can change without rewriting credentials.
     #[serde(skip)]
     selected: Arc<std::sync::atomic::AtomicUsize>,
@@ -27,7 +35,9 @@ pub struct Peer {
 
 impl PartialEq for Peer {
     fn eq(&self, other: &Self) -> bool {
-        self.addresses == other.addresses && self.fingerprint == other.fingerprint
+        self.hosted == other.hosted
+            && self.addresses == other.addresses
+            && self.fingerprint == other.fingerprint
     }
 }
 impl Eq for Peer {}
@@ -45,6 +55,9 @@ impl Peer {
         Self {
             addresses,
             fingerprint,
+            hosted: false,
+            host_dir: None,
+            share_name: None,
             selected: Arc::default(),
             bytes_per_second: Arc::default(),
             version: None,
@@ -102,6 +115,7 @@ pub enum Error {
     Settings,
     Invalid,
     Missing,
+    Unavailable,
 }
 
 trait Keys: Send + Sync {
@@ -166,7 +180,7 @@ impl Book {
     pub fn remember(
         &mut self,
         name: &str,
-        place: Place,
+        mut place: Place,
         project: &str,
         secret: Option<&str>,
     ) -> Result<Uuid, Error> {
@@ -178,18 +192,27 @@ impl Book {
             return Err(Error::Invalid);
         }
         let mut next = self.list.clone();
-        let mut team = if let Some(i) = next.teams.iter().position(|t| {
-            t.place == place && (!matches!(place, Place::Secure(_)) || t.project == project)
+        let mut team = if let Some(i) = next.teams.iter().position(|t| match (&t.place, &place) {
+            (Place::Secure(a), Place::Secure(b)) => {
+                t.project == project
+                    && (a == b || (a.hosted && b.hosted && a.fingerprint == b.fingerprint))
+            }
+            _ => t.place == place,
         }) {
             let mut existing = next.teams.remove(i);
-            // The version describes setup, not the credential destination.
-            // A plain reconnect may not know the version at all.
-            if let (Place::Secure(saved), Place::Secure(incoming)) = (&mut existing.place, &place)
-                && incoming.version.is_some()
+            // Setup metadata may be omitted on a plain reconnect. Keep the
+            // latest known version even when a local adapter changes.
+            if let (Place::Secure(saved), Place::Secure(incoming)) =
+                (&mut existing.place, &mut place)
             {
-                saved.version.clone_from(&incoming.version);
+                if incoming.version.is_some() {
+                    saved.version.clone_from(&incoming.version);
+                } else {
+                    incoming.version.clone_from(&saved.version);
+                }
             }
-            if existing.project == project
+            if existing.place == place
+                && existing.project == project
                 && self
                     .secret(existing.id)
                     .is_ok_and(|value| value.as_deref() == secret)
@@ -204,7 +227,7 @@ impl Book {
             Team {
                 id: Uuid::new_v4(),
                 name: name.trim().to_owned(),
-                place,
+                place: place.clone(),
                 project: String::new(),
                 key: None,
                 pinned: false,
@@ -212,6 +235,7 @@ impl Book {
             }
         };
         let old = team.account();
+        team.place = place;
         team.project = project.to_owned();
         team.key = secret.map(|_| Uuid::new_v4());
         let new = team.account();
@@ -239,7 +263,7 @@ impl Book {
         let Some(key) = team.account() else {
             return Ok(None);
         };
-        let bytes = self.keys.read(&key)?;
+        let bytes = self.keys.read(&key).map_err(|_| Error::Keychain)?;
         if bytes.is_empty() {
             return Err(Error::Keychain);
         }
@@ -328,6 +352,9 @@ impl Team {
                 h.update(address.as_bytes());
             }
             Place::Secure(peer) => {
+                if peer.hosted {
+                    h.update(b"owner\0");
+                }
                 h.update(b"secure\0").update(peer.fingerprint.as_bytes());
                 for address in &peer.addresses {
                     h.update(&[0]).update(address.as_bytes());
@@ -406,6 +433,30 @@ pub fn valid_address(address: &str) -> bool {
 }
 
 struct SystemKeys;
+
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn identity(
+    id: &str,
+    generate: impl FnOnce() -> Option<Vec<u8>>,
+) -> Result<Vec<u8>, Error> {
+    let account = format!("identity/{id}");
+    match SystemKeys.read(&account) {
+        Ok(data) => Ok(data),
+        Err(Error::Missing) => {
+            let bytes = generate().ok_or(Error::Keychain)?;
+            SystemKeys.insert(&account, &bytes)?;
+            Ok(bytes)
+        }
+        // Never rotate a key just because access is temporarily denied.
+        Err(_) => Err(Error::Keychain),
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+pub(crate) fn forget_identity(id: &str) -> Result<(), Error> {
+    SystemKeys.delete(&format!("identity/{id}"))
+}
+
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]

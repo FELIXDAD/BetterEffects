@@ -68,8 +68,10 @@ impl Keys for SystemKeys {
         // limit defaults to one. The copied CFData is owned on success.
         unsafe {
             let q = query(id, Some((&*kSecReturnData, &*kCFBooleanTrue)));
-            if SecItemCopyMatching(Retained::as_ptr(&q).cast(), &mut data) != 0 {
-                return Err(Error::Keychain);
+            match SecItemCopyMatching(Retained::as_ptr(&q).cast(), &mut data) {
+                0 => {}
+                -25300 => return Err(Error::Missing),
+                _ => return Err(Error::Keychain),
             }
             Retained::from_raw(data)
                 .map(|d| d.to_vec())

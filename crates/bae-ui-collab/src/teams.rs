@@ -3,7 +3,7 @@
 use crate::{HubLogin, hub::Answer, ids};
 use bae_platform::{
     AppDirs,
-    connections::{Book, Error, Place, Team},
+    connections::{Book, Error, Peer, Place, Team},
 };
 use bae_ui::{
     Accessible as _, PanelContext,
@@ -27,6 +27,7 @@ pub(crate) fn message(e: Error) -> &'static str {
         Error::Settings => "Cannot read or save teams. Check the settings folder.",
         Error::Invalid => "Check the team name, address and project.",
         Error::Missing => "The saved connection is no longer available.",
+        Error::Unavailable => "Cannot connect. Install Tailscale or specify a server.",
     })
 }
 
@@ -60,8 +61,14 @@ pub(crate) fn route(address: &str) -> &'static str {
     }
 }
 
+/// Installed by the desktop shell. The callback runs on the team worker,
+/// never on the event loop or while parsing an invitation.
+#[derive(Clone, Copy)]
+pub struct TeamHost(pub fn(&AppDirs, Option<&Peer>) -> Result<Peer, Error>);
+
 enum Action {
     Reload,
+    Share(String),
     Open(Team),
     Rename(Team, String),
     Remove(Team),
@@ -70,22 +77,56 @@ enum Action {
 
 enum Reply {
     Rows(Vec<Team>),
+    Share(Peer, String, String),
     Open(Team, Option<String>),
 }
 type ResultMessage = Result<Reply, Error>;
 
 impl Action {
-    fn run(self, dirs: &AppDirs) -> ResultMessage {
+    fn run(self, dirs: &AppDirs, host: Option<TeamHost>) -> ResultMessage {
         let mut book = Book::open(dirs)?;
         match self {
             Self::Reload => {}
+            Self::Share(name) => {
+                let prepare = host.ok_or(Error::Unavailable)?.0;
+                book.check_credentials()?;
+                let mut peer = prepare(dirs, None)?;
+                let stem: String = name
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(*c, '-' | '_'))
+                    .take(32)
+                    .collect();
+                let stem = if stem.is_empty() { "BAE" } else { &stem };
+                let project = format!(
+                    "{stem}-{}",
+                    &uuid::Uuid::new_v4().simple().to_string()[..12]
+                );
+                peer.share_name = Some(name);
+                let key = format!(
+                    "{}{}",
+                    uuid::Uuid::new_v4().simple(),
+                    uuid::Uuid::new_v4().simple()
+                );
+                return Ok(Reply::Share(peer, project, key));
+            }
             Self::Open(t) => {
                 let saved = book
                     .entries()
                     .iter()
                     .find(|row| row.id == t.id && row.place == t.place && row.project == t.project)
                     .ok_or(Error::Missing)?;
-                return Ok(Reply::Open(saved.clone(), book.secret(t.id)?));
+                let key = book.secret(t.id)?;
+                let mut row = saved.clone();
+                if let Place::Secure(peer) = &saved.place
+                    && peer.hosted
+                {
+                    let prepare = host.ok_or(Error::Unavailable)?.0;
+                    if key.is_none() {
+                        return Err(Error::Keychain);
+                    }
+                    row.place = Place::Secure(prepare(dirs, Some(peer))?);
+                }
+                return Ok(Reply::Open(row, key));
             }
             Self::Rename(t, name) => book.rename(t.id, &name)?,
             Self::Remove(t) => book.remove(t.id)?,
@@ -150,8 +191,9 @@ impl List {
         };
         let (send, recv) = mpsc::channel();
         let wake = ctx.clone();
+        let host = cx.resources.get::<TeamHost>().copied();
         let submitted = login.submit(Box::new(move || {
-            let _ = send.send(action.run(&dirs));
+            let _ = send.send(action.run(&dirs, host));
             wake.request_repaint();
         }));
         self.error = submitted.err();
@@ -203,6 +245,10 @@ impl List {
             self.task = None;
             match result {
                 Err(e) => self.error = Some(e),
+                Ok(Reply::Share(peer, project, key)) => {
+                    let pending = login.prepare((Place::Secure(peer), project, Some(key)));
+                    return Some(Some((ids::SHARE_HUB, pending)));
+                }
                 Ok(Reply::Open(t, secret)) => {
                     let action = if !matches!(t.place, Place::Folder(_)) {
                         ids::JOIN_HUB
@@ -281,6 +327,7 @@ impl List {
         }
         let mut answer = None;
         let active = login.active.lock().unwrap().clone();
+        let hosting = matches!(&active, Some((Place::Secure(peer), _)) if peer.hosted);
         let people = cx
             .resources
             .get::<bae_ui::presence::Collaborators>()
@@ -336,7 +383,8 @@ impl List {
                             .as_ref()
                             .is_some_and(|(p, s)| p == &team.place && s == &team.project);
                         let (r, _) = ui.allocate_exact_size(vec2(WIDTH, 34.), Sense::hover());
-                        let can_invite = matches!(team.place, Place::Secure(_));
+                        let can_invite =
+                            matches!(&team.place, Place::Secure(p) if !p.hosted || current);
                         let hit = Rect::from_min_max(
                             r.min,
                             r.max - vec2(if can_invite { 92. } else { 26. }, 0.),
@@ -347,7 +395,7 @@ impl List {
                         if open.hovered() {
                             ui.painter().rect_filled(r, 4., color::HOVER);
                         }
-                        if open.clicked() && !busy {
+                        if open.clicked() && !busy && !current {
                             if matches!(team.place, Place::Folder(_))
                                 && !matches!(self.latency[i], Some(Some(_)))
                             {
@@ -411,7 +459,13 @@ impl List {
                                 self.edit = Some(Edit::Rename(team.clone(), team.name.clone()));
                                 ui.close();
                             }
-                            if ui.button(tr("Remove...")).clicked() {
+                            if ui
+                                .add_enabled(
+                                    !current || !hosting,
+                                    egui::Button::new(tr("Remove...")),
+                                )
+                                .clicked()
+                            {
                                 self.edit = Some(Edit::Delete(team.clone()));
                                 ui.close();
                             }
@@ -428,7 +482,13 @@ impl List {
             if let Some(e) = self.error {
                 ui.colored_label(ui.visuals().warn_fg_color, message(e));
             }
-            ui.add_space(19.);
+            if cfg!(windows) && !hosting {
+                ui.label(tr(
+                    "If the firewall asks, click Allow so colleagues can join.",
+                ));
+            } else {
+                ui.add_space(19.);
+            }
             dialog::line(ui, 24., |ui| {
                 if dialog::button(ui, tr("Connect Manually..."), 0.).clicked() {
                     answer = Some(Some((ids::JOIN_HUB_DIALOG, serde_json::Value::Null)));
@@ -438,9 +498,23 @@ impl List {
                     login.queue_dialog(crate::invite::Form::paste(&self.rows));
                     answer = Some(None);
                 }
-                match dialog::button_row(ui, true, tr("Share This Project"), tr("Close")) {
+                let primary = if hosting {
+                    "Stop Sharing"
+                } else {
+                    "Share This Project"
+                };
+                match dialog::button_row(ui, !busy, tr(primary), tr("Close")) {
+                    Outcome::Ok if hosting => {
+                        answer = Some(Some((ids::STOP_SHARING, serde_json::Value::Null)));
+                    }
                     Outcome::Ok => {
-                        answer = Some(Some((ids::SHARE_HUB_DIALOG, serde_json::Value::Null)))
+                        let name = cx
+                            .resources
+                            .get::<bae_ui::files::ProjectFile>()
+                            .and_then(bae_ui::files::ProjectFile::get)
+                            .and_then(|path| path.file_stem()?.to_str().map(str::to_owned))
+                            .unwrap_or_else(|| tr("Untitled Project").to_owned());
+                        next = Some(Action::Share(name));
                     }
                     Outcome::Cancel => answer = Some(None),
                     Outcome::None => {}
@@ -555,6 +629,11 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Teams", "团队"),
     ("Teams...", "团队…"),
     ("Share This Project", "共享这个工程"),
+    ("Stop Sharing", "停止共享"),
+    (
+        "If the firewall asks, click Allow so colleagues can join.",
+        "防火墙提示时点允许，同事才连得进来。",
+    ),
     ("Last Project", "上次的工程"),
     ("Online Members", "在线成员"),
     ("Connection", "连接方式"),

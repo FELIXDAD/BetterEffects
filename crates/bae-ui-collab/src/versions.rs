@@ -66,6 +66,7 @@ pub mod ids {
     pub const SHARE_HUB_DIALOG: &str = "collab.share_hub_dialog";
     pub const JOIN_HUB_DIALOG: &str = "collab.join_hub_dialog";
     /// Only a local request ID goes through an invocation (see HubLogin).
+    pub const STOP_SHARING: &str = "collab.stop";
     pub const SHARE_HUB: &str = "collab.share_hub";
     pub const JOIN_HUB: &str = "collab.join_hub";
     pub const JOIN_FOLDER: &str = "collab.join";
