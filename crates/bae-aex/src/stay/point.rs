@@ -12,15 +12,18 @@ pub struct Method {
     pub match_name: String,
 }
 
-static METHODS: LazyLock<Mutex<Arc<Vec<Method>>>> = LazyLock::new(|| Mutex::new(Arc::default()));
+static METHODS: LazyLock<Mutex<Arc<[Method]>>> = LazyLock::new(|| Mutex::new(Arc::default()));
 
 pub(super) fn show(plugin: &Path, trackers: &[Tracker]) {
     let mut methods = METHODS.lock();
     if trackers.is_empty() && !methods.iter().any(|m| m.plugin == plugin) {
         return;
     }
-    let all = Arc::make_mut(&mut *methods);
-    all.retain(|m| m.plugin != plugin);
+    let mut all: Vec<_> = methods
+        .iter()
+        .filter(|m| m.plugin != plugin)
+        .cloned()
+        .collect();
     all.extend(trackers.iter().map(|t| Method {
         plugin: plugin.to_owned(),
         name: t.name.clone(),
@@ -29,8 +32,27 @@ pub(super) fn show(plugin: &Path, trackers: &[Tracker]) {
     all.sort_by(|a, b| {
         (&a.name, &a.plugin, &a.match_name).cmp(&(&b.name, &b.plugin, &b.match_name))
     });
+    *methods = all.into();
 }
 
-pub fn methods() -> Arc<Vec<Method>> {
+pub fn methods() -> Arc<[Method]> {
     Arc::clone(&METHODS.lock())
+}
+
+#[test]
+fn replacing_a_tracker_preserves_an_open_options_snapshot() {
+    let path = Path::new("test-point.aex");
+    let tracker = Tracker {
+        name: "Test".into(),
+        match_name: "test.point".into(),
+    };
+    show(path, &[tracker]);
+    let previous = methods();
+    show(path, &[]);
+    assert!(
+        previous
+            .iter()
+            .any(|m| m.plugin == path && m.match_name == "test.point")
+    );
+    assert!(!methods().iter().any(|m| m.plugin == path));
 }
