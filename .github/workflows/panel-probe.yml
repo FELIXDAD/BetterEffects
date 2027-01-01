@@ -1,0 +1,38 @@
+name: Panel review
+on: { push: { branches: ['tmp/feedback018-prefs-left-018'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 0, CARGO_PROFILE_TEST_DEBUG: 0, PYTHONUTF8: 1 }
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: rustup toolchain install || rustup show
+      - name: Linux packages
+        if: always() && !cancelled()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev fonts-dejavu-core fonts-noto-cjk
+      - name: Capture the previous right edge on the release baseline
+        if: always() && !cancelled()
+        run: |
+          git restore --source=470cac52411 --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/memory_bar.rs
+          test_name=preference_columns_align_across_groups_and_languages
+          if cargo test --locked -p bae-ui --lib "$test_name" -- --nocapture >before.txt 2>&1; then
+            tail -48 before.txt
+            exit 1
+          fi
+          tail -48 before.txt
+          grep "$test_name .*FAILED" before.txt
+      - name: Verify left edges and label wrapping in both languages
+        if: always() && !cancelled()
+        run: |
+          git restore --source=HEAD --worktree -- crates/bae-ui/src/settings.rs crates/bae-ui/src/settings/memory_bar.rs
+          ret=0
+          cargo fmt -p bae-ui --check || ret=$?
+          cargo test --locked -p bae-ui --lib -- preference_columns_align_across_groups_and_languages every_page_has_its_controls_with_defaults --nocapture --test-threads=1 || ret=$?
+          cargo clippy --locked -p bae-ui --all-targets -- -D warnings || ret=$?
+          exit $ret
