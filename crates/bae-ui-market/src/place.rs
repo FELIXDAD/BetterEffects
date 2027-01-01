@@ -56,9 +56,14 @@ pub(crate) fn destination(listing: &bae_market::Listing) -> String {
         "panel" => of_kind(Kind::AeExtension),
         "tool" => way(&["Preferences", "Previews", "Built-in Replacements"]),
         "viewer-guide" => way(&["Grid and Guide Options"]),
-        "skin" if listing.shelves.first().and_then(|s| s.category()) == Some("motion") => {
-            skin_place(true)
-        }
+        "skin" => skin_place(
+            listing
+                .shelves
+                .first()
+                .and_then(|s| s.category())
+                .unwrap_or(&listing.category)
+                == "motion",
+        ),
         _ => data_place(kind).unwrap_or_else(|| of_kind(listing.kind)),
     }
 }
