@@ -269,10 +269,8 @@ pub(crate) fn places(plugin: &Installed) -> Vec<Place> {
                 bae_ui::action::ids::NEW_PROJECT,
                 json!({"template":file(&item.file)}),
             ),
-            "essential-graphics" => &["Effects & Presets"],
-            "graphic" | "picture" | "video" | "sound-effect" | "music" | "model" => {
-                Invocation::search_in(EFFECTS, &title)
-            }
+            "essential-graphics" | "graphic" | "picture" | "video" | "sound-effect" | "music"
+            | "model" => Invocation::search_in(EFFECTS, &title),
             _ => continue,
         };
         all.push(Place {
