@@ -1360,6 +1360,43 @@ mod tests {
     use bae_aex_host::ipc::{Depth, FrameTime, IDENTITY, LayerInfo, LayerKind};
 
     #[test]
+    fn both_timeline_columns_read_back_the_requested_switches() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut columns = [0, 1];
+        let mut service = |source: &str| {
+            let (which, value) = source
+                .strip_prefix("/*BAE*//*column:9,")
+                .unwrap()
+                .strip_suffix("*/")
+                .unwrap()
+                .split_once(',')
+                .unwrap();
+            let slot = &mut columns[which.parse::<usize>().unwrap()];
+            if value != "?" {
+                *slot = value.parse::<u8>().unwrap();
+            }
+            Ok(slot.to_string())
+        };
+        super::super::script::with_idle(Some(comp()), 292, &mut service, || {
+            // AE 26.2.1, examiner rows 987-994. Both writes precede the two reads.
+            let handle = item_handle(9).cast();
+            for on in [1, 0] {
+                let (mut names, mut modes) = (9, 9);
+                // SAFETY: active comp handle and writable output flags.
+                unsafe {
+                    assert_eq!(set_shown::<0>(handle, on), ok());
+                    assert_eq!(set_shown::<1>(handle, on), ok());
+                    assert_eq!(show_layer_names(handle, &mut names), ok());
+                    assert_eq!(show_blend_modes(handle, &mut modes), ok());
+                }
+                assert_eq!((names, modes), (on, on));
+            }
+        });
+    }
+
+    #[test]
     fn idle_columns_read_back_a_manual_change() {
         let _one = crate::host::ONE_CALL
             .lock()
