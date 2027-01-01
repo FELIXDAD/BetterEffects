@@ -502,16 +502,6 @@ pub(crate) static PATH_DATA_SUITE: ae::PF_PathDataSuite1 = ae::PF_PathDataSuite1
 
 // ---------------------------------------------------------------- batch sampling
 
-/// begin_sampling / end_sampling: nothing to set up.
-unsafe extern "C" fn sampling_bracket(
-    _: ae::PF_ProgPtr,
-    _: ae::PF_Quality,
-    _: ae::PF_ModeFlags,
-    _: *mut ae::PF_SampPB,
-) -> ae::PF_Err {
-    ok()
-}
-
 /// get_batch_func / get_batch_func16: AE hands out its own sampler, whose
 /// signature the SDK does not publish; plug-ins without it sample through
 /// the Sampling suites.
@@ -558,8 +548,8 @@ unsafe extern "C" fn batch_func16(
 }
 
 pub(crate) static BATCH_SAMPLING_SUITE: ae::PF_BatchSamplingSuite1 = ae::PF_BatchSamplingSuite1 {
-    begin_sampling: Some(sampling_bracket),
-    end_sampling: Some(sampling_bracket),
+    begin_sampling: Some(crate::sample::bracket),
+    end_sampling: Some(crate::sample::bracket),
     get_batch_func: Some(batch_func),
     get_batch_func16: Some(batch_func16),
 };
