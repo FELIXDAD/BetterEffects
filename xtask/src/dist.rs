@@ -939,6 +939,9 @@ mod tests {
     fn plist_has_every_required_key() {
         let xml = info_plist("0.1.0", BUILT);
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist"));
+        assert!(
+            xml.contains("<key>CFBundleURLSchemes</key>") && xml.contains("<string>bae</string>")
+        );
         assert!(xml.ends_with("</dict>\n</plist>\n"));
         for (key, value) in [
             ("CFBundleName", "<string>BAE</string>"),

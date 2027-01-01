@@ -1,0 +1,36 @@
+name: Check connection changes (link-red)
+on:
+  push:
+    branches: [tmp/connect-link-red-018]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+jobs:
+  focused:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - run: |
+          result=0
+          cargo test --locked -p bae-platform --lib invitation::tests || result=1
+          cargo test --locked -p xtask plist_has_every_required_key || result=1
+          cargo test --locked -p bae-shell --lib -- registers_the_bae_url_without_reassigning_a_project_file open_urls_reaches_the_sink || result=1
+          exit "$result"

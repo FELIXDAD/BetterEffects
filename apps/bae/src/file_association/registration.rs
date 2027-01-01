@@ -353,6 +353,23 @@ mod tests {
 
     /// The first start registers everything; the next one writes nothing.
     #[test]
+    fn registers_the_bae_url_without_reassigning_a_project_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = exe(tmp.path(), "BAE test", "bae.exe", 100);
+        let registry = Fake::default();
+        register(&registry, &me).unwrap();
+        assert_eq!(
+            registry
+                .get(r"Software\Classes\bae", "URL Protocol")
+                .as_deref(),
+            Some("")
+        );
+        let handler = registry.command(r"bae\shell\open\command").unwrap();
+        assert_eq!(handler, format!(r#""{}" -- "%1""#, me.display()));
+        assert_eq!(opens(&registry), Some(command(&me)));
+    }
+
+    #[test]
     fn the_first_start_registers_and_the_next_writes_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let me = exe(tmp.path(), "BAE 测试", "bae.exe", 100);
