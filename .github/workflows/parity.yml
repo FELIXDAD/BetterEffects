@@ -1,0 +1,58 @@
+name: AE parity focused Ubuntu checks
+on:
+  push:
+    branches: ['tmp/ae-parity0218-linux02']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: '1.100'
+  BASE: '5188794e3e8591ab9792c4389d9aeea2fde9ecfe'
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+      - name: Toolchain and software Vulkan
+        run: |
+          set -eo pipefail
+          {
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers
+            rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt --no-self-update
+            mkdir -m700 "$RUNNER_TEMP/xdg"
+            echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+            printf '\n[profile.dev.package."*"]\nopt-level = 0\n[profile.test.package.bae-render]\nopt-level = 2\n' >> .cargo/config.toml
+          } 2>&1 | tee "$RUNNER_TEMP/setup.log"
+      - name: Check corrected test setup, rendering and lint
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/bae-parity" BAE_LANG=en
+          mkdir -p "$BAE_HOME"
+          {
+            status=0
+            cargo fmt -p bae-ui -p bae-ui-motion -p bae-render -- --check || status=1
+            cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-render --features bae-gpu/vulkan --all-targets --no-deps -- -D warnings || status=1
+            sed -i '/let ramp: Vec<_> = (160\.\.320)/i\            eprintln!("right edge {from:?} to {to:?} {:?}", (start..start + 8).map(|x| img.alpha(x, 120)).collect::<Vec<_>>());' crates/bae-render/tests/masks.rs
+            sed -i '/assert!(max <= 6, "{from} to {to}/i\        eprintln!("alpha diff {from} to {to}: {max}");' crates/bae-render/tests/masks.rs
+            sed -i '/let middle = \[230\., 140\.\];/i\        eprintln!("checking {tool:?} live={live}");' crates/bae-ui-motion/src/viewer/tests/continuity.rs
+            cargo test --locked -p bae-ui-motion --features bae-gpu/vulkan --lib -- --nocapture --test-threads=1 live_update_crops_a_new_mask_while_the_pointer_is_still_down font_picker_wheel_changes_one_family_or_style_and_undo_restores_the_text || status=1
+            cargo test --locked -p bae-render --features bae-gpu/vulkan --test masks -- --nocapture --test-threads=1 expansion_grows_with_round_corners_and_shrinks_with_sharp_ones mask_motion_blur_matches_ae mask_motion_blur_samples_expansion_like_a_moving_path || status=1
+            exit "$status"
+          } 2>&1 | tee "$RUNNER_TEMP/candidate.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parity-linux
+          path: |
+            ${{ runner.temp }}/setup.log
+            ${{ runner.temp }}/candidate.log
+          retention-days: 5
