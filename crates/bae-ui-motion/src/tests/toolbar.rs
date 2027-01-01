@@ -79,6 +79,65 @@ impl Bar {
     }
 }
 
+/// Inspect the actual toolbar meshes without changing the process-wide skin
+/// under other tests. Only the default texture goes through theme adjustment.
+#[test]
+fn toolbar_swatches_keep_shape_colors_in_light_and_dark_themes() {
+    use bae_ui::theme::{self, Appearance};
+    use egui::epaint::Primitive;
+
+    for gray in [0., 1., 0.35] {
+        let rgba = [gray, gray, gray, 1.];
+        let Paints {
+            mut h,
+            tools: panel,
+            contents,
+        } = Paints::new([rgba; 2]);
+        for group in contents {
+            let stroke = h.stage.children(&group)[1].clone();
+            h.run(
+                "attr.set",
+                json!({"path":stroke, "attr":"color", "value":Value::Color(rgba)}),
+            );
+        }
+        let mut bar = Bar {
+            tools: crate::tools::shared(&h.resources),
+            h,
+            panel,
+            time: 0.,
+        };
+        bar.frame(Pos2::ZERO, None);
+        let out = bar.frame(Pos2::ZERO, None);
+        let ctx = &bar.h.ctx;
+        let prims = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let expected = egui::Color32::from_gray((gray * 255.).round() as u8);
+        for stroke in [false, true] {
+            let id = egui::Id::new(("swatch", stroke));
+            let r = ctx.data(|d| d.get_temp::<Rect>(id)).unwrap();
+            let texture = prims
+                .iter()
+                .find_map(|p| {
+                    let Primitive::Mesh(m) = &p.primitive else {
+                        return None;
+                    };
+                    m.vertices
+                        .iter()
+                        .any(|v| r.contains(v.pos) && v.color == expected)
+                        .then_some(m.texture_id)
+                })
+                .expect("shape color in the swatch");
+            for a in [Appearance::Light, Appearance::Dark, Appearance::Darkest] {
+                let shown = if texture == egui::TextureId::default() {
+                    theme::adjust(expected, a)
+                } else {
+                    expected
+                };
+                assert_eq!(shown, expected, "recolored swatch: {a:?}, stroke={stroke}");
+            }
+        }
+    }
+}
+
 #[test]
 fn flyout_tracks_each_row_before_release() {
     for group in Group::ALL.into_iter().filter(|g| g.members().len() > 1) {

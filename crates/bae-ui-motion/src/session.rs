@@ -1525,6 +1525,33 @@ impl Session {
         self.selected_effects = effects;
     }
 
+    /// AE highlights the parent effect of a selected parameter. Keep this
+    /// separate from selecting the entire effect for Copy and Delete.
+    pub(crate) fn parameter_effects(&self) -> impl Iterator<Item = &PrimPath> {
+        self.selected_props
+            .iter()
+            .filter_map(|(path, attr)| attr.starts_with("param:").then_some(path))
+    }
+
+    /// Scrubbing a point or activating its picker targets that property.
+    pub(crate) fn select_effect_point(&mut self, effect: &PrimPath, attr: &str) {
+        // A selected property may already be part of a multi-property edit.
+        if self
+            .selected_props
+            .iter()
+            .any(|(p, a)| p == effect && a == attr)
+        {
+            return;
+        }
+        if let Some(layer) = bae_motion::effect::layer_of_effect(effect)
+            && !self.selected_layers.contains(&layer)
+        {
+            self.selected_layers = vec![layer];
+        }
+        self.select_effects(Vec::new());
+        self.selected_props.push((effect.clone(), attr.to_owned()));
+    }
+
     /// What a control in the header of `effect` acts on: every selected effect when it is
     /// one of them (AE), else it alone.
     pub(crate) fn with_selected(&self, effect: &PrimPath) -> Vec<PrimPath> {

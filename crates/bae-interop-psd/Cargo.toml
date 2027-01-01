@@ -11,6 +11,7 @@ publish.workspace = true
 serde.workspace = true
 schemars.workspace = true
 effectcraft-psd.workspace = true
+kurbo.workspace = true
 rust-motion-psd.workspace = true
 bae-model.workspace = true
 

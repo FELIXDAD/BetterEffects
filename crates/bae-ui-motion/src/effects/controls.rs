@@ -955,7 +955,10 @@ fn header(
         .unwrap_or(true);
     let name = super::instance_name(stage, effect);
     let session = common::session(cx.resources);
-    let selected = session.lock().selected_effects.contains(effect);
+    let selected = {
+        let s = session.lock();
+        s.selected_effects.contains(effect) || s.parameter_effects().any(|e| e == effect)
+    };
     // AE 26: a lighter band, no rule; selected effects are lighter still
     // (their points show in the viewer).
     let left = ui.max_rect().left();
@@ -1849,6 +1852,11 @@ fn param_row(
             });
         }
     });
+    if matches!(edit, Edit::Live(_) | Edit::Commit(_))
+        && matches!(param.kind, ParamKind::Point | ParamKind::Point3d)
+    {
+        session.lock().select_effect_point(effect, &attr);
+    }
     if def.match_name == "ADBE Lumetri"
         && let Edit::Commit(Value::Color([r, g, b, a])) = &edit
         && let Some(curve) = bae_effects::LumetriCurve::from_param(param.id)
@@ -2579,7 +2587,11 @@ fn point_button(ui: &mut Ui, cx: &PanelContext<'_>, effect: &PrimPath, id: u32, 
         ink,
     );
     if resp.clicked() {
-        session.lock().point_pick = (!on).then(|| (effect.clone(), id));
+        let mut s = session.lock();
+        if !on {
+            s.select_effect_point(effect, &param_attr(id));
+        }
+        s.point_pick = (!on).then(|| (effect.clone(), id));
     }
     ui.add_space(9.0);
 }

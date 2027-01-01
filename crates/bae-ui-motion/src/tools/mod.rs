@@ -1602,7 +1602,32 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Quick Selection Tool", "快速选择工具"),
     ("Selection Brush Tool", "选择画笔工具"),
     ("Refine Edge Tool", "调整边缘工具"),
+    ("Puppet", "操控"),
     ("Puppet Starch Pin Tool", "人偶固化控点工具"),
+    (
+        "Switch to the Advanced Puppet engine to use Bend or Advanced pins.",
+        "请切换到高级人偶引擎以使用弯曲或高级控点。",
+    ),
+    (
+        "Drag the pin to move a point on the mesh.",
+        "拖动控点来移动网格上的点。",
+    ),
+    (
+        "Stiffen the mesh between pins, or set Amount and Extent in the Legacy engine.",
+        "加固控点之间的网格，旧版引擎可调数量和范围。",
+    ),
+    (
+        "Rotate or scale the mesh at a point that follows the other pins.",
+        "旋转或缩放局部网格，控点位置跟随其他控点。",
+    ),
+    (
+        "Move the pin, drag the ring to rotate, or drag the square to scale.",
+        "拖动控点可移动，拖动圆环可旋转，拖动方块可缩放。",
+    ),
+    (
+        "Set which part of the original mesh appears in front when it folds.",
+        "在原始网格上指定折叠时哪部分显示在前。",
+    ),
     ("Puppet Bend Pin Tool", "人偶弯曲控点工具"),
     ("Puppet Advanced Pin Tool", "人偶高级控点工具"),
     ("Puppet Overlap Pin Tool", "人偶重叠控点工具"),
@@ -1678,8 +1703,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Target number of mesh triangles", "网格的目标三角形数量"),
     ("Target mesh triangle density", "目标网格三角形密度"),
     (
-        "Show the underlying structure used by the Puppet tool",
-        "显示操控工具使用的基础结构",
+        "Show the mesh when you place a pin on the selected layer.",
+        "在所选图层上放置控点时显示网格。",
     ),
     ("In Front:", "置前:"),
     ("Extent:", "范围:"),

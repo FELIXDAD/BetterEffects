@@ -32,8 +32,8 @@ pub enum PinKind {
     /// Holds its point at its Position.
     #[default]
     Position,
-    /// The Advanced engine moves it like a Position pin; in the Legacy one it
-    /// stiffens the mesh around it (Amount, Extent).
+    /// Earlier Advanced pins with authored positions, or Legacy stiffness
+    /// regions (Amount, Extent).
     Starch,
     /// Rotates and scales the mesh around it; the other pins place it.
     Bend,
@@ -42,13 +42,16 @@ pub enum PinKind {
     /// Draws the mesh around it in front of the rest or behind it (In Front,
     /// Extent).
     Overlap,
+    /// A new Advanced Starch pin has weights but no prescribed transform.
+    /// Append to keep all packed pin numbers stable.
+    AutoStarch,
 }
 
 impl PinKind {
     pub fn token(self) -> &'static str {
         match self {
             PinKind::Position => "position",
-            PinKind::Starch => "starch",
+            PinKind::Starch | PinKind::AutoStarch => "starch",
             PinKind::Bend => "bend",
             PinKind::Advanced => "advanced",
             PinKind::Overlap => "overlap",
@@ -65,9 +68,38 @@ impl PinKind {
         }
     }
 
+    /// Interpret a pin without changing the saved Pin Type or animation.
+    pub fn from_attrs<'a>(legacy: bool, get: impl Fn(&str) -> Option<&'a Value>) -> Option<Self> {
+        let kind = get("pin_type")
+            .and_then(Value::as_str)
+            .map(Self::parse)
+            .unwrap_or_default();
+        if kind == Self::Starch {
+            match get("starch_mode").and_then(Value::as_str) {
+                Some("automatic") => return Some(Self::AutoStarch),
+                Some("region") if !legacy => return None,
+                _ => {}
+            }
+        }
+        Some(kind)
+    }
+
+    /// The Legacy engine exposes only Position, Starch regions and Overlap.
+    pub fn in_engine(self, legacy: bool) -> Self {
+        match self {
+            Self::AutoStarch | Self::Bend | Self::Advanced if legacy => Self::Position,
+            _ => self,
+        }
+    }
+
     /// Whether the mesh follows the pin.
     pub fn deforms(self) -> bool {
         self != PinKind::Overlap
+    }
+
+    /// Its center is placed by other pins rather than a Position property.
+    pub fn follows(self) -> bool {
+        matches!(self, Self::Bend | Self::AutoStarch)
     }
 
     /// Whether the pin holds its point where its Position says.
@@ -268,6 +300,17 @@ fn along_edges(mesh: &Mesh, p: DVec2) -> Vec<f64> {
 /// The pins under a Puppet effect, in prim order. One a script made holds nothing until it is
 /// placed on the mesh, as in AE: it has no `rest`.
 pub fn pins(children: &[EvaluatedPrim]) -> Vec<Pin> {
+    pins_for_engine(children, false)
+}
+
+/// Pins that participate in the current engine. Legacy-only regions stay
+/// in the project when the effect switches back to Advanced.
+pub fn effect_pins(effect: &crate::EvaluatedEffect) -> Vec<Pin> {
+    let legacy = effect.param(1).and_then(Value::as_f64) == Some(1.);
+    pins_for_engine(&effect.children, legacy)
+}
+
+fn pins_for_engine(children: &[EvaluatedPrim], legacy: bool) -> Vec<Pin> {
     let vec2 = |p: &EvaluatedPrim, attr: &str| match p.get(attr) {
         Some(Value::Vec2(v)) => DVec2::from_array(*v),
         Some(Value::Vec3(v)) => DVec2::new(v[0], v[1]),
@@ -277,10 +320,7 @@ pub fn pins(children: &[EvaluatedPrim]) -> Vec<Pin> {
         .iter()
         .filter(|c| c.prim_type.as_ref() == Some(&PrimType::PUPPET_PIN))
         .filter_map(|c| {
-            let kind = match c.get("pin_type") {
-                Some(Value::Enum(s) | Value::String(s)) => PinKind::parse(s),
-                _ => PinKind::Position,
-            };
+            let kind = PinKind::from_attrs(legacy, |attr| c.get(attr))?;
             (c.get("rest").is_some() || !kind.deforms()).then(|| Pin {
                 kind,
                 rest: vec2(c, "rest"),

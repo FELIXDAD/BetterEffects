@@ -224,6 +224,167 @@ fn puppet_pins_are_added_on_a_click_and_dragged_in_one_step() {
     assert_eq!(bae_motion::effect::effects_of(&h.stage, &solid).len(), 1);
 }
 
+#[test]
+fn puppet_deform_pins_keep_their_hidden_transform_keys() {
+    let mut h = H::new();
+    let solid = h.solid([200., 100.], [320., 180.]);
+    for kind in ["position", "starch", "bend", "advanced"] {
+        let added = h.run(
+            "puppet.add_pin",
+            json!({"layer":solid,"at":[100.,50.],"pin_type":kind}),
+        );
+        let pin = path(&added["pin"]);
+        for (attr, expected) in [
+            ("position", Value::Vec2([100., 50.])),
+            ("scale", Value::Float(100.)),
+            ("rotation", Value::Float(0.)),
+        ] {
+            let keys = &query::attr_spec(&h.stage, &pin, attr)
+                .expect("missing initial transform key")
+                .keyframes;
+            assert_eq!(keys.len(), 1, "initial key for {kind} {attr}");
+            assert_eq!(keys.values().next().unwrap().value, expected);
+        }
+    }
+}
+
+#[test]
+fn puppet_legacy_rejects_bend_and_advanced_tools() {
+    let mut h = H::new();
+    let dialogs = crate::dialogs::SharedDialogs::default();
+    h.resources.insert(dialogs.clone());
+    let solid = h.solid([200., 100.], [320., 180.]);
+    h.select(&[&solid]);
+    let first = h.run("puppet.add_pin", json!({"layer":solid,"at":[30.,50.]}));
+    let effect = path(&first["effect"]);
+    h.run(
+        "attr.set",
+        json!({"path":effect,"attr":"param:0001","value":Value::Int(1)}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    for tool in [Tool::PuppetBend, Tool::PuppetAdvanced] {
+        h.tools().lock().set(tool);
+        let r = h.click(360., 180., Modifiers::NONE);
+        assert!(
+            r.invocations.iter().all(|i| i.id != "puppet.add_pin"),
+            "legacy cannot add {tool:?}"
+        );
+        assert!(matches!(
+            dialogs.lock().open.take(),
+            Some(crate::dialogs::Dialog::Alert { .. })
+        ));
+    }
+    assert_eq!(bae_motion::puppet::pins_of(&h.stage, &effect).len(), 1);
+}
+
+#[test]
+fn puppet_legacy_starch_regions_return_only_in_legacy() {
+    let mut h = H::new();
+    let solid = h.solid([200., 100.], [320., 180.]);
+    h.select(&[&solid]);
+    let first = h.run("puppet.add_pin", json!({"layer":solid,"at":[30.,50.]}));
+    let effect = path(&first["effect"]);
+    let switch = |h: &mut H, engine| {
+        h.run(
+            "attr.set",
+            json!({"path":effect,"attr":"param:0001","value":Value::Int(engine)}),
+        );
+        h.frame(Vec::new(), Modifiers::NONE);
+    };
+    switch(&mut h, 1);
+    h.tools().lock().set(Tool::PuppetStarch);
+    let add = h.click(320., 180., Modifiers::NONE);
+    h.apply(&add);
+    let visible = |h: &H| {
+        h.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c)
+            if c.center.distance(h.screen(320.,180.)) < 1. && c.stroke.color == egui::Color32::RED)
+        })
+    };
+    assert!(visible(&h));
+    switch(&mut h, 2);
+    assert!(!visible(&h), "legacy region should be hidden in Advanced");
+    let evaluated = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let active = bae_anim::puppet::effect_pins(&evaluated.layer(&solid).unwrap().effects[0]);
+    assert_eq!(active.len(), 1);
+    switch(&mut h, 1);
+    assert!(visible(&h));
+    let pins = bae_motion::puppet::pins_of(&h.stage, &effect);
+    assert_eq!(pins.len(), 2);
+    // Older projects did not mark the origin of a Starch pin.
+    h.run("attr.clear", json!({"path":pins[0],"attr":"starch_mode"}));
+    switch(&mut h, 2);
+    assert!(visible(&h));
+    let evaluated = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let active = bae_anim::puppet::effect_pins(&evaluated.layer(&solid).unwrap().effects[0]);
+    assert_eq!(active[0].kind, bae_anim::puppet::PinKind::Starch);
+}
+
+#[test]
+fn puppet_control_roles_follow_the_deformed_mesh_and_preserve_old_keys() {
+    let mut h = H::new();
+    let solid = h.solid([200., 100.], [320., 180.]);
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    for (tool, x) in [
+        (Tool::PuppetPosition, 250.),
+        (Tool::PuppetStarch, 320.),
+        (Tool::PuppetBend, 390.),
+    ] {
+        h.tools().lock().set(tool);
+        let add = h.click(x, 180., Modifiers::NONE);
+        h.apply(&add);
+    }
+    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
+    let pins = bae_motion::puppet::pins_of(&h.stage, &effect);
+    assert_eq!(pins.len(), 3);
+    h.tools().lock().set(Tool::PuppetPosition);
+    h.drag_to((250., 180.), (250., 200.), Modifiers::NONE);
+    let move_pin = h.release((250., 200.), Modifiers::NONE);
+    h.apply(&move_pin);
+    h.frame(Vec::new(), Modifiers::NONE);
+    let dot = |h: &H, x, y, color| {
+        let p = h.screen(x, y);
+        h.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c)
+            if c.center.distance(p) < 1. && c.stroke.color == color)
+        })
+    };
+    assert!(
+        dot(&h, 320., 200., egui::Color32::RED),
+        "starch should travel with the mesh"
+    );
+    assert!(dot(&h, 390., 200., egui::Color32::from_rgb(159, 103, 20)));
+    // Neither of the two follower pins has a user-controlled position.
+    for x in [320., 390.] {
+        h.drag_to((x, 200.), (x, 210.), Modifiers::NONE);
+        let r = h.release((x, 210.), Modifiers::NONE);
+        assert!(r.invocations.is_empty(), "unexpected position edit at {x}");
+    }
+    // A pre-existing keyed Starch pin stays a constraint, even after reload.
+    h.run("attr.clear", json!({"path":pins[1],"attr":"starch_mode"}));
+    h.run(
+        "attr.set_at",
+        json!({"path":pins[1],"attr":"position","time":0,"value":Value::Vec2([100., 40.])}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pins.bae");
+    bae_model::Project::from_stage(h.stage)
+        .save_as(&file)
+        .unwrap();
+    h.stage = bae_model::Project::open(&file).unwrap().stage;
+    let c = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+    let pins = bae_render::puppet::pins(&c.layer(&solid).unwrap().effects[0].children);
+    let packed = bae_render::puppet::pack(&pins);
+    let pins = bae_render::puppet::unpack(&packed);
+    let rig = bae_anim::puppet::Rig::new(
+        bae_anim::puppet::grid(DVec2::ZERO, DVec2::new(200., 100.), 3.),
+        &pins,
+    );
+    let at = rig.mesh.nearest(pins[1].rest).unwrap();
+    assert!(rig.pose(&pins, 20.)[at].distance(DVec2::new(100., 40.)) < 1e-5);
+}
+
 /// A selected Advanced pin's ring rotates it, its square scales it (live,
 /// one undo step each).
 #[test]
@@ -237,7 +398,7 @@ fn advanced_pins_turn_on_their_ring_and_scale_on_its_square() {
     h.apply(&r);
     let effects = bae_motion::effect::effects_of(&h.stage, &solid);
     let pin = bae_motion::puppet::pins_of(&h.stage, &effects[0])[0].clone();
-    // Select it: the ring appears (radius 24 points).
+    // Select it: the ring appears (radius 45 points).
     h.click(320.0, 180.0, Modifiers::NONE);
     let centre = h.screen(320.0, 180.0);
     let value = |h: &H, attr: &str| {
@@ -264,8 +425,8 @@ fn advanced_pins_turn_on_their_ring_and_scale_on_its_square() {
     // The ring below the pin, dragged a quarter turn back: −90°.
     let r = drag(
         &mut h,
-        centre + egui::vec2(0.0, 24.0),
-        centre + egui::vec2(24.0, 0.0),
+        centre + egui::vec2(0.0, 45.0),
+        centre + egui::vec2(45.0, 0.0),
     );
     assert_eq!(r.invocations.len(), 1, "one undo step");
     h.apply(&r);
@@ -274,12 +435,12 @@ fn advanced_pins_turn_on_their_ring_and_scale_on_its_square() {
         "{}",
         value(&h, "rotation")
     );
-    // The square now sits at −90° (above the pin): dragged out to twice the
+    // The square now sits at −90° (left of the pin): dragged out to twice the
     // radius, 200 %.
     let r = drag(
         &mut h,
-        centre + egui::vec2(0.0, -24.0),
-        centre + egui::vec2(0.0, -48.0),
+        centre + egui::vec2(-45.0, 0.0),
+        centre + egui::vec2(-90.0, 0.0),
     );
     h.apply(&r);
     assert!(
@@ -337,6 +498,7 @@ fn a_marquee_selects_puppet_pins() {
 #[test]
 fn command_dragging_a_pin_records_its_motion() {
     let mut h = H::new();
+    h.tools().lock().options.puppet_record.show_mesh = true;
     let solid = h.solid([200.0, 100.0], [320.0, 180.0]);
     h.select(&[&solid]);
     h.frame(Vec::new(), Modifiers::NONE);
@@ -354,6 +516,12 @@ fn command_dragging_a_pin_records_its_motion() {
         let r = h.move_to(b, m, Vec::new());
         assert!(r.invocations.is_empty(), "nothing written while recording");
     }
+    let color = super::super::layer_label_color(&h.stage, &solid);
+    let count = h.shapes.iter().filter(|s| {
+        matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
+    }).count();
+    assert!(count > 100, "recording has its own Show Mesh option");
+    assert!(!h.tools().lock().options.puppet_show_mesh);
     let comp = h.comp.clone();
     let now = h.session().lock().time(&comp);
     assert!(
@@ -501,7 +669,8 @@ fn pins_are_selected_with_alt_and_select_all() {
     h.move_to(b, Modifiers::ALT, Vec::new());
     h.pointer_button(b, false, Modifiers::ALT);
     let rows = |h: &H| h.session().lock().selected_groups.clone();
-    assert_eq!(rows(&h), [row(&pins[0]), row(&pins[2]), row(&pins[3])]);
+    // The hidden Overlap pin is not a target for this marquee.
+    assert_eq!(rows(&h), [row(&pins[2]), row(&pins[3])]);
     // One pin, then all like it.
     h.click(250.0, 160.0, Modifiers::NONE);
     assert_eq!(rows(&h), [row(&pins[3])]);
@@ -733,4 +902,87 @@ fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
     let ev = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
     let pos = ev.layer(&solid).unwrap().transform.position;
     assert!(close([pos.x, pos.y], [340.0, 180.0]), "{pos:?}");
+}
+
+#[test]
+fn puppet_mesh_follows_show_layer_label_and_mesh_controls() {
+    let mut builder = bae_app::AppBuilder::new();
+    builder.add_module(bae_effects::EffectsModule);
+    let _app = builder.build();
+    let mut h = H::new();
+    let solid = h.solid([200., 200.], [320., 180.]);
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::PuppetPosition);
+    // AE 26.2.1: Show starts unchecked. Turning it on before placing a pin
+    // should display the mesh as soon as the first pin appears.
+    assert!(!h.tools().lock().options.puppet_show_mesh);
+    h.tools().lock().options.puppet_show_mesh = true;
+    let edges = |h: &H| {
+        let color = super::super::layer_label_color(&h.stage, &solid);
+        let mut lines = Vec::new();
+        for s in &h.shapes {
+            if let egui::Shape::LineSegment { points, stroke } = &s.shape
+                && stroke.color == color
+                && points[0].distance(points[1]) > 8.
+            {
+                lines.push(*points);
+            }
+        }
+        lines
+    };
+    h.frame(Vec::new(), Modifiers::NONE);
+    let bare = edges(&h).len();
+    let add = h.click(320., 180., Modifiers::NONE);
+    h.apply(&add);
+    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
+    let original = edges(&h);
+    assert!(original.len() > bare + 100, "missing layer-colored mesh");
+    let edit = |h: &mut H, attr: &str, value: Value| {
+        // A toolbar drag holds the pointer outside the viewer. Otherwise
+        // the viewer discards an uncommitted preview as a cancelled drag.
+        let toolbar = pos2(-10., -10.);
+        h.pointer_button(toolbar, true, Modifiers::NONE);
+        h.session().lock().scrub = Some(crate::session::Scrub {
+            auto_key: false,
+            path: effect.clone(),
+            attr: attr.into(),
+            value: value.clone(),
+            peers: vec![],
+            time: bae_model::Time::ZERO,
+            committed: None,
+        });
+        h.frame(Vec::new(), Modifiers::NONE);
+        let preview = edges(h);
+        h.session().lock().scrub = None;
+        h.pointer_button(toolbar, false, Modifiers::NONE);
+        h.run("attr.set", json!({"path":effect,"attr":attr,"value":value}));
+        h.frame(Vec::new(), Modifiers::NONE);
+        assert_eq!(preview, edges(h), "{attr} during drag");
+        edges(h)
+    };
+    let left = |lines: &[[Pos2; 2]]| {
+        lines
+            .iter()
+            .flatten()
+            .map(|p| p.x)
+            .fold(f32::INFINITY, f32::min)
+    };
+    let expanded = edit(&mut h, "param:0004", Value::Float(18.));
+    assert!(left(&expanded) < left(&original));
+    assert!(edit(&mut h, "param:0005", Value::Float(6.)).len() < original.len());
+    h.run(
+        "attr.set",
+        json!({"path":effect,"attr":"param:0001","value":Value::Int(1)}),
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    let legacy = edges(&h);
+    let more = edit(&mut h, "param:0008", Value::Float(300.));
+    assert!(more.len() > legacy.len());
+    h.tools().lock().options.puppet_show_mesh = false;
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(edges(&h).len() <= bare + 4);
+    h.tools().lock().options.puppet_show_mesh = true;
+    h.tools().lock().set(Tool::Selection);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(edges(&h).len() <= bare + 4);
 }

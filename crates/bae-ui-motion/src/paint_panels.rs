@@ -239,7 +239,7 @@ fn swatch(ui: &Ui, id: &str, c: &mut [f64; 3], tip: &str, at: Rect) {
     let resp = ui
         .interact(at, ui.id().with(id), Sense::click())
         .on_hover_text(tr(tip));
-    ui.painter().rect_filled(at, 0.0, color32(*c));
+    theme::paint_true_color(ui.painter(), at, color32(*c));
     ui.painter().rect_stroke(
         at,
         0.0,

@@ -1097,12 +1097,10 @@ fn puppet_mesh(
         ),
     };
     let legacy = bae_motion::puppet::is_legacy(stage, effect);
+    use bae_anim::puppet::PinKind::{self, *};
     let kind = |p: &PrimPath| {
-        stage
-            .prim(p)
-            .and_then(|v| query::static_value(&v, "pin_type"))
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_else(|| "position".to_owned())
+        let v = stage.prim(p);
+        PinKind::from_attrs(legacy, |attr| v.as_ref()?.value(attr)).map(|k| k.in_engine(legacy))
     };
     let pin_node = |p: &PrimPath, attrs: &[(&str, &str)]| Node::Group {
         id: format!("{layer}#{p}"),
@@ -1117,20 +1115,33 @@ fn puppet_mesh(
             .collect(),
     };
     const HELD: &[(&str, &str)] = &[("pin_type", "Pin Type"), ("position", "Position")];
-    // Bend and Advanced pins also turn and scale.
+    const BEND: &[(&str, &str)] = &[
+        ("pin_type", "Pin Type"),
+        ("scale", "Scale"),
+        ("rotation", "Rotation"),
+    ];
     const TURNED: &[(&str, &str)] = &[
         ("pin_type", "Pin Type"),
         ("position", "Position"),
         ("scale", "Scale"),
         ("rotation", "Rotation"),
     ];
-    let group = |at: &str, label: &str, kinds: &[&str], attrs: &[(&str, &str)]| {
+    let group = |at: &str, label: &str, kinds: &[PinKind], attrs: &[(&str, &str)]| {
         let children: Vec<Node> = pins
             .iter()
-            .filter(|p| kinds.contains(&kind(p).as_str()))
-            .map(|p| match kind(p).as_str() {
-                "bend" | "advanced" => pin_node(p, TURNED),
-                _ => pin_node(p, attrs),
+            .filter_map(|p| {
+                let k = kind(p)?;
+                kinds.contains(&k).then(|| {
+                    pin_node(
+                        p,
+                        match k {
+                            Bend => BEND,
+                            AutoStarch => &HELD[..1],
+                            Advanced => TURNED,
+                            _ => attrs,
+                        },
+                    )
+                })
             })
             .collect();
         (!children.is_empty()).then(|| Node::Group {
@@ -1149,15 +1160,15 @@ fn puppet_mesh(
                 "deform",
                 "Deform",
                 match legacy {
-                    true => &["position", "bend", "advanced"][..],
-                    false => &["position", "starch", "bend", "advanced"][..],
+                    true => &[Position][..],
+                    false => &[Position, Starch, AutoStarch, Bend, Advanced][..],
                 },
-                HELD,
+                if legacy { &HELD[1..] } else { HELD },
             ),
             group(
                 "overlap",
                 "Overlap",
-                &["overlap"],
+                &[Overlap],
                 &[
                     ("position", "Position"),
                     ("in_front", "In Front"),
@@ -1168,7 +1179,7 @@ fn puppet_mesh(
                 "starch",
                 "Starch",
                 match legacy {
-                    true => &["starch"][..],
+                    true => &[Starch][..],
                     false => &[],
                 },
                 &[
