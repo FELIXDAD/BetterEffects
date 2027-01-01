@@ -157,3 +157,39 @@ fn owner_only_and_bounded_fields() {
     assert_eq!(member["version"], "0.2.18-rc1");
     assert!(connect(addr, "film", member["key"].as_str()).is_err());
 }
+
+#[test]
+fn an_expired_invitation_rejects_both_forms_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = start(config(dir.path()));
+    let pass = issue(hub.local_addr(), 3);
+    hub.shutdown();
+
+    // Advance only this invitation to expiry. Never change the system clock.
+    let path = dir.path().join("members.json");
+    let mut records: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    records["invites"][0]["expires"] = json!(0);
+    std::fs::write(&path, serde_json::to_vec(&records).unwrap()).unwrap();
+
+    let hub = start(config(dir.path()));
+    let addr = hub.local_addr();
+    for field in ["ticket", "code"] {
+        assert_eq!(
+            post(addr, None, redeem(pass[field].as_str().unwrap())).0,
+            410
+        );
+    }
+    let list = json!({"op":"members","project":"film"});
+    let (status, members) = post(addr, Some(WRITE), list);
+    assert_eq!(status, 200);
+    assert!(members["members"].as_array().unwrap().is_empty());
+    assert_eq!(
+        post(
+            addr,
+            None,
+            redeem(issue(addr, 1)["ticket"].as_str().unwrap())
+        )
+        .0,
+        200
+    );
+}
