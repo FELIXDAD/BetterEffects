@@ -1,0 +1,31 @@
+name: Panel probe
+on: { push: { branches: ['tmp/feedback018-draw-green'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - run: |
+          export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=4 PYTHONUTF8=1
+          cargo test --locked -p bae-script --lib -- a_failed_panel_releases_progress_before_drawing an_already_shown_palette_can_close_before_its_first_draw_after_an_error a_script_with_an_error_keeps_its_tasks_and_window a_drawn_custom_button_paints_and_acts_once custom_surfaces_deliver_click_before_mouseup_without_invoking_on_click --test-threads=1
+          cargo test --locked -p bae-script --test scripts scriptui_custom_controls_work
+          cargo clippy --locked -p bae-script -p bae-ui-motion --all-targets -- -D warnings
+          cargo xtask size --no-breakdown
+          powershell -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install --quiet comtypes pillow psutil
+          mkdir -p dist/fixed screenshots
+          cp target/release/bae.exe dist/fixed/
+          python -u tools/windows/probe_draw.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screenshots, path: screenshots, retention-days: 2 }
