@@ -1,0 +1,40 @@
+name: Market integration on Windows
+on:
+  push:
+    branches: [tmp/market018-integrated]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  integration:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Check affected crates
+        run: cargo clippy --locked -p bae-shell -p bae-aex -p bae-aex-host -p bae-cep -p bae-market -p bae-plugin -p bae-ui -p bae-ui-motion -p bae-ui-market -p bae-script -p bae-render -p bae-text --all-targets -- -D warnings
+      - name: Targeted integration tests
+        if: always()
+        run: |
+          failed=0
+          cargo test --locked -p bae-shell --lib extensions_are_window_extensions_panels || failed=1
+          cargo test --locked -p bae-market --test installing -- panel_package_preserves_web_files a_panel_alone_requires_approval what_does_not_belong_into_a_plug_in || failed=1
+          cargo test --locked -p bae-market --test ours -- our_own_plug_ins_are_complete what_bae_comes_with_was_signed || failed=1
+          cargo test --locked -p bae-ui-market --lib -- a_skin_is_worn a_script_for_after an_extension_opens a_website_opens || failed=1
+          cargo test --locked -p bae-aex-host --lib of_a_plug_in_for_bae_only || failed=1
+          cargo test --locked -p bae-market --test market -- an_ae_effect_stays_disabled offline_startup a_fixed_update || failed=1
+          cargo test --locked -p bae-script --lib removing_a_market_panel || failed=1
+          exit $failed
