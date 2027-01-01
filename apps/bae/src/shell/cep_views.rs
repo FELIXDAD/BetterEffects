@@ -153,6 +153,7 @@ impl Drop for View {
 /// The WebViews of the open CEP panels, and the menus their pages set.
 #[derive(Default)]
 pub(super) struct CepViews {
+    panel_drag: Option<crate::document::panels::Drag>,
     views: HashMap<PanelId, View>,
     /// What pages posted, in order.
     /// The context menus pages set.
