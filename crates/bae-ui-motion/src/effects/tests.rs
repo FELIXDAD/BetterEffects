@@ -3394,10 +3394,12 @@ fn missing_effects_are_named_and_revealed_by_ff() {
     // Where to see why.
     let says_why = |fx: &Fx| {
         let texts = drawn_texts(fx, &mut crate::EffectControlsPanel::default());
-        let page = ["Plug-in & Script Folders", "插件和脚本文件夹"];
-        texts
-            .iter()
-            .any(|t| page.iter().any(|page| t.contains(page)))
+        #[cfg(not(target_os = "linux"))]
+        let hint = bae_ui::tr("Why: see Preferences > Plug-in & Script Folders");
+        #[cfg(target_os = "linux")]
+        let hint =
+            bae_ui::tr("Linux cannot run AE plug-ins. The effect and its settings are preserved.");
+        texts.iter().any(|t| t.contains(hint))
     };
     assert!(says_why(&fx));
     // Cineware and mocha shape are not missing: BAE does not support them, and

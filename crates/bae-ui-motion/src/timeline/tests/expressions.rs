@@ -1526,6 +1526,10 @@ fn diagnostic_panel(source: &str) -> (H, TimelinePanel) {
 fn expression_diagnostic_sits_below_the_faulty_line() {
     let source = "var x = 1;\nvar y = Math.sin(x;\n[x,y]";
     let (mut h, mut tl) = diagnostic_panel(source);
+    // Line numbers are visible only while editing.
+    let row = tl.last_expr.iter().find(|e| e.1 == POS).unwrap().2;
+    let at = pos2(tl.last_axis.unwrap().left + 50.0, row.y);
+    h.click(&mut tl, at, Modifiers::NONE);
     h.session().lock().expr_errors = bae_anim::evaluate_comp(&h.stage, &h.comp, Time::ZERO)
         .unwrap()
         .all_errors();
