@@ -408,6 +408,10 @@ struct SampledFrames<'a> {
 }
 
 impl bae_render::graph::CompFrames for SampledFrames<'_> {
+    fn fixed_layer(&self, layer: &bae_model::PrimPath, solid: bool) -> bool {
+        self.inner.fixed_layer(layer, solid)
+    }
+
     // Control samples and integrals for effects that ask for them
     // (`Effect::parameter_times`, `integrated_parameters`), as in export.
     fn animated_controls(&self, effect: &bae_model::PrimPath, ids: &[u32]) -> bool {

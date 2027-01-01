@@ -1401,6 +1401,8 @@ pub(crate) struct FrameCall {
     pub(crate) instance: u64,
     /// The parameters over time.
     pub(crate) animation: Animation,
+    /// See [`FrameContext::fixed_layer`].
+    pub(crate) fixed_layer: bool,
     /// Curves of `animation`'s parameters that have one, made when first
     /// sampled.
     pub(crate) curves: std::sync::OnceLock<Vec<(u32, bae_anim::Curve)>>,
@@ -6500,6 +6502,7 @@ impl Module {
                 when,
                 instance: instance.id,
                 animation: context.animation.clone(),
+                fixed_layer: context.fixed_layer,
                 curves: std::sync::OnceLock::new(),
                 values: values.to_vec(),
                 comp_info: context.comp.clone(),
@@ -6638,7 +6641,8 @@ impl Module {
         // Parts of a turn, and of a frame; nothing without motion blur (AE's
         // plug-in guide, and AE 26.2.1).
         if let Some([angle, phase]) = shutter {
-            let part = |degrees: f64| (degrees / 360.0 * 65536.0).round() as ae::PF_Fixed;
+            // AE adds half a unit before truncating even a negative phase.
+            let part = |degrees: f64| (degrees / 360.0 * 65536.0 + 0.5) as ae::PF_Fixed;
             (in_data.shutter_angle, in_data.shutter_phase) = (part(angle), part(phase));
         }
         // Where the layer's corner is in an input that effects before made larger, also outside
@@ -8617,7 +8621,9 @@ pub(crate) mod tests {
             *SHUTTER.lock().unwrap()
         };
         assert_eq!(told(None), [0, 0]);
-        assert_eq!(told(Some([180.0, -90.0])), [32768, -16384]);
+        // AE 26.2.1: Still Lights, and the original examiner's fourth instance.
+        assert_eq!(told(Some([180.0, -90.0])), [32768, -16383]);
+        assert_eq!(told(Some([90.0, -30.0])), [16384, -5460]);
         assert_eq!(told(Some([720.0, 360.0])), [131072, 65536]);
         module.forget(instance);
     }
