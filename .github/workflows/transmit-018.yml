@@ -1,0 +1,83 @@
+name: Mercury Transmit Windows script rehearsal
+on:
+  push:
+    branches: [tmp/transmit-018-slot-1]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: "false"
+  BAE_GPU_VALIDATION: "0"
+  BAE_REQUIRE_GPU: "1"
+  PYTHONUTF8: "1"
+  RUST_BACKTRACE: "1"
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Prepare the development executable for the Windows test
+        run: |
+          mkdir -p reports
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' build --locked -p bae 2>&1 | tee reports/build.log
+      - name: Rehearse on one unchanged Windows display
+        run: |
+          python -m pip install --quiet pillow
+          python -B - <<'PY' 2>&1 | tee reports/guards.log
+          import sys, os, time, subprocess, tempfile
+          from pathlib import Path
+          from types import SimpleNamespace
+          from unittest.mock import patch
+          sys.path.insert(0, "tools/perf")
+          import transmit_dual as t
+          base = SimpleNamespace(start="2001-01-01T00:00Z", ops_clear=True, dry_run=False)
+          try:
+              t.Guard(base)
+          except RuntimeError as err:
+              assert "outside cleared" in str(err)
+          else:
+              raise AssertionError("expired slot accepted")
+          with tempfile.TemporaryDirectory() as working, patch.object(t, "desktop", return_value=11):
+              guard = t.Guard(SimpleNamespace(dry_run=True))
+              try:
+                  env = t.profile(Path(working), False, [])
+                  guard.last = 11
+                  with patch.object(t, "idle"):
+                      try:
+                          with guard.child([sys.executable, "-c", "import time; time.sleep(20)"], env) as proc:
+                              guard.live = True
+                              guard.last = 10
+                              assert proc.wait(timeout=2) != 0
+                      except RuntimeError as err:
+                          assert "input" in str(err) or "activity" in str(err)
+                      else:
+                          raise AssertionError("no stop on changed input timestamp")
+                  assert guard.proc is None
+              finally:
+                  guard.close()
+          print("PASS expired reservation and injected user activity stop without simulated input")
+          PY
+          python -B -u tools/perf/transmit_dual.py target/debug/bae.exe --dry-run --out evidence 2>&1 | tee reports/rehearsal.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: transmit-windows
+          path: |
+            reports/*.log
+            evidence/*.json
+            evidence/*.png
+            evidence/*.log
+          retention-days: 7
