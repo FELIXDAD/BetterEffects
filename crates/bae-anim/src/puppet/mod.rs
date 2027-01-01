@@ -69,22 +69,34 @@ impl PinKind {
     }
 
     /// Interpret a pin without changing the saved Pin Type or animation.
-    pub fn of(pin: &EvaluatedPrim) -> Self {
-        let kind = pin
-            .get("pin_type")
+    pub fn from_attrs<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Self {
+        let kind = get("pin_type")
             .and_then(Value::as_str)
             .map(Self::parse)
             .unwrap_or_default();
-        if kind == Self::Starch && matches!(pin.get("auto_starch"), Some(Value::Bool(true))) {
+        if kind == Self::Starch && matches!(get("auto_starch"), Some(Value::Bool(true))) {
             Self::AutoStarch
         } else {
             kind
         }
     }
 
+    /// The Legacy engine exposes only Position, Starch regions and Overlap.
+    pub fn in_engine(self, legacy: bool) -> Self {
+        match self {
+            Self::AutoStarch | Self::Bend | Self::Advanced if legacy => Self::Position,
+            _ => self,
+        }
+    }
+
     /// Whether the mesh follows the pin.
     pub fn deforms(self) -> bool {
         self != PinKind::Overlap
+    }
+
+    /// Its center is placed by other pins rather than a Position property.
+    pub fn follows(self) -> bool {
+        matches!(self, Self::Bend | Self::AutoStarch)
     }
 
     /// Whether the pin holds its point where its Position says.
@@ -294,7 +306,7 @@ pub fn pins(children: &[EvaluatedPrim]) -> Vec<Pin> {
         .iter()
         .filter(|c| c.prim_type.as_ref() == Some(&PrimType::PUPPET_PIN))
         .filter_map(|c| {
-            let kind = PinKind::of(c);
+            let kind = PinKind::from_attrs(|attr| c.get(attr));
             (c.get("rest").is_some() || !kind.deforms()).then(|| Pin {
                 kind,
                 rest: vec2(c, "rest"),

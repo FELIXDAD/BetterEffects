@@ -308,6 +308,14 @@ fn selected_points(
         let spec = live_spec(stage, overrides, &prim, &attr)?;
         let place = |k: &bae_model::Keyframe| matches!(k.value, bae_model::Value::Vec2(_));
         (spec.keyframes.len() >= least && spec.keyframes.values().all(place)).then(|| {
+            if attr == "position"
+                && let Some(v) = stage.prim(&prim)
+                && v.is_a(&bae_model::PrimType::PUPPET_PIN)
+                && bae_anim::puppet::PinKind::from_attrs(|name| v.value(name)).follows()
+                && !bae_motion::puppet::is_legacy(stage, &prim.parent()?)
+            {
+                return None;
+            }
             let layer = query::owning_layer(stage, &prim)?;
             Some(Point { layer, prim, attr })
         })?

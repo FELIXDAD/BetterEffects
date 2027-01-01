@@ -3,7 +3,7 @@
 //! reveal filters.
 
 use bae_model::schema;
-use bae_model::{PrimPath, PrimType, Stage, Value};
+use bae_model::{PrimPath, PrimType, Stage};
 use bae_motion::query;
 use bae_ui::tr;
 
@@ -1097,27 +1097,10 @@ fn puppet_mesh(
         ),
     };
     let legacy = bae_motion::puppet::is_legacy(stage, effect);
+    use bae_anim::puppet::PinKind::{self, *};
     let kind = |p: &PrimPath| {
-        let Some(v) = stage.prim(p) else {
-            return "position";
-        };
-        match query::static_value(&v, "pin_type")
-            .as_ref()
-            .and_then(Value::as_str)
-        {
-            Some("overlap") => "overlap",
-            Some("starch") if v.value("auto_starch").and_then(Value::as_bool) == Some(true) => {
-                if legacy {
-                    "position"
-                } else {
-                    "auto_starch"
-                }
-            }
-            Some("starch") => "starch",
-            Some("bend") if !legacy => "bend",
-            Some("advanced") if !legacy => "advanced",
-            _ => "position",
-        }
+        let v = stage.prim(p);
+        PinKind::from_attrs(|attr| v.as_ref()?.value(attr)).in_engine(legacy)
     };
     let pin_node = |p: &PrimPath, attrs: &[(&str, &str)]| Node::Group {
         id: format!("{layer}#{p}"),
@@ -1143,7 +1126,7 @@ fn puppet_mesh(
         ("scale", "Scale"),
         ("rotation", "Rotation"),
     ];
-    let group = |at: &str, label: &str, kinds: &[&str], attrs: &[(&str, &str)]| {
+    let group = |at: &str, label: &str, kinds: &[PinKind], attrs: &[(&str, &str)]| {
         let children: Vec<Node> = pins
             .iter()
             .filter_map(|p| {
@@ -1152,9 +1135,9 @@ fn puppet_mesh(
                     pin_node(
                         p,
                         match k {
-                            "bend" => BEND,
-                            "auto_starch" => &HELD[..1],
-                            "advanced" => TURNED,
+                            Bend => BEND,
+                            AutoStarch => &HELD[..1],
+                            Advanced => TURNED,
                             _ => attrs,
                         },
                     )
@@ -1177,15 +1160,15 @@ fn puppet_mesh(
                 "deform",
                 "Deform",
                 match legacy {
-                    true => &["position", "bend", "advanced"][..],
-                    false => &["position", "starch", "auto_starch", "bend", "advanced"][..],
+                    true => &[Position][..],
+                    false => &[Position, Starch, AutoStarch, Bend, Advanced][..],
                 },
                 if legacy { &HELD[1..] } else { HELD },
             ),
             group(
                 "overlap",
                 "Overlap",
-                &["overlap"],
+                &[Overlap],
                 &[
                     ("position", "Position"),
                     ("in_front", "In Front"),
@@ -1196,7 +1179,7 @@ fn puppet_mesh(
                 "starch",
                 "Starch",
                 match legacy {
-                    true => &["starch"][..],
+                    true => &[Starch][..],
                     false => &[],
                 },
                 &[

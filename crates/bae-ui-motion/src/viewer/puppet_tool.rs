@@ -15,7 +15,7 @@
 
 use bae_anim::glam::{DMat4, DVec2};
 use bae_anim::puppet::{Pin, PinKind, Rig, point_at};
-use bae_anim::{EvaluatedComp, EvaluatedLayer};
+use bae_anim::{EvaluatedComp, EvaluatedEffect, EvaluatedLayer};
 use bae_model::{PrimPath, PrimType, Stage, Time, Value};
 use bae_motion::query;
 use bae_ui::PanelContext;
@@ -222,12 +222,10 @@ fn handles(
         return out;
     }
     for layer in crate::common::layers_in(comp, selected) {
-        let posed = std::cell::OnceCell::new();
-        for (index, e) in layer
+        for e in layer
             .effects
             .iter()
             .filter(|e| e.match_name == bae_render::puppet::PUPPET_EFFECT)
-            .enumerate()
         {
             if only.is_some_and(|paths| {
                 !paths
@@ -246,12 +244,18 @@ fn handles(
                 Tool::PuppetStarch if legacy => Some(PinKind::Starch),
                 _ => None,
             };
+            let positions = std::cell::OnceCell::new();
+            let mut next = 0;
             for pin in e
                 .children
                 .iter()
                 .filter(|c| c.prim_type.as_ref() == Some(&PrimType::PUPPET_PIN))
             {
-                let kind = PinKind::of(pin);
+                let kind = PinKind::from_attrs(|attr| pin.get(attr)).in_engine(legacy);
+                // Keep the index in sync with puppet::pins for unbound pins.
+                let index = next;
+                let bound = !kind.deforms() || pin.get("rest").is_some();
+                next += usize::from(bound);
                 let region = kind == PinKind::Overlap || (legacy && kind == PinKind::Starch);
                 let color = color(kind.token());
                 if pin_type(tool).is_some() && region && active_region != Some(kind) {
@@ -264,7 +268,7 @@ fn handles(
                 let Some(mut at) = point("position") else {
                     continue;
                 };
-                let movable = legacy || !matches!(kind, PinKind::Bend | PinKind::AutoStarch);
+                let movable = !kind.follows();
                 if active_region.is_some() && !region {
                     // Reference marks belong to the original outline and
                     // cannot intercept a click meant to create a region.
@@ -276,12 +280,17 @@ fn handles(
                     }
                     continue;
                 }
-                if !movable
-                    && let Some(rest) = point("rest")
-                    && let Some(m) = posed.get_or_init(|| meshes(comp, layer)).get(index)
-                    && let Some(v) = m.rig.mesh.nearest(rest)
-                {
-                    at = m.to[v];
+                if !movable && bound {
+                    let solved = positions.get_or_init(|| {
+                        let Some(bounds) = mesh_bounds(comp, layer) else {
+                            return Vec::new();
+                        };
+                        let (rig, pins, refinement) = bound_rig(e, bounds);
+                        rig.pin_positions(&pins, refinement)
+                    });
+                    if let Some(p) = solved.get(index) {
+                        at = *p;
+                    }
                 }
                 let w = world.transform_point3(at.extend(0.));
                 let turn = (!legacy && kind.turns()).then(|| {
@@ -391,34 +400,47 @@ struct Posed {
     to: Vec<DVec2>,
 }
 
-/// The meshes of a layer's Puppet effects.
-fn meshes(comp: &EvaluatedComp, layer: &EvaluatedLayer) -> Vec<Posed> {
-    use bae_effects::effects::puppet::{DENSITY, ENGINE, EXPANSION, REFINEMENT, rig};
-    let Some((min, max)) = crate::render::effect_bounds(comp, layer) else {
-        return Vec::new();
-    };
-    let bounds = bae_render::IRect::new(
+fn mesh_bounds(comp: &EvaluatedComp, layer: &EvaluatedLayer) -> Option<bae_render::IRect> {
+    let (min, max) = crate::render::effect_bounds(comp, layer)?;
+    Some(bae_render::IRect::new(
         min.x.floor() as i32,
         min.y.floor() as i32,
         max.x.ceil() as i32,
         max.y.ceil() as i32,
+    ))
+}
+
+fn bound_rig(
+    e: &EvaluatedEffect,
+    bounds: bae_render::IRect,
+) -> (std::sync::Arc<Rig>, Vec<Pin>, f64) {
+    use bae_effects::effects::puppet::{DENSITY, EXPANSION, REFINEMENT, rig};
+    let num = |id: u32, d: f64| e.param(id).and_then(Value::as_f64).unwrap_or(d);
+    let pins = bae_render::puppet::pins(&e.children);
+    let rig = rig(
+        &pins,
+        bounds,
+        |id| e.param(id),
+        num(DENSITY, 10.0),
+        num(EXPANSION, 3.0),
     );
+    (rig, pins, num(REFINEMENT, 20.0))
+}
+
+/// The meshes of a layer's Puppet effects.
+fn meshes(comp: &EvaluatedComp, layer: &EvaluatedLayer) -> Vec<Posed> {
+    use bae_effects::effects::puppet::ENGINE;
+    let Some(bounds) = mesh_bounds(comp, layer) else {
+        return Vec::new();
+    };
     let puppets = layer.effects.iter();
     puppets
         .filter(|e| e.match_name == bae_render::puppet::PUPPET_EFFECT)
         .map(|e| {
-            let num = |id: u32, d: f64| e.param(id).and_then(Value::as_f64).unwrap_or(d);
-            let pins = bae_render::puppet::pins(&e.children);
-            let rig = rig(
-                &pins,
-                bounds,
-                |id| e.param(id),
-                num(DENSITY, 10.0),
-                num(EXPANSION, 3.0),
-            );
+            let (rig, pins, refinement) = bound_rig(e, bounds);
             Posed {
-                to: rig.pose(&pins, num(REFINEMENT, 20.0)),
-                legacy: num(ENGINE, 2.0) == 1.0,
+                to: rig.pose(&pins, refinement),
+                legacy: e.param(ENGINE).and_then(Value::as_f64) == Some(1.0),
                 rig,
                 pins,
             }
