@@ -552,3 +552,19 @@ fn palette_slots_coalesce_without_overwriting_other_colors() {
         assert_eq!(color, Some([i as f64, 0.2, 0.3, 1.]));
     }
 }
+
+type Toolbar = Box<dyn Fn(Option<u8>) -> Option<u8> + Send + Sync>;
+static TOOLBAR: Mutex<Option<Toolbar>> = Mutex::new(None);
+
+/// Connect the active toolbar without polling it on every frame.
+pub fn install_toolbar(toolbar: impl Fn(Option<u8>) -> Option<u8> + Send + Sync + 'static) {
+    *lock(&TOOLBAR) = Some(Box::new(toolbar));
+}
+
+pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
+    let current = lock(&TOOLBAR).as_ref()?(id)?;
+    if id.is_some() {
+        changed();
+    }
+    Some(current)
+}

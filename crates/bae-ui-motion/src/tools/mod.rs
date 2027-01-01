@@ -1226,6 +1226,9 @@ pub struct FillRequest {
 pub struct ToolState {
     pub(crate) extensions: extensions::Extensions,
     current: Tool,
+    // NONE is a real suite value. Keep the last usable native tool until a
+    // user action or the next explicit plug-in choice replaces it.
+    plugin_none: bool,
     /// Last used member of each group (the button shows it; shortcuts return to it).
     last: HashMap<Group, Tool>,
     last_camera: Option<Tool>,
@@ -1257,6 +1260,7 @@ impl Default for ToolState {
         ToolState {
             extensions: Default::default(),
             current: Tool::Selection,
+            plugin_none: false,
             last: HashMap::new(),
             last_camera: None,
             momentary: None,
@@ -1302,6 +1306,7 @@ impl ToolState {
 
     /// Make `tool` the active tool (toolbar click, flyout, shortcut).
     pub fn set(&mut self, tool: Tool) {
+        self.plugin_none = false;
         self.current = tool;
         self.last.insert(tool.group(), tool);
         if tool.is_camera() {
@@ -1435,6 +1440,17 @@ impl ToolState {
 pub struct SharedTools(Arc<Mutex<ToolState>>);
 
 impl SharedTools {
+    pub(crate) fn connect_plugins(&self) {
+        let state = Arc::downgrade(&self.0);
+        bae_aex::windows::install_toolbar(move |id| {
+            let state = state.upgrade()?;
+            // A UI action can itself be waiting on this runner. Never wait
+            // for that action's toolbar lock while answering its question.
+            let mut tools = state.try_lock().ok()?;
+            tools.plugin_tool(id)
+        });
+    }
+
     pub fn lock(&self) -> MutexGuard<'_, ToolState> {
         self.0.lock().unwrap()
     }
@@ -1443,6 +1459,40 @@ impl SharedTools {
     pub fn current(&self) -> Tool {
         self.lock().current
     }
+}
+
+impl ToolState {
+    pub(crate) fn plugin_id(&self) -> u8 {
+        if self.plugin_none {
+            0
+        } else {
+            crate::effects::plugin_ui::tool_id(self.current())
+        }
+    }
+
+    pub(crate) fn plugin_tool(&mut self, id: Option<u8>) -> Option<u8> {
+        match id {
+            Some(0) => self.plugin_none = true,
+            Some(i) => self.set(crate::effects::plugin_ui::toolbar_tool(i)?),
+            None => (),
+        }
+        Some(self.plugin_id())
+    }
+}
+
+#[test]
+fn commands_query_and_change_the_same_tool_as_the_user() {
+    let mut tools = ToolState::default();
+    tools.set(Tool::Zoom);
+    assert_eq!(tools.plugin_tool(None), Some(14));
+    assert_eq!(tools.plugin_tool(Some(13)), Some(13));
+    assert_eq!(tools.current(), Tool::Hand);
+    assert_eq!(tools.plugin_tool(Some(0)), Some(0));
+    assert_eq!(tools.plugin_id(), 0);
+    assert_eq!(tools.plugin_tool(Some(255)), None);
+    assert_eq!(tools.plugin_tool(None), Some(0));
+    tools.set(Tool::Hand);
+    assert_eq!(tools.plugin_id(), 13);
 }
 
 /// The tools of the app (a default state when the module is not loaded, e.g. in

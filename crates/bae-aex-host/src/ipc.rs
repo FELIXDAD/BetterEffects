@@ -468,9 +468,6 @@ pub struct FrameContext {
     /// ([`Reply::NeedsTimes`]): it is rendered when its time comes.
     #[serde(default)]
     pub ahead: bool,
-    /// The render queue was active when the host requested this frame.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub queue_rendering: bool,
     /// Which of its layer's effects it is, the first one 0.
     #[serde(default)]
     pub place: Option<u32>,
@@ -592,7 +589,6 @@ impl FrameContext {
             shutter: self.shutter,
             sounds: Vec::new(),
             ahead: self.ahead,
-            queue_rendering: self.queue_rendering,
             place: self.place,
             beside: self.beside.clone(),
             ocio: self.ocio.clone(),
@@ -2410,6 +2406,7 @@ impl Runner {
             ("BAE_AEX_PANELS", "1"),
             ("BAE_AEX_RENDER_UI", "1"),
             ("BAE_AEX_ITEM_VIEW", "1"),
+            ("BAE_AEX_TOOLS", "1"),
         ];
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
