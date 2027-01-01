@@ -34,9 +34,9 @@ PF AE Adv App Suite	PF_InfoDrawText3Plus	part	自绘交互按事件返回，其�
 PF AE Adv App Suite	PF_AppendInfoText	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_SetProjectDirty	nothing	BAE 自己知道工程变没变、窗口要不要重画
 PF AE Adv App Suite	PF_RefreshAllWindows	nothing	BAE 自己知道工程变没变、窗口要不要重画
-PF AE Adv App Suite	PF_SaveBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_ForceForeground	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
-PF AE Adv App Suite	PF_RestoreBackgroundState	pretends	不把 BAE 带到前面（日志说一次 BAE 还没有）
+PF AE Adv App Suite	PF_SaveBackgroundState	part	按线程配对保存嵌套窗口，隐藏窗口也单独占位。没有可见宿主时保留兼容答复并记名
+PF AE Adv App Suite	PF_ForceForeground	part	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名
+PF AE Adv App Suite	PF_RestoreBackgroundState	part	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动
 PF AE Adv App Suite	PF_SaveProject	part	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测
 PF AE Adv Item Suite	PF_TouchActiveItem	nothing	
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核
