@@ -15,6 +15,67 @@ use crate::place;
 use crate::service::{Service, has_code};
 use crate::shelves;
 
+/// Keep at most the current release's text. A stale worker can only update
+/// the result that belonged to its own page.
+pub(crate) struct License {
+    fingerprint: String,
+    pub result: Arc<std::sync::OnceLock<Option<(String, String)>>>,
+    open: bool,
+}
+
+impl License {
+    pub fn new(release: &Release) -> Self {
+        Self {
+            fingerprint: release.fingerprint.clone(),
+            result: Arc::default(),
+            open: false,
+        }
+    }
+
+    fn title(&self) -> Option<&str> {
+        let (file, text) = self.result.get()?.as_ref()?;
+        let title = text
+            .trim_start_matches('\u{feff}')
+            .lines()
+            .next()?
+            .trim_start_matches('#')
+            .trim();
+        if !title.is_empty() && !title.starts_with("LicenseRef") && title.chars().count() <= 60 {
+            return Some(title);
+        }
+        Some(file)
+    }
+
+    fn show(&mut self, ctx: &egui::Context) {
+        if !self.open {
+            return;
+        }
+        let Some(result) = self.result.get() else {
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::new("market-license")).show(ctx, |ui| {
+            let size = ctx.content_rect().size();
+            ui.set_width((size.x - 56.).clamp(120., 580.));
+            heading(ui, tr("License"));
+            ui.separator();
+            match result {
+                Some((_, text)) => {
+                    egui::ScrollArea::vertical()
+                        .max_height(size.y * 0.6)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(text.as_str()).wrap().selectable(true));
+                        });
+                }
+                None => {
+                    ui.label(tr("Could not read the license file."));
+                }
+            }
+            dialog::pill(ui, tr("Close"), true, true).clicked()
+        });
+        self.open = !modal.inner && !modal.should_close();
+    }
+}
+
 const FACTS_W: f32 = 250.0;
 const SHOT: egui::Vec2 = vec2(224.0, 126.0);
 
@@ -110,7 +171,7 @@ impl MarketPanel {
         }
         let Some(there) = there else {
             let text = tr("Will be in {place}");
-            let text = text.replace("{place}", &place::of_kind(listing.kind));
+            let text = text.replace("{place}", &place::destination(listing));
             ui.label(RichText::new(text).color(color::TEXT_DIM));
             return;
         };
@@ -202,6 +263,18 @@ impl MarketPanel {
             let place = listing.places().into_iter().next();
             place.and_then(|place| shelves::title(&groups.unwrap_or_default(), &place))
         };
+        let custom = listing.license.starts_with("LicenseRef");
+        if self
+            .license
+            .as_ref()
+            .is_some_and(|f| f.fingerprint != release.fingerprint)
+        {
+            self.license = None;
+        }
+        if custom && self.license.is_none() {
+            self.license = service.read_license(listing, release);
+        }
+        let mut clicked = false;
         let main = if wide { width - FACTS_W - 24.0 } else { width };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 24.0;
@@ -210,16 +283,38 @@ impl MarketPanel {
                 self.about_ui(ui, service, listing, Some(release), main);
                 if !wide {
                     ui.add_space(18.0);
-                    facts_ui(ui, listing, release, category.as_deref());
+                    clicked = facts_ui(
+                        ui,
+                        listing,
+                        release,
+                        category.as_deref(),
+                        self.license.as_ref(),
+                    );
                 }
             });
             if wide {
                 ui.vertical(|ui| {
                     ui.set_width(FACTS_W);
-                    facts_ui(ui, listing, release, category.as_deref());
+                    clicked = facts_ui(
+                        ui,
+                        listing,
+                        release,
+                        category.as_deref(),
+                        self.license.as_ref(),
+                    );
                 });
             }
         });
+        if clicked {
+            if let Some(file) = &mut self.license {
+                file.open = true;
+            } else if let Some(source) = &listing.repository {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(source));
+            }
+        }
+        if let Some(file) = &mut self.license {
+            file.show(ui.ctx());
+        }
     }
 
     fn about_ui(
@@ -314,7 +409,14 @@ fn heading(ui: &mut Ui, text: &str) {
 }
 
 /// The version, its size, the licence, where it comes from.
-fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<&str>) {
+fn facts_ui(
+    ui: &mut Ui,
+    listing: &Listing,
+    release: &Release,
+    category: Option<&str>,
+    license: Option<&License>,
+) -> bool {
+    let mut clicked = false;
     egui::Frame::new()
         .fill(color::TIMELINE_BG)
         .corner_radius(6.0)
@@ -326,6 +428,28 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(tr(name)).color(color::TEXT_DIM));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if name == "License" && value.starts_with("LicenseRef") {
+                            let title = match license {
+                                Some(l) if l.open && l.result.get().is_none() => {
+                                    tr("Reading license…")
+                                }
+                                other => other
+                                    .and_then(License::title)
+                                    .unwrap_or_else(|| tr("See license file")),
+                            };
+                            if license.is_none() && listing.repository.is_none() {
+                                ui.label(title);
+                                return;
+                            }
+                            let link = egui::Label::new(RichText::new(title).color(color::ACCENT))
+                                .truncate()
+                                .sense(Sense::click());
+                            clicked = ui
+                                .add(link)
+                                .labeled(egui::WidgetType::Link, title)
+                                .clicked();
+                            return;
+                        }
                         let value = RichText::new(value).color(color::TEXT_STRONG);
                         ui.add(egui::Label::new(value).truncate());
                     });
@@ -368,6 +492,7 @@ fn facts_ui(ui: &mut Ui, listing: &Listing, release: &Release, category: Option<
                     .open_url(egui::OpenUrl::new_tab(report(&listing.id)));
             }
         });
+    clicked
 }
 
 /// Where a plug-in is reported: the page of a new issue with its id. Nothing of the user or
