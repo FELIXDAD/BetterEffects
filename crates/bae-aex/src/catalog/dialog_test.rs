@@ -140,6 +140,7 @@ fn every_installed_plugin_draws() {
             use UiEventKind::{Draw, Hover};
             for (kind, point) in [(Draw, [0, 0]), (Hover, [320, 180]), (Hover, [40, 30])] {
                 let event = UiEvent {
+                    screen_origin: None,
                     param,
                     panel: u64::from(over.is_some()),
                     over,
@@ -351,6 +352,7 @@ fn installed_plugin_draws_its_controls() {
                 over
             });
             let event = UiEvent {
+                screen_origin: None,
                 param: param.id,
                 panel: u64::from(over.is_some()),
                 over,
@@ -580,6 +582,7 @@ fn a_number_is_dragged_while_controls_are_drawn() {
                         while let Ok((stage, changed)) = receive.recv() {
                             let drawn = controls.iter().map(|(param, height)| {
                                 let event = UiEvent {
+                                    screen_origin: None,
                                     param: *param,
                                     panel: 1,
                                     over: None,
@@ -704,6 +707,7 @@ fn a_key_is_pressed_in_a_control() {
         };
         let event = |kind| {
             DialogAction::Event(UiEvent {
+                screen_origin: None,
                 param,
                 panel: 1,
                 over,
