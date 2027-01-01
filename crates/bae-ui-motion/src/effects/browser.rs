@@ -924,6 +924,7 @@ impl Panel for EffectsPanel {
         }
         scroll
             .show(ui, |ui| {
+                eprintln!("start query {} min={:?} max={:?}", query, ui.min_rect(), ui.max_rect());
                 // * Animation Presets first, as in AE.
                 if self.options.show_presets
                     && presets_found
@@ -959,10 +960,10 @@ impl Panel for EffectsPanel {
                         }
                     });
                 }
-                if bae_ui::data::has_entries() {
+                eprintln!("WIDTH 0 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); if bae_ui::data::has_entries() {
                     self.footage(ui, cx, &query, &mut list);
                 }
-                for (shown, (category, mut effects)) in by_category {
+                eprintln!("WIDTH 1 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); for (shown, (category, mut effects)) in by_category {
                     if self.options.grouping != Grouping::Alphabetical {
                         let mut open = self.expanded(&category);
                         ui.horizontal(|ui| {
@@ -977,6 +978,7 @@ impl Panel for EffectsPanel {
                     }
                     effects.cold_sort_by(|a, b| a.name.cmp(&b.name));
                     for e in effects {
+                        let before = ui.min_rect().width();
                         let can = implemented(&e.match_name);
                         ui.horizontal(|ui| {
                             if self.options.grouping != Grouping::Alphabetical {
@@ -1017,9 +1019,10 @@ impl Panel for EffectsPanel {
                                 apply = Some(e.match_name.clone());
                             }
                         });
+                        if ui.min_rect().width() > before { eprintln!("grew on effect {} from {} to {}", e.name, before, ui.min_rect().width()); }
                     }
                 }
-                for found in tools.iter().flatten() {
+                eprintln!("WIDTH 2 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); for found in tools.iter().flatten() {
                     if !found.find.to_lowercase().contains(&query) {
                         continue;
                     }
@@ -1043,10 +1046,10 @@ impl Panel for EffectsPanel {
                         ui.add(egui::Label::new(place).truncate());
                     });
                 }
-                // Not here: perhaps there.
+                eprintln!("WIDTH 3 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); // Not here: perhaps there.
                 if !query.is_empty() {
                     ui.add_space(8.0);
-                    market = widgets::link(ui, tr(MARKET)).clicked();
+                    eprintln!("WIDTH 4 {} {} {}",ui.min_rect().right(), ui.max_rect().right(), ui.available_width()); market = widgets::link(ui, tr(MARKET)).clicked();
                 }
             });
         self.rows = list;

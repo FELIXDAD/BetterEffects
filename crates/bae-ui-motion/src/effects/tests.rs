@@ -2224,6 +2224,7 @@ fn who_searches_for_a_script_goes_on_typing() {
             };
         });
         out.textures_delta.clear();
+        if wide > WIDTH { for shape in &out.shapes{if let egui::Shape::Text(t)=&shape.shape {let right=t.pos.x+t.galley.size().x; if right> WIDTH-4. {eprintln!("wide {right} {:?}",t.galley.text())}}}}
         sideways |= wide > WIDTH + 0.5;
         let texts = out.shapes.iter().filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
