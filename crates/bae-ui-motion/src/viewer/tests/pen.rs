@@ -450,3 +450,17 @@ fn viewer_tool_exit_discards_only_the_in_flight_gesture() {
         assert!(h.session().lock().selected_groups.is_empty());
     }
 }
+
+#[test]
+fn viewer_tool_primary_release_returns_without_reentering_the_input_lock() {
+    let mut h = H::new();
+    bspline(&mut h);
+    let at = h.screen(180., 110.);
+    h.move_to(at, Modifiers::NONE, Vec::new());
+    h.pointer_button(at, true, Modifiers::NONE);
+    assert!(h.viewer.pen.busy());
+    // A real click sets Response::CLICKED on release. Checking its count
+    // inside Ui::input would take the same context lock a second time.
+    h.pointer_button(at, false, Modifiers::NONE);
+    assert!(!h.viewer.pen.busy());
+}
