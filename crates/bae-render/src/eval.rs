@@ -697,6 +697,9 @@ impl<'a> MockPass<'a> {
             })
             .collect();
         let effect = string(&fx, "match_name", local).unwrap_or_default();
+        if effect == bae_model::effect::stabilizer::MATCH_NAME {
+            saved_stabilization(&fx, local, &mut params);
+        }
         params.sort_by_key(|(id, _)| *id);
         Some(RenderEffect {
             effect,
@@ -1342,5 +1345,19 @@ fn color(view: &PrimView<'_>, attr: &str, t: Time) -> Option<[f32; 4]> {
     match sample(view, attr, t)? {
         Value::Color(c) => Some(c.map(|v| v as f32)),
         _ => None,
+    }
+}
+
+pub(crate) fn saved_stabilization(fx: &PrimView<'_>, time: Time, params: &mut Vec<(u32, Value)>) {
+    use bae_model::effect::{
+        STATE_ATTR,
+        stabilizer::{QUALITY, saved},
+    };
+    if fx.value(saved::ORIGINAL).is_some()
+        && !params.iter().any(|(id, _)| *id == QUALITY)
+        && let Some(state @ Value::Bytes(_)) = fx.value(STATE_ATTR)
+    {
+        params.push((saved::STATE, state.clone()));
+        params.push((saved::SOURCE_TIME, Value::Time(time)));
     }
 }

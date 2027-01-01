@@ -1093,6 +1093,18 @@ impl AnimEvaluator {
                         .iter()
                         .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                         .collect();
+                    if e.match_name == bae_model::effect::stabilizer::MATCH_NAME {
+                        // Select by the layer's sampled source time, before proxy
+                        // and decoder frame conversion, including Time Remap.
+                        let time = match &l.source {
+                            bae_anim::LayerSource::Asset { time, .. }
+                            | bae_anim::LayerSource::Comp { time, .. } => *time,
+                            bae_anim::LayerSource::None => l.layer_time,
+                        };
+                        if let Some(fx) = stage.prim(&e.path) {
+                            crate::eval::saved_stabilization(&fx, time, &mut params);
+                        }
+                    }
                     // The Paint effect's strokes visible at this frame.
                     if e.match_name == crate::paint::PAINT_EFFECT {
                         let strokes = crate::paint::strokes(&e.children, l.layer_time);
