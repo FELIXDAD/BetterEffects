@@ -21,7 +21,7 @@ const CUSTOM_PREFIX: &str = "user:";
 impl WorkspacePreset {
     /// Saved and imported names belong to the user, including names like "Text".
     pub fn display_title(&self, id: &str) -> &str {
-        if id.starts_with(CUSTOM_PREFIX) {
+        if id.starts_with(CUSTOM_PREFIX) || id.starts_with(crate::data::PREFIX) {
             &self.title
         } else {
             tr(&self.title)

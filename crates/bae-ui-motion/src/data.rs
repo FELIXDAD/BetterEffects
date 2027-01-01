@@ -8,6 +8,13 @@ pub fn read(kind: &str, path: &Path, bytes: &[u8]) -> Result<Payload, String> {
         "workspace" => bae_ui::data::workspace(bytes),
         "keymap" => bae_ui::data::keymap(bytes),
         "composition-preset" => {
+            let value: serde_json::Value = json(bytes)?;
+            if !["width", "height", "fps", "pixel_aspect"]
+                .iter()
+                .all(|&key| value[key].is_number())
+            {
+                return Err("expected width, height, fps and pixel_aspect".into());
+            }
             let p: crate::dialogs::comp_settings::UserPreset = json(bytes)?;
             if !(1..=30000).contains(&p.width)
                 || !(1..=30000).contains(&p.height)
@@ -181,5 +188,60 @@ pub fn open_graphics(cx: &mut bae_ui::PanelContext<'_>, entry: &Entry) {
             serde_json::json!({"path":path}),
         ),
         Err(error) => crate::dialogs::alert(cx, &entry.name, error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn market_data_readers_validate_the_same_payload_the_menus_use() {
+        let settings = Path::new("settings.json");
+        for (kind, good, bad) in [
+            (
+                "composition-preset",
+                r#"{"width":720,"height":480,"fps":25,"pixel_aspect":1}"#,
+                r#"{"width":0}"#,
+            ),
+            (
+                "output-preset",
+                r#"{"format":"png","alpha":true,"mbps":8}"#,
+                r#"{"format":"no-such-format","alpha":false,"mbps":1}"#,
+            ),
+            (
+                "language",
+                r#"{"Page {n}":"Pagina {n}"}"#,
+                r#"{"Page {n}":"Pagina {m}"}"#,
+            ),
+            (
+                "brush",
+                r#"{"diameter":10,"hardness":80,"roundness":100,"spacing":20,"angle":0,"minimum_size":0,"dynamics":[0,0,0,0,0]}"#,
+                "{}",
+            ),
+            (
+                "plugin-names",
+                r#"{"kind":"bae-personal-effect-labels","schemaVersion":1,"locale":"zh-CN","entries":[{"matchName":"Example","id":9,"kind":2,"source":"Size","value":"大小","note":"尺寸"}]}"#,
+                r#"{"plugin":"Wrong"}"#,
+            ),
+            (
+                "palette",
+                r#"{"stops":[[0,0,0,0],[1,1,1,1]]}"#,
+                r#"{"stops":[[1,1,1,1],[0,0,0,0]]}"#,
+            ),
+            (
+                "easing",
+                r#"[{"speed":0,"influence":33},{"speed":25,"influence":20}]"#,
+                r#"[{"speed":0,"influence":0},{"speed":1,"influence":20}]"#,
+            ),
+            ("expression", "valueAtTime(time - 1)", "valueAtTime("),
+            ("text-style", r#"{"font_size":70}"#, r#"{"font_size":-4}"#),
+        ] {
+            read(kind, settings, good.as_bytes()).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert!(read(kind, settings, bad.as_bytes()).is_err(), "{kind}");
+        }
+        let lut = Path::new("sample.cube");
+        read("lut", lut, b"LUT_1D_SIZE 3\n0 0 0\n0.5 0.6 0.5\n1 1 1\n").unwrap();
+        assert!(read("lut", lut, b"invalid").is_err());
+        assert!(read("essential-graphics", settings, b"bad").is_err());
     }
 }

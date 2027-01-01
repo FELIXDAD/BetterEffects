@@ -209,7 +209,7 @@ impl Session {
         self.undo = Some(before);
         if self.preset.starts_with(crate::data::PREFIX) {
             self.preset = (1usize..)
-                .map(|i| format!("{} {i}.txt", tr("Custom")))
+                .map(|i| format!("Custom {i}.txt"))
                 .find(|name| !self.presets.contains(name))
                 .unwrap();
         }
@@ -601,7 +601,7 @@ impl Workbench {
         self.editor = ShortcutEditor::default();
     }
 
-    /// What the user has of keymap `keymap`: its preset and the changes.
+    /// An installed preset was updated or removed.
     pub(super) fn refresh_installed_keys(&mut self) {
         let Some(id) = self
             .state

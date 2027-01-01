@@ -1575,7 +1575,17 @@ impl Validator {
             }
             if let Some(category) = &d.category {
                 if d.kind == "language" {
-                    if !crate::is_tag(category) || matches!(category.as_str(), "en" | "zh-CN") {
+                    if !crate::is_tag(category)
+                        || matches!(category.as_str(), "en" | "zh-CN")
+                        || matches!(
+                            category.split('-').next(),
+                            Some(
+                                "ar" | "he" | "fa" | "ur" | "ps" | "dv" | "yi" | "ug" | "sd" | "ku"
+                            )
+                        )
+                        || category.contains("-Arab")
+                        || category.contains("-Hebr")
+                    {
                         self.err("expected a new language tag");
                     }
                 } else {
