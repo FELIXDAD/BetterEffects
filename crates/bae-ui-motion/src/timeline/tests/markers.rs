@@ -385,3 +385,150 @@ fn layer_marker_text_clears_the_duration_band_and_contrasts_with_the_bar() {
         }
     }
 }
+
+#[test]
+fn marker_head_caption_and_tail_follow_the_drag_before_release() {
+    for mode in ["head", "tail", "move", "slip", "in", "out"] {
+        let mut h = H::new();
+        let comp = h.comp.clone();
+        let inner = path(&h.run("comp.create", json!({"width":64,"height":64,"fps":30}))["path"]);
+        h.session().lock().open_comp(&comp);
+        h.layer = path(
+            &h.run(
+                "layer.create",
+                json!({"comp":comp,"kind":"pre_comp","source":inner}),
+            )["path"],
+        );
+        h.run(
+            "layer.trim",
+            json!({"layers":[h.layer],"in_point":2*SEC,"out_point":7*SEC}),
+        );
+        let marker = path(
+            &h.run(
+                "marker.add",
+                json!({
+                    "owner":h.layer,"time":3*SEC,"duration":2*SEC,"comment":"Cue"
+                }),
+            )["path"],
+        );
+        h.painted_text = Some(Vec::new());
+        let mut tl = h.bars();
+        let tail = |tl: &TimelinePanel| {
+            tl.last_marker_tails
+                .iter()
+                .find(|r| r.0 == marker)
+                .unwrap()
+                .1
+        };
+        let caption = |h: &H| {
+            h.painted_text
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|r| r.0 == "Cue")
+                .unwrap()
+                .1
+                .left()
+        };
+        let positions =
+            |h: &H, tl: &TimelinePanel| [marker_pos(tl, &marker).x, caption(h), tail(tl).x];
+        let initial = positions(&h, &tl);
+        let b = bar_rect(&tl, &h.layer);
+        let from = match mode {
+            "head" => marker_pos(&tl, &marker),
+            "tail" => tail(&tl),
+            "move" => b.center(),
+            "slip" => pos2(x_of(&tl, 8.), b.center().y),
+            "in" => b.left_center() + vec2(1., 0.),
+            _ => b.right_center() - vec2(1., 0.),
+        };
+        let dx = x_of(&tl, 2.) - x_of(&tl, 1.);
+        let to = from + vec2(dx, 0.);
+        let m = Modifiers::NONE;
+        h.frame(&mut tl, vec![Event::PointerMoved(from)], m);
+        h.frame(&mut tl, vec![button(from, true, m)], m);
+        if matches!(mode, "move" | "slip") {
+            // The bar's own drag begins after crossing the click threshold.
+            h.frame(&mut tl, vec![Event::PointerMoved(from.lerp(to, 0.2))], m);
+        }
+        for p in [from.lerp(to, 0.5), to] {
+            let r = h.frame(&mut tl, vec![Event::PointerMoved(p)], m);
+            assert!(r.invocations.is_empty());
+            let actual = positions(&h, &tl);
+            let d = p.x - from.x;
+            let expected = match mode {
+                "in" | "out" => [0.; 3],
+                "tail" => [0., 0., d],
+                _ => [d; 3],
+            };
+            for j in 0..3 {
+                assert!(
+                    (actual[j] - initial[j] - expected[j]).abs() <= 1.,
+                    "{mode} {actual:?}"
+                );
+            }
+        }
+        let preview = positions(&h, &tl);
+        let r = h.frame(&mut tl, vec![button(to, false, m)], m);
+        assert_eq!(r.invocations.len(), 1, "{mode}");
+        h.apply(&r);
+        h.frame(&mut tl, vec![], m);
+        let final_pos = positions(&h, &tl);
+        assert_eq!(final_pos, preview, "{mode}");
+        h.undo();
+        h.frame(&mut tl, vec![], m);
+        assert_eq!(positions(&h, &tl), initial);
+    }
+}
+
+#[test]
+fn live_bar_moves_stretched_markers_once_in_comp_time() {
+    for stretch in [100, 200] {
+        let mut h = H::new();
+        let layer = h.layer.clone();
+        if stretch != 100 {
+            h.run(
+                "layer.time_stretch",
+                json!({"layers":[layer],"stretch":stretch}),
+            );
+        }
+        let marker = path(
+            &h.run(
+                "marker.add",
+                json!({
+                    "owner":layer,"time":2*SEC,"duration":SEC,
+                }),
+            )["path"],
+        );
+        let mut tl = h.bars();
+        tl.display.live = true;
+        let x = |tl: &TimelinePanel| marker_pos(tl, &marker).x;
+        let before = x(&tl);
+        let source = Time(2 * SEC);
+        let first = query::layer_timing(&h.stage, &layer).comp_time(source);
+        assert_eq!(first, Time(2 * SEC * stretch / 100));
+        let m = Modifiers::NONE;
+        let a = pos2(x_of(&tl, 7.), bar_rect(&tl, &layer).center().y);
+        let b = pos2(x_of(&tl, 8.), a.y);
+        h.frame(&mut tl, vec![Event::PointerMoved(a)], m);
+        h.frame(&mut tl, vec![button(a, true, m)], m);
+        for at in [a.lerp(b, 0.5), b, b] {
+            let r = h.frame(&mut tl, vec![Event::PointerMoved(at)], m);
+            assert!(r.invocations.is_empty());
+        }
+        let mut eval = bae_anim::Evaluator::new();
+        eval.set_overrides(h.session().lock().live_overrides(&h.stage));
+        let comp = eval.evaluate_comp(&h.stage, &h.comp, first).unwrap();
+        let shown = comp.layer(&layer).unwrap().timing.comp_time(source);
+        assert_eq!(shown, first + Time(SEC));
+        assert_eq!(x(&tl), tl.last_axis.unwrap().x(shown));
+        let held = x(&tl);
+        let r = h.frame(&mut tl, vec![button(b, false, m)], m);
+        h.apply(&r);
+        h.frame(&mut tl, vec![], m);
+        assert_eq!(x(&tl), held);
+        h.undo();
+        h.frame(&mut tl, vec![], m);
+        assert_eq!(x(&tl), before);
+    }
+}

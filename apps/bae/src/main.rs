@@ -64,6 +64,7 @@ use bae_app::AppBuilder;
 use bae_host::file_error;
 
 pub fn main() -> ExitCode {
+    bae_ui_collab::install_history_budget();
     #[cfg(windows)]
     if let [flag, directory] = std::env::args_os().skip(1).collect::<Vec<_>>().as_slice()
         && flag == "--bake-fxc"
