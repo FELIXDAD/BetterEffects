@@ -207,7 +207,12 @@ impl SettingsDialog {
     /// it; returns its name.
     pub fn import_skin(&mut self, text: &str) -> Result<String, skin::SkinError> {
         let id = skin::new_custom_id(&self.draft);
-        let mut imported = Skin::from_toml(&id, text)?;
+        Ok(self.import_resolved(Skin::from_toml(&id, text)?))
+    }
+
+    /// Select a fully validated file, including its already decoded assets.
+    pub fn import_resolved(&mut self, mut imported: Skin) -> String {
+        let id = imported.id.clone();
         if imported.name.trim().is_empty() {
             imported.name = tr("Imported Skin").to_owned();
         }
@@ -215,12 +220,18 @@ impl SettingsDialog {
         self.store_skin(&imported);
         self.skin_edit = None;
         self.set(keys::SKIN, id);
-        Ok(name)
+        name
     }
 
     /// The selected skin for Export…: a file name (without extension) and
     /// the file's text.
     pub fn skin_to_export(&self) -> Option<(String, String)> {
+        self.skin_and_stem()
+            .map(|(stem, skin)| (stem, skin.to_toml()))
+    }
+
+    /// The selected skin including its optional package resources.
+    pub fn skin_and_stem(&self) -> Option<(String, Skin)> {
         let id = self.draft.str(keys::SKIN);
         let skin = skin::all(&self.draft).into_iter().find(|s| s.id == id)?;
         let stem: String = skin
@@ -228,7 +239,7 @@ impl SettingsDialog {
             .chars()
             .map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c })
             .collect();
-        Some((stem.trim().to_owned(), skin.to_toml()))
+        Some((stem.trim().to_owned(), skin))
     }
 }
 
