@@ -1,0 +1,128 @@
++++ b/crates/bae-aex-host/src/canvas.rs
+@@ -10,0 +11,2 @@ pub struct Scene {
+@@ -32,0 +35,43 @@ pub struct Scene {
++++ b/crates/bae-aex-host/src/canvas/packet.rs
+@@ -6 +6 @@
+@@ -176 +176,6 @@ record!(
++++ b/crates/bae-aex-runner/examples/artisan.rs
+@@ -402,0 +403,123 @@ unsafe extern "C" fn end(
+@@ -422,0 +546,8 @@ unsafe extern "C" fn query(
+@@ -458,0 +590,53 @@ unsafe extern "C" fn query(
+@@ -643,0 +828,4 @@ unsafe extern "C" fn draw(
++++ b/crates/bae-aex-runner/gen/answers.tsv
+@@ -196,0 +197,22 @@ AEGP QueryXform Suite	AEGP_QueryXformSetXform	part	已有脚本的三维坐标
++++ b/crates/bae-aex-runner/src/aegp/artisan.rs
+@@ -34,0 +35 @@ struct Context {
+@@ -127,0 +129,3 @@ pub struct Session {
+@@ -159,0 +164,3 @@ impl Session {
+@@ -249 +256 @@ impl Session {
+@@ -252,0 +260 @@ impl Session {
+@@ -254,0 +263 @@ impl Session {
+@@ -279 +288,3 @@ impl Session {
+@@ -283 +294,8 @@ impl Session {
+@@ -294,0 +313,3 @@ impl Session {
+@@ -295,0 +317,3 @@ impl Session {
+@@ -318 +342 @@ impl Session {
+@@ -321 +345,6 @@ impl Session {
+@@ -367,0 +397,6 @@ impl Drop for Session {
+@@ -373,0 +409,3 @@ impl Drop for Session {
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas.rs
+@@ -16,0 +17,3 @@ mod pictures;
+@@ -20 +22,0 @@ use layers::*;
+@@ -22,0 +25 @@ use pictures::*;
+@@ -25,0 +29,3 @@ struct Canvas {
+@@ -43,0 +50,3 @@ impl Scope {
+@@ -431,0 +441,37 @@ pub(crate) fn suite(version: i32) -> Option<*const c_void> {
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/pictures.rs
+@@ -13,0 +14 @@ pub(in crate::aegp::artisan) struct Pictures {
+@@ -42,0 +44 @@ impl Pictures {
+@@ -47,0 +50,9 @@ impl Pictures {
+@@ -55,0 +67,56 @@ impl Pictures {
+@@ -65 +132,3 @@ pub(in crate::aegp) fn borrowed(world: World) -> bool {
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/query.rs
+@@ -10,0 +11,22 @@ use std::sync::Mutex;
+@@ -11,0 +34,28 @@ impl Session {
+@@ -118,0 +169,105 @@ unsafe extern "C" fn set_matrix(q: Query, matrix: *mut Matrix) -> i32 {
+@@ -130,0 +286,43 @@ pub(in crate::aegp) fn suite(version: i32) -> Option<*const c_void> {
+@@ -142,0 +341,55 @@ pub(in crate::aegp) fn suite(version: i32) -> Option<*const c_void> {
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/query/lines.rs
+@@ -0,0 +1,159 @@
++++ b/crates/bae-aex-runner/src/aegp/artisan/canvas/view.rs
+@@ -0,0 +1,213 @@
++++ b/crates/bae-aex-runner/src/stay.rs
+@@ -51,0 +52,5 @@ impl Window {
++++ b/crates/bae-aex-runner/src/stay/mac.rs
+@@ -274,0 +275,41 @@ impl Window {
++++ b/crates/bae-aex-runner/src/stay/windows.rs
+@@ -229,0 +230,38 @@ impl Window {
++++ b/crates/bae-aex-runner/tests/artisan.rs
+@@ -92,0 +93,134 @@ fn guest_can_offer_a_suite_after_registering_both_renderers() {
++++ b/crates/bae-aex/src/artisan.rs
+@@ -5,0 +6,36 @@ use bae_render::three_d::Segment;
+@@ -153,0 +190 @@ struct Instance {
+@@ -201,0 +239,6 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
+@@ -214,0 +258 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
+@@ -251,4 +295,14 @@ impl Job {
++++ b/crates/bae-aex/src/stay.rs
+@@ -577 +577,4 @@ impl Renderers {
+@@ -592 +595 @@ impl Renderers {
+@@ -595,2 +598,5 @@ impl Renderers {
+@@ -601 +607 @@ impl Renderers {
+@@ -605,0 +612,23 @@ impl Renderers {
+@@ -674 +703 @@ fn readers(runner_exe: &Path, order: &[PathBuf], known: &BTreeMap<PathBuf, Known
+@@ -1062,0 +1092,37 @@ mod tests {
++++ b/crates/bae-render/src/graph.rs
+@@ -3011,2 +3011,2 @@ impl Builder<'_, '_> {
+@@ -3021 +3021,3 @@ impl Builder<'_, '_> {
+@@ -8584,0 +8587,53 @@ mod tests {
++++ b/crates/bae-render/src/graph/external.rs
+@@ -9,0 +10,2 @@ pub struct Group<'a> {
+@@ -49 +51,3 @@ pub type Prepare = fn(Group<'_>) -> Result<Box<dyn Work>, RenderError>;
+@@ -52,2 +56,2 @@ static PREPARE: OnceLock<Prepare> = OnceLock::new();
+@@ -80,2 +84,28 @@ impl Builder<'_, '_> {
+@@ -83 +113 @@ impl Builder<'_, '_> {
+@@ -87 +117,2 @@ impl Builder<'_, '_> {
+@@ -90,3 +120,0 @@ impl Builder<'_, '_> {
+@@ -106 +134,7 @@ impl Builder<'_, '_> {
+@@ -128,0 +163 @@ impl Builder<'_, '_> {
+@@ -148,0 +184,2 @@ impl Builder<'_, '_> {
+@@ -161,0 +199,3 @@ impl Builder<'_, '_> {
+@@ -164 +204 @@ impl Builder<'_, '_> {
++++ b/crates/bae-ui-motion/src/gpu_preview.rs
+@@ -628,0 +629 @@ pub(crate) struct GpuPreview {
+@@ -666,0 +668 @@ struct LiveRequest {
+@@ -752,0 +755 @@ impl GpuPreview {
+@@ -1061,0 +1065 @@ impl GpuPreview {
+@@ -1240,0 +1245 @@ impl GpuPreview {
+@@ -1339,0 +1345 @@ impl GpuPreview {
+@@ -1678,0 +1685 @@ impl GpuPreview {
+@@ -1829,0 +1837 @@ impl GpuPreview {
+@@ -1850,0 +1859 @@ impl GpuPreview {
++++ b/crates/bae-ui-motion/src/live_preview.rs
+@@ -32,0 +33 @@ pub(crate) struct LiveJob {
+@@ -379 +380,5 @@ fn worker(gpu: Arc<GpuContext>, shared: Arc<Shared>) {
++++ b/crates/bae-ui-motion/src/tests/playback_worker.rs
+@@ -535,0 +536 @@ fn live_preview_prepares_ahead_of_the_first_drag() {
++++ b/crates/bae-ui-motion/src/viewer/mod.rs
+@@ -2311,0 +2312,56 @@ impl Panel for CompositionViewer {
+@@ -2312,0 +2369 @@ impl Panel for CompositionViewer {
+@@ -2623 +2679,0 @@ impl Panel for CompositionViewer {
+@@ -2735,4 +2790,0 @@ impl Panel for CompositionViewer {
++++ b/crates/bae-ui-motion/src/viewer/scene_icons.rs
+@@ -7,0 +8 @@
+@@ -12 +13 @@ use bae_motion::query;
+@@ -25 +26,70 @@ fn label(stage: &Stage, l: &PrimPath) -> Color32 {
+@@ -33 +103,12 @@ pub(super) fn paint(
++++ b/docs/reference/ae/plugin-interface.tsv
+@@ -3,6 +3,6 @@
+@@ -14,2 +14,2 @@
+@@ -18,3 +18,3 @@
+@@ -22,6 +22,6 @@
+@@ -32 +32 @@
+@@ -34 +34 @@
+@@ -36 +36 @@
+@@ -41,3 +41,3 @@
+@@ -45,10 +45,10 @@
+@@ -56 +56 @@
+@@ -60,3 +60,3 @@
+@@ -539,18 +539,18 @@
