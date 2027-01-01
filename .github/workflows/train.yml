@@ -1,0 +1,90 @@
+name: Official 0.2.17 win acceptance
+'on':
+  push:
+    branches: [tmp/train-walk017-2-win]
+permissions: {contents: read, actions: read}
+defaults:
+  run: {shell: bash}
+env:
+  BAE_BUILD_SHA: 'cd109e8780e57d0c29c252bfc3bcb98adc5cf316'
+  PYTHONUTF8: '1'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  verify:
+    runs-on: windows-latest
+    name: win / ${{ matrix.case }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        case: [shared, disconnect, thin, dialogs, alignment]
+    steps:
+    - uses: actions/checkout@v4
+      with: {fetch-depth: 2, persist-credentials: false}
+    - uses: actions/download-artifact@v4
+      with:
+        name: bae-x86_64-pc-windows-msvc
+        run-id: 53113141120
+        github-token: "${{ github.token }}"
+        path: package
+    - run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = "$BAE_BUILD_SHA"
+        test "$(cat package/commit.txt)" = "$BAE_BUILD_SHA"
+        python -c 'from pathlib import Path; import hashlib; assert hashlib.sha256(Path("package/target/dist/BAE-0.2.17-x86_64-windows.zip").read_bytes()).hexdigest()=="cf2119bb1cef7e06080c032cc0049188e2812ea33f4769dc7ec0b9a87d5a64f2"'
+        cp tools/train/*.py tools/windows/
+        mkdir -p proof
+    - uses: actions/setup-python@v5
+      with: {python-version: '3.12'}
+    - run: python -m pip install -q pillow
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop
+        python -m pip install -q comtypes
+    - if: runner.os == 'macOS' && (matrix.case == 'shared' || matrix.case == 'thin' || matrix.case == 'disconnect')
+      run: |
+        swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/ax"
+        echo "SEAL_AX=$RUNNER_TEMP/ax" >> "$GITHUB_ENV"
+        "$RUNNER_TEMP/ax" resolution normal
+    - if: matrix.case == 'thin'
+      uses: actions/download-artifact@v4
+      with:
+        name: history-example
+        run-id: 53076809822
+        github-token: "${{ github.token }}"
+        path: fixture
+    - name: Run the verified candidate
+      env:
+        HISTORY_DIGEST: 'f2ffa62a8707585b0afaf7c32aaac9c421649b03be23313971acc186682bcec4'
+        PICK: "${{ matrix.case }}"
+      run: |
+        set -euo pipefail
+        case "$PICK" in
+          shared|disconnect|thin) python -u tools/windows/try_shared.py 2>&1 | tee proof/walk.log;;
+          alignment) python -u tools/windows/text_align.py 2>&1 | tee proof/align.log;;
+          dialogs) python -u tools/windows/seal_package.py package proof/dialogs --dialogs 2>&1 | tee proof/dialogs.log;;
+          startup) python -u tools/windows/first_frame.py package proof/first-frame 2>&1 | tee proof/start.log;;
+          compat|scenes) python -u tools/windows/compare.py "$PICK" 2>&1 | tee proof/compare.log
+            if [[ "$PICK" == compat ]]; then test "$(grep -c '^RESULT ok' proof/compare.log)" = 30; else grep -E '^197 comps .*0 not drawn' proof/compare.log; fi;;
+          *) exit 1;;
+        esac
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: win-${{ matrix.case }}
+        if-no-files-found: error
+        retention-days: 7
+        path: |
+          proof/*.log
+          proof/*.txt
+          proof/*.json
+          proof/*/*.json
+          proof/*/*.png
+          proof/first-frame/*.log
+          proof/dialogs/dialogs.md
+          proof/dialogs/*/walk.log
+          proof/dialogs/*/dialogs.jsonl
+          proof/dialogs/*/*.png
+          scenes/sheet.png
