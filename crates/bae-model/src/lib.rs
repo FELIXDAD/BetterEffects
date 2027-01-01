@@ -18,6 +18,8 @@ pub mod cache_memory;
 mod child_order;
 mod cold_sort;
 mod command;
+#[doc(hidden)]
+pub mod command_params;
 pub mod commands;
 pub mod compose;
 mod crossed;
