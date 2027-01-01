@@ -816,7 +816,8 @@ impl Budget {
 /// `BAE_FRAME_MEMORY`: MiB instead, or `off` to draw every frame in one go.
 /// `spare`: what the pool keeps of them besides between frames.
 /// `idle`: bytes it has ready for textures.
-pub(super) fn budget(gpu: &bae_gpu::GpuContext, spare: u64, idle: u64) -> Budget {
+/// `compact`: limit the preview to a 128 MiB working set where the images allow.
+pub(super) fn budget(gpu: &bae_gpu::GpuContext, spare: u64, idle: u64, compact: bool) -> Budget {
     static SET: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     let set = SET.get_or_init(|| set_budget(&std::env::var("BAE_FRAME_MEMORY").ok()?));
     match crate::testing::frame_budget().or(*set) {
@@ -828,6 +829,7 @@ pub(super) fn budget(gpu: &bae_gpu::GpuContext, spare: u64, idle: u64) -> Budget
             let squeezed = SQUEEZED.load(std::sync::atomic::Ordering::Relaxed);
             let [limit, used, _] = gpu_memory();
             let own_memory = gpu.adapter_info().device_type == wgpu::DeviceType::DiscreteGpu;
+            let limit = if compact { limit.min(1 << 30) } else { limit };
             let budget = Budget::of(limit >> squeezed, own_memory, spare >> squeezed);
             // Others have the rest: caches, decoders, and the other renderers, of which
             // the preview has two that draw at a time.

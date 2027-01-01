@@ -3321,7 +3321,10 @@ impl crate::graph::CompFrames for Ahead<'_> {
 /// done.
 fn left_under_way(depth: usize, now: usize, drawn: usize) -> usize {
     #[cfg(feature = "media")]
-    if bae_media::memory::moved_away() || bae_media::memory::borrows_much() {
+    if bae_media::memory::preview_limit() >= bae_media::memory::PreviewLimit::OneFrame
+        || bae_media::memory::moved_away()
+        || bae_media::memory::borrows_much()
+    {
         return 0;
     }
     #[cfg(feature = "media")]

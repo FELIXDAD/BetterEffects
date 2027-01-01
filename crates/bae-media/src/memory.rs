@@ -867,7 +867,10 @@ fn share_for_pictures(card: GpuMemory, held: u64) -> u64 {
 /// it, such decoders hold `extra` bytes; `filling` of them (or of others just
 /// opened) the system still counts as free.
 pub fn room_for_decoder(extra: u64, filling: u64) -> bool {
-    if under_pressure() || gpu_memory().is_some_and(|m| m.used + filling > m.limit()) {
+    if preview_limit() >= PreviewLimit::OneFrame
+        || under_pressure()
+        || gpu_memory().is_some_and(|m| m.used + filling > m.limit())
+    {
         return false;
     }
     let free = system::available_bytes();
@@ -956,6 +959,88 @@ fn grow() {
     }
 }
 
+/// Limits on work outside the frame caches, including on discrete cards.
+/// The watcher samples system RAM once for all viewers, never per draw.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum PreviewLimit {
+    #[default]
+    Normal,
+    NoIdle,
+    OneFrame,
+    SmallParts,
+}
+
+static PREVIEW_LIMIT: AtomicU32 = AtomicU32::new(0);
+static LOW_RAM_NOTICE: AtomicBool = AtomicBool::new(false);
+
+/// How much memory the running system needs to keep free.
+pub fn preview_headroom(total: Option<u64>) -> u64 {
+    (4 << 30).max(total.unwrap_or_default().saturating_mul(15).div_ceil(100))
+}
+
+/// How much speculative work the current system memory allows.
+pub fn preview_limit() -> PreviewLimit {
+    match PREVIEW_LIMIT.load(Ordering::Relaxed) {
+        0 => PreviewLimit::Normal,
+        1 => PreviewLimit::NoIdle,
+        2 => PreviewLimit::OneFrame,
+        _ => PreviewLimit::SmallParts,
+    }
+}
+
+/// One status message when the system runs short of memory.
+pub fn take_low_ram() -> bool {
+    LOW_RAM_NOTICE.swap(false, Ordering::Relaxed) && preview_limit() != PreviewLimit::Normal
+}
+
+#[derive(Default)]
+struct RamWatch {
+    limit: PreviewLimit,
+    recovered: Option<Instant>,
+}
+
+impl RamWatch {
+    fn sample(&mut self, free: u64, reserve: u64, now: Instant) {
+        use PreviewLimit::*;
+        if free < reserve {
+            self.recovered = None;
+            // Do not wait two ticks for a sudden multi-GiB allocation.
+            self.limit = match self.limit {
+                _ if free <= reserve / 2 => SmallParts,
+                Normal if reserve - free <= 512 << 20 => NoIdle,
+                Normal | NoIdle => OneFrame,
+                _ => SmallParts,
+            };
+        } else if free - reserve < 512 << 20 {
+            self.recovered = None;
+        } else if self.limit != Normal && now - *self.recovered.get_or_insert(now) >= CUT_EVERY {
+            self.limit = Normal;
+            self.recovered = None;
+        }
+    }
+
+    fn look(&mut self, reserve: u64) {
+        let Some(free) = system::available_bytes() else {
+            return;
+        };
+        let before = self.limit;
+        self.sample(free, reserve, Instant::now());
+        if self.limit == before {
+            return;
+        }
+        PREVIEW_LIMIT.store(self.limit as u32, Ordering::Relaxed);
+        if before == PreviewLimit::Normal {
+            LOW_RAM_NOTICE.store(true, Ordering::Relaxed);
+        }
+        tracing::info!(
+            available_mib = free >> 20,
+            reserve_mib = reserve >> 20,
+            limit = ?self.limit,
+            "system memory for preview"
+        );
+    }
+}
+
 /// Starts the watcher (once per process; it runs until the process ends).
 pub fn watch() {
     if WATCHING.swap(true, Ordering::Relaxed) {
@@ -965,9 +1050,12 @@ pub fn watch() {
         .name("bae-gpu-memory".into())
         .spawn(|| {
             let mut watcher = Watcher::default();
+            let reserve = preview_headroom(system::total_bytes());
+            let mut ram = RamWatch::default();
             let mut failed = bae_gpu::out_of_memory_errors();
             let mut looks = 0_u32;
             loop {
+                ram.look(reserve);
                 look_at_the_card();
                 if looks.is_multiple_of(2) {
                     look_for_rendered();
@@ -1086,6 +1174,32 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_ram_limits_work_before_a_discrete_card_is_full() {
+        use PreviewLimit::*;
+        let gib = 1u64 << 30;
+        assert_eq!(preview_headroom(Some(16 * gib)), 4 * gib);
+        let reserve = preview_headroom(Some(32 * gib));
+        assert_eq!(reserve, (32 * gib * 15).div_ceil(100));
+        let mut ram = RamWatch::default();
+        let now = Instant::now();
+        for (i, expected) in [Normal, NoIdle, OneFrame, SmallParts]
+            .into_iter()
+            .enumerate()
+        {
+            ram.sample(reserve - u64::from(i != 0), reserve, now + TICK * i as u32);
+            assert_eq!(ram.limit, expected);
+        }
+        ram.sample(reserve + gib, reserve, now + CUT_EVERY);
+        ram.sample(reserve + 1, reserve, now + CUT_EVERY * 2);
+        assert_eq!(ram.limit, SmallParts);
+        ram.sample(reserve + gib, reserve, now + CUT_EVERY * 3);
+        ram.sample(reserve + gib, reserve, now + CUT_EVERY * 4);
+        assert_eq!(ram.limit, Normal);
+        ram.sample(gib, reserve, now + CUT_EVERY * 5);
+        assert_eq!(ram.limit, SmallParts);
+    }
 
     /// What the limits go by is the process's: tests that set it and tests that read it run
     /// one after another.

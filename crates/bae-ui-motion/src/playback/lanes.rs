@@ -770,7 +770,12 @@ pub(super) fn worker(
                 }
                 // Frames that are drawn while the one before is still on the
                 // GPU hold as many working textures again.
-                state.lanes = if set.is_some() {
+                let limit = preview_limit();
+                state.lanes = if limit >= PreviewLimit::OneFrame {
+                    ahead.clear();
+                    lanes.list.truncate(1);
+                    1
+                } else if set.is_some() {
                     throttle.lanes()
                 } else if bae_media::memory::under_pressure() {
                     1
@@ -794,7 +799,7 @@ pub(super) fn worker(
                 });
                 state.ahead = ahead.iter().map(|c| c.time).collect();
                 let urgent = state.demand.as_ref().is_some_and(|d| d.idle.is_none());
-                match state.next_frame() {
+                match state.next_frame(limit) {
                     Work::Render(scene, time, stride) => {
                         state.queued.push(time);
                         let cached = state.cache.ram.get(&scene.key.frame(time)).cloned();
@@ -837,6 +842,7 @@ pub(super) fn worker(
                 let still = state.demand.as_ref().filter(|d| d.stands_still());
                 let still = still.map(|d| (d.scene.clone(), d.at));
                 if let Some((scene, at)) = still
+                    && limit == PreviewLimit::Normal
                     && state.queued.is_empty()
                     && let Some(p) = &current
                     && Arc::ptr_eq(&p.version.scene, &scene)
