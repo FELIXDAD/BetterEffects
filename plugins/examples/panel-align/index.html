@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+body { margin: 12px; font: 13px system-ui; display: grid; gap: 8px; grid-template-columns: repeat(2, 1fr) }
+p, output { grid-column: 1 / -1; margin: 0 }
+button { color: inherit; background: var(--field); border: 1px solid transparent; border-radius: 4px; padding: 5px }
+button:enabled:hover, button:focus-visible { border-color: var(--accent) }
+button:disabled { opacity: .48 }
+output { color: var(--accent) }
+</style>
+<p></p>
+<button disabled></button><button disabled></button>
+<output></output>
+<script src="align.js"></script>

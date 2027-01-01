@@ -4,6 +4,65 @@
 
 use super::*;
 
+#[test]
+fn skin_navigator_and_values_follow_the_row_and_header() {
+    use crate::timeline::Column;
+    use bae_ui::theme;
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let classic = H::new().bars().last_work_area.unwrap().top();
+    let mut style = theme::skin_style();
+    style.custom = true;
+    style.parts.control_height = Some(25.);
+    for pitch in [17., 25., 32.] {
+        style.timeline.row_height = pitch;
+        theme::with_skin_style(style, || {
+            let mut h = H::new();
+            h.ctx.all_styles_mut(|s| s.spacing.interact_size.y = 25.);
+            h.painted_text = Some(Vec::new());
+            h.keys(ROT, &[(1., float(10.)), (3., float(90.))]);
+            let mut tl = h.bars();
+            let center = tl.last_swept[0].2.center();
+            let (cols, at) = tl.last_cols.as_ref().unwrap();
+            let values = at.x + cols.x(Column::Switches)..at.x + cols.x(Column::Parent);
+            for dx in [-13., 0., 13.] {
+                let icon = h.painted_shapes.iter().find_map(|s| {
+                    let egui::Shape::Mesh(mesh) = &s.shape else {
+                        return None;
+                    };
+                    let rect = mesh.calc_bounds();
+                    let delta = rect.center() - center;
+                    (rect.height() == 15.
+                        && (delta.x - dx).abs() <= 1.
+                        && delta.y.abs() < pitch / 2.)
+                        .then_some(rect)
+                });
+                let icon = icon.expect("navigator arrow or diamond");
+                assert!(
+                    (icon.center().y - center.y).abs() <= 1.,
+                    "{pitch}: {icon:?} at {center:?}"
+                );
+            }
+            let mut count = 0;
+            for (_, rect) in h.painted_text.as_ref().unwrap() {
+                let delta = (rect.center().y - center.y).abs();
+                if values.contains(&rect.center().x) && delta < pitch / 2. {
+                    count += 1;
+                    assert!(delta <= 1., "{pitch}: {rect:?} at {center:?}");
+                }
+            }
+            assert!(count > 0, "missing rotation value");
+            h.click(&mut tl, center + vec2(13., 0.), Modifiers::NONE);
+            assert_eq!(h.session().lock().time(&h.comp), Time(SEC));
+            let work = tl.last_work_area.unwrap().top();
+            assert_eq!(work, classic + 4.);
+            let ruler = pos2(x_of(&tl, 3.01), work - 10.);
+            h.click(&mut tl, ruler, Modifiers::NONE);
+            assert_eq!(h.session().lock().time(&h.comp), Time(3 * SEC));
+        });
+    }
+    assert_eq!(H::new().bars().last_work_area.unwrap().top(), classic);
+}
+
 fn alt() -> Modifiers {
     Modifiers {
         alt: true,
@@ -439,6 +498,67 @@ fn marquees_select_layers_from_the_empty_outline_and_keys_in_the_graph() {
 /// the current time); this user's over a row goes out as that row and the
 /// time under it.
 #[test]
+fn actors_point_at_bar_edges_and_visible_key_centers() {
+    use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
+    let mut h = H::new();
+    h.keys(ROT, &[(1.0, float(0.0)), (6.0, float(90.0))]);
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time::from_seconds(2.));
+    let pointers = Pointers::default();
+    h.resources.insert(pointers.clone());
+    let mut skin = bae_ui::skin::Skin::from_toml(
+        "custom-1",
+        "skin_version=2\n[[actor]]\nwho='agent:*'\nidle={file='actors/rest.png'}",
+    )
+    .unwrap();
+    // A one-pixel RGBA fixture. The checker accepts only bounded static PNGs.
+    skin.load_resources(|_, _| {
+        Ok(vec![
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 208, 49,
+            119, 250, 15, 0, 2, 221, 1, 165, 99, 138, 194, 106, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+            66, 96, 130,
+        ])
+    })
+    .unwrap();
+    let mut prefs = bae_prefs::Preferences::default();
+    prefs.set_custom_skin("custom-1", skin.to_json());
+    prefs.set(bae_prefs::keys::MOTION_SKIN, "custom-1");
+    bae_ui::settings::apply(&prefs);
+    assert!(bae_ui::pointers::actors_active());
+    pointers.set(
+        "test",
+        ["in_point", "out_point", ROT]
+            .into_iter()
+            .map(|attr| Pointer {
+                id: attr.into(),
+                name: "Example".into(),
+                kind: PointerKind::Agent,
+                color: egui::Color32::WHITE,
+                at: PointerAt::Property {
+                    path: h.layer.clone(),
+                    attr: attr.into(),
+                },
+                doing: None,
+            })
+            .collect(),
+    );
+    let mut tl = h.bars();
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    bae_ui::settings::apply(&bae_prefs::Preferences::default());
+    let bar = bar_rect(&tl, &h.layer);
+    let at = |name: &str| {
+        tl.last_pointers
+            .iter()
+            .find(|(id, _)| id == name)
+            .map(|(_, p)| *p)
+    };
+    assert_eq!(at("in_point"), Some(bar.left_top()));
+    assert_eq!(at("out_point"), Some(bar.right_top()));
+    assert_eq!(at(ROT), Some(bar_key(&tl, &h.key(ROT, 1.))));
+}
+
+#[test]
 fn pointers_show_on_rows_at_their_time() {
     use bae_ui::pointers::{Pointer, PointerAt, PointerKind, Pointers};
     let mut h = H::new();
@@ -710,4 +830,104 @@ fn timeline_scrollbar_graph_editor_uses_the_same_navigator_and_clamps_the_smalle
     h.frame(&mut tl, vec![], m);
     assert_eq!(tl.last_axis.unwrap().start, Time::ZERO);
     assert!(tl.drag.is_none());
+}
+
+#[test]
+fn disclosure_moves_paint_only_and_stops_when_scrolling() {
+    let mut h = H::new();
+    h.painted_text = Some(Vec::new());
+    h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    let mut tl = h.bars();
+    let (path, bar) = tl.last_bars[1].clone();
+    let hit = pos2(75., tl.last_bars[0].1.center().y);
+    h.click(&mut tl, hit, Modifiers::NONE);
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let goal = bar_rect(&tl, &path);
+    assert!(goal.top() > bar.top());
+    let displayed = |h: &H| {
+        h.painted_fills.iter().any(|(r, _)| {
+            r.width() == goal.width()
+                && r.height() == goal.height()
+                && r.top() > bar.top()
+                && r.top() < goal.top()
+        })
+    };
+    assert!(
+        displayed(&h),
+        "the first frame must move the paint, not the hit region"
+    );
+    h.frame(&mut tl, vec![wheel(-2., Modifiers::NONE)], Modifiers::NONE);
+    assert!(!displayed(&h));
+}
+
+#[test]
+fn reorder_tracks_only_the_other_rows_and_cancels_on_undo() {
+    let mut h = H::new();
+    for _ in 0..5 {
+        h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}));
+    }
+    let mut tl = h.bars();
+    h.painted_text = Some(Vec::new());
+    let (dragged, bar) = tl.last_bars[1].clone();
+    let other = tl.last_bars[2].clone();
+    let mods = Modifiers::NONE;
+    h.session().lock().selected_layers = vec![dragged.clone()];
+    let from = pos2(182., bar.center().y);
+    let to = pos2(from.x, tl.last_bars[4].1.center().y - 3.);
+    h.frame(&mut tl, vec![Event::PointerMoved(from)], mods);
+    h.frame(&mut tl, vec![button(from, true, mods)], mods);
+    h.frame(&mut tl, vec![Event::PointerMoved(to)], mods);
+    let drop = h.frame(&mut tl, vec![button(to, false, mods)], mods);
+    assert_eq!(drop.invocations.len(), 1);
+    h.apply(&drop);
+    h.frame(&mut tl, vec![], mods);
+    let goal = bar_rect(&tl, &other.0);
+    assert!(goal.top() < other.1.top());
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| *r == bar_rect(&tl, &dragged))
+    );
+    assert!(
+        h.painted_fills
+            .iter()
+            .any(|(r, _)| r.width() == goal.width()
+                && r.top() > goal.top()
+                && r.top() < other.1.top()),
+        "neighboring rows must make room"
+    );
+    h.undo();
+    h.frame(&mut tl, vec![], mods);
+    assert!(h.painted_fills.iter().any(|(r, _)| *r == other.1));
+}
+
+#[test]
+fn skin_playhead_handle_and_both_line_segments_follow_scrubbing() {
+    use bae_ui::{skin::Playhead, theme};
+    crate::timeline::register(&mut bae_app::AppBuilder::new());
+    let mut style = theme::skin_style();
+    style.timeline.playhead = Playhead::Triangle;
+    style.timeline.line = 3.;
+    theme::with_skin_style(style, || {
+        let mut h = H::new();
+        h.painted_text = Some(Vec::new());
+        let mut tl = h.bars();
+        let y = tl.last_work_area.unwrap().top() - 10.;
+        let to = pos2(x_of(&tl, 3.01), y);
+        h.click(&mut tl, to, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let x = x_of(&tl, 3.);
+        let color = theme::color::PLAYHEAD;
+        assert!(h.painted_shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Path(path) if path.fill == color && path.points.len() == 3
+                && path.points.iter().any(|p| (p.x - x).abs() < 0.5)
+        )));
+        let lines = h.painted_shapes.iter().filter(|s| {
+            matches!(&s.shape,
+                egui::Shape::LineSegment {points, stroke} if stroke.color == color
+                    && stroke.width == 3. && points.iter().all(|p| (p.x - x).abs() < 0.5)
+            )
+        });
+        assert_eq!(lines.count(), 2);
+    });
 }

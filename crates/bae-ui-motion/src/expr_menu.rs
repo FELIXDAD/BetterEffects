@@ -569,17 +569,25 @@ const MENU: &[(&str, Group)] = &[
     ),
 ];
 
-fn items(ui: &mut Ui, list: &'static [&'static str], chosen: &mut Option<&'static str>) {
+fn items(ui: &mut Ui, list: &'static [&'static str], chosen: &mut Option<String>) {
     for item in list {
         if ui.button(*item).clicked() {
-            *chosen = Some(item);
+            *chosen = Some((*item).to_owned());
             ui.close();
         }
     }
 }
 
 /// The menu's contents; `chosen` gets the item clicked.
-pub(crate) fn ui(ui: &mut Ui, chosen: &mut Option<&'static str>) {
+pub(crate) fn ui(ui: &mut Ui, chosen: &mut Option<String>) {
+    let installed = bae_ui::data::installed();
+    if installed.iter().any(|e| e.kind == "expression") {
+        common::submenu(ui, bae_ui::tr("Installed Expressions"), &mut |ui| {
+            if let Some(e) = bae_ui::data::pick(ui, &installed, "expression") {
+                *chosen = e.payload.downcast_ref::<String>().cloned();
+            }
+        });
+    }
     for (name, group) in MENU {
         match group {
             Group::Items(list) => common::submenu(ui, name, &mut |ui| items(ui, list, chosen)),

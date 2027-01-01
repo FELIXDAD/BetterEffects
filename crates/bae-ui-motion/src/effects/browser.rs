@@ -78,6 +78,7 @@ type Rows = Vec<(Selection, Option<String>)>;
 #[derive(Clone, PartialEq, Eq)]
 enum Selection {
     Effect(String),
+    Data(String),
     Preset(Arc<std::path::Path>),
     Builtin(&'static str),
 }
@@ -88,7 +89,7 @@ impl Selection {
         installed: Option<&'a super::manager::Installed>,
     ) -> Option<&'a std::path::Path> {
         match self {
-            Self::Builtin(_) => None,
+            Self::Builtin(_) | Self::Data(_) => None,
             Self::Preset(path) => Some(path),
             Self::Effect(name) => installed?.location(name),
         }
@@ -243,6 +244,69 @@ impl EffectsPanel {
             }
         });
         open
+    }
+
+    fn footage(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, query: &str, rows: &mut Rows) {
+        use crate::drag_feedback::{Ghost, source};
+        const KEY: &str = "data/footage";
+        let entries = bae_ui::data::installed();
+        let mut found = entries
+            .iter()
+            .filter_map(|entry| {
+                let icon = match entry.kind.as_str() {
+                    "picture" | "graphic" => Icon::Picture,
+                    "video" => Icon::Video,
+                    "sound-effect" | "music" => Icon::Sound,
+                    "model" => Icon::Cube,
+                    "essential-graphics" => Icon::Composition,
+                    // Search already lists the New from Template action.
+                    "tutorial" if query.is_empty() => Icon::Composition,
+                    _ => return None,
+                };
+                (query.is_empty()
+                    || entry.name.to_lowercase().contains(query)
+                    || entry.kind.contains(query)
+                    || entry.category.to_lowercase().contains(query))
+                .then_some((entry, icon))
+            })
+            .peekable();
+        if found.peek().is_none() || !self.preset_folder(ui, KEY, tr("Footage")) {
+            return;
+        }
+        ui.indent(KEY, |ui| {
+            for (entry, icon) in found {
+                let action = matches!(entry.kind.as_str(), "essential-graphics" | "tutorial");
+                let id = Selection::Data(entry.id.clone());
+                let selected = self.selection.as_ref() == Some(&id);
+                let resp = ui
+                    .horizontal(|ui| {
+                        row_icon(ui, icon, &entry.name, color::TEXT);
+                        let label = ui.selectable_label(selected, &entry.name);
+                        if action {
+                            label
+                        } else {
+                            label.interact(Sense::drag())
+                        }
+                    })
+                    .inner;
+                self.reveal_if(selected, &resp);
+                rows.push((id.clone(), Some(KEY.into())));
+                if resp.clicked() {
+                    self.selection = Some(id);
+                }
+                if !action {
+                    source(
+                        &resp,
+                        || Ghost::of(&resp, 1),
+                        || crate::footage_data::Drag(entry.clone()),
+                    );
+                }
+                if (action && resp.clicked()) || (!action && bae_ui::clicks::double_clicked(&resp))
+                {
+                    crate::footage_data::start(cx, entry, None, None, false);
+                }
+            }
+        });
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -894,6 +958,9 @@ impl Panel for EffectsPanel {
                             });
                         }
                     });
+                }
+                if bae_ui::data::has_entries() {
+                    self.footage(ui, cx, &query, &mut list);
                 }
                 for (shown, (category, mut effects)) in by_category {
                     if self.options.grouping != Grouping::Alphabetical {

@@ -1,6 +1,6 @@
 //! What the market knows and is doing, for whoever shows it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -14,12 +14,8 @@ use bae_market::{
 use bae_platform::download::Progress;
 use bae_plugin::PluginRuntime;
 
-/// A catalog that old is asked for again when the panel is shown.
-const FRESH: Duration = Duration::from_secs(30 * 60);
-/// The same while nobody answers: the net may be back.
+/// Retry after a failed check while the panel stays open.
 pub const AGAIN: Duration = Duration::from_secs(60);
-/// New versions are looked for by themselves this often.
-const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Pictures are fetched this many at a time.
 const PICTURES_AT_ONCE: usize = 4;
 
@@ -97,6 +93,7 @@ impl Offline {
 
 #[derive(Default)]
 pub struct State {
+    pub show_ae: bool,
     pub catalog: Option<Arc<Catalog>>,
     /// The catalog is being asked for.
     pub looking: bool,
@@ -104,6 +101,11 @@ pub struct State {
     pub offline: Option<Offline>,
     looked: Option<Instant>,
     pub installed: Arc<Vec<Installed>>,
+    pub interrupted: Option<(String, PathBuf)>,
+    /// What each of them takes on the disk, by id.
+    pub sizes: Arc<HashMap<String, u64>>,
+    /// Those the user has at the top.
+    pub pinned: Arc<BTreeSet<String>>,
     pub updates: Arc<Vec<Update>>,
     /// What there is in repositories, as of the last look.
     followed: Vec<Update>,
@@ -140,6 +142,8 @@ impl State {
 }
 
 pub struct Service {
+    sources: std::sync::OnceLock<crate::scanned::Sources>,
+    checking_ae: AtomicBool,
     market: Market,
     runtime: Option<PluginRuntime>,
     dirs: Vec<bae_plugin::PluginDir>,
@@ -150,10 +154,54 @@ pub struct Service {
     busy: AtomicBool,
     /// The user has what draws the same installed without a click.
     automatic: AtomicBool,
-    /// Written when new versions were looked for.
-    looked: PathBuf,
     /// Draws the window again, and tells the rest of BAE when plug-ins came or went.
     changed: Box<dyn Fn(Changed) + Send + Sync>,
+}
+
+impl bae_ui::panel::reopen::PanelChecks for Service {
+    fn verify(
+        &self,
+        path: Option<&std::path::Path>,
+        saved_id: &str,
+    ) -> bae_ui::panel::reopen::Approval {
+        use bae_ui::panel::reopen::{DISABLED, MISSING, UNVERIFIED, WITHDRAWN};
+        let runtime = self.runtime.as_ref().ok_or(DISABLED)?;
+        // Derive the owner from the registered panel, never from a workspace path.
+        let id = match path {
+            None => saved_id,
+            Some(path) => self
+                .dirs
+                .iter()
+                .filter(|dir| dir.scope == bae_plugin::Scope::User)
+                .find_map(|dir| path.strip_prefix(&dir.path).ok()?.iter().next()?.to_str())
+                .ok_or(UNVERIFIED)?,
+        };
+        let plugin = self.market.store.get(id).map_err(|_| MISSING)?;
+        if runtime.is_withdrawn(id) {
+            return Err(WITHDRAWN);
+        }
+        if !plugin.enabled {
+            return Err(DISABLED);
+        }
+        let record = &plugin.record;
+        let ask = Ask::of(
+            &plugin.manifest,
+            &record.fingerprint,
+            record.origin.repository(),
+        )
+        .ok_or(UNVERIFIED)?;
+        if (!saved_id.is_empty() && saved_id != id)
+            || !path.is_some_and(|p| p.starts_with(&plugin.path))
+            || record.approval.as_ref() != Some(&ask.approval)
+            || plugin.changed()
+        {
+            return Err(UNVERIFIED);
+        }
+        if runtime.is_withdrawn(id) {
+            return Err(WITHDRAWN);
+        }
+        Ok(id.to_owned())
+    }
 }
 
 /// What is told.
@@ -176,6 +224,8 @@ impl Service {
         changed: impl Fn(Changed) + Send + Sync + 'static,
     ) -> Arc<Self> {
         Arc::new(Self {
+            sources: Default::default(),
+            checking_ae: AtomicBool::new(false),
             market: Market::new(dirs, source),
             runtime,
             dirs: bae_plugin::plugin_dirs(dirs),
@@ -184,9 +234,50 @@ impl Service {
             wanted: Mutex::default(),
             busy: AtomicBool::new(false),
             automatic: AtomicBool::new(false),
-            looked: dirs.cache.join("market").join("looked"),
             changed: Box::new(changed),
         })
+    }
+
+    /// The shell owns discovery and registry changes. Only the installed
+    /// panel calls the mutation path. There is no corresponding command.
+    pub fn connect_ae(&self, sources: crate::scanned::Sources) {
+        let _ = self.sources.set(sources);
+    }
+
+    pub(crate) fn sources(&self) -> Option<&crate::scanned::Sources> {
+        self.sources.get()
+    }
+
+    pub fn check_ae(self: &Arc<Self>) {
+        self.scan(crate::scanned::Request::Check);
+    }
+
+    pub(crate) fn scan(self: &Arc<Self>, request: crate::scanned::Request) {
+        use crate::scanned::Request;
+        let checking = matches!(request, Request::Check);
+        if self.sources.get().is_none()
+            || (checking && self.checking_ae.swap(true, Ordering::AcqRel))
+        {
+            return;
+        }
+        self.thread("bae-plugins", move |me| {
+            let Some(sources) = me.sources.get() else {
+                return;
+            };
+            let _guard = sources.turn.lock().unwrap();
+            while me.busy.load(Ordering::Acquire) {
+                if Arc::strong_count(me) == 1 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            if (sources.change)(request) || !checking {
+                me.told();
+            }
+            if checking {
+                me.checking_ae.store(false, Ordering::Release);
+            }
+        });
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {
@@ -195,6 +286,11 @@ impl Service {
 
     fn told(&self) {
         (self.changed)(Changed::Shown);
+    }
+
+    /// Refresh localized names in the menus and preset index without reloading any plug-in.
+    pub fn language_changed(&self) {
+        (self.changed)(Changed::PlugIns);
     }
 
     fn thread(self: &Arc<Self>, name: &str, work: impl FnOnce(&Arc<Self>) + Send + 'static) {
@@ -210,34 +306,15 @@ impl Service {
         }
     }
 
-    /// The panel is shown: asks for the catalog when there is none or an old one.
-    pub fn shown(self: &Arc<Self>) {
+    /// One initial check per panel. Painting or changing tabs never starts
+    /// another download. Only a failed request is retried while visible.
+    pub(crate) fn shown(self: &Arc<Self>, first: bool) {
         let state = self.state();
-        let wait = if state.offline.is_some() {
-            AGAIN
-        } else {
-            FRESH
-        };
-        let fresh = state.looked.is_some_and(|t| t.elapsed() < wait);
+        let retry = state.offline.is_some() && state.looked.is_some_and(|t| t.elapsed() >= AGAIN);
         drop(state);
-        if !fresh {
-            self.look();
+        if first || retry {
+            self.check_now();
         }
-    }
-
-    /// Asks for the catalog now.
-    pub fn look(self: &Arc<Self>) {
-        let mut state = self.state();
-        if std::mem::replace(&mut state.looking, true) {
-            return;
-        }
-        state.looked = Some(Instant::now());
-        drop(state);
-        self.thread("bae-market-look", |me| {
-            let problem = me.refresh();
-            me.state().offline = problem.as_ref().map(Offline::of);
-            me.told();
-        });
     }
 
     /// The catalog and the repositories, as they are now. What went wrong is only told: what was
@@ -256,7 +333,6 @@ impl Service {
             }
             Err(problem) => Some(problem),
         };
-        self.state().looking = false;
         self.read_installed();
         self.told();
         self.follow();
@@ -265,12 +341,18 @@ impl Service {
 
     /// The user wants to know now.
     pub fn check_now(self: &Arc<Self>) {
-        if std::mem::replace(&mut self.state().looking, true) {
+        let mut state = self.state();
+        if std::mem::replace(&mut state.looking, true) {
             return;
         }
+        state.looked = Some(Instant::now());
+        drop(state);
         self.thread("bae-market-look", |me| {
             let problem = me.refresh();
-            me.state().offline = problem.as_ref().map(Offline::of);
+            let mut state = me.state();
+            state.offline = problem.as_ref().map(Offline::of);
+            state.looking = false;
+            drop(state);
             me.told();
             if me.automatic.load(Ordering::Relaxed) {
                 me.bring_up_to_date();
@@ -285,29 +367,18 @@ impl Service {
         self.automatic.store(automatic, Ordering::Relaxed);
     }
 
-    /// Looks for new versions of what is installed, once a day however often it is called. Nobody
-    /// hears of it when nobody answers.
+    /// The shell schedules this after startup and every six hours.
     pub fn keep_up(self: &Arc<Self>) {
-        self.thread("bae-market-keep-up", move |me| {
-            let at = std::fs::metadata(&me.looked).and_then(|m| m.modified());
-            let lately = at.is_ok_and(|at| at.elapsed().is_ok_and(|e| e < EVERY));
-            // (Who has none is not asked about, and asks nobody.)
-            if lately || me.market.store.all().is_empty() {
-                return;
-            }
-            if std::mem::replace(&mut me.state().looking, true) {
-                return;
-            }
-            // (Then it is asked for again before a day is over. What repositories said counts.)
-            if let Some(problem) = me.refresh() {
-                tracing::info!("new versions of plug-ins: {}", problem.sentence());
-            } else if let Err(error) = std::fs::write(&me.looked, "") {
-                tracing::info!("{}: {error}", me.looked.display());
-            }
-            if me.automatic.load(Ordering::Relaxed) {
-                me.bring_up_to_date();
+        self.thread("bae-market-keep-up", |me| {
+            if me.market.store.has_installs() {
+                me.check_now();
             }
         });
+    }
+
+    fn update_failed(&self, id: &str, problem: Problem) {
+        self.state().failed.insert(id.into(), problem.sentence());
+        self.told();
     }
 
     fn bring_up_to_date(&self) {
@@ -323,7 +394,7 @@ impl Service {
                 // (Nobody said before that it carries code: it waits for the user.)
                 Ok((staged, _)) if staged.ask().is_some() => {}
                 Ok((staged, origin)) => ready.push((&update.installed.record, staged, origin)),
-                Err(problem) => tracing::info!("{id}: {}", problem.sentence()),
+                Err(problem) => self.update_failed(id, problem),
             }
         }
         if ready.is_empty() {
@@ -342,9 +413,15 @@ impl Service {
             if !now.is_ok_and(|now| now.enabled && now.record == *was) {
                 continue;
             }
-            match self.market.store.install_as(staged, origin, None, true) {
-                Ok(_) => tracing::info!("{id} is {version} now"),
-                Err(problem) => tracing::info!("{id}: {}", problem.sentence()),
+            if !self.automatic.load(Ordering::Relaxed) {
+                break;
+            }
+            match self.commit(staged, origin, None, true) {
+                Ok(_) => {
+                    self.state().failed.remove(&id);
+                    tracing::info!("{id} is {version} now");
+                }
+                Err(problem) => self.update_failed(&id, problem),
             }
         }
         self.load_again();
@@ -374,10 +451,22 @@ impl Service {
     }
 
     fn withdraw(&self, catalog: &Catalog) {
-        let stopped = self.market.withdraw(catalog).unwrap_or_else(|problem| {
-            tracing::warn!("withdrawn plug-ins: {}", problem.sentence());
-            Vec::new()
-        });
+        let stopped = if let Some(runtime) = &self.runtime {
+            self.market.withdraw_for_session(catalog, runtime)
+        } else {
+            self.market.withdraw(catalog).unwrap_or_else(|problem| {
+                tracing::warn!("withdrawn plug-ins: {}", problem.sentence());
+                Vec::new()
+            })
+        };
+        if !stopped.is_empty() {
+            self.show_withdrawn(&stopped);
+            self.load_again();
+        }
+    }
+
+    /// The initial scan may have already disabled these before there was a window.
+    pub fn show_withdrawn(&self, stopped: &[(Installed, bae_market::catalog::Withdrawn)]) {
         if stopped.is_empty() {
             return;
         }
@@ -387,7 +476,6 @@ impl Service {
                 .replace("{why}", why.why.get())
         });
         self.state().notice = Some(said.collect::<Vec<_>>().join("\n"));
-        self.load_again();
     }
 
     /// Something else changed what is loaded.
@@ -403,7 +491,22 @@ impl Service {
     /// The same with the `first` catalog there is. Both are there at once: what is installed is
     /// never offered to be installed, not for a moment.
     fn read_with(&self, first: Option<Arc<Catalog>>) {
-        let installed = Arc::new(self.market.store.all());
+        let interrupted = self.market.store.interrupted();
+        let mut installed = self.market.store.all();
+        if let Some(runtime) = &self.runtime {
+            for plugin in &mut installed {
+                if runtime.is_withdrawn(plugin.id()) {
+                    plugin.enabled = false;
+                }
+            }
+        }
+        if let Some((id, _)) = &interrupted {
+            installed.retain(|i| i.id() != id);
+        }
+        let installed = Arc::new(installed);
+        let sizes = installed.iter().map(|i| (i.id().to_owned(), i.size()));
+        let sizes = Arc::new(sizes.collect());
+        let pinned = Arc::new(self.market.store.pinned());
         let known = self.state().catalog.clone();
         let catalog = known.or_else(|| first.clone());
         let updates = catalog.as_ref().map(|c| self.market.updates(c));
@@ -424,17 +527,29 @@ impl Service {
             from.is_some_and(|from| from != to)
         });
         state.installed = installed;
+        state.interrupted = interrupted;
+        (state.sizes, state.pinned) = (sizes, pinned);
         state.updates = Arc::new(updates);
     }
 
     /// The running BAE loads what is new and forgets what is gone.
     fn load_again(&self) {
         if let Some(runtime) = &self.runtime {
+            runtime.set_interrupted(self.market.store.interrupted().map(|(id, _)| id));
             let (found, gone) = runtime.search_again(&self.dirs);
             tracing::info!("plug-ins: {found} effects new, {gone} gone");
         }
         self.read_installed();
         (self.changed)(Changed::PlugIns);
+    }
+
+    pub fn retry_recovery(self: &Arc<Self>) {
+        self.thread("bae-market-recover", |me| {
+            if let Err(problem) = me.market.store.recover() {
+                me.state().notice = Some(problem.sentence());
+            }
+            me.load_again();
+        });
     }
 
     /// Fetches the newest version of a plug-in and installs it. With code in it, the user is
@@ -476,9 +591,13 @@ impl Service {
         state.jobs.insert(key.clone(), job.clone());
         drop(state);
         self.thread("bae-market-install", move |me| {
-            let result = me
-                .fetch(&what, &job)
-                .and_then(|(staged, origin)| me.put(staged, origin, &key, &shown));
+            let result = me.fetch(&what, &job).and_then(|(staged, origin)| {
+                let update = match &what {
+                    What::Newer(u) => Some(u.as_ref()),
+                    _ => None,
+                };
+                me.put(staged, origin, &key, &shown, update)
+            });
             me.finish(&key, &shown, result);
         });
     }
@@ -528,7 +647,7 @@ impl Service {
             let staged = me.market.store.stage(&path);
             let result = staged.and_then(|s| {
                 let id = s.id().to_owned();
-                me.put(s, Origin::File, &id, &id)
+                me.put(s, Origin::File, &id, &id, None)
             });
             if let Err(problem) = result {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -539,25 +658,95 @@ impl Service {
     }
 
     /// Installs it, or has the user asked. `false`: they are being asked.
-    fn put(&self, staged: Staged, origin: Origin, job: &str, shown: &str) -> Result<bool, Problem> {
+    fn put(
+        &self,
+        staged: Staged,
+        origin: Origin,
+        job: &str,
+        shown: &str,
+        update: Option<&Update>,
+    ) -> Result<bool, Problem> {
         staged.fits()?;
         // (The very same again wants no other answer.)
         let before = self.market.store.get(staged.id()).ok();
-        let approved = before.and_then(|b| b.record.approval);
-        if let Some(ask) = staged.ask()
-            && approved.as_deref() != Some(ask.approval.as_str())
+        if let Some(u) = update
+            && (staged.id() != u.installed.id()
+                || staged.package.version() != &u.version
+                || before
+                    .as_ref()
+                    .is_none_or(|b| b.record != u.installed.record))
+        {
+            return Err(Problem::NotAsNoted);
+        }
+        let ask = staged.ask();
+        let approved = before.as_ref().and_then(|b| b.record.approval.as_deref());
+        if let Some(ask) = ask.as_ref()
+            && approved != Some(ask.approval.as_str())
+            && !(update.is_some() && before.as_ref().is_some_and(|b| ask.covered_by(b, &origin)))
         {
             self.state().asked.push_back(Asked {
                 staged,
-                ask,
+                ask: ask.clone(),
                 origin,
                 job: job.to_owned(),
                 shown: shown.to_owned(),
             });
             return Ok(false);
         }
-        self.put_approved(staged, origin, approved.as_deref())?;
+        self.put_approved(staged, origin, ask.as_ref().map(|a| a.approval.as_str()))?;
         Ok(true)
+    }
+
+    fn commit(
+        &self,
+        staged: Staged,
+        origin: Origin,
+        approval: Option<&str>,
+        automatic: bool,
+    ) -> Result<bae_market::Done, Problem> {
+        let id = staged.id().to_owned();
+        if let Some(catalog) = self.state().catalog.as_ref()
+            && let Some(stop) = catalog.stopped(&id, staged.package.version(), origin.repository())
+        {
+            return Err(Problem::Withdrawn(Box::new(stop.why.clone())));
+        }
+        let resume = !automatic
+            && !staged.manifest().ae_plugins.is_empty()
+            && approval.is_some()
+            && self
+                .state()
+                .installed(&id)
+                .is_some_and(|p| p.enabled && !p.manifest.ae_plugins.is_empty());
+        let done = self
+            .market
+            .store
+            .install_as(staged, origin, approval, automatic)?;
+        let validate = || {
+            self.check_installed(&id)?;
+            if resume && matches!(done, bae_market::Done::Instead(_)) {
+                if let Some(s) = self.sources()
+                    && s.list.get().counterpart(&id).is_some()
+                    && !s.list.prefer(Some(&id), &Default::default())
+                {
+                    return Err(Problem::from(std::io::Error::other(
+                        "Could not save plug-in source",
+                    )));
+                }
+                self.market.store.enable(&id, true)?;
+            }
+            Ok(())
+        };
+        if let Err(problem) = validate() {
+            if matches!(done, bae_market::Done::Instead(_)) {
+                self.market.store.go_back(&id)?;
+                self.check_installed(&id)?;
+                if resume {
+                    self.market.store.enable(&id, true)?;
+                }
+            }
+            return Err(problem);
+        }
+        Ok(done)
     }
 
     fn put_approved(
@@ -567,9 +756,9 @@ impl Service {
         approval: Option<&str>,
     ) -> Result<(), Problem> {
         let id = staged.id().to_owned();
-        let done = self.market.store.install(staged, origin, approval)?;
+        let done = self.commit(staged, origin, approval, false);
         self.load_again();
-        if done == bae_market::Done::Installed {
+        if done? == bae_market::Done::Installed {
             let mut state = self.state();
             state.said = state.installed(&id).map(crate::place::said);
         }
@@ -629,7 +818,12 @@ impl Service {
     pub fn go_back(self: &Arc<Self>, id: &str) {
         let id = id.to_owned();
         self.thread("bae-market-back", move |me| {
-            let result = me.market.store.go_back(&id).map(|_| true);
+            let result = me
+                .market
+                .store
+                .go_back(&id)
+                .and_then(|_| me.check_installed(&id))
+                .map(|()| true);
             me.load_again();
             me.finish(&id, &id, result);
         });
@@ -644,12 +838,48 @@ impl Service {
         });
     }
 
+    fn check_installed(&self, id: &str) -> Result<(), Problem> {
+        if let Some(runtime) = &self.runtime {
+            let catalog = self.state().catalog.clone();
+            if let Some(catalog) = catalog.or_else(|| self.market.known().map(Arc::new)) {
+                self.market.check_installed(&catalog, runtime, id)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn enable(self: &Arc<Self>, id: &str, enabled: bool) {
         let id = id.to_owned();
         self.thread("bae-market-enable", move |me| {
-            let result = me.market.store.enable(&id, enabled);
+            let checked = if enabled {
+                me.check_installed(&id)
+            } else {
+                Ok(())
+            };
+            let result = checked.and_then(|()| me.market.store.enable(&id, enabled));
             me.load_again();
             me.finish(&id, &id, result.map(|_| true));
+        });
+    }
+
+    /// Has the plug-in `id` at the top of what is installed, or not any more.
+    pub fn pin(self: &Arc<Self>, id: &str, pinned: bool) {
+        // (Seen at once, and written after it.)
+        {
+            let mut state = self.state();
+            let all = Arc::make_mut(&mut state.pinned);
+            if pinned {
+                all.insert(id.to_owned());
+            } else {
+                all.remove(id);
+            }
+        }
+        let id = id.to_owned();
+        self.thread("bae-market-pin", move |me| {
+            if let Err(problem) = me.market.store.pin(&id, pinned) {
+                me.state().notice = Some(problem.sentence());
+                me.told();
+            }
         });
     }
 

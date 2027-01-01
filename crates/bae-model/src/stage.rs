@@ -55,7 +55,7 @@ pub struct SubscriptionId(u64);
 
 // `Sync` so that `&Stage` can be shared across threads for parallel evaluation
 // (bae-anim / bae-render); callbacks are only ever called through `&mut Stage`.
-type Subscriber = Box<dyn FnMut(&StageEvent) + Send + Sync>;
+type Subscriber = Box<dyn FnMut(&Stage, &StageEvent) + Send + Sync>;
 
 mod paint;
 #[derive(Debug)]
@@ -245,6 +245,18 @@ impl Stage {
     /// version outside the bounded journal requires rebuilding the consumer.
     /// Tracking starts on the first read, so unopened projects pay no event-copy cost.
     pub fn changes_since(&self, revision: u64) -> Option<impl Iterator<Item = &StageEvent>> {
+        Some(
+            self.changes_with_revisions_since(revision)?
+                .map(|(_, event)| event),
+        )
+    }
+
+    /// The same journal with each event's preceding revision. A host can
+    /// recognize a batch even when an agent writes on a person's undo stack.
+    pub fn changes_with_revisions_since(
+        &self,
+        revision: u64,
+    ) -> Option<impl Iterator<Item = (u64, &StageEvent)>> {
         let entries = self.changes.get_or_init(VecDeque::new);
         let from = if revision == self.revision {
             entries.len()
@@ -253,7 +265,12 @@ impl Stage {
                 .iter()
                 .position(|(previous, _)| *previous == revision)?
         };
-        Some(entries.iter().skip(from).map(|(_, event)| event))
+        Some(
+            entries
+                .iter()
+                .skip(from)
+                .map(|(prev, event)| (*prev, event)),
+        )
     }
 
     /// Whether what was worked out at `revision` still holds: no change since
@@ -504,7 +521,16 @@ impl Stage {
     /// thread that changed the stage; keep them cheap (queue work elsewhere).
     pub fn subscribe(
         &mut self,
-        f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+        mut f: impl FnMut(&StageEvent) + Send + Sync + 'static,
+    ) -> SubscriptionId {
+        self.subscribe_with_stage(move |_, event| f(event))
+    }
+
+    /// Also expose the composed result, for registries derived from current
+    /// project data. No snapshot or writable transaction escapes the callback.
+    pub fn subscribe_with_stage(
+        &mut self,
+        f: impl FnMut(&Stage, &StageEvent) + Send + Sync + 'static,
     ) -> SubscriptionId {
         let id = SubscriptionId(self.next_subscription);
         self.next_subscription += 1;
@@ -550,9 +576,11 @@ impl Stage {
         }
         self.shared_reader.take();
         self.revision = NEXT_REVISION.fetch_add(1, Ordering::Relaxed);
-        for (_, f) in &mut self.subscribers {
-            f(&event);
+        let mut subscribers = std::mem::take(&mut self.subscribers);
+        for (_, f) in &mut subscribers {
+            f(self, &event);
         }
+        self.subscribers = subscribers;
         event
     }
 
@@ -704,22 +732,22 @@ impl Stage {
         self.transact_inner(author, label, Some(allow), f)
     }
 
-    fn transact_inner<R, E>(
-        &mut self,
-        author: &AuthorId,
-        label: &str,
-        guard: Option<&dyn Fn(&SublayerId) -> bool>,
-        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
-    ) -> std::result::Result<(R, StageEvent), E>
-    where
-        E: From<ModelError>,
-    {
+    /// Run a read-only command against the current view, including a live preview.
+    /// No copies, commits, events or undo steps. Every write target is denied.
+    pub fn query<R>(&mut self, f: impl FnOnce(&mut Transaction<'_>) -> R) -> R {
+        f(&mut self.transaction(false, Some(&|_| false)))
+    }
+
+    fn transaction<'s>(
+        &'s mut self,
+        takes_over: bool,
+        guard: Option<&'s dyn Fn(&SublayerId) -> bool>,
+    ) -> Transaction<'s> {
         let target = self.edit_target.clone();
-        self.in_step = true;
-        let mut tx = Transaction {
+        Transaction {
             stage: self,
             target,
-            takes_over: author.is_user(),
+            takes_over,
             claimed: FxHashSet::default(),
             notes: Vec::new(),
             inverse: Vec::new(),
@@ -737,7 +765,21 @@ impl Stage {
             existed: Vec::new(),
             next_ae_id: None,
             transfers: Default::default(),
-        };
+        }
+    }
+
+    fn transact_inner<R, E>(
+        &mut self,
+        author: &AuthorId,
+        label: &str,
+        guard: Option<&dyn Fn(&SublayerId) -> bool>,
+        f: impl FnOnce(&mut Transaction<'_>) -> std::result::Result<R, E>,
+    ) -> std::result::Result<(R, StageEvent), E>
+    where
+        E: From<ModelError>,
+    {
+        self.in_step = true;
+        let mut tx = self.transaction(author.is_user(), guard);
         let done = f(&mut tx).and_then(|r| {
             // The step's own work, also on a locked layer it made.
             tx.allow_locked(|tx| {

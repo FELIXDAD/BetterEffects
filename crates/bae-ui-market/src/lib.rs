@@ -6,8 +6,10 @@ mod ask;
 mod cards;
 mod details;
 mod installed;
+mod mine;
 mod panel;
 mod place;
+mod scanned;
 mod service;
 mod shelves;
 #[cfg(test)]
@@ -20,6 +22,7 @@ use bae_app::{AppBuilder, AppModule};
 use bae_ui::dialog::DialogHost;
 use bae_ui::{PanelContext, PanelKind};
 
+pub use scanned::{Request, Sources};
 pub use service::{Changed, Service, State};
 
 /// The panel's id.

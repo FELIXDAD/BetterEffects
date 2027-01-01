@@ -257,6 +257,8 @@ const ZH: &[(&str, &str)] = &[
         crate::mcp_cli::LOST,
         "工程里还有没存的改动，随这次运行一起丢掉了。脚本可以存盘：app.project.save(new File(路径))。",
     ),
+    ("Open Extension", "打开扩展"),
+    (crate::cep::GONE, "这个面板的扩展已经卸载了。"),
     (
         crate::cep::ENDED,
         "这个面板的网页自己退出了好几次，不再打开。关掉面板再打开，可以重试。",
@@ -344,6 +346,20 @@ const ZH: &[(&str, &str)] = &[
     (
         "Restart BAE with installed plugins disabled for this session?",
         "重新启动 BAE，并在本次运行中停用已安装的插件？",
+    ),
+    ("Choose your workspace", "选择初始外观"),
+    ("AE Classic", "AE 经典"),
+    (
+        "Familiar After Effects layout and colors.",
+        "和 After Effects 一样的布局和颜色，老用户直接上手",
+    ),
+    (
+        "New colors and a more compact layout.",
+        "新的配色和布局，更紧凑",
+    ),
+    (
+        "Change this any time in Preferences ▸ Appearance.",
+        "以后在“首选项 ▸ 外观”里随时换。",
     ),
     ("Choose a Performance Level", "选一个性能档位"),
     ("Start Using BAE", "开始使用"),
@@ -980,14 +996,13 @@ pub fn init_from_env() {
 /// Switches to the language Preferences > Appearance > Language picks
 /// (`system`, `zh-CN`, `en`); the UI follows on the next frame.
 pub fn apply_setting(value: &str) {
-    let lang = i18n::lang_for_setting(value);
     #[cfg(target_os = "linux")]
-    let lang = if lang == Lang::Zh && !chinese_fonts() {
-        Lang::En
-    } else {
-        lang
-    };
-    set(lang);
+    if i18n::lang_for_setting(value) == Lang::Zh && !chinese_fonts() {
+        set(Lang::En);
+        return;
+    }
+    bae_ui::data::set_language(value);
+    bae_motion::names::set_chinese(i18n::lang() == Lang::Zh);
 }
 
 /// Fontconfig may return a Latin face for a missing fallback family.

@@ -818,7 +818,7 @@ pub fn agent_pointer(
                     bae_ui::pointers::PointerAt::Viewer { comp, .. } => {
                         Some(bae_ui::pointers::PointerAt::Timeline {
                             comp: comp.clone(),
-                            layer: bae_motion::query::owning_layer(stage, &touch.path),
+                            layer: bae_motion::query::owning_layer(stage, &touch.path).or_else(|| stage.prim(&touch.path).is_none().then(|| touch.path.clone())),
                             prop: None,
                             time,
                         })
@@ -927,7 +927,7 @@ impl AgentPointers {
                 .find(|(s, _)| s.id == p.id)
                 .map(|(_, at)| *at);
             match since {
-                Some(at) if now < at + AGENT_POINTER_DWELL => {
+                Some(at) if now < at + AGENT_POINTER_DWELL && !bae_ui::pointers::actors_active() => {
                     later(at + AGENT_POINTER_DWELL);
                     self.pending.push(p);
                 }

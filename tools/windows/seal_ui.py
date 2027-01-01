@@ -42,12 +42,12 @@ def mid(rect):
 
 class Mac:
     """The same endpoint protocol as bae_window.Bae, plus macOS system events."""
-    def __init__(self, exe, folder, home):
+    def __init__(self, exe, folder, home, log="info"):
         self.home = home
         self.log = (folder / "bae.txt").open("ab")
         self.session = None
         self.n = 0
-        self.process = subprocess.Popen([exe, "--log", "info"], stdout=self.log, stderr=self.log,
+        self.process = subprocess.Popen([exe, "--log", log], stdout=self.log, stderr=self.log,
                                         env={**os.environ, "BAE_HOME": str(home)})
         apple.ours.pid = self.process.pid
 

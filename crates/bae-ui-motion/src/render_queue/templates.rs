@@ -334,7 +334,25 @@ fn pcm_by_default() -> bool {
     true
 }
 
+fn external<'a>(list: &'a [bae_ui::data::Entry], name: &str) -> Option<&'a Output> {
+    list.iter()
+        .find(|d| d.kind == "output-preset" && d.name == name)?
+        .payload
+        .downcast_ref()
+}
+
 impl Output {
+    pub(crate) fn read(bytes: &[u8]) -> Result<bae_ui::data::Payload, String> {
+        let out: Self = bae_ui::data::json(bytes)?;
+        if !matches!(out.format, SavedFormat::Named(_))
+            || out.settings().is_none()
+            || !(0.01..=10000.).contains(&out.mbps)
+        {
+            return Err("invalid output format or bitrate".into());
+        }
+        Ok(std::sync::Arc::new(out))
+    }
+
     pub fn capture(module: &QueueOutput) -> Self {
         Self {
             format: match module.format {
@@ -734,7 +752,7 @@ pub(crate) fn render_names(library: Option<&Library>) -> Vec<&str> {
 }
 
 /// The Output Module templates [`apply_output`] takes.
-pub(crate) fn output_names(library: Option<&Library>) -> Vec<&str> {
+pub(crate) fn output_names(library: Option<&Library>) -> Vec<String> {
     let built_in = OM_TEMPLATES
         .iter()
         .filter(|(_, s)| s.is_some_and(|(f, ..)| ui_format_available(f)));
@@ -743,6 +761,13 @@ pub(crate) fn output_names(library: Option<&Library>) -> Vec<&str> {
         .map(|(name, _)| tr(name))
         .chain(saved.map(String::as_str))
         .chain(HIDDEN.iter().map(|(name, ..)| *name))
+        .map(str::to_owned)
+        .chain(
+            bae_ui::data::installed()
+                .iter()
+                .filter(|e| e.kind == "output-preset")
+                .map(|e| e.name.clone()),
+        )
         .collect()
 }
 
@@ -780,16 +805,20 @@ pub(super) fn output_name<'a>(
     library: Option<&Library>,
 ) -> Option<&'a str> {
     let saved = module.template.as_deref().filter(|n| {
-        library
-            .and_then(|l| l.outputs.get(*n))
-            .is_some_and(|p| p.matches(module))
+        if let Some(user) = library.and_then(|l| l.outputs.get(*n)) {
+            return user.matches(module);
+        }
+        external(&bae_ui::data::installed(), n).is_some_and(|p| p.matches(module))
     });
     saved.or_else(|| om_template(module).map(tr))
 }
 
 /// The format the Output Module template `name` writes.
 pub(super) fn output_format(library: Option<&Library>, name: &str) -> Option<ExportFormat> {
-    let user = library.and_then(|l| l.outputs.get(name));
+    let entries = bae_ui::data::installed();
+    let user = library
+        .and_then(|l| l.outputs.get(name))
+        .or_else(|| external(&entries, name));
     let built_in = OM_TEMPLATES.iter().find(|(n, _)| is(name, n));
     match user {
         Some(user) => user.settings().map(|s| s.0),
@@ -838,7 +867,10 @@ pub(crate) fn apply_output(
     library: Option<&Library>,
     name: &str,
 ) -> bool {
-    let user = library.and_then(|l| l.outputs.get(name));
+    let entries = bae_ui::data::installed();
+    let user = library
+        .and_then(|l| l.outputs.get(name))
+        .or_else(|| external(&entries, name));
     if let Some(user) = user {
         if user.settings().is_none() {
             return false;

@@ -59,6 +59,19 @@ fn offer_from(service: &Service, address: &Address) -> Offer {
     }
 }
 
+/// The author distributes the plug-in. Open only the address in the signed catalog.
+pub(crate) fn website_button(ui: &mut Ui, site: &str, name: &str) {
+    let text = tr("Visit Website");
+    let button = dialog::pill(ui, text, true, true);
+    if button
+        .labeled(egui::WidgetType::Button, &format!("{text} {name}"))
+        .on_hover_text(site)
+        .clicked()
+    {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(site));
+    }
+}
+
 /// The button for `offer`, its right edge at `right`: whether it was clicked.
 pub(crate) fn offer_button(ui: &mut Ui, offer: Offer, name: &str) -> bool {
     match offer {
@@ -253,7 +266,12 @@ impl MarketPanel {
                 .id_salt(&listing.id)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        let taken = offer_button(&mut buttons, offer, name);
+        let taken = if let Some(site) = listing.website() {
+            website_button(&mut buttons, site, name);
+            false
+        } else {
+            offer_button(&mut buttons, offer, name)
+        };
         let left = row.right() - buttons.min_rect().width() - 8.0;
         let bold = theme::bold(ui.ctx(), 12.5).unwrap_or_else(theme::body);
         let p = ui.painter();
@@ -277,7 +295,10 @@ impl MarketPanel {
         };
         let about = lines(p, words, text.width(), 2, ink);
         p.galley(pos2(text.left(), row.bottom() + 5.0), about, ink);
-        let by = format!("{} · {}", listing.author.name, kind_title(listing));
+        let mut by = byline(service, listing);
+        if listing.sealed {
+            by += &format!(" · {}", tr("Source Not Public"));
+        }
         let mut foot = text;
         foot.min.y = text.bottom() - dialog::CONTROL_H + 4.0;
         p.text(
@@ -305,6 +326,10 @@ impl MarketPanel {
 impl MarketPanel {
     /// The last line of a card: where it is or will be, and the button for its kind.
     fn where_ui(&mut self, ui: &mut Ui, service: &Arc<Service>, listing: &Listing) {
+        if let Some(site) = listing.website() {
+            line_ui(ui, site, color::TEXT_DIM);
+            return;
+        }
         let name = listing.name.get();
         let there = service.state().installed(&listing.id).cloned();
         #[cfg(target_os = "linux")]
@@ -314,7 +339,7 @@ impl MarketPanel {
         }
         let Some(there) = there else {
             let text = tr("Will be in {place}");
-            let text = text.replace("{place}", &place::of_kind(listing.kind));
+            let text = text.replace("{place}", &place::destination(listing));
             line_ui(ui, &text, color::TEXT_DIM);
             return;
         };
@@ -403,13 +428,30 @@ fn line_ui(ui: &mut Ui, text: &str, ink: Color32) {
     }
 }
 
-pub(crate) fn kind_title(listing: &Listing) -> &'static str {
+pub(crate) fn byline(service: &Service, listing: &Listing) -> String {
+    let state = service.state();
+    let kind = state
+        .catalog
+        .iter()
+        .flat_map(|c| &c.groups)
+        .flat_map(|g| &g.kinds)
+        .find(|k| k.id == listing.primary_kind());
+    let name = kind.map_or_else(|| original_title(listing), |k| k.name.get());
+    format!("{} · {name}", listing.author.name)
+}
+
+fn original_title(listing: &Listing) -> &'static str {
     use bae_market::catalog::Kind;
     tr(match listing.kind {
         Kind::Effect => "Effect",
         Kind::Preset => "Animation Presets",
         Kind::Template => "Project Template",
         Kind::Script => "Script",
+        Kind::AePlugin => "AE Plug-in",
+        Kind::AeScript => "AE Script",
+        Kind::AeExtension => "AE Extension Panel",
+        Kind::Font => "Font",
+        Kind::Skin => "Skin",
     })
 }
 
@@ -446,7 +488,7 @@ fn away_ui(ui: &mut Ui, service: &Arc<Service>, date: &str) {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(text.font(theme::small()).color(color::TEXT_DIM));
         if widgets::link(ui, tr("Try Again")).clicked() {
-            service.look();
+            service.check_now();
         }
     });
     ui.add_space(8.0);
@@ -460,7 +502,7 @@ fn offline_ui(ui: &mut Ui, service: &Arc<Service>, problem: &str, date: Option<&
         text = format!("{text} {old}");
     }
     if strip_with_button(ui, &text, false, tr("Try Again")) {
-        service.look();
+        service.check_now();
     }
 }
 

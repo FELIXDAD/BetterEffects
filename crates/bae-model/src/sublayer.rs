@@ -66,6 +66,35 @@ const K_EXPR: &str = "expr";
 const K_KEYS: &str = "keys";
 const META: &str = "meta";
 
+/// A sparse, copy-on-write index of the few nodes holding private JSON.
+/// Tree ids survive renames and reordering. Mirrors share it until a write.
+/// No counters are persisted: undo, imports and concurrent edits compose
+/// the amounts from the winning opinions, just like ordinary attributes.
+#[derive(Clone, Default)]
+struct ExtensionData(Option<Arc<FxHashSet<TreeID>>>);
+
+impl ExtensionData {
+    const PREFIX: &'static str = "extension:data:";
+
+    fn update(&mut self, id: TreeID, spec: &PrimSpec) {
+        if spec.attrs.with_prefix(Self::PREFIX).next().is_some() {
+            if self.0.as_ref().is_none_or(|set| !set.contains(&id)) {
+                Arc::make_mut(self.0.get_or_insert_with(Arc::default)).insert(id);
+            }
+        } else {
+            self.remove(id);
+        }
+    }
+
+    fn remove(&mut self, id: TreeID) {
+        if let Some(set) = &mut self.0
+            && set.contains(&id)
+        {
+            Arc::make_mut(set).remove(&id);
+        }
+    }
+}
+
 /// A sublayer's prim specs at one moment ([`Sublayer::mirror`]), for
 /// background readers: playback builds its stage from these instead of a
 /// copy of the document.
@@ -77,6 +106,7 @@ pub struct SublayerMirror {
     by_path: FxHashMap<PrimPath, TreeID>,
     kids: FxHashMap<TreeParentId, Vec<TreeID>>,
     may_refer: bool,
+    extension_data: ExtensionData,
 }
 
 impl SublayerMirror {
@@ -158,6 +188,7 @@ pub struct Sublayer {
     /// A spec with references was in `nodes` since it was read as a whole.
     /// Without one, which is most projects, composing looks for none.
     may_refer: bool,
+    extension_data: ExtensionData,
     /// Prims this client deleted, so an import cannot bring them back by a
     /// side effect (see [`Sublayer::keep_own_deletes`]).
     own_deletes: OwnDeletes,
@@ -318,6 +349,7 @@ impl Sublayer {
             meta: BTreeMap::new(),
             orders: Orders::default(),
             may_refer: false,
+            extension_data: ExtensionData::default(),
             own_deletes: OwnDeletes::default(),
             twins: FxHashSet::default(),
             loosened: FxHashSet::default(),
@@ -360,6 +392,7 @@ impl Sublayer {
                 meta: BTreeMap::new(),
                 orders: Orders::default(),
                 may_refer: false,
+                extension_data: ExtensionData::default(),
                 own_deletes: OwnDeletes::default(),
                 twins: FxHashSet::default(),
                 loosened: FxHashSet::default(),
@@ -384,6 +417,7 @@ impl Sublayer {
             by_path: self.by_path.clone(),
             kids: self.kids.clone(),
             may_refer: self.may_refer,
+            extension_data: self.extension_data.clone(),
         }
     }
 
@@ -416,6 +450,7 @@ impl Sublayer {
             kids: mirror.kids,
             orders: mirror.orders,
             may_refer: mirror.may_refer,
+            extension_data: mirror.extension_data,
             meta: BTreeMap::new(),
             own_deletes: OwnDeletes::default(),
             twins: FxHashSet::default(),
@@ -481,6 +516,7 @@ impl Sublayer {
         changes.extend(self.orders.changes(&mirror.orders));
         self.orders = mirror.orders;
         self.may_refer = mirror.may_refer;
+        self.extension_data = mirror.extension_data;
         self.nodes = mirror.nodes;
         self.by_path = mirror.by_path;
         self.kids = mirror.kids;
@@ -604,6 +640,18 @@ impl Sublayer {
         let says = says.filter(move |(_, node)| node.spec.attrs.contains_key(attr));
         let shown = says.filter(|(id, node)| self.by_path.get(&node.path) == Some(*id));
         shown.map(|(_, node)| &node.path)
+    }
+
+    /// Only nodes with extension data, even in a very large project.
+    pub fn extension_data(&self) -> impl Iterator<Item = (&PrimPath, &PrimSpec)> {
+        self.extension_data
+            .0
+            .iter()
+            .flat_map(|ids| ids.iter())
+            .filter_map(|id| {
+                let node = self.nodes.get(id)?;
+                (self.by_path.get(&node.path) == Some(id)).then_some((&node.path, &node.spec))
+            })
     }
 
     /// Whether a prim may have references; none has if not.
@@ -1273,6 +1321,7 @@ impl Sublayer {
                     .unwrap_or_default(),
             );
             if let Some(node) = self.nodes.remove(&id) {
+                self.extension_data.remove(id);
                 old.insert(id, node);
             }
         }
@@ -1368,6 +1417,9 @@ impl Sublayer {
                     Some(now) => node.spec.attrs.insert(name.as_str().into(), now.clone()),
                     None => node.spec.attrs.remove(&name),
                 };
+                if name.starts_with(ExtensionData::PREFIX) {
+                    self.extension_data.update(id, &node.spec);
+                }
                 // (One that has another place is compared as a whole below.)
                 if was != now && !old.contains_key(&id) {
                     match was {
@@ -1395,6 +1447,7 @@ impl Sublayer {
             .filter_map(|id| Some((*id, self.nodes.get(id)?.clone())))
             .collect();
         for (id, node) in &now {
+            self.extension_data.update(*id, &node.spec);
             self.by_path.insert(node.path.clone(), *id);
         }
         changes.extend(diff(&old, &now));
@@ -1641,6 +1694,7 @@ impl Sublayer {
                 for id in ids {
                     self.kids.remove(&TreeParentId::Node(id));
                     if let Some(node) = self.nodes.remove(&id) {
+                        self.extension_data.remove(id);
                         self.by_path.remove(&node.path);
                     }
                 }
@@ -1973,6 +2027,7 @@ impl Sublayer {
         }
         self.by_path.insert(path.clone(), id);
         self.may_refer |= !spec.references.is_empty();
+        self.extension_data.update(id, spec);
         self.nodes.insert(
             id,
             Arc::new(Node {
@@ -2162,13 +2217,15 @@ impl Sublayer {
 
     /// Edit the mirrored attribute, dropping it again if it ends up empty.
     fn mirror_attr<R>(&mut self, id: TreeID, attr: &str, f: impl FnOnce(&mut AttrSpec) -> R) -> R {
-        let attrs = &mut Arc::make_mut(self.nodes.get_mut(&id).expect("mirror"))
-            .spec
-            .attrs;
+        let spec = &mut Arc::make_mut(self.nodes.get_mut(&id).expect("mirror")).spec;
+        let attrs = &mut spec.attrs;
         let a = attrs.entry(attr.into()).or_default();
         let r = f(a);
         if a.is_empty() {
             attrs.remove(attr);
+        }
+        if attr.starts_with(ExtensionData::PREFIX) {
+            self.extension_data.update(id, spec);
         }
         r
     }
@@ -2182,6 +2239,7 @@ impl Sublayer {
         self.kids.clear();
         self.twins.clear();
         self.may_refer = false;
+        self.extension_data = ExtensionData::default();
         let stored = stored::containers(&self.doc);
         self.read_meta();
         let mut specs = stored::read_specs(stored, || self.read_order());
@@ -2201,6 +2259,7 @@ impl Sublayer {
                     self.twins.insert(id);
                 }
                 self.may_refer |= !spec.references.is_empty();
+                self.extension_data.update(id, &spec);
                 self.by_path.insert(path.clone(), id);
                 self.nodes.insert(
                     id,

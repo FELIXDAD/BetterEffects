@@ -10,18 +10,11 @@ use crate::scripts::Whose;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// `folders`: those with scripts, the first first.
-pub(crate) fn install(app: &mut AppBuilder, folders: &[(Whose, PathBuf)]) {
+pub(crate) fn install(app: &mut AppBuilder) {
     let windows = ScriptWindows::default();
     app.insert_resource(windows.clone());
     let dialogs: Arc<dyn bae_ui::DialogHost> = Arc::new(Host(windows.clone()));
     let _ = app.register_arc("bae.scriptui", dialogs);
-    let owner = app.current_owner();
-    let panels = app.registry::<PanelKind>();
-    let menu = app.registry::<bae_ui::MenuItemSpec>();
-    for file in panel_files(folders) {
-        register_panel(&panels, &menu, &owner, &windows, &file);
-    }
 }
 
 /// Panels that come with After Effects and that BAE has itself (Window menu).
@@ -32,6 +25,18 @@ pub(crate) struct PanelFile {
     pub path: PathBuf,
     /// In the folder of After Effects itself: AE lists these before the user's own.
     pub with_ae: bool,
+    /// Of a plug-in: the id of the panel, and what it is called.
+    pub plugged: Option<(String, String)>,
+}
+
+impl PanelFile {
+    pub fn new(path: PathBuf, with_ae: bool) -> Self {
+        Self {
+            path,
+            with_ae,
+            plugged: None,
+        }
+    }
 }
 
 /// The panels in `folders`, of each name the first.
@@ -48,7 +53,7 @@ pub(crate) fn panel_files(folders: &[(Whose, PathBuf)]) -> Vec<PanelFile> {
     all.filter_map(|(whose, with_ae, path)| {
         let name = path.file_name()?.to_string_lossy().into_owned();
         let own = whose == Whose::AfterEffects && BAES_OWN.contains(&name.as_str());
-        (!own && names.insert(name)).then_some(PanelFile { path, with_ae })
+        (!own && names.insert(name)).then(|| PanelFile::new(path, with_ae))
     })
     .collect()
 }
@@ -61,10 +66,9 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFil
     let gone = there
         .iter()
         .map(|e| e.id())
-        .filter(|id| id.starts_with(KEY));
+        .filter(|id| id.starts_with(KEY) && !id.starts_with(PLUGGED));
     for id in gone.filter(|id| !keys.iter().any(|k| k[..] == ***id)) {
-        menus.panels.unregister(id);
-        menus.menu.unregister(&format!("menu.window.{id}"));
+        remove_panel(menus, id);
     }
     for (file, key) in files.iter().zip(&keys) {
         if !menus.panels.contains(key) || !menus.windows.panel_uses(key, &file.path) {
@@ -76,6 +80,31 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PanelFil
 
 /// How the ids of scripts' panels begin.
 const KEY: &str = "scriptui.";
+/// Those of the panels plug-ins bring. (The others go on with a file name in hexadecimal.)
+const PLUGGED: &str = "scriptui.market.";
+
+/// The panel of the script `<plug-in>/<script>`.
+pub fn plugged_key(id: &str) -> String {
+    format!("{PLUGGED}{id}")
+}
+
+/// The panel of a script that a plug-in brings, with its Window menu item.
+pub(crate) fn register_plugged(
+    menus: &crate::scripts::ScriptMenus,
+    script: &crate::scripts::Plugged,
+) {
+    let file = PanelFile {
+        plugged: Some((plugged_key(&script.id), script.name.clone())),
+        ..PanelFile::new(script.path.clone(), false)
+    };
+    let (panels, menu) = (&menus.panels, &menus.menu);
+    register_panel(panels, menu, &menus.owner, &menus.windows, &file);
+}
+
+pub(crate) fn remove_panel(menus: &crate::scripts::ScriptMenus, key: &str) {
+    menus.panels.unregister(key);
+    menus.menu.unregister(&format!("menu.window.{key}"));
+}
 
 /// The panel of the script `path`, wherever its file is.
 pub fn key(path: &Path) -> String {
@@ -98,16 +127,20 @@ pub(crate) fn register_panel(
     file: &PanelFile,
 ) {
     let path = &file.path;
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let key = key(path);
+    // As in AE: the Window menu names the file, the panel's tab its name
+    // without the extension.
+    let (key, name, title) = match &file.plugged {
+        Some((key, name)) => (key.clone(), name.into(), name.into()),
+        None => (
+            key(path),
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            path.file_stem().unwrap_or_default().to_string_lossy(),
+        ),
+    };
     let panel = key.clone();
     let program = Arc::new(bae_script::PanelProgram::new(path.to_owned()));
     windows.register_panel(key.clone(), program.clone());
-    let item = bae_ui::MenuItemSpec::new(&["Window"], &name, bae_ui::action::ids::OPEN_PANEL)
+    let item = bae_ui::MenuItemSpec::new(&["Window"], &*name, bae_ui::action::ids::OPEN_PANEL)
         .literal()
         .params(json!({"id": key}))
         .at(vec![crate::menus::place_of_script_panel(file.with_ae)])
@@ -115,19 +148,15 @@ pub(crate) fn register_panel(
     let _ = menu.replace(owner.clone(), format!("menu.window.{key}"), Arc::new(item));
     let windows = windows.clone();
     let file = path.to_owned();
-    // As in AE: the Window menu names the file, the panel's tab its name
-    // without the extension.
-    let title = path
-        .file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let kind = PanelKind::new(title, move |_| {
+    let kind = PanelKind::new(title.into_owned(), move |spawn| {
         Box::new(Dock {
             windows: windows.clone(),
             panel: panel.clone(),
             program: program.clone(),
             file: file.clone(),
+            reopen: panel
+                .starts_with(PLUGGED)
+                .then(|| bae_ui::panel::reopen::Reopen::new(spawn.state)),
             started: false,
         })
     });
@@ -136,6 +165,7 @@ pub(crate) fn register_panel(
 
 pub(crate) const ZH: &[(&str, &str)] = &[
     ("Confirm", "确认"),
+    ("Run Script", "运行脚本"),
     ("Prompt", "输入"),
     ("Color Picker", "拾色器"),
 ];
@@ -316,6 +346,7 @@ struct Dock {
     program: Arc<bae_script::PanelProgram>,
     /// The panel's script file (`$.fileName`).
     file: std::path::PathBuf,
+    reopen: Option<bae_ui::panel::reopen::Reopen>,
     started: bool,
 }
 
@@ -325,6 +356,25 @@ impl Panel for Dock {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
+        if let Some(panel) = &mut self.reopen {
+            let present = self.windows.panel_uses(&self.panel, &self.file);
+            if !present && self.started {
+                self.started = false;
+                panel.reset();
+            }
+            if !panel.ready(
+                ui,
+                cx.resources,
+                present.then_some(self.file.as_path()),
+                "Run Script",
+            ) || !present
+            {
+                return;
+            }
+        } else if !self.windows.panel_uses(&self.panel, &self.file) {
+            ui.label(tr("This script was removed."));
+            return;
+        }
         if !self.started {
             if !self.program.ready() {
                 ui.spinner();
@@ -347,6 +397,9 @@ impl Panel for Dock {
                 }
             }
         }
+    }
+    fn save_state(&self) -> Option<Value> {
+        self.reopen.as_ref()?.save()
     }
     fn on_close(&mut self, cx: &mut PanelContext<'_>) {
         let sessions = cx.resources.get::<bae_script::ScriptSessions>();
@@ -1792,7 +1845,7 @@ mod tests {
             ("Motion Tools 2.jsxbin", true),
         ] {
             let path = name.into();
-            let file = PanelFile { path, with_ae };
+            let file = PanelFile::new(path, with_ae);
             register_panel(&panels, &menu, &owner, &windows, &file);
         }
         let top = bae_ui::MenuItemSpec::new(&["Window"], "A plug-in's", "plugin.command");

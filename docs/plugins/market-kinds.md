@@ -1,6 +1,6 @@
 # 插件市场的种类和分类 / Kinds and categories of the plug-in market
 
-全表版本 1.0 · 2026-12-30 · Table version 1.0
+BAE 0.2.18 · API 1.2 · 2027-01-01
 
 [插件市场提交指南](market.md) · [Plug-in market submission guide](market.en.md)
 
@@ -13,8 +13,7 @@
 
 | 状态 / Status | 意思 | Meaning |
 |---|---|---|
-| ● | 现在能提交，能安装 | You can submit it, and people can install it |
-| ◐ | 现在能登记，我们正在做 | You can register it, we are working on it |
+| ● | BAE 0.2.18 可以提交和安装 | Submit and install with BAE 0.2.18 |
 | ○ | 现在能登记，以后做 | You can register it, it comes later |
 
 “接口出来再定 / not decided”：BAE 里还没有这个位置。
@@ -25,40 +24,40 @@
 |---|---|---|---|---|---|---|
 | 画面 Picture | `effect` | 效果 | Effect | 效果 ▸ 〈分类〉 | Effect ▸ 〈category〉 | ● |
 | | `transition` | 转场 | Transition | 效果 ▸ 过渡 | Effect ▸ Transition | ● |
-| | `lut` | LUT | LUT | 接口出来再定 | not decided | ○ |
-| | `palette` | 配色和渐变 | Colors and gradients | 接口出来再定 | not decided | ○ |
+| | `lut` | LUT | LUT | 效果控件 ▸ 应用颜色 LUT | Effect Controls ▸ Apply Color LUT | ● |
+| | `palette` | 配色和渐变 | Colors and gradients | 拾色器和渐变编辑器 | Color Picker and Gradient Editor | ● |
 | 动画 Animation | `preset` | 动画预设 | Animation preset | 效果和预设 ▸ 动画预设 ▸ 〈插件名〉 | Effects & Presets ▸ Animation Presets ▸ 〈plug-in〉 | ● |
-| | `easing` | 缓动曲线 | Easing curve | 接口出来再定 | not decided | ○ |
-| | `expression` | 表达式 | Expression | 接口出来再定 | not decided | ○ |
-| 文字和图形 Text and graphics | `font` | 字体 | Font | 字符面板的字体列表 | The font list of the Character panel | ◐ |
-| | `text-style` | 文字样式 | Text style | 接口出来再定 | not decided | ○ |
-| | `graphic` | 图形 | Graphic | 接口出来再定 | not decided | ○ |
-| | `brush` | 画笔 | Brush | 画笔面板 | Brushes panel | ○ |
+| | `easing` | 缓动曲线 | Easing curve | 关键帧辅助 ▸ 缓动预设 | Keyframe Assistant ▸ Easing Presets | ● |
+| | `expression` | 表达式 | Expression | 表达式语言菜单 ▸ 已安装的表达式 | Expression Language Menu ▸ Installed Expressions | ● |
+| 文字和图形 Text and graphics | `font` | 字体 | Font | 字符面板的字体列表 | The font list of the Character panel | ● |
+| | `text-style` | 文字样式 | Text style | 字符 ▸ 文字样式 | Character ▸ Text Styles | ● |
+| | `graphic` | 图形 | Graphic | 效果和预设 ▸ 素材 | Effects & Presets ▸ Footage | ● |
+| | `brush` | 画笔 | Brush | 画笔面板 | Brushes panel | ● |
 | 模板 Templates | `template` | 工程模板 | Project template | 文件 ▸ 新建 ▸ 从模板新建 | File ▸ New ▸ From Template | ● |
-| | `essential-graphics` | 基本图形模板 | Essential Graphics template | 接口出来再定 | not decided | ○ |
-| | `composition-preset` | 合成预设 | Composition preset | 合成设置 ▸ 预设 | Composition Settings ▸ Preset | ○ |
-| | `output-preset` | 输出预设 | Output preset | 输出模块模板 | Output Module Templates | ○ |
-| 素材 Footage | `video` | 视频 | Video | 接口出来再定 | not decided | ○ |
-| | `picture` | 图片和纹理 | Pictures and textures | 接口出来再定 | not decided | ○ |
-| | `sound-effect` | 音效 | Sound effect | 接口出来再定 | not decided | ○ |
-| | `music` | 音乐 | Music | 接口出来再定 | not decided | ○ |
-| | `model` | 三维模型和环境光 | 3D models and environment lights | 接口出来再定 | not decided | ○ |
-| AE 的东西 For After Effects | `ae-plugin` | AE 插件（`.aex`、`.plugin`） | AE plug-in (`.aex`, `.plugin`) | 效果 ▸ 〈它自己的分类〉 | Effect ▸ 〈its own category〉 | ◐ |
-| | `ae-script` | AE 脚本（`.jsx`，含脚本面板） | AE script (`.jsx`, script panels too) | 文件 ▸ 脚本；脚本面板在“窗口”菜单最下面 | File ▸ Scripts; panels at the end of the Window menu | ◐ |
-| | `ae-extension` | AE 扩展面板（CEP） | AE extension panel (CEP) | 窗口 ▸ 扩展 | Window ▸ Extensions | ◐ |
-| BAE 扩展 BAE extensions | `panel` | 加面板 | A new panel | 窗口 ▸ 扩展 | Window ▸ Extensions | ◐ |
-| | `tool` | 换工具 | Another tool in place of BAE's | 接口出来再定 | not decided | ◐ |
-| | `viewer-guide` | 查看器辅助 | Viewer guides | 接口出来再定 | not decided | ○ |
-| | `agent-skill` | Agent 技能 | Agent skill | 接口出来再定 | not decided | ○ |
-| 界面 Interface | `skin` | 皮肤 | Skin | 首选项 ▸ 外观 ▸ 皮肤 | Preferences ▸ Appearance ▸ Skin | ◐ |
-| | `workspace` | 工作区 | Workspace | 窗口 ▸ 工作区 | Window ▸ Workspace | ○ |
-| | `keymap` | 快捷键方案 | Keyboard shortcuts | 键盘快捷键 ▸ 预设 | Keyboard Shortcuts ▸ Preset | ○ |
-| | `language` | 语言包 | Language pack | 首选项里的“语言” | “Language” in Preferences | ○ |
-| | `plugin-names` | 插件汉化词库 | Translated names of plug-ins | 接口出来再定 | not decided | ◐ |
+| | `essential-graphics` | 基本图形模板 | Essential Graphics template | 效果和预设 | Effects & Presets | ● |
+| | `composition-preset` | 合成预设 | Composition preset | 合成设置 ▸ 预设 | Composition Settings ▸ Preset | ● |
+| | `output-preset` | 输出预设 | Output preset | 渲染队列 ▸ 输出模块模板 | Render Queue ▸ Output Module Templates | ● |
+| 素材 Footage | `video` | 视频 | Video | 效果和预设 ▸ 素材 | Effects & Presets ▸ Footage | ● |
+| | `picture` | 图片和纹理 | Pictures and textures | 效果和预设 ▸ 素材 | Effects & Presets ▸ Footage | ● |
+| | `sound-effect` | 音效 | Sound effect | 效果和预设 ▸ 素材 | Effects & Presets ▸ Footage | ● |
+| | `music` | 音乐 | Music | 效果和预设 ▸ 素材 | Effects & Presets ▸ Footage | ● |
+| | `model` | 三维模型和环境光 | 3D models and environment lights | 效果和预设 ▸ 素材 | Effects & Presets ▸ Footage | ● |
+| AE 的东西 For After Effects | `ae-plugin` | AE 插件（`.aex`、`.plugin`） | AE plug-in (`.aex`, `.plugin`) | 效果 ▸ 〈它自己的分类〉 | Effect ▸ 〈its own category〉 | ● |
+| | `ae-script` | AE 脚本（`.jsx`，含脚本面板） | AE script (`.jsx`, script panels too) | 文件 ▸ 脚本；脚本面板在“窗口”菜单最下面 | File ▸ Scripts; panels at the end of the Window menu | ● |
+| | `ae-extension` | AE 扩展面板（CEP） | AE extension panel (CEP) | 窗口 ▸ 扩展 | Window ▸ Extensions | ● |
+| BAE 扩展 BAE extensions | `panel` | 加面板 | A new panel | 窗口 ▸ 扩展 | Window ▸ Extensions | ● |
+| | `tool` | 换工具 | Another tool in place of BAE's | 工具栏 ▸ 钢笔，或首选项 ▸ 预览 ▸ 内置替代 | Toolbar ▸ Pen or Preferences ▸ Preview ▸ Built-in Replacements | ● |
+| | `viewer-guide` | 查看器辅助 | Viewer guides | 合成查看器 ▸ 网格和参考线选项 | Composition Viewer ▸ Grid and Guide Options | ● |
+| | `agent-skill` | Agent 技能 | Agent skill | Agent ▸ MCP | Agent ▸ MCP | ● |
+| 界面 Interface | `skin` | 皮肤 | Skin | 首选项 ▸ 外观 ▸ 皮肤或响应动效 | Preferences ▸ Appearance ▸ Skin or Motion | ● |
+| | `workspace` | 工作区 | Workspace | 窗口 ▸ 工作区 | Window ▸ Workspace | ● |
+| | `keymap` | 快捷键方案 | Keyboard shortcuts | 键盘快捷键 ▸ 预设 | Keyboard Shortcuts ▸ Preset | ● |
+| | `language` | 语言包 | Language pack | 首选项 ▸ 外观 ▸ 语言 | Preferences ▸ Appearance ▸ Language | ● |
+| | `plugin-names` | 插件汉化词库 | Translated names of plug-ins | 效果控件 ▸ 参数名称 | Effect Controls ▸ Parameter Names | ● |
 | 工具和连接 Tools and connections | `script` | 脚本工具（BAE 自己的脚本插件） | Script tool (a script plug-in of BAE's own) | 动画 ▸ 脚本工具 | Animation ▸ Script Tools | ● |
 | | `format` | 导入导出格式 | Import and export format | 接口出来再定 | not decided | ○ |
 | | `connection` | 连接别的软件 | Connection to another program | 接口出来再定 | not decided | ○ |
-| | `tutorial` | 教程 | Tutorial | 接口出来再定 | not decided | ○ |
+| | `tutorial` | 教程 | Tutorial | 文件 ▸ 新建 ▸ 从模板新建 | File ▸ New ▸ From Template | ● |
 
 ## 2 分类 / Categories
 
@@ -107,7 +106,9 @@
 
 ### 素材 / Footage
 
-这五种的分类以后再定。The categories of these five are not decided yet.
+| 种类 / Kind | 分类 / Categories |
+|---|---|
+| `video`、`picture`、`sound-effect`、`music`、`model` | `general` 通用 / General |
 
 ### AE 的东西 / For After Effects
 
@@ -132,7 +133,7 @@
 
 | 种类 / Kind | 分类 / Categories |
 |---|---|
-| `skin` | `dark` 深色 / Dark · `light` 浅色 / Light · `high-contrast` 高对比 / High contrast · `eye-care` 护眼 / Easy on the eyes · `color-blind` 色弱友好 / Color-blind friendly · `other-software` 像别的软件 / Like another program |
+| `skin` | `dark` 深色 / Dark · `light` 浅色 / Light · `high-contrast` 高对比 / High contrast · `eye-care` 护眼 / Easy on the eyes · `color-blind` 色弱友好 / Color-blind friendly · `other-software` 像别的软件 / Like another program · `motion` 响应动效 / Motion |
 | `workspace` | `animation` 动画 / Animation · `compositing` 合成 / Compositing · `color` 调色 / Color · `text` 文字 / Text · `small-screen` 小屏 / Small screen · `two-screens` 双屏 / Two screens |
 | `keymap` | `other-software` 像别的软件 / Like another program · `left-hand` 左手 / Left hand · `one-hand` 单手 / One hand · `teaching` 教学 / Teaching |
 | `language` | 每种语言一个，编号是语言代码，例如 `ja` / One for each language, its ID is the language code, for example `ja` |
@@ -149,6 +150,14 @@
 
 ## 3 清单里写什么 / What goes into the manifest
 
-BAE 0.2.11 的清单还不认这些分类。清单的 `[market]` 里仍然写[指南 2.5.1](market.md#25-分类) 的 11 个词。这张表里的分类填在表单里，由我们记下来。
+API 1.2 在 `[plugin]` 下写 `api = "1.2"` 和 `host = ">=0.2.18"`。在 `[market]` 的 `kind` 写主要种类编号，`category` 写对应分类编号。一个包可以列在最多四处。API 1.0 沿用[旧分类](market.md#25-分类)。
 
-The manifest of BAE 0.2.11 does not know these categories yet. In `[market]`, still use one of the 11 words of [rule 2.5.1](market.en.md#25-categories). Put the category of this table into the form. We enter it.
+- [BAE 扩展](market.md#8-bae-扩展)用 `[[panel]]`、`[[tool]]` 或 `[[viewer_guide]]`。[文件条目](data.md)用 `[[data]]`。Agent 技能用 `[[command]]` 的 `agent` 声明读写范围。
+- [素材和教程](market-footage.md)也用 `[[data]]`。素材可以拖到项目或合成里。教程从模板新建。
+- 独立的响应动效套件用 `skin/motion`，只切换动效，保留当前界面的配色。原有的颜色皮肤仍用 `[[skin]]`。
+
+For API 1.2, set `api = "1.2"` and `host = ">=0.2.18"` under `[plugin]`. Set `[market]` `kind` to the main kind ID and `category` to a category ID for that kind. A package may appear in up to four places. API 1.0 keeps the [original categories](market.en.md#25-categories).
+
+- [BAE extensions](market.en.md#8-bae-extensions) use `[[panel]]`, `[[tool]]` or `[[viewer_guide]]`. [Data packages](data.md) use `[[data]]`. Agent skills declare read or write access with `agent` in `[[command]]`.
+- [Footage and tutorials](market-footage.md) also use `[[data]]`. Drag footage into a project or composition. Open tutorials as templates.
+- A standalone `skin/motion` pack changes motion and keeps the current palette. Existing color skins still use `[[skin]]`.

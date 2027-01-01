@@ -4238,6 +4238,14 @@ fn item_ui(
                             )
                         }));
                     }
+                    let entries = bae_ui::data::installed();
+                    om.extend(entries.iter().filter_map(|e| {
+                        let p = e.payload.downcast_ref::<templates::Output>()?;
+                        Some((
+                            e.name.as_str(),
+                            p.settings().is_some_and(|(f, ..)| ui_format_available(f)),
+                        ))
+                    }));
                     let selected = templates::output_name(module, library);
                     let format = tr(format_label(module.format));
                     let output_label = match selected {

@@ -232,6 +232,7 @@ impl AgentSession {
             .map(|(step, cmd)| {
                 let mut params = step.params.clone();
                 if let (Some(loc), Json::Object(obj)) = (&location, &mut params)
+                    && cmd.agent_read_only().is_none()
                     && !obj.contains_key("project")
                     && crate::tools::takes_project(&cmd.info().params_schema)
                 {

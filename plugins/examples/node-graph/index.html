@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="graph.css">
+<section id="picture"></section>
+<div id="nodes">
+    <button id="input" data-label="input"></button><i></i>
+    <button id="gain" data-label="gain"></button><i></i>
+    <button id="invert" data-label="invert"></button><i></i>
+    <button id="output" data-label="output"></button>
+</div>
+<label><span data-label="gain"></span><input id="amount" type="range" min="0" max="2" step="0.01" value="1" disabled><output>1.00</output></label>
+<div id="actions"><button id="apply" disabled></button><button id="sample" data-label="sample" disabled></button><span id="swatch"></span></div>
+<p role="status"></p>
+<script src="graph.js"></script>

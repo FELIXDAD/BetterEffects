@@ -2576,7 +2576,7 @@ pub fn encode(doc: &Interchange, defs: &dyn EffectDefs) -> Result<Vec<u8>> {
     let effects = index.effect_definitions()?;
     let mut bytes = essential::define_effects(encode_index(doc, index)?, effects)?;
     super::queue::reconcile_render_queue(None, doc, &mut bytes)?;
-    super::verify::sound(bytes)
+    super::path_names::with_extensions(doc, super::verify::sound(bytes)?)
 }
 
 /// `original`, which was opened as `before`, with the changes since: `after`.
@@ -2644,6 +2644,7 @@ pub fn encode_edits(
     }
     let mut edited = essential::define_effects(edited, effects)?;
     super::queue::reconcile_render_queue(Some(original), after, &mut edited)?;
+    let edited = super::path_names::with_extensions(after, edited)?;
     // Not one made worse. (A file of an old AE may be without the records.)
     if super::verify::unsound(original)?.is_some() {
         return Ok(edited);
