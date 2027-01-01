@@ -883,6 +883,9 @@ impl bae_ui::DialogHost for MotionDialogs {
 
     fn ui(&self, ctx: &egui::Context, cx: &mut PanelContext<'_>) {
         if let Some(notices) = bae_aex::windows::notices() {
+            if notices.refresh {
+                bae_aex::effect::drawn::refresh();
+            }
             apply_swatches(cx, notices.palette);
             if !notices.columns.is_empty() {
                 let comps = bae_motion::query::comps(cx.stage);

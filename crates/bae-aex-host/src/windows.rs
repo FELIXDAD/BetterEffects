@@ -237,6 +237,8 @@ fn changed() {
 /// Host UI changes. Runners send only the part that changed.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
+    /// Redraw the open effect controls and picture overlays after rendering.
+    Refresh,
     /// Replace the lines in Info.
     Lines(Vec<String>),
     /// Continue the last line, including text from a preceding command.
@@ -252,6 +254,8 @@ pub enum Panel {
 /// Coalesce writes from different callbacks before a panel's next frame.
 #[derive(Default)]
 pub struct Notices {
+    /// One or more renderers requested a redraw.
+    pub refresh: bool,
     /// Replacement text, if any.
     pub lines: Option<Vec<String>>,
     /// Text following the previous message.
@@ -267,6 +271,7 @@ pub struct Notices {
 impl Notices {
     fn record(&mut self, update: Panel) {
         match update {
+            Panel::Refresh => self.refresh = true,
             Panel::Lines(lines) => {
                 self.lines = Some(lines);
                 self.suffix.clear();
@@ -316,6 +321,17 @@ pub fn notices() -> Option<Notices> {
     let mut pending = lock(&NOTICES);
     UNREAD.store(false, Ordering::Release);
     pending.take()
+}
+
+#[test]
+fn refresh_coalesces_without_clearing_an_info_message() {
+    let mut pending = Notices::default();
+    assert!(!pending.refresh);
+    pending.record(Panel::Refresh);
+    pending.record(Panel::Append("kept".into()));
+    pending.record(Panel::Refresh);
+    assert!(pending.refresh);
+    assert_eq!(pending.suffix, "kept");
 }
 
 #[test]
