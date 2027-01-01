@@ -31,6 +31,7 @@ pub mod crash;
 pub mod curl;
 pub mod dirs;
 pub mod disk;
+pub mod invitation;
 pub mod links;
 pub mod logging;
 pub mod memory;

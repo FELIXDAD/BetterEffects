@@ -215,9 +215,7 @@ pub struct HubTransport {
 
 impl std::fmt::Debug for HubTransport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HubTransport")
-            .field("peer", &self.ws.get_ref().stream.peer_addr().ok())
-            .finish()
+        f.debug_struct("HubTransport").finish_non_exhaustive()
     }
 }
 
@@ -418,7 +416,7 @@ impl HubTransport {
             .map_err(hub_err)?
             .collect();
         if addrs.is_empty() {
-            return Err(SyncError::Hub(format!("cannot resolve {host}")));
+            return Err(SyncError::Hub("cannot resolve hub".into()));
         }
         let stream = connect_any(&addrs, timeout).map_err(hub_err)?;
         stream.set_nodelay(true).map_err(hub_err)?;

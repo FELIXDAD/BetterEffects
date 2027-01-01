@@ -313,7 +313,7 @@ pub fn implement(
 }
 
 /// Options shared by every mode.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GlobalOptions {
     /// `--headless`: no window.
     pub headless: bool,
@@ -325,6 +325,16 @@ pub struct GlobalOptions {
     pub log: Option<String>,
     /// Project paths to open.
     pub open: Vec<PathBuf>,
+}
+
+impl fmt::Debug for GlobalOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GlobalOptions")
+            .field("headless", &self.headless)
+            .field("safe_mode", &self.safe_mode)
+            .field("open_count", &self.open.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the user asked for.
