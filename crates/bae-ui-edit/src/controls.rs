@@ -4,6 +4,8 @@
 //! has, and what a change of it does. Where things are was measured
 //! (`docs/reference/pr/interaction/effect-controls.md`).
 
+pub(crate) mod inspector;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -645,6 +647,10 @@ impl Panel for ControlsPanel {
         let session = &mut *guard;
         session.tick(cx.stage, cx.resources, ui.ctx());
         let whole = ui.available_rect_before_wrap();
+        if bae_ui::suite::leonardo::active(ui.ctx()) {
+            inspector::show(ui, cx, session, &mut self.eval, &mut self.lanes);
+            return;
+        }
         ui.painter().rect_filled(whole, 0.0, colors::PANEL);
         let (Some(clips), Some(t)) = (shown(session), session.timeline().cloned()) else {
             let text = match session.selected.is_empty() {

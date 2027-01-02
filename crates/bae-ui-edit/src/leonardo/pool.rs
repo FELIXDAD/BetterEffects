@@ -17,6 +17,25 @@ fn container(path: &PrimPath, stage: &Stage) -> bool {
                 && stage.prim(path).is_some_and(|p| p.attr("name").is_none())))
 }
 
+// A composition, photo or drawing may contain internal folders. They
+// belong to that document, never to the media bin tree.
+fn user_bin(path: &PrimPath, stage: &Stage) -> bool {
+    if container(path, stage) {
+        return false;
+    }
+    let mut parent = path.parent();
+    while let Some(p) = parent.filter(|p| !p.is_root()) {
+        if container(&p, stage) {
+            return true;
+        }
+        if !stage.prim(&p).is_some_and(|v| v.is_a(&PrimType::FOLDER)) {
+            return false;
+        }
+        parent = p.parent();
+    }
+    true
+}
+
 fn frame(ui: &Ui, path: &PrimPath, revision: u64) -> Option<egui::TextureId> {
     let (version, tex) = ui
         .ctx()
@@ -52,7 +71,7 @@ impl Panel for Pool {
             .show(&mut bins, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.;
                 for path in std::iter::once(None)
-                    .chain(folders.iter().filter(|p| !container(p, stage)).map(Some))
+                    .chain(folders.iter().filter(|p| user_bin(p, stage)).map(Some))
                 {
                     let name = path
                         .map_or_else(|| tr("Master bin").to_owned(), |p| crate::name_of(stage, p));

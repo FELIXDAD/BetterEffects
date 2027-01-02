@@ -32,6 +32,7 @@ enum Kind {
 
 pub fn register(app: &mut AppBuilder) {
     primaries::register();
+    crate::controls::inspector::register();
     app.register(
         "grade.pool",
         PanelKind::new("Media pool", |_| Box::<pool::Pool>::default()).edits_project(),
