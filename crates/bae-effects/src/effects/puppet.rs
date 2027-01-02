@@ -9,9 +9,9 @@
 //!
 //! A project from AE brings its meshes along ([`MESHES`]) and deforms as
 //! there for as long as the pins, Density and Expansion stay what they were
-//! made for. Otherwise the mesh covers where the layer is opaque (AE's
-//! auto-traced shapes): the first render without a traced outline reads the
-//! layer's alpha back once, asynchronously and at mesh precision
+//! made for. The first pin can also bind a mask directly. If neither was
+//! provided, the first render reads the effect input's alpha back once,
+//! asynchronously and at mesh precision
 //! ([`take_trace`]); the viewer stores it in Auto-traced Shapes
 //! (`puppet.set_mesh`, AE's Create Puppet Mesh), and from then on the mesh is
 //! built from it, the same in every render. Separate parts get separate
@@ -20,12 +20,12 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub use bae_anim::puppet::{Mask, grid, mesh_of, reach, traced};
-use bae_anim::puppet::{Rig, TRACE_CELLS, legacy_mesh_of_ae, made_for, rig_of_ae};
+use bae_anim::puppet::{Rig, TRACE_CELLS, has_geometry, legacy_mesh_of_ae, made_for, rig_of_ae};
 use bae_gpu::{BufferInit as _, wgpu};
 use bae_model::{EffectDef, PrimPath, Value};
 use bae_render::puppet::{self, Pin, PinKind};
@@ -199,6 +199,60 @@ pub fn take_trace(effect: &PrimPath) -> Option<Value> {
         Some(Trace::Ready { outlines, .. }) => Some(outlines),
         _ => None,
     }
+}
+
+// A failed store leaves no change in the stage journal. Keep its Taken
+// marker across draws, even when the viewer cannot edit the project.
+static TAKEN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Take an outline for the viewer and start watching for a new binding.
+pub fn take_trace_in(effect: &PrimPath, stage: &bae_model::Stage) -> Option<Value> {
+    let outline = take_trace(effect)?;
+    let _ = stage.changes_since(stage.revision());
+    TAKEN_AT.store(stage.revision(), Ordering::Relaxed);
+    Some(outline)
+}
+
+/// Called on the UI thread before scheduling a frame. A reset or undo can
+/// reuse the path and bounds before the renderer sees the stored outline.
+pub fn refresh_traces(stage: &bae_model::Stage) {
+    let previous = TAKEN_AT.load(Ordering::Relaxed);
+    if previous == 0 || previous == stage.revision() {
+        return;
+    }
+    refresh_taken(stage, previous);
+}
+
+#[cold]
+fn refresh_taken(stage: &bae_model::Stage, previous: u64) {
+    use bae_model::{Change, EventOrigin};
+    let mut next = 0;
+    TRACES.lock().unwrap().retain(|effect, trace| {
+        if !matches!(trace, Trace::Taken { .. }) {
+            return true;
+        }
+        let keep = stage.changes_since(previous).is_some_and(|mut events| {
+            !events.any(|event| {
+                if matches!(event.origin, EventOrigin::Undo | EventOrigin::Redo) {
+                    return event.touches(effect);
+                }
+                event.changes.iter().any(|change| match change {
+                    Change::AttrChanged { path, attr, .. } => {
+                        path == effect && attr == bae_anim::puppet::OUTLINE_ATTR
+                    }
+                    Change::PrimMoved { from, to } => {
+                        from.is_prefix_of(effect) || to.is_prefix_of(effect)
+                    }
+                    other => other.path().is_prefix_of(effect),
+                })
+            })
+        });
+        if keep {
+            next = stage.revision();
+        }
+        keep
+    });
+    TAKEN_AT.store(next, Ordering::Relaxed);
 }
 
 /// Rigs made lately, the last used one last: one takes milliseconds, and the
@@ -576,7 +630,8 @@ impl TargetEffect for Puppet {
         if roi.is_empty() {
             return Ok(input.clone());
         }
-        if outlined(Params::new(&self.def, p).value(OUTLINES)) {
+        let values = Params::new(&self.def, p);
+        if has_geometry(values.value(OUTLINES)) || has_geometry(values.value(MESHES)) {
             // Undone, it is traced anew.
             TRACES.lock().unwrap().remove(&p.effect.path);
         } else {
@@ -607,15 +662,6 @@ impl TargetEffect for Puppet {
         let pass = target.compute_pass();
         gpu::dispatch(pass, &pipeline, &group, &[offset], roi.size());
         Ok(out)
-    }
-}
-
-/// Whether a layer's outline is known.
-fn outlined(outlines: Option<&Value>) -> bool {
-    match outlines {
-        Some(Value::FloatList(f)) => !f.is_empty(),
-        Some(Value::Bytes(b)) => !b.is_empty(),
-        _ => false,
     }
 }
 

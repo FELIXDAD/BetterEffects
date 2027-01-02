@@ -5,6 +5,7 @@
 //! current time, as in AE (puppet pins animate from the start). One pin is
 //! one undo step.
 
+use bae_anim::puppet::{MESH_ATTR, OUTLINE_ATTR, has_geometry};
 use bae_model::{Command, CommandError, Op, PrimPath, PrimType, Time, Transaction, Value};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -28,18 +29,12 @@ pub fn finish_copy(stage: &bae_model::Stage, item: &mut crate::content::CopiedCo
     {
         return;
     }
-    let key = bae_model::effect::param_attr(6);
-    let old = attrs.get(&key);
-    if old.is_some_and(|a| match &a.value {
-        Some(Value::FloatList(v)) => !v.is_empty(),
-        Some(Value::Bytes(v)) => !v.is_empty(),
-        _ => false,
-    }) || !stage.has_prim(&item.path)
-    {
+    let old = attrs.get(OUTLINE_ATTR);
+    if has_geometry(old.and_then(|a| a.value.as_ref())) || !stage.has_prim(&item.path) {
         return;
     }
     let mut source = crate::util::composed_tree(stage, &item.path);
-    let Some((name, trace)) = source.spec.attrs.remove_entry(&key) else {
+    let Some((name, trace)) = source.spec.attrs.remove_entry(OUTLINE_ATTR) else {
         return;
     };
     if let Some(old) = old {
@@ -131,6 +126,7 @@ impl Command for AddPin {
             return Err(fail(format!("unknown pin type `{}`", p.pin_type)));
         }
         let effect = puppet_effect(tx, layer, p.expansion, p.density)?;
+        bind_mask(tx, layer, &effect, p.time, false)?;
         // The Advanced engine's Starch pins are Puppet Pins of that type.
         let starch = p.pin_type == "starch" && is_legacy(tx.stage(), &effect);
         // AE: "Puppet Pin 1", "Overlap 1" …, numbered per kind.
@@ -258,22 +254,115 @@ impl Command for SetMesh {
             return Err(fail("outlines must be a list of numbers"));
         }
         // Auto-traced Shapes (parameter 6).
-        set(tx, &p.effect, &bae_model::effect::param_attr(6), p.outlines)
+        set(tx, &p.effect, OUTLINE_ATTR, p.outlines)
     }
+}
+
+/// AE 26.2.1 binds a closed Add mask at pin time, before its feather and
+/// offset. For combined or inverted masks the renderer traces the actual
+/// input to Puppet, including any earlier effects.
+#[cold]
+fn mask_outline(stage: &bae_model::Stage, layer: &PrimPath, time: Time) -> Option<Value> {
+    use bae_anim::glam::DVec2;
+    use bae_anim::puppet::{Mask, TRACE_CELLS};
+    use bae_vector::kurbo::{Affine, Shape};
+
+    let masks = stage.children(&layer.child("masks").ok()?);
+    let [mask] = masks.as_slice() else {
+        return None;
+    };
+    let view = stage.prim(mask)?;
+    if crate::text_path::mask_mode(stage, mask) != "add"
+        || view.value("inverted").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    let in_comp = crate::effect::effects_in_comp_space(stage, layer);
+    let (frame, sampled);
+    let mut transform = None;
+    let shape = if in_comp || view.attr("path")?.expression.is_some() {
+        let comp = query::owning_comp(stage, layer)?;
+        let at = query::to_comp_time(stage, layer, time);
+        frame = bae_anim::evaluate_comp(stage, &comp, at).ok()?;
+        let source = frame.layer(layer)?;
+        if in_comp {
+            if source.switches.three_d {
+                // Perspective needs the renderer's camera projection.
+                return None;
+            }
+            let m = source.world_matrix;
+            transform = Some(Affine::new([
+                m.x_axis.x, m.x_axis.y, m.y_axis.x, m.y_axis.y, m.w_axis.x, m.w_axis.y,
+            ]));
+        }
+        &source.masks.iter().find(|m| &m.path == mask)?.shape
+    } else {
+        sampled = query::sample_attr(stage, mask, "path", time)?;
+        let Value::Bezier(shape) = &sampled else {
+            return None;
+        };
+        shape.as_ref()
+    };
+    if !shape.closed {
+        return None;
+    }
+    let mut path = bae_vector::path::to_bez_path(shape);
+    if let Some(transform) = transform {
+        path.apply_affine(transform);
+    }
+    let bounds = path.bounding_box();
+    let step = (bounds.width().max(bounds.height()) / TRACE_CELLS).max(1.0);
+    let points: Vec<_> = bae_vector::variable_stroke::closed_contour(&path, step * 0.25)
+        .map(|p| DVec2::new(p.x, p.y))
+        .collect();
+    if points.len() < 3 || !points.iter().all(|p| p.is_finite()) {
+        return None;
+    }
+    let mask = Mask::from_outline(&points);
+    mask.on.contains(&true).then(|| mask.to_value())
+}
+
+/// Save the outline in the same undo step as the first pin or an explicit
+/// reset. Never replace geometry that came with a project or a pasted effect.
+#[cold]
+pub(crate) fn bind_mask(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    effect: &PrimPath,
+    time: Time,
+    reset: bool,
+) -> Result<(), CommandError> {
+    // At reset only a pinned effect is rebound. In the Add Pin command
+    // this runs just before creating the first pin.
+    let has_pins = !pins_of(tx.stage(), effect).is_empty();
+    if has_pins != reset {
+        return Ok(());
+    }
+    if let Some(e) = tx.stage().prim(effect)
+        && (has_geometry(e.value(OUTLINE_ATTR)) || has_geometry(e.value(MESH_ATTR)))
+    {
+        return Ok(());
+    }
+    if let Some(outline) = mask_outline(tx.stage(), layer, time) {
+        set(tx, effect, OUTLINE_ATTR, outline)?;
+    }
+    Ok(())
 }
 
 /// Whether a Puppet effect's Puppet Engine is Legacy.
 pub fn is_legacy(stage: &bae_model::Stage, effect: &PrimPath) -> bool {
-    let attr = bae_model::effect::param_attr(1);
-    let engine = stage.prim(effect).and_then(|v| v.value(&attr).cloned());
-    engine.as_ref().and_then(Value::as_f64) == Some(1.0)
+    stage
+        .prim(effect)
+        .and_then(|v| v.value("param:0001").and_then(Value::as_f64))
+        == Some(1.0)
 }
 
 /// The layer's (first) Puppet effect.
 pub fn effect_on(stage: &bae_model::Stage, layer: &PrimPath) -> Option<PrimPath> {
     effects_of(stage, layer).into_iter().find(|e| {
-        let name = stage.prim(e).and_then(|v| v.value("match_name").cloned());
-        name.as_ref().and_then(Value::as_str) == Some(PUPPET)
+        stage
+            .prim(e)
+            .is_some_and(|v| v.value("match_name").and_then(Value::as_str) == Some(PUPPET))
     })
 }
 

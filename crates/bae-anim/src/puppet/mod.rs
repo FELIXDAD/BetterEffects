@@ -26,6 +26,20 @@ use glam::DVec2;
 
 use crate::EvaluatedPrim;
 
+/// The two saved Puppet parameters. Imported projects may contain either
+/// an AE mesh or its outline, so neither should be replaced on first use.
+pub const OUTLINE_ATTR: &str = "param:0006";
+pub const MESH_ATTR: &str = "param:0007";
+
+/// A traced outline, or geometry imported with the effect.
+pub fn has_geometry(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::FloatList(v)) => !v.is_empty(),
+        Some(Value::Bytes(v)) => !v.is_empty(),
+        _ => false,
+    }
+}
+
 /// AE's pin kinds (the Pin Type popup, plus Overlap pins).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PinKind {
