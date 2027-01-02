@@ -108,6 +108,7 @@ const ROW_H: f32 = 22.0;
 
 #[derive(Clone, Debug)]
 pub struct EffectManager {
+    name: fn(&str, Option<&EffectDef>) -> String,
     next: Disabled,
     search: String,
     error: String,
@@ -122,9 +123,13 @@ pub struct EffectManager {
 
 impl EffectManager {
     /// As it opens. `None`: nothing was installed ([`configure`]).
-    pub fn new(resources: &bae_app::Resources) -> Option<Self> {
+    pub fn new(
+        resources: &bae_app::Resources,
+        name: fn(&str, Option<&EffectDef>) -> String,
+    ) -> Option<Self> {
         let installed = resources.get::<Installed>()?;
         Some(EffectManager {
+            name,
             next: installed.next_start.lock().unwrap().clone(),
             search: String::new(),
             error: String::new(),
@@ -146,7 +151,7 @@ impl EffectManager {
                 let def = &row.def;
                 query.is_empty()
                     || [
-                        super::effect_name(&def.match_name, Some(def)).as_str(),
+                        (self.name)(&def.match_name, Some(def)).as_str(),
                         &def.name,
                         &def.match_name,
                     ]
@@ -156,7 +161,7 @@ impl EffectManager {
             .collect();
         let text = |row: &InstalledEffect, column: usize| -> String {
             match column {
-                1 => super::effect_name(&row.def.match_name, Some(&row.def)),
+                1 => (self.name)(&row.def.match_name, Some(&row.def)),
                 2 => super::category_title(super::listed_category(&row.def.category)).to_owned(),
                 3 => version(row).to_owned(),
                 6 => path(row),
@@ -361,7 +366,7 @@ impl EffectManager {
                 continue;
             }
             let text = match n {
-                1 => super::effect_name(&row.def.match_name, Some(&row.def)),
+                1 => (self.name)(&row.def.match_name, Some(&row.def)),
                 2 => super::category_title(super::listed_category(&row.def.category)).to_owned(),
                 3 => version(row).to_owned(),
                 6 => path(row),
@@ -460,7 +465,7 @@ mod tests {
         app.insert_resource(bae_platform::AppDirs::under_root(dir.path()));
         configure(&mut app, HashMap::new());
         let installed = app.resource::<Installed>().unwrap();
-        let mut m = EffectManager::new(app.resources()).unwrap();
+        let mut m = EffectManager::new(app.resources(), crate::effects::effect_name).unwrap();
         assert!(
             m.shown(installed).is_empty(),
             "built-ins are not third-party"
