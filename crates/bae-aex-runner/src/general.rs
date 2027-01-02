@@ -253,10 +253,8 @@ pub(crate) fn request_refresh() -> bool {
 }
 
 pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
-    serde_json::to_value(update)
-        .ok()
-        .and_then(|data| app(Op::Command, "app/panel", data))
-        .is_some()
+    let (path, data) = update.command();
+    app(Op::Command, path, data).is_some()
 }
 
 pub(crate) fn swatch(index: usize) -> Option<[f64; 4]> {
@@ -271,10 +269,8 @@ pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
 }
 
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
-    serde_json::to_value(op)
-        .ok()
-        .and_then(|data| app(Op::Command, "app/progress", data))
-        .is_some_and(|value| value == Value::Bool(true))
+    let (path, data) = op.command();
+    app(Op::Command, path, data).is_some_and(|value| value == Value::Bool(true))
 }
 
 /// Every effect BAE has: match name, name and category, and whether it is its own.

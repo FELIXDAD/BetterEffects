@@ -3056,7 +3056,7 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
-        let tick = question.path == "app/progress" && question.data.get("Tick").is_some();
+        let tick = question.path == "app/progress/tick";
         let provider = question.path == "registry/provider";
         if provider || question.path == "registry/offered" {
             self.starting = None;
