@@ -2059,3 +2059,38 @@ fn find_files_fills_only_an_unambiguous_gap_without_editing_the_sequence() {
     let report = scan(&fx.source(), &options).unwrap();
     assert_eq!(report.stats.missing, 1);
 }
+
+#[test]
+fn extension_file_links_follow_collect_unpack_and_repack() {
+    let mut fx = Fixture::empty();
+    let cache = fx.root.join("generated/fill.cache");
+    write(&cache, b"generated");
+    fx.project.manifest.extra.insert(
+        "extension".into(),
+        json!({"frames":[{"cache":bae_model::asset::to_slash(&cache)}]}),
+    );
+    let out = fx.root.join("fill.baez");
+    pack(&fx.source(), &out, &Default::default(), Default::default()).unwrap();
+    let collected = fx.root.join("copy/collected.bae");
+    collect_files(&fx.source(), &collected, &Default::default()).unwrap();
+    fs::remove_file(cache).unwrap();
+    let moved = fx.root.join("expanded/film.bae");
+    unpack(&out, &moved).unwrap();
+    for doc in [collected, moved] {
+        let project = Project::open(&doc).unwrap();
+        let cache = project.manifest.extra["extension"]["frames"][0]["cache"]
+            .as_str()
+            .unwrap();
+        assert_eq!(cache, "../assets/fill.cache");
+        let archive = doc.with_extension("baez");
+        pack(
+            &PackSource::project(&project),
+            &archive,
+            &Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let pkg = PackageReader::open(archive).unwrap();
+        assert_eq!(pkg.read_entry("assets/fill.cache").unwrap(), b"generated");
+    }
+}
