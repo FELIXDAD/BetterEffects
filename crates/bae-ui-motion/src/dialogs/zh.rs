@@ -251,6 +251,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Starting #:", "开始 #:"),
     ("Use Comp Frame Number", "使用合成帧编号"),
     ("Format Options...", "格式选项..."),
+    (
+        "The plug-in stopped before returning its options.",
+        "插件已停止，原来的选项已保留。",
+    ),
     ("VBR, Target {rate} Mbps", "VBR，目标 {rate} Mbps"),
     ("CBR, Target {rate} Mbps", "CBR，目标 {rate} Mbps"),
     (

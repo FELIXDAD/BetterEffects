@@ -226,6 +226,57 @@ fn draw_size(
     Ok(drawn.to_vec())
 }
 
+#[test]
+fn legacy_and_render_item_suites_borrow_the_same_480_stereo_samples() {
+    use bae_aex_host::ipc::{CompInfo, Pcm, Sound, SoundAsk};
+    let temp = tempfile::tempdir().unwrap();
+    install::install_as(temp.path(), "item_audio", "Audio", "BAE Item Audio");
+    let file = temp.path().join(if cfg!(windows) {
+        "Audio.aex"
+    } else {
+        "Audio.plugin"
+    });
+    let mut runner = Runner::start_for(Path::new(RUNNER), &file).unwrap();
+    runner.load(&file, 0).unwrap();
+    let mut context = FrameContext {
+        comp: Some(CompInfo {
+            id: 21,
+            width: 16,
+            height: 4,
+            frame_rate: [30, 1],
+            pixel_aspect: 1.,
+            duration: 1.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = [255, 0, 0, 0].repeat(16 * 4);
+    let render = |runner: &mut Runner, ctx: &FrameContext| draw_in(runner, &input, &[], &[], ctx);
+    let Err(RunnerError::NeedsSounds(asks)) = render(&mut runner, &context) else {
+        panic!("no item audio request")
+    };
+    let ask = SoundAsk {
+        param: SoundAsk::COMP,
+        item: None,
+        start: 0,
+        duration: 480,
+        scale: 48000,
+        rate: 48000,
+    };
+    assert_eq!(asks, [ask]);
+    context.sounds.push(Sound {
+        ask,
+        samples: 480,
+        // AE 26.2.1, two alternating stereo frames at 48 kHz.
+        pcm: Pcm([0.25, 0.125, 0.25, -0.125].repeat(240)),
+    });
+    assert_eq!(
+        render(&mut runner, &context).unwrap(),
+        [255, 32, 16, 0].repeat(16 * 4)
+    );
+    assert!(runner.take_unheard().is_empty());
+}
+
 /// A plug-in polling abort can stop a stale preview without losing its process.
 /// The next frame reuses the same mapping with a fresh cancellation state.
 #[test]
@@ -645,4 +696,76 @@ fn separate_plugins_see_the_same_live_toolbar_and_four_panel_colors() {
     assert_ne!(a.pid(), b.pid());
     b.stay(&plugin, 0).unwrap();
     assert!(windows::notices().is_none());
+}
+
+#[test]
+fn the_footage_suite_reports_the_layers_own_depth_fields_and_quality() {
+    use bae_aex_host::ipc::{Footage, LayerFacts, SourceItem};
+    use bae_model::asset::PictureInterpretation;
+    let folder = tempfile::tempdir().unwrap();
+    install::install_as(folder.path(), "footage_fields", "Fields", "BAE Fields");
+    let file = folder.path().join(if cfg!(windows) {
+        "Fields.aex"
+    } else {
+        "Fields.plugin"
+    });
+    let mut runner = Runner::start_for(Path::new(RUNNER), &file).unwrap();
+    runner.load(&file, 0).unwrap();
+    for (depth, lower_first, high_quality, fields) in [
+        (24, Some(true), true, 2),
+        (32, Some(false), false, 1),
+        (0, None, false, 0),
+    ] {
+        let source = SourceItem {
+            id: 155,
+            kind: "footage".into(),
+            has_video: true,
+            pixel_aspect: 1.,
+            size: [16, 4],
+            duration: 1.,
+            footage: Some(Footage {
+                picture: PictureInterpretation {
+                    depth,
+                    lower_first,
+                    high_quality,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let layer = CompLayer {
+            id: 1,
+            start: 0.0,
+            in_point: 0.0,
+            out_point: 1.0,
+            stretch: 1.0,
+            adjustment: false,
+            three_d: false,
+            kind: LayerKind::Av,
+            to_world: None,
+            effects: Vec::new(),
+            streams: Vec::new(),
+            facts: Some(LayerFacts {
+                source: Some(source),
+                ..Default::default()
+            }),
+            tree: None,
+            definitions: Vec::new(),
+            text_outlines: Vec::new(),
+            nested: None,
+            keys: None,
+        };
+        let frame = draw_in(
+            &mut runner,
+            &[0; 256],
+            &[],
+            &[layer],
+            &FrameContext::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            frame,
+            [255, depth as u8, fields, high_quality.into()].repeat(64)
+        );
+    }
 }

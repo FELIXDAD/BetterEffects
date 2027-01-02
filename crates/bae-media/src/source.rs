@@ -72,6 +72,9 @@ pub enum MediaError {
     /// The external file reader supplied a localized recovery action.
     #[error("{0}")]
     Reader(String),
+    /// Localized file writer failure, including the failing stage.
+    #[error("{0}")]
+    Writer(String),
     /// The file is recognized but broken or uses an unsupported variant.
     #[error("cannot decode {path}: {message}")]
     Decode {
@@ -205,6 +208,16 @@ impl MediaError {
 pub trait MediaSource: Send {
     /// Metadata, available immediately after opening.
     fn info(&self) -> &MediaInfo;
+
+    /// A reader that converts a non-RGB source names its native space here.
+    fn source_color_description(&self) -> Option<&str> {
+        None
+    }
+
+    /// Preferred rate reported by a still reader for an image sequence only.
+    fn native_sequence_rate(&self) -> Option<FrameRate> {
+        None
+    }
 
     /// Opening for metadata alone already holds a live decoder. Include it
     /// in the library's idle and memory limits before the first frame.
@@ -366,6 +379,29 @@ pub trait MediaFormat: Send + Sync {
     /// `true` for single-image formats that can form image sequences.
     fn is_image(&self) -> bool;
 
+    /// An import descriptor can select a source file for the existing decoder
+    /// registry. The selected file is opened directly, without following a
+    /// chain of further descriptors.
+    fn import_path(
+        &self,
+        _path: &Path,
+        _options: &OpenOptions,
+    ) -> Result<Option<PathBuf>, MediaError> {
+        Ok(None)
+    }
+
+    /// Classic Finder metadata, considered only after signature and suffix lookup.
+    #[cfg(target_os = "macos")]
+    fn legacy_kind(&self, _path: &Path) -> bool {
+        false
+    }
+
+    /// Optional per-sequence reader. Its lifetime spans all member opens,
+    /// allowing out-of-process formats to reuse their decoder process.
+    fn sequence_reader(&self) -> Option<Arc<dyn MediaFormat>> {
+        None
+    }
+
     /// Whether this format takes `path` once [`Self::sniff`] or the extension
     /// matched: for containers whose codec only the file's tables tell
     /// (QuickTime Animation movies). Formats that decline leave the file to
@@ -417,6 +453,7 @@ pub struct MediaFormats {
     installed: bool,
 }
 
+static AUXILIARY: OnceLock<Vec<String>> = OnceLock::new();
 static INSTALLED: OnceLock<Vec<Arc<dyn MediaFormat>>> = OnceLock::new();
 
 /// Called only after the native, system and optional audio readers declined.
@@ -468,6 +505,26 @@ impl MediaFormats {
         let mut formats = Self::from_formats(crate::builtin_formats());
         formats.installed = true;
         formats
+    }
+
+    /// File-picker omissions only. Explicit paths (including old projects)
+    /// and readers opening their own companion files are unaffected.
+    pub fn install_auxiliary(mut suffixes: Vec<String>) {
+        if !suffixes.is_empty() {
+            suffixes.sort_unstable();
+            suffixes.dedup();
+            let _ = AUXILIARY.set(suffixes);
+        }
+    }
+
+    /// Extensions reserved for sidecars by a file module.
+    pub fn auxiliary_extensions(&self) -> &[String] {
+        if self.installed
+            && let Some(suffixes) = AUXILIARY.get()
+        {
+            return suffixes;
+        }
+        &[]
     }
 
     /// Publish the results of the application's startup scan once. These
@@ -540,8 +597,16 @@ impl MediaFormats {
             .and_then(|ext| ext.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        self.iter()
-            .find(|format| format.extensions().contains(&ext.as_str()) && format.accepts(path))
+        let matched = self
+            .iter()
+            .find(|format| format.extensions().contains(&ext.as_str()) && format.accepts(path));
+        #[cfg(target_os = "macos")]
+        let matched = matched.or_else(|| {
+            self.installed()
+                .iter()
+                .find(|format| format.legacy_kind(path))
+        });
+        matched
             .cloned()
             .ok_or_else(|| MediaError::UnsupportedFormat(path.display().to_string()))
     }
@@ -552,7 +617,7 @@ impl MediaFormats {
         path: &Path,
         options: &OpenOptions,
     ) -> Result<Box<dyn MediaSource>, MediaError> {
-        self.open_using(path, options, |format| format.open(path))
+        self.open_using(path, options, |format, source| format.open(source))
             .map(|(source, _)| source)
     }
 
@@ -561,14 +626,16 @@ impl MediaFormats {
         path: &Path,
         options: &OpenOptions,
     ) -> Result<OpenedSource, MediaError> {
-        self.open_using(path, options, |format| format.open_for_library(path))
+        self.open_using(path, options, |format, source| {
+            format.open_for_library(source)
+        })
     }
 
     fn open_using(
         &self,
         path: &Path,
         options: &OpenOptions,
-        open: impl FnOnce(&dyn MediaFormat) -> Result<Box<dyn MediaSource>, MediaError>,
+        open: impl FnOnce(&dyn MediaFormat, &Path) -> Result<Box<dyn MediaSource>, MediaError>,
     ) -> Result<OpenedSource, MediaError> {
         if let Some(layer) = options.psd_layer {
             return crate::psd::open(path, Some(layer)).map(|source| (source, None));
@@ -579,7 +646,12 @@ impl MediaFormats {
         {
             return Err(MediaError::UnsupportedRaw("Blackmagic RAW (BRAW)"));
         }
-        let format = self.find(path)?;
+        let mut format = self.find(path)?;
+        let selected = format.import_path(path, options)?;
+        if let Some(target) = &selected {
+            format = self.find(target)?;
+        }
+        let path = selected.as_deref().unwrap_or(path);
         if format.is_image() {
             let sequence = match options.sequence {
                 SequenceMode::Alphabetical => Some(sequence::alphabetical_sequence(path)?),
@@ -595,7 +667,7 @@ impl MediaFormats {
                 return Ok((Box::new(source.clone()), Some(source)));
             }
         }
-        let result = open(format.as_ref());
+        let result = open(format.as_ref(), path);
         if result.is_err()
             && path
                 .extension()

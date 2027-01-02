@@ -69,5 +69,7 @@ tempfile.workspace = true
 flate2.workspace = true
 
 [dev-dependencies]
+# Exercise a real isolated queue listener with the UI render worker.
+bae-aex-host.workspace = true
 egui-wgpu.workspace = true
 bae-vector = { workspace = true, features = ["render"] }

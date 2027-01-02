@@ -1659,8 +1659,13 @@ mod tests {
                 id: 731,
                 ..Default::default()
             });
+            let rendered = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let count = rendered.clone();
             call.dialog = Some(Box::new(Session::new(Asks {
-                frames: Box::new(|at, _, _| Some(([1, 1], vec![255, at.time as u8, 0, 0]))),
+                frames: Box::new(move |at, _, _| {
+                    count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    Some(([1, 1], vec![255, at.time as u8, 0, 0]))
+                }),
                 ..Asks::none()
             })));
             let ro = pictures::options_suite(ae::kAEGPRenderOptionsSuiteVersion4 as i32).unwrap();
@@ -1699,6 +1704,7 @@ mod tests {
                     pixel
                 };
                 assert_eq!(ask(1, 9), None);
+                assert_eq!(ask(1, 9), None);
                 assert_eq!(ask(1, 13), None);
                 assert_eq!(ask(2, 8), None);
                 assert!(!draw.redraw());
@@ -1706,6 +1712,8 @@ mod tests {
                 assert!(draw.redraw());
                 assert_eq!(ask(1, 13), Some(13));
                 assert_eq!(ask(1, 9), Some(9));
+                assert_eq!(ask(1, 9), Some(9));
+                assert_eq!(rendered.load(std::sync::atomic::Ordering::Relaxed), 3);
                 // No second request for purpose 2: the host must release it.
             }
         });

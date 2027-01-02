@@ -150,6 +150,7 @@ impl Trial {
             chinese: false,
             kept,
             rests,
+            services: false,
         });
     }
 

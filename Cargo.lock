@@ -1451,6 +1451,7 @@ version = "0.2.19"
 dependencies = [
  "arboard",
  "bae-aex",
+ "bae-aex-host",
  "bae-anim",
  "bae-app",
  "bae-catalog",

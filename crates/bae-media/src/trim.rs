@@ -377,6 +377,7 @@ fn sequence_info(path: &Path, sequence: &crate::ImageSequence, rate: FrameRate) 
         kind: MediaKind::ImageSequence,
         format: String::new(),
         video: Some(crate::VideoInfo {
+            source_picture: None,
             width: 0,
             height: 0,
             pixel_aspect: crate::PixelAspect::SQUARE,

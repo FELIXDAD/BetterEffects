@@ -18,6 +18,7 @@ mod sound;
 pub mod startup;
 pub mod stay;
 mod tree;
+mod writer;
 
 pub use bae_aex_host::windows;
 

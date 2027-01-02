@@ -37,6 +37,9 @@ pub struct Now {
     /// BAE is in a window of the system's, one for files say: it has no idle time then.
     #[serde(default)]
     pub rests: bool,
+    /// Only wake subscriptions, without replacing the latest project snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub services: bool,
 }
 
 /// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).
@@ -74,6 +77,9 @@ pub struct MenuCommand {
 /// File formats in registration order. No addresses from the registering process.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFormat {
+    /// This module was negotiated in a file-only runner limited to Register 6.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub register6: bool,
     /// Zero-based index among the modules kept from this plug-in.
     #[serde(default)]
     pub index: usize,
@@ -83,10 +89,41 @@ pub struct FileFormat {
     pub name: String,
     /// Lowercase input suffixes without a dot.
     pub extensions: Vec<String>,
+    /// Classic Mac file type / creator pairs, independent of suffixes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<[i32; 2]>,
+    /// File Import Manager callbacks: bit 0 footage, bit 1 composition.
+    #[serde(default)]
+    pub import_modes: u8,
+    /// Companion suffix, classic file type and creator registered by the module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auxiliary: Vec<(String, i32, i32)>,
     /// The output suffix, if any.
     pub creates: Option<String>,
+    /// An installed file writer with the callbacks for a sequence of frames.
+    /// Older caches only know the suffix and cannot authorize a movie export.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie: Option<MovieOutput>,
+    /// An input without its own timeline, eligible for numbered sequences.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub still_input: bool,
     /// The two words of module capabilities, preserved separately.
     pub flags: [u32; 2],
+}
+
+/// Plain registration data. The function pointers stay in the runner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovieOutput {
+    /// Width and height limits as declared by the module.
+    pub max_size: [i32; 2],
+    /// The module registered a format-options callback.
+    pub dialog: bool,
+    /// The live depth mask can change with the codec and is never cached.
+    #[serde(default)]
+    pub depths: bool,
+    /// The module advertises audio and accepts chunks of interleaved samples.
+    #[serde(default)]
+    pub audio: bool,
 }
 
 /// What a general plug-in asked for when it was started.
@@ -99,6 +136,9 @@ pub struct Stays {
     pub idle: bool,
     /// Its commands in the menus.
     pub commands: Vec<MenuCommand>,
+    /// The primary plug-in tried a newer, incompatible IO registration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry_io: bool,
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,

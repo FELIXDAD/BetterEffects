@@ -135,6 +135,47 @@ fn fit([w, h]: [u32; 2], room: [u32; 2]) -> [u32; 2] {
     [w, h].map(|side| (side * scale).round().max(1.0) as u32)
 }
 
+/// A small opaque preview of an encoder surface over black. Sample the
+/// mapped rows before the encoder takes them, without copying the full frame.
+pub fn from_rows(
+    size: [u32; 2],
+    format: crate::PixelFormat,
+    alpha: crate::AlphaMode,
+    stride: usize,
+    rows: &[u8],
+    room: [u32; 2],
+) -> Option<Small> {
+    let [width, height] = size;
+    let bytes = format.bytes_per_pixel() as usize;
+    if size.contains(&0)
+        || room.contains(&0)
+        || stride < (width as usize).checked_mul(bytes)?
+        || stride.checked_mul(height as usize)? > rows.len()
+    {
+        return None;
+    }
+    let [w, h] = fit(size, room);
+    let at = |i: u32, n: u32, total: u32| {
+        (((2 * u64::from(i) + 1) * u64::from(total)) / (2 * u64::from(n))) as usize
+    };
+    let mut rgba = Vec::with_capacity((w as usize).checked_mul(h as usize)?.checked_mul(4)?);
+    for y in 0..h {
+        let row = at(y, h, height) * stride;
+        for x in 0..w {
+            let from = row + at(x, w, width) * bytes;
+            let [r, g, b, a] = format.decode_pixel(&rows[from..from + bytes]);
+            let factor = if alpha == crate::AlphaMode::Straight {
+                a.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            rgba.extend([r, g, b].map(|v| (v * factor * 255.0).round() as u8));
+            rgba.push(255);
+        }
+    }
+    Some(Small { size: [w, h], rgba })
+}
+
 /// `frame` (its alpha straight, or there is none) inside `room`, `color` applied to its pixels.
 /// Of each part of it a few pixels are looked at.
 pub fn shrink(frame: &CpuFrame, room: [u32; 2], color: impl Fn([f32; 3]) -> [f32; 3]) -> Small {
@@ -716,6 +757,50 @@ mod system {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn padded_monitor_rows_keep_color_alpha_and_aspect() {
+        use crate::{AlphaMode, PixelFormat};
+        let row = [64, 0, 254, 128, 64, 0, 254, 128, 42, 42, 42, 42];
+        let sample = super::from_rows(
+            [2, 1],
+            PixelFormat::Bgra8,
+            AlphaMode::Straight,
+            12,
+            &row,
+            [20, 10],
+        )
+        .unwrap();
+        assert_eq!(sample.size, [2, 1]);
+        assert_eq!(sample.rgba, [127, 0, 32, 255, 127, 0, 32, 255]);
+        let jpeg = sample.packed().unwrap();
+        assert!(jpeg.starts_with(&[255, 216]) && jpeg.ends_with(&[255, 217]));
+        let decoded = super::Small::unpack(jpeg, 2).unwrap();
+        assert_eq!(decoded.size, [2, 1]);
+        assert!(decoded.rgba[0].abs_diff(127) < 6);
+        assert!(
+            super::from_rows(
+                [2, 1],
+                PixelFormat::Rgba8,
+                AlphaMode::Opaque,
+                7,
+                &row,
+                [1, 1]
+            )
+            .is_none()
+        );
+        let floats = [0.1f32, 0.6, 1.5, 1.0].map(f32::to_ne_bytes).concat();
+        let sample = super::from_rows(
+            [1, 1],
+            PixelFormat::Rgba32Float,
+            AlphaMode::Opaque,
+            16,
+            &floats,
+            [90, 90],
+        )
+        .unwrap();
+        assert_eq!(sample.rgba, [26, 153, 255, 255]);
+    }
+
     use super::*;
 
     const ROOM: [u32; 2] = [48, 32];

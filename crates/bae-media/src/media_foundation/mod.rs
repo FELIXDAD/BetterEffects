@@ -408,6 +408,7 @@ impl Source {
                     == Some(eAVEncH265VProfile_Main_420_10.0 as u32)
                     || matches!(hevc, Some((_, 10))));
             let video = VideoInfo {
+                source_picture: None,
                 width,
                 height,
                 frame_rate: Some(rate),

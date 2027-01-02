@@ -187,10 +187,21 @@ pub(super) fn ask(
         }
         if batch.redraw {
             let at = batch.requests.iter().position(same)?;
-            let mut answer = batch.requests.swap_remove(at);
+            let answer = &mut batch.requests[at];
             if let Some(cache) = &mut batch.cache {
-                cache.keep(&answer);
+                cache.keep(answer);
             }
+            // The same purpose may be checked out twice during this DRAW,
+            // even without a persistent editor cache. Hand out independent
+            // receipts without rendering again after the first checkin.
+            let mut unlimited = usize::MAX;
+            // SAFETY: this batch owns the completed frame until DRAW ends.
+            if let Some(copy) = unsafe { render::Receipt::share(answer.receipt, &mut unlimited) } {
+                *out = copy;
+                return Some(answer.error);
+            }
+            // A bounds-only receipt has no shareable world.
+            let mut answer = batch.requests.swap_remove(at);
             *out = std::mem::replace(&mut answer.receipt, null_mut());
             return Some(answer.error);
         }
@@ -279,6 +290,7 @@ fn the_first_checkout_starts_one_job_before_the_control_returns() {
         assert_eq!(phase.get(), 1);
         finish(context);
         assert!(scoped.redraw());
+        checkout();
         checkout();
         assert_eq!(phase.get(), 2);
     });

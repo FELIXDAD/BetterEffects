@@ -602,6 +602,9 @@ impl FrameContext {
 /// A stretch of a layer's sound that a plug-in asks for (PF_CHECKOUT_LAYER_AUDIO).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SoundAsk {
+    /// An explicitly selected project item. None is the enclosing comp or a layer parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u32>,
     /// The layer parameter (0: the effect's own layer).
     pub param: u32,
     /// From when, in the effect's layer's time: `start` / `scale` seconds.
@@ -615,6 +618,9 @@ pub struct SoundAsk {
 }
 
 impl SoundAsk {
+    /// AEGP asks for the enclosing item's mix. No layer parameter has this index.
+    pub const COMP: u32 = u32::MAX;
+
     /// How many samples that is (AE cuts a part of one).
     pub fn samples(&self) -> i64 {
         let all = self.duration.max(0) as u128 * u128::from(self.rate);
@@ -628,7 +634,7 @@ pub struct Sound {
     /// What was asked for.
     pub ask: SoundAsk,
     /// How many samples there are: what was asked for by the layer's stretch, below 0
-    /// for one that is played backwards.
+    /// for one that is played backwards, or for an unavailable item handle.
     pub samples: i64,
     /// Left, right, left, right …; silence follows when there are fewer.
     pub pcm: Pcm,
@@ -1179,6 +1185,9 @@ pub struct SourceItem {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Footage {
+    /// Source bit depth, field order and the user's field separation settings.
+    #[serde(skip_serializing_if = "bae_model::asset::PictureInterpretation::is_empty")]
+    pub picture: bae_model::asset::PictureInterpretation,
     /// Its file; empty: a solid or a placeholder.
     pub file: String,
     /// A solid's colour.
@@ -1656,6 +1665,20 @@ pub struct FileAlpha {
     pub kind: u8,
 }
 
+/// Color interpretation delivered once, never with a frame request.
+#[derive(Default, Debug, Serialize, Deserialize)]
+pub struct FileColor {
+    /// Output RGB profile (assigned first, otherwise embedded).
+    #[serde(with = "bae_model::base64_bytes")]
+    pub icc: Vec<u8>,
+    /// Non-RGB native space named by the reader.
+    pub description: Option<String>,
+    /// Source H.273 primaries, transfer, matrix and full-range flag.
+    pub codes: Option<[u8; 4]>,
+    /// Code precision, color model and colorimetry as declared by the reader.
+    pub model: Option<[i32; 3]>,
+}
+
 /// Metadata returned by an AEIO file reader. Keep the original time bases.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileInfo {
@@ -1669,6 +1692,21 @@ pub struct FileInfo {
     pub duration: (i32, u32),
     /// Absent until the reader supplies an alpha label.
     pub alpha: Option<FileAlpha>,
+    /// Independent still sequence rate in 16.16, zero to use import preferences.
+    #[serde(default)]
+    pub sequence_fps: i32,
+    /// Native timecode offset; zero at source is distinct from no timecode.
+    #[serde(default)]
+    pub native_start: Option<(i32, u32)>,
+    /// Timecode numbering mode, if declared.
+    #[serde(default)]
+    pub drop_frame: Option<bool>,
+    /// Horizontal pixel aspect, when explicitly supplied.
+    #[serde(default)]
+    pub aspect: Option<[u32; 2]>,
+    /// Field type and order declared by the reader.
+    #[serde(default)]
+    pub fields: Option<[u32; 2]>,
     /// A signed 16-bit, 48 kHz stereo track with a sound callback.
     pub stereo_pcm: bool,
 }
@@ -1677,13 +1715,31 @@ impl FileInfo {
     /// Full-size 8-bit ARGB output, including row padding. The dimensions
     /// come from another process. Check them before creating a mapping.
     pub fn argb_bytes(self) -> Option<usize> {
-        let [w, h] = self.size;
-        if w <= 0 || h <= 0 {
-            return None;
-        }
-        let stride = i32::try_from(Depth::Eight.row_bytes(w as u32)).ok()?;
-        Some(stride.checked_mul(h)? as usize)
+        file_argb_bytes(self.size)
     }
+}
+
+impl crate::stay::MovieOutput {
+    /// Validate the requested frame before opening the file or allocating
+    /// its shared world. Only positive advertised maxima provide a bound.
+    pub fn argb_bytes(self, size: [u32; 2]) -> Option<usize> {
+        let [w, h] = size;
+        let size = [i32::try_from(w).ok()?, i32::try_from(h).ok()?];
+        for (requested, max) in size.into_iter().zip(self.max_size) {
+            if max > 0 && requested > max {
+                return None;
+            }
+        }
+        file_argb_bytes(size)
+    }
+}
+
+fn file_argb_bytes([w, h]: [i32; 2]) -> Option<usize> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let stride = i32::try_from(Depth::Eight.row_bytes(w as u32)).ok()?;
+    Some(stride.checked_mul(h)? as usize)
 }
 
 /// A movie frame. AE requests source time and duration on different clocks.
@@ -1698,34 +1754,40 @@ pub struct FileTime {
 /// Stereo pairs per transfer, matching a conformer's read window.
 pub const FILE_SOUND_BLOCK: u32 = 32768;
 
-/// One media read into the shared area. Only the request crosses the pipe.
+/// A single block in the same mapping, reused for the entire stream.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum FileRead {
     /// Dimensions expected by the consumer and the frame's two clocks.
     Picture([i32; 2], FileTime),
     /// Absolute starting sample and number of stereo pairs to return.
     Sound(u32, u32),
+    /// Consume an ARGB image or a block of interleaved audio.
+    Write(Option<u32>),
 }
+
+mod files;
+pub use files::*;
 
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     /// Start a general plug-in in a dedicated file I/O process.
-    FileFormats(PathBuf),
+    FileFormats(PathBuf, bool),
     /// Ask one registered reader whether it can open this file.
     VerifyFile(usize, i32, PathBuf),
-    /// Keep a file open in the registered reader.
-    OpenFile(usize, i32, PathBuf),
-    /// Read into the same shared mapping as effect renders.
+    /// Open a registered file module in its own process.
+    /// A path opens an input. Otherwise read the one-shot io/file setup.
+    OpenFile(usize, i32, Option<PathBuf>),
+    /// Transfer through the same shared mapping as effect renders.
     ReadFile {
-        /// Live input in this runner.
+        /// Live input in this runner, or zero for its dedicated writer.
         id: usize,
         /// Frame or sound window.
         read: FileRead,
         /// Present only on the first use of a mapping.
         shm: Option<ShmSpec>,
     },
-    /// Dispose of one of this process's inputs.
+    /// Close an input, or finish and flush the active writer (ID zero).
     CloseFile(usize),
     /// Every effect of a plug-in file (a scan: each is set up, then let go).
     Describe {
@@ -1863,14 +1925,16 @@ pub enum ItemView {
 }
 
 /// The runner's answer.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub enum Reply {
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
-    /// The process-local input number and its description, never any pointers.
-    OpenedFile(usize, FileInfo),
+    /// An opened file. No process-local pointers cross this boundary.
+    OpenedFile(usize, Box<(FileInfo, FileColor)>),
+    /// Import path, opaque option bytes or agreed clock and audio layout.
+    FileData(serde_json::Value),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -1945,6 +2009,52 @@ pub enum Reply {
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),
+}
+
+// Replies may include private options, entire layers and image data. Error
+// paths need the unexpected message kind, never a dump of those payloads.
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::FileFormats(..) => "FileFormats",
+            Self::Verified(..) => "Verified",
+            Self::OpenedFile(..) => "OpenedFile",
+            Self::FileData(..) => "FileData",
+            Self::Described(..) => "Described",
+            Self::Loaded(..) => "Loaded",
+            Self::DialogFrame(..) => "DialogFrame",
+            Self::DialogItem(..) => "DialogItem",
+            Self::ScreenArea(..) => "ScreenArea",
+            Self::PickColor { .. } => "PickColor",
+            Self::SoundBefore { .. } => "SoundBefore",
+            Self::Dialog(..) => "Dialog",
+            Self::StateReady => "StateReady",
+            Self::Rendered => "Rendered",
+            Self::RenderedAsking(..) => "RenderedAsking",
+            Self::Bounds(..) => "Bounds",
+            Self::Done => "Done",
+            Self::IdleAgain => "IdleAgain",
+            Self::NeedsLayers(..) => "NeedsLayers",
+            Self::NeedsList => "NeedsList",
+            Self::NeedsTimes => "NeedsTimes",
+            Self::NeedsSounds(..) => "NeedsSounds",
+            Self::Cancelled => "Cancelled",
+            Self::Script(..) => "Script",
+            Self::Asks(..) => "Asks",
+            Self::Stays(..) => "Stays",
+            Self::Commands(..) => "Commands",
+            Self::MenuWindow(..) => "MenuWindow",
+            Self::InFront(..) => "InFront",
+            Self::Failed(reason) => return f.debug_tuple("Failed").field(reason).finish(),
+        })
+    }
+}
+
+impl Reply {
+    #[cold]
+    fn unexpected(&self) -> RunnerError {
+        RunnerError::Failed(format!("unexpected reply {self:?}"))
+    }
 }
 
 /// What a plug-in may ask about the comp's layers besides where they are:
@@ -3103,6 +3213,11 @@ impl Runner {
             if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
                 self.shm.as_mut().unwrap().signal();
                 signalled = true;
+                // Give a cooperative writer one poll interval to close its file.
+                if self.patience.min.is_zero() {
+                    last.0 = now;
+                    continue;
+                }
             }
             if now < check {
                 continue;
@@ -3155,10 +3270,14 @@ impl Runner {
         let _turn = renders.then(|| self.turn());
         let cancellable = matches!(
             request,
-            Request::Render {
-                cancellable: true,
+            Request::ReadFile {
+                read: FileRead::Write(_),
                 ..
-            }
+            } | Request::CloseFile(0)
+                | Request::Render {
+                    cancellable: true,
+                    ..
+                }
         );
         if cancellable {
             let last = self
@@ -3212,9 +3331,18 @@ impl Runner {
     /// Start just the file plug-in. Unlike a resident, it keeps serving
     /// requests on this connection for as long as it is needed.
     pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
-        match self.loads(&Request::FileFormats(plugin.to_owned()))? {
+        self.discover_formats(plugin, false)
+    }
+
+    /// The file process must use the same registration as the scanner.
+    pub fn discover_formats(
+        &mut self,
+        plugin: &Path,
+        register6: bool,
+    ) -> Result<Vec<FileFormat>, RunnerError> {
+        match self.loads(&Request::FileFormats(plugin.to_owned(), register6))? {
             Reply::FileFormats(formats) => Ok(formats),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3223,7 +3351,7 @@ impl Runner {
         let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
         match self.exchange_frame(&ask)? {
             Reply::Verified(yes) => Ok(yes),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3233,10 +3361,23 @@ impl Runner {
         reader: &FileFormat,
         path: &Path,
     ) -> Result<(usize, FileInfo), RunnerError> {
-        let ask = Request::OpenFile(reader.index, reader.signature, path.to_owned());
+        self.open_file_with_color(reader, path)
+            .map(|(id, info, _)| (id, info))
+    }
+
+    /// The full source interpretation, including the independent ICC copy.
+    pub fn open_file_with_color(
+        &mut self,
+        reader: &FileFormat,
+        path: &Path,
+    ) -> Result<(usize, FileInfo, FileColor), RunnerError> {
+        let ask = Request::OpenFile(reader.index, reader.signature, Some(path.to_owned()));
         match self.exchange(&ask, LOAD_TIMEOUT)? {
-            Reply::OpenedFile(id, info) => Ok((id, info)),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            Reply::OpenedFile(id, pair) => {
+                let (info, color) = *pair;
+                Ok((id, info, color))
+            }
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3282,7 +3423,7 @@ impl Runner {
                 self.mapped = true;
                 Ok(&self.shm.as_ref().unwrap().map[..len])
             }
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3290,7 +3431,7 @@ impl Runner {
     pub fn close_file(&mut self, id: usize) -> Result<(), RunnerError> {
         match self.exchange(&Request::CloseFile(id), LOAD_TIMEOUT)? {
             Reply::Done => Ok(()),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3304,7 +3445,7 @@ impl Runner {
         };
         match self.loads(&request)? {
             Reply::Described(e) => Ok(e),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3317,7 +3458,7 @@ impl Runner {
         };
         match self.loads(&request)? {
             Reply::Loaded(e) => Ok(e),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3363,7 +3504,7 @@ impl Runner {
                     continue;
                 }
                 Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
-                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+                other => Err(other.unexpected()),
             };
         }
     }
@@ -3531,7 +3672,7 @@ impl Runner {
                 Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
                 Reply::NeedsTimes => Err(RunnerError::NeedsTimes),
                 Reply::NeedsSounds(asks) => Err(RunnerError::NeedsSounds(asks)),
-                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+                other => Err(other.unexpected()),
             };
         }
     }
@@ -3613,7 +3754,7 @@ impl Runner {
                     reply = self.receive_while(RENDER_TIMEOUT, waits)?;
                 }
                 other => {
-                    return Err(RunnerError::Failed(format!("unexpected reply {other:?}")));
+                    return Err(other.unexpected());
                 }
             }
         }
@@ -3677,7 +3818,7 @@ impl Runner {
                     let (result, stamp) = script(&asked);
                     request = Request::ScriptDone { result, stamp };
                 }
-                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+                other => return Err(other.unexpected()),
             }
         }
     }
@@ -3924,6 +4065,7 @@ mod tests {
     #[ignore = "a measurement"]
     fn sound_cost() {
         let ask = SoundAsk {
+            item: None,
             param: 1,
             start: 0,
             duration: 5,

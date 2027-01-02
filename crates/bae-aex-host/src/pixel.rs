@@ -344,6 +344,57 @@ fn sanitize(v: f32, p: FloatPolicy) -> f32 {
     }
 }
 
+/// Write an RGBA8 export readback directly into the writer's shared ARGB8
+/// world. The output pass already applied the requested alpha treatment.
+/// Both strides are in bytes. Neither final row needs trailing padding.
+pub fn rgba8_into_argb(
+    [width, height]: [u32; 2],
+    src_stride: usize,
+    src: &[u8],
+    dst_stride: usize,
+    dst: &mut [u8],
+) -> Result<()> {
+    let bad = HostError::BadBuffer {
+        reason: "invalid RGBA8 export rows",
+    };
+    let Some(row) = (width as usize).checked_mul(4) else {
+        return Err(bad);
+    };
+    let rows = height as usize;
+    let fits = |stride: usize, len: usize| {
+        stride >= row
+            && (rows - 1)
+                .checked_mul(stride)
+                .and_then(|offset| offset.checked_add(row))
+                .is_some_and(|end| end <= len)
+    };
+    if row == 0 || rows == 0 || !fits(src_stride, src.len()) || !fits(dst_stride, dst.len()) {
+        return Err(bad);
+    }
+    // A single contiguous pass for common movie sizes. Keep the inner loop
+    // identical for padded rows, with no alignment requirement on the view.
+    let swizzle = |input: &[u8], output: &mut [u8]| {
+        let (pixels, _) = input.as_chunks::<4>();
+        let (out, _) = output.as_chunks_mut::<4>();
+        for (&[r, g, b, a], pixel) in pixels.iter().zip(out) {
+            *pixel = [a, r, g, b];
+        }
+    };
+    if row == src_stride && row == dst_stride {
+        let bytes = row * rows;
+        swizzle(&src[..bytes], &mut dst[..bytes]);
+    } else {
+        for (input, output) in src
+            .chunks(src_stride)
+            .zip(dst.chunks_mut(dst_stride))
+            .take(rows)
+        {
+            swizzle(&input[..row], &mut output[..row]);
+        }
+    }
+    Ok(())
+}
+
 /// Encode a premultiplied RGBA region (`src`, row stride `src_stride` in
 /// channel elements) into an AE world (`dst` described by `desc`).
 /// Rows `rows` (relative to the world) are processed, which lets callers split
@@ -616,6 +667,38 @@ mod tests {
         assert!(d.validate(d.byte_len()).is_ok());
         assert!(d.validate(d.byte_len() - 1).is_err());
         assert_eq!(ChannelOrder::Argb.positions(), [1, 2, 3, 0]);
+    }
+
+    #[test]
+    fn writer_rgba8_keeps_alpha_and_never_touches_padding() {
+        let mut src = [0x55; 25];
+        src[1..9].copy_from_slice(&[80, 90, 100, 0, 1, 2, 3, 4]);
+        src[17..].copy_from_slice(&[27, 128, 5, 192, 88, 7, 0, 255]);
+        let mut dst = [0xcc; 23];
+        rgba8_into_argb([2, 2], 16, &src[1..], 13, &mut dst[1..22]).unwrap();
+        assert_eq!(&dst[1..9], &[0, 80, 90, 100, 4, 1, 2, 3]);
+        assert_eq!(&dst[14..22], &[192, 27, 128, 5, 255, 88, 7, 0]);
+        assert_eq!(&dst[9..14], &[0xcc; 5]);
+        assert_eq!([dst[0], dst[22]], [0xcc; 2]);
+    }
+
+    #[test]
+    fn writer_rgba8_rejects_bad_rows_before_writing() {
+        for (size, stride, target) in [
+            ([0, 1], 0, 8),
+            ([1, 0], 4, 4),
+            ([2, 2], 7, 8),
+            ([2, 2], 8, 7),
+            ([2, 2], 9, 8),
+            ([2, 2], 8, 9),
+            ([1, 2], usize::MAX, 4),
+            ([1, 3], 4, usize::MAX),
+            ([u32::MAX, u32::MAX], usize::MAX, usize::MAX),
+        ] {
+            let mut out = [0xcc; 16];
+            assert!(rgba8_into_argb(size, stride, &[0; 16], target, &mut out).is_err());
+            assert_eq!(out, [0xcc; 16]);
+        }
     }
 
     #[test]

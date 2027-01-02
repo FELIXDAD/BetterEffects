@@ -47,14 +47,27 @@ for path in (crate / "tests").rglob("*.rs"):
 examined = (crate / "tests/examiner/ae-26.2.1.tsv")
 examined = examined.read_text(encoding="utf-8") if examined.exists() else ""
 words = set(re.findall(r"\w+", tests))
+# The cross-process tests call these suite functions from the fixture
+# binaries. Their Rust test harness only sees a frame or a callback log.
+for example in ("aeio_reader.rs", "examiner/file_import.rs", "examiner/writer.rs",
+                "footage_fields.rs", "item_audio.rs", "queue_monitor.rs"):
+    probe = (crate / "examples" / example).read_text(encoding="utf-8")
+    words.update(re.findall(r"\bAEGP_\w+", probe))
 line_of = {}
 for file, text in code.items():
     for m in re.finditer(r"\bfn (\w+)", text):
         line_of.setdefault((file, m.group(1)), text.count("\n", 0, m.start()) + 1)
+    # A descriptor can have an identically named Rust method. Prefer
+    # the exported callback when the suite refers to a plain function.
+    for m in re.finditer(r'^unsafe extern "C" fn (\w+)', text, re.M):
+        line_of[file, m.group(1)] = text.count("\n", 0, m.start()) + 1
     for m in re.finditer(r"^(?:field|scalar)!\(\s*(\w+),\s*(\w+),", text, re.M):
         for function in m.groups():
             line_of[file, function] = text.count("\n", 0, m.start()) + 1
-    for m in re.finditer(r"^(?:query|getter)!\((\w+),", text, re.M):
+    for m in re.finditer(r"^sound_access!\((\w+),\s*\w+,\s*(\w+),", text, re.M):
+        for function in m.groups():
+            line_of[file, function] = text.count("\n", 0, m.start()) + 1
+    for m in re.finditer(r"^(?:query|getter)!\((?:checked )?(\w+),", text, re.M):
         line_of[file, m.group(1)] = text.count("\n", 0, m.start()) + 1
 given = collections.defaultdict(list)
 for file, text in code.items():
@@ -90,7 +103,7 @@ HOME = {"Keyframe": "keyframes", "Layer": "layers", "Comp": "comp.rs", "Item": "
 # arithmetic above a call to slot! is not a literal index. Name the
 # implementation for the current version rather than borrowing an older
 # slot number or another suite's same-named entry.
-HOME.update({"Render Options": "pictures", "Tracker Utility": "tracker", "Canvas": "artisan/canvas"})
+HOME.update({"RenderQueue Monitor": "queue/monitor", "Render Options": "pictures", "Tracker Utility": "tracker", "Canvas": "artisan/canvas"})
 for suite, targets in [
     ("AEGP Layer Render Options Suite", [
         "new_from_layer", "new_from_effect", "new_from_effect", "duplicate", "dispose",
@@ -168,6 +181,12 @@ for (owner, name), versions in suites.items():
     checked = "量过" if (owner, name) in compared else ""
     if not checked and owner == "Premiere Memory Manager Suite":
         checked = "未实测"
+    if not checked and owner == "AEGP RenderQueue Monitor Suite" and state == "一半":
+        checked = "照文档，没有 AE 对照"
+    if not checked and owner == "AEGP File Import Manager Suite" and name in {
+        "AEGP_SetImportedItem", "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
+    }:
+        checked = "登记失败，未执行"
     out.append(["接口函数", owner, " ".join(map(str, sorted(asked))), name, state, how, at, test, checked])
 for group, owner, version, name, has, where in rows:
     if group in ("suite", "group"):

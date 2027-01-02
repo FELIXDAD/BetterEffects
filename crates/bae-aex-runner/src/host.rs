@@ -1063,6 +1063,17 @@ unsafe extern "C" fn acquire_suite(
     // SAFETY: suite names are NUL-terminated strings.
     let plain = unsafe { CStr::from_ptr(name) };
     let name = plain.to_bytes_with_nul();
+    // Do not search other plug-ins for a newer registration suite while
+    // this file module is negotiating its own older public entry point.
+    if name == ae::kAEGPRegisterSuite && crate::aeio::negotiating(version) {
+        if !suite.is_null() {
+            // SAFETY: this is the caller's out pointer for AcquireSuite.
+            unsafe {
+                *suite = std::ptr::null();
+            }
+        }
+        return SUITE_NOT_FOUND;
+    }
     if let Some(p) = given(name, version) {
         // SAFETY: `suite` is the plug-in's out pointer.
         unsafe { *suite = crate::spy::suite(name, version, p) };

@@ -106,7 +106,7 @@ fn number_of<T: PartialEq>(table: &[(T, i64)], v: &T) -> i64 {
 }
 
 /// `RenderQueueItem.getSettings(GetSettingsFormat.NUMBER)`: Render Settings.
-fn render_settings(item: &QueueItem, comp: Option<&CompInfo>) -> Value {
+pub(super) fn render_settings(item: &QueueItem, comp: Option<&CompInfo>) -> Value {
     let (start, end) = span_times(item);
     let [x, y] = item.resolution.steps([0, 0]);
     let depth = RENDER_DEPTHS
@@ -163,7 +163,7 @@ fn format_number(format: ExportFormat) -> i64 {
 }
 
 /// `OutputModule.getSettings(GetSettingsFormat.NUMBER)`.
-fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -> Value {
+pub(super) fn output_settings(item: &QueueItem, o: &QueueOutput, comp: Option<&CompInfo>) -> Value {
     let sound = o.format.is_audio();
     let depth = i64::from(o.bits)
         * match o.channels {

@@ -15,6 +15,9 @@ mod log;
 #[path = "examiner/reader_audio.rs"]
 mod audio;
 
+#[path = "examiner/file_import.rs"]
+mod file_import;
+
 #[path = "examiner/writer.rs"]
 mod writer;
 
@@ -108,6 +111,33 @@ pub unsafe extern "C" fn GeneralMain(
     unsafe { register(basic, id, Probe::Three) }
 }
 
+/// A plug-in with a documented legacy path. The probe never interprets the
+/// records of the newer register suites.
+///
+/// # Safety
+/// The caller supplies the basic suite and ID of this general plug-in.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn LegacyMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    // SAFETY: check availability only. Do not call through an unknown table.
+    unsafe {
+        let suite = c"AEGP Register Suite".as_ptr();
+        for v in [8, 7] {
+            let mut out = null();
+            if (*basic).AcquireSuite.unwrap()(suite, v, &mut out) == 0 {
+                (*basic).ReleaseSuite.unwrap()(suite, v);
+                return 0;
+            }
+        }
+        register(basic, id, Probe::Three)
+    }
+}
+
 /// # Safety
 /// The test host supplies a live basic suite and the ID for this module.
 #[unsafe(no_mangle)]
@@ -123,7 +153,27 @@ pub unsafe extern "C" fn AlphaMain(
     unsafe { register(basic, id, Probe::Unlabeled) }
 }
 
+/// # Safety
+/// The host supplies the live basic suite and the plug-in ID at startup.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn StillMain(
+    basic: *mut ae::SPBasicSuite,
+    _: i32,
+    _: i32,
+    id: i32,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> i32 {
+    // SAFETY: the suite remains live through registration.
+    unsafe { register(basic, id, Probe::Still) }
+}
+
+unsafe extern "C" fn open_still(data: Basic, path: *const u16, spec: Spec) -> i32 {
+    // SAFETY: this is a live input and the host owns the name until we return.
+    unsafe { open_movie(data, path, spec, true, true) }
+}
+
 enum Probe {
+    Still,
     Three,
     Pulse,
     Unlabeled,
@@ -136,6 +186,26 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, probe: Probe) -> i32 {
         let Some(s) = acquire::<ae::AEGP_RegisterSuite5>(&*basic, c"AEGP Register Suite", 6) else {
             return BAD;
         };
+        if matches!(probe, Probe::Three)
+            && let Some(input) = acquire::<Input>(&*basic, c"AEGP IO In Suite", 8)
+            && let Some(add) = input.table.AEGP_AddAuxExtMap
+        {
+            let code = add(
+                c"b3x".as_ptr(),
+                i32::from_be_bytes(*b"B3ax"),
+                i32::from_be_bytes(*b"BAET"),
+            );
+            log::note(
+                "AEGP IO In Suite",
+                "AEGP_AddAuxExtMap",
+                "GeneralMain",
+                code,
+                "b3x",
+            );
+            if code != 0 {
+                return code;
+            }
+        }
         let mut info: ae::AEIO_ModuleInfo = std::mem::zeroed();
         info.sig = SIG;
         info.name[..9].copy_from_slice(&b"BAE Three".map(|b| b as _));
@@ -174,6 +244,16 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, probe: Probe) -> i32 {
         calls.AEIO_CloseSourceFiles = Some(close);
         calls.AEIO_DisposeInSpec = Some(dispose);
         let tag = match probe {
+            Probe::Still => {
+                info.flags = (ae::AEIO_MFlag_INPUT
+                    | ae::AEIO_MFlag_FILE
+                    | ae::AEIO_MFlag_STILL
+                    | ae::AEIO_MFlag_NO_TIME) as _;
+                info.create_ext.extension = b"b3s".map(|b| b as _);
+                info.read_kinds[1].ext = info.create_ext;
+                calls.AEIO_InitInSpecFromFile = Some(open_still);
+                "B3fr"
+            }
             Probe::Three => "B3fr",
             Probe::Pulse => {
                 audio::describe(&mut info, &mut calls);
@@ -264,15 +344,72 @@ unsafe extern "C" fn verify(data: Basic, sig: i32, path: *const u16, yes: *mut u
 
 unsafe extern "C" fn open(data: Basic, path: *const u16, spec: Spec) -> i32 {
     // SAFETY: this is the host's live input and file name.
-    unsafe { open_movie(data, path, spec, true) }
+    unsafe { open_movie(data, path, spec, true, false) }
 }
 
 unsafe extern "C" fn open_unlabeled(data: Basic, path: *const u16, spec: Spec) -> i32 {
     // SAFETY: this is the host's live input and file name.
-    unsafe { open_movie(data, path, spec, false) }
+    unsafe { open_movie(data, path, spec, false, false) }
 }
 
-unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -> i32 {
+unsafe fn source_color(data: Basic, io: &Input, spec: Spec, tag: &[u8]) -> Option<i32> {
+    // SAFETY: the profile is made and disposed by the same host. The
+    // description and the ICC bytes live through the corresponding calls.
+    unsafe {
+        let err = match tag {
+            b"cic1" => io.AEGP_SetInSpecColorSpaceFromCICP?(spec, 1, 13, 0, 1, 8, 1),
+            b"cic2" => io.AEGP_SetInSpecColorSpaceFromCICP2?(spec, 9, 16, 9, 0, 10, 0, 0),
+            b"icc!" | b"non!" => {
+                let colors = acquire::<ae::AEGP_ColorSettingsSuite6>(
+                    &*(*data).pica_basicP,
+                    c"PF Color Settings Suite",
+                    7,
+                )?;
+                let set = io.AEGP_SetInSpecEmbeddedColorProfile?;
+                let assign = io.AEGP_SetInSpecAssignedColorProfile?;
+                let free = colors.table.AEGP_DisposeColorProfile?;
+                let bytes = bae_model::icc::rgb_profile(
+                    "Source",
+                    [[0.4, 0.2, 0.1], [0.3, 0.7, 0.1], [0.2, 0.1, 0.7]],
+                    &[],
+                );
+                let mut profile = null_mut();
+                let made = colors.table.AEGP_GetNewColorProfileFromICCProfile?(
+                    (*data).aegp_plug_id,
+                    bytes.len() as i32,
+                    bytes.as_ptr().cast(),
+                    &mut profile,
+                );
+                if made != 0 || profile.is_null() {
+                    return Some(BAD);
+                }
+                let changed = if tag == b"icc!" {
+                    set(spec, profile, null())
+                } else {
+                    let desc = [67, 77, 89, 75, 0];
+                    let first = set(spec, null_mut(), desc.as_ptr());
+                    if first == 0 {
+                        assign(spec, profile)
+                    } else {
+                        first
+                    }
+                };
+                if free(profile) != 0 {
+                    return Some(BAD);
+                }
+                changed
+            }
+            _ => return Some(0),
+        };
+        event(
+            "SourceColor",
+            &format!("tag={} err={err}", String::from_utf8_lossy(tag)),
+        );
+        Some(err)
+    }
+}
+
+unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool, still: bool) -> i32 {
     event("InitInSpecFromFile", "");
     // SAFETY: the host owns spec and path. Only our own locked handle
     // receives the bytes; on success it lives until DisposeInSpec.
@@ -280,23 +417,27 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
         let Some(bytes) = read(path) else { return BAD };
         input(data, |io, mem| {
             macro_rules! set {
-                ($field:ident, $($arg:expr),+) => {{
+                ($field:ident $(, $arg:expr)*) => {{
                     log::at(stringify!($field));
-                    let err = io.$field.unwrap()(spec, $($arg),+);
+                    let err = io.$field.unwrap()(spec $(, $arg)*);
                     log::note("AEGP IO In Suite", stringify!($field), "InitInSpecFromFile", err, "");
                     if err != 0 { return err; }
                 }};
             }
             set!(AEGP_SetInSpecDimensions, 65, 33);
             set!(AEGP_SetInSpecDepth, 32);
-            set!(AEGP_SetInSpecNativeFPS, (RATE << 16) as i32);
-            set!(
-                AEGP_SetInSpecDuration,
-                &ae::A_Time {
-                    value: 3,
-                    scale: RATE
-                }
-            );
+            if still {
+                set!(AEGP_SetInSpecStillSequenceNativeFPS, 25 << 16);
+            } else {
+                set!(AEGP_SetInSpecNativeFPS, (RATE << 16) as i32);
+                set!(
+                    AEGP_SetInSpecDuration,
+                    &ae::A_Time {
+                        value: 3,
+                        scale: RATE
+                    }
+                );
+            }
             if labeled {
                 let mut alpha: ae::AEIO_AlphaLabel = std::mem::zeroed();
                 alpha.alpha = ae::AEIO_Alpha_STRAIGHT as _;
@@ -304,8 +445,12 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
             } else {
                 event("NoAlphaLabel", "depth=32");
             }
-            // The readback fixture asks during InitInSpecFromFile, as in AE.
-            if labeled && &bytes[4..8] == b"info" {
+            if source_color(data, io, spec, &bytes[4..8]) != Some(0) {
+                return BAD;
+            }
+            // Only the readback fixture asks for these callbacks. Older
+            // measurements and ordinary three-frame movies stay unchanged.
+            if &bytes[4..8] == b"info" && labeled {
                 let (mut width, mut height, mut bits, mut fps, mut size) = (0, 0, 0, 0, 0);
                 let mut duration: ae::A_Time = std::mem::zeroed();
                 let mut label: ae::AEIO_AlphaLabel = std::mem::zeroed();
@@ -316,27 +461,83 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
                 set!(AEGP_GetInSpecAlphaLabel, &mut label);
                 set!(AEGP_SetInSpecSize, bytes.len() as ae::AEIO_FileSize);
                 set!(AEGP_GetInSpecSize, &mut size);
-                if (width, height, bits, fps) != (65, 33, 32, (RATE << 16) as i32)
-                    || (duration.value, duration.scale) != (3, RATE)
-                    || label.alpha != ae::AEIO_Alpha_STRAIGHT as u8
-                    || size != bytes.len() as u64
+                let mut start = ae::A_Time { value: 0, scale: 0 };
+                let mut drop = 0;
+                set!(
+                    AEGP_SetInSpecNativeStartTime,
+                    &ae::A_Time {
+                        value: 0,
+                        scale: 24
+                    }
+                );
+                set!(AEGP_GetInSpecNativeStartTime, &mut start);
+                let zero = (start.value, start.scale);
+                set!(AEGP_ClearInSpecNativeStartTime);
+                let after = io.AEGP_GetInSpecNativeStartTime.unwrap()(spec, &mut start);
+                let cleared = (after, start.value, start.scale);
+                set!(
+                    AEGP_SetInSpecNativeStartTime,
+                    &ae::A_Time {
+                        value: 37,
+                        scale: 24
+                    }
+                );
+                set!(AEGP_GetInSpecNativeStartTime, &mut start);
+                set!(AEGP_SetInSpecNativeDisplayDropFrame, 1);
+                set!(AEGP_GetInSpecNativeDisplayDropFrame, &mut drop);
+                event(
+                    "SourceClock",
+                    &format!(
+                        "zero={zero:?} clear={cleared:?} start={}/{} drop={drop}",
+                        start.value, start.scale
+                    ),
+                );
+                if log::is_bae()
+                    && (zero != (0, 24)
+                        || cleared != (0, 0, 1)
+                        || (start.value, start.scale, drop) != (37, 24, 1))
                 {
                     return BAD;
                 }
+                let mut field: ae::FIEL_Label = std::mem::zeroed();
+                field.version = ae::FIEL_Label_VERSION as _;
+                field.type_ = ae::FIEL_Type_INTERLACED as _;
+                field.order = ae::FIEL_Order_UPPER_FIRST as _;
+                let mut fields: ae::FIEL_Label = std::mem::zeroed();
+                let mut ratio = ae::A_Ratio { num: 0, den: 0 };
                 let scale = ae::AEIO_RationalScale {
                     x: ae::A_Ratio { num: 1, den: 2 },
                     y: ae::A_Ratio { num: 1, den: 3 },
                 };
-                let mut rect = std::mem::zeroed();
+                let (mut w, mut h, mut r) = (0, 0, std::mem::zeroed());
+                set!(AEGP_SetInSpecHSF, &ae::A_Ratio { num: 4, den: 3 });
+                set!(AEGP_GetInSpecHSF, &mut ratio);
+                set!(AEGP_SetInSpecInterlaceLabel, &field);
+                set!(AEGP_GetInSpecInterlaceLabel, &mut fields);
                 set!(
                     AEGP_InSpecGetRationalDimensions,
                     &scale,
-                    &mut width,
-                    &mut height,
-                    &mut rect
+                    &mut w,
+                    &mut h,
+                    &mut r
                 );
-                if (width, height) != (33, 11)
-                    || (rect.left, rect.top, rect.right, rect.bottom) != (0, 0, 33, 11)
+                let rect = (r.left, r.top, r.right, r.bottom);
+                let values = (ratio.num, ratio.den, fields.type_, fields.order);
+                event(
+                    "SourcePicture",
+                    &format!("aspect_fields={values:?} size={w}/{h} rect={rect:?}"),
+                );
+                if log::is_bae()
+                    && (values != (4, 3, field.type_, field.order)
+                        || (w, h) != (33, 11)
+                        || rect != (0, 0, w, h))
+                {
+                    return BAD;
+                }
+                if (width, height, bits, fps) != (65, 33, 32, (RATE << 16) as i32)
+                    || (duration.value, duration.scale) != (3, RATE)
+                    || label.alpha != ae::AEIO_Alpha_STRAIGHT as u8
+                    || size != bytes.len() as ae::AEIO_FileSize
                 {
                     return BAD;
                 }
