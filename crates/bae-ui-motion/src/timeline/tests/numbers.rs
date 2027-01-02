@@ -289,3 +289,47 @@ fn the_properties_angle_crosses_a_turn_once() {
         Some(Value::Float(385.))
     );
 }
+
+#[test]
+fn angle_input_keeps_the_two_fields_separate_and_commits_the_sign_once() {
+    // Measured with a 30 degree rotation in AE 26.2.1, including the x
+    // typed inside a field. In the turns field "1x-45" evaluates to -44.
+    for (part, first, rest, expected) in [
+        (1, "-", "45", -45.),
+        (1, "－", "４５．５", -45.5),
+        (1, "＋", "４００", 400.),
+        (1, "1x-45", "", -44.),
+        (0, "-45", "", -16170.),
+        (0, "400", "", 144030.),
+        (0, "1x-45", "", -15810.),
+    ] {
+        let mut h = H::new();
+        h.session().lock().selected_layers = vec![h.layer.clone()];
+        set(&mut h, ROT, float(30.));
+        let mut tl = TimelinePanel::default();
+        let at = row(&mut h, &mut tl, ROT)[part].1.center();
+        h.click(&mut tl, at, Modifiers::NONE);
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let input = if rest.is_empty() {
+            Event::Text(first.into())
+        } else {
+            Event::Ime(egui::ImeEvent::Commit(first.into()))
+        };
+        h.frame(&mut tl, vec![input], Modifiers::NONE);
+        if !rest.is_empty() {
+            h.frame(&mut tl, vec![Event::Text(rest.into())], Modifiers::NONE);
+        }
+        let r = h.frame(&mut tl, vec![press(egui::Key::Enter)], Modifiers::NONE);
+        h.apply(&r);
+        assert_eq!(
+            query::sample_attr(&h.stage, &h.layer, ROT, Time::ZERO),
+            Some(Value::Float(expected)),
+            "{part}: {first}{rest}"
+        );
+        h.undo();
+        assert_eq!(
+            query::sample_attr(&h.stage, &h.layer, ROT, Time::ZERO),
+            Some(Value::Float(30.))
+        );
+    }
+}
