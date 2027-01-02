@@ -228,6 +228,20 @@ pub(super) fn encode(
     if nodes.is_empty() {
         return Ok(());
     }
+    encode_batch(ctx, encoder, pool, buffers, &nodes, page, stay)
+}
+
+// A whole frame and a part of one select nodes with different iterators.
+// Once selected, the nodes can share a single copy of the encoder.
+fn encode_batch(
+    ctx: &mut ExecCtx<'_>,
+    encoder: &mut wgpu::CommandEncoder,
+    pool: &mut TexturePool,
+    buffers: &mut MaskBuffers,
+    nodes: &[(usize, &MaskNode)],
+    page: u64,
+    stay: bool,
+) -> Result<(), RenderError> {
     let batch = buffers.batches;
     buffers.batches += 1;
     if buffers.records.len() == batch {
