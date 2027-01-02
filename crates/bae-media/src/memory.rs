@@ -977,6 +977,27 @@ pub enum PreviewLimit {
 static PREVIEW_LIMIT: AtomicU32 = AtomicU32::new(0);
 static LOW_RAM_NOTICE: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
+static COMMIT_LOW: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+static TRIM: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Wake even an idle preview and release idle helpers on a low-commit transition.
+#[cfg(windows)]
+pub fn on_low_commit(trim: impl Fn() + Send + Sync + 'static) {
+    let _ = TRIM.set(Box::new(trim));
+}
+
+#[cfg(windows)]
+pub fn low_commit() -> bool {
+    COMMIT_LOW.load(Ordering::Acquire)
+}
+
+#[cfg(any(windows, test))]
+fn low_after(was_low: bool, commit: u64, reserve: u64) -> bool {
+    commit < reserve + if was_low { 512 << 20 } else { 0 }
+}
+
 /// Bytes on the preview's release queue are still part of the cache.
 pub static PREVIEW_RELEASING: AtomicU64 = AtomicU64::new(0);
 
@@ -1058,9 +1079,16 @@ impl RamWatch {
     }
 
     fn look(&mut self, total: Option<u64>) {
+        #[cfg(not(windows))]
         let Some(free) = system::available_bytes() else {
             return;
         };
+        #[cfg(windows)]
+        let Some((free, commit)) = system::available_with_commit() else {
+            return;
+        };
+        #[cfg(windows)]
+        let low = low_after(low_commit(), commit, system::COMMIT_ROOM);
         // Query the working set only when it can change a decision, including
         // the margin above a large project's threshold during recovery.
         let mut outside_cache = 0;
@@ -1076,6 +1104,18 @@ impl RamWatch {
         }
         let before = self.limit;
         self.sample(free, total, outside_cache, Instant::now());
+        #[cfg(windows)]
+        {
+            if low {
+                self.limit = self.limit.max(PreviewLimit::NoIdle);
+                self.recovered = None;
+            }
+            if COMMIT_LOW.swap(low, Ordering::AcqRel) != low
+                && let Some(wake) = TRIM.get()
+            {
+                wake();
+            }
+        }
         if self.limit == before {
             return;
         }
@@ -1225,6 +1265,15 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commit_recovers_with_room_to_avoid_immediate_restarts() {
+        let reserve = 3 << 30;
+        assert!(!low_after(false, reserve, reserve));
+        assert!(low_after(false, reserve - 1, reserve));
+        assert!(low_after(true, reserve, reserve));
+        assert!(!low_after(true, reserve + (512 << 20), reserve));
+    }
 
     #[test]
     fn system_ram_limits_follow_free_bytes_and_recover_one_step_at_a_time() {
