@@ -5440,15 +5440,15 @@ fn keys_of_stretched_layers_are_where_ae_has_them() {
 /// build_switch_keys.jsx: keyframes of switches, menus and whole numbers
 /// (camera Depth of Field and Iris Shape, a light's Falloff, text path
 /// options, a selector's Mode, Lock Dimensions and Random Seed) come in, with
-/// no report line, hold until the next key as in AE, and come back from
-/// BAE's own `.aep`.
+/// no report line, and come back from BAE's own `.aep`. The two Random Seeds
+/// interpolate through whole numbers. The switches and menus hold.
 #[test]
 fn keyframes_of_switches_and_menus_are_aes() {
     use bae_anim::LightFalloff;
     fn check(r: &Run, report: &ImportReport) {
         let dropped: Vec<_> = report.of(EntryKind::Property).collect();
         assert!(dropped.is_empty(), "{dropped:#?}");
-        for (t, late) in [(0.5, false), (1.5, true)] {
+        for (t, late) in [(0.4, false), (0.5, false), (1.5, true)] {
             let time = Time::from_seconds(t);
             let ec = bae_anim::evaluate_comp(&r.stage, &report.comps[0], time).unwrap();
             assert!(ec.errors.is_empty(), "{:?}", ec.errors);
@@ -5480,9 +5480,11 @@ fn keyframes_of_switches_and_menus_are_aes() {
             assert_eq!(token(0).as_deref(), Some(range));
             assert_eq!(token(1).as_deref(), Some(wiggly));
             assert_eq!(get(1, "lock_dimensions"), Some(Value::Bool(late)));
+            let seed = |i: usize| get(i, "random_seed").and_then(|v| v.as_f64());
             if late {
-                let seed = |i: usize| get(i, "random_seed").and_then(|v| v.as_f64());
                 assert_eq!((seed(0), seed(1)), (Some(8.0), Some(7.0)));
+            } else if t == 0.4 {
+                assert_eq!((seed(0), seed(1)), (Some(5.0), Some(4.0)));
             }
         }
     }
