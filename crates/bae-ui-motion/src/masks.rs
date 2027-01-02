@@ -5,10 +5,10 @@
 //! selected in the Timeline); a selected layer alone is not enough (AE 26.2.1:
 //! `docs/reference/ae/interaction/mask-row.md`).
 
+use crate::args;
 use bae_model::{BezierPath, PrimPath, PrimType, Stage, Time, Value};
 use bae_motion::query;
 use bae_ui::PanelContext;
-use serde_json::json;
 
 use crate::session::SharedSession;
 use crate::why;
@@ -162,7 +162,7 @@ pub(crate) fn clear_whole(cx: &mut PanelContext<'_>, session: &SharedSession, ow
     if masks.is_empty() {
         return;
     }
-    cx.invoke_with("item.delete", json!({"paths":masks}));
+    cx.invoke_with("item.delete", args!({"paths":masks}));
     s.selected_groups
         .retain(|id| crate::session::group_prim(id).is_none_or(|m| !masks.contains(&m)));
     s.selected_props.retain(|(p, _)| !masks.contains(p));
@@ -218,7 +218,7 @@ pub(crate) fn paste(
                     if !locked(stage, &mask)
                         && let Some(item) = items.get(i)
                     {
-                        cx.invoke_with("content.paste", json!({"parent":mask,"items":[item]}));
+                        crate::actions::paste_content(cx, &mask, std::slice::from_ref(item), None);
                         count += 1;
                         continue;
                     }
@@ -231,7 +231,7 @@ pub(crate) fn paste(
             if let Some(extra) = items.get(count..)
                 && !extra.is_empty()
             {
-                cx.invoke_with("content.paste", json!({"parent":parent,"items":extra}));
+                crate::actions::paste_content(cx, &parent, extra, None);
             }
             parents.push(parent);
         }
@@ -406,36 +406,38 @@ pub(crate) fn layer_box(stage: &Stage, comp: &PrimPath, layer: &PrimPath, now: T
     crate::render::layer_bounds(layer).map_or(fallback, |(a, b)| [a.x, a.y, b.x, b.y])
 }
 
-/// `attr.set_many` edits setting `attr` of each mask to `value(mask)` now.
+/// Submit one command for the entire selection, including Reset's five properties.
+fn set_many(cx: &mut PanelContext<'_>, edits: Vec<serde_json::Value>) {
+    if !edits.is_empty() {
+        cx.invoke_with("attr.set_many", args!({ "edits": edits }));
+    }
+}
+
+/// Each mask has its own layer clock.
 fn edits(
     stage: &Stage,
     masks: &[PrimPath],
     now: Time,
     attr: &str,
-    value: impl Fn(&PrimPath) -> Value,
-) -> Vec<serde_json::Value> {
-    masks
-        .iter()
-        .map(|m| {
-            let time = query::to_key_time(stage, m, now);
-            json!({"path": m, "attr": attr, "time": time, "value": value(m)})
-        })
-        .collect()
+    value: &Value,
+    out: &mut Vec<serde_json::Value>,
+) {
+    for mask in masks {
+        let time = query::to_key_time(stage, mask, now);
+        out.push(crate::common::attr_edit(mask, attr, time, value));
+    }
 }
 
-/// Sets `attr` of `masks`, as one step.
 pub(crate) fn set(
     cx: &mut PanelContext<'_>,
     masks: &[PrimPath],
     now: Time,
     attr: &str,
-    value: impl Into<Value>,
+    value: Value,
 ) {
-    let value = value.into();
-    let edits = edits(cx.stage, masks, now, attr, |_| value.clone());
-    if !edits.is_empty() {
-        cx.invoke_with("attr.set_many", json!({ "edits": edits }));
-    }
+    let mut out = Vec::with_capacity(masks.len());
+    edits(cx.stage, masks, now, attr, &value, &mut out);
+    set_many(cx, out);
 }
 
 /// Changing mode, inversion or color on a selected row edits the selection.
@@ -492,11 +494,6 @@ pub(crate) fn handle(
             return true;
         }
     }
-    let set_many = |cx: &mut PanelContext<'_>, edits: Vec<serde_json::Value>| {
-        if !edits.is_empty() {
-            cx.invoke_with("attr.set_many", json!({ "edits": edits }));
-        }
-    };
     match id {
         ids::NEW_MASK => {
             // Layers that take masks (not cameras, lights, nulls or audio).
@@ -518,7 +515,7 @@ pub(crate) fn handle(
                 select_new(stage, session, layer);
                 cx.invoke_with(
                     "mask.create",
-                    json!({
+                    args!({
                         "layer": layer,
                         "kind": "path",
                         "path": rect_path([l, t, r, b]),
@@ -541,10 +538,18 @@ pub(crate) fn handle(
         }
         ids::RESET_MASK => {
             let masks = masks();
-            let mut e = edits(stage, &masks, now, "path", |m| {
-                let layer = query::owning_layer(stage, m).unwrap_or_else(|| m.clone());
-                Value::Bezier(rect_path(layer_box(stage, comp, &layer, now)).into())
-            });
+            let mut e = Vec::with_capacity(masks.len() * 5);
+            for mask in &masks {
+                let layer = query::owning_layer(stage, mask);
+                let bounds = layer_box(stage, comp, layer.as_ref().unwrap_or(mask), now);
+                let path = Value::Bezier(rect_path(bounds).into());
+                e.push(crate::common::attr_edit(
+                    mask,
+                    "path",
+                    query::to_key_time(stage, mask, now),
+                    &path,
+                ));
+            }
             // All but its mode (AE 26.2.1).
             for (attr, value) in [
                 ("feather", Value::Vec2([0.0; 2])),
@@ -552,7 +557,7 @@ pub(crate) fn handle(
                 ("expansion", Value::Float(0.0)),
                 ("inverted", Value::Bool(false)),
             ] {
-                e.extend(edits(stage, &masks, now, attr, |_| value.clone()));
+                edits(stage, &masks, now, attr, &value, &mut e);
             }
             set_many(cx, e);
         }
@@ -567,34 +572,18 @@ pub(crate) fn handle(
                     .collect()
             };
             if !masks.is_empty() {
-                cx.invoke_with("item.delete", json!({ "paths": masks }));
+                cx.invoke_with("item.delete", args!({ "paths": masks }));
             }
         }
-        ids::MASK_MODE => {
-            let Some(mode) = params.get("mode").and_then(|v| v.as_str()) else {
-                return true;
+        ids::MASK_MODE | ids::MASK_MOTION_BLUR | ids::MASK_FEATHER_FALLOFF => {
+            let (field, attr) = match id {
+                ids::MASK_MODE => ("mode", "mode"),
+                ids::MASK_MOTION_BLUR => ("mode", "motion_blur"),
+                _ => ("falloff", "feather_falloff"),
             };
-            set(cx, &masks(), now, "mode", Value::Enum(mode.into()));
-        }
-        // Layer ▸ Mask ▸ Motion Blur ▸ Same As Layer / On / Off.
-        ids::MASK_MOTION_BLUR => {
-            let Some(mode) = params.get("mode").and_then(|v| v.as_str()) else {
-                return true;
-            };
-            let e = edits(stage, &masks(), now, "motion_blur", |_| {
-                Value::Enum(mode.into())
-            });
-            set_many(cx, e);
-        }
-        // Layer ▸ Mask ▸ Feather Falloff ▸ Smooth / Linear.
-        ids::MASK_FEATHER_FALLOFF => {
-            let Some(falloff) = params.get("falloff").and_then(|v| v.as_str()) else {
-                return true;
-            };
-            let e = edits(stage, &masks(), now, "feather_falloff", |_| {
-                Value::Enum(falloff.into())
-            });
-            set_many(cx, e);
+            if let Some(value) = params.get(field).and_then(|v| v.as_str()) {
+                set(cx, &masks(), now, attr, Value::Enum(value.into()));
+            }
         }
         ids::MASK_INVERTED | ids::MASK_LOCKED => {
             let attr = if id == ids::MASK_INVERTED {
@@ -605,8 +594,7 @@ pub(crate) fn handle(
             let masks = masks();
             // AE: on unless every target already has it.
             let on = !masks.iter().all(|m| flag(stage, m, attr));
-            let e = edits(stage, &masks, now, attr, |_| Value::Bool(on));
-            set_many(cx, e);
+            set(cx, &masks, now, attr, Value::Bool(on));
             // AE: a mask that is locked is not selected.
             if on && id == ids::MASK_LOCKED {
                 let locked =
@@ -617,8 +605,7 @@ pub(crate) fn handle(
         ids::HIDE_LOCKED_MASKS => {
             // A switch of the selected layers: on unless all have it.
             let on = !hiding_locked(stage, layers);
-            let e = edits(stage, layers, now, "hide_locked_masks", |_| Value::Bool(on));
-            set_many(cx, e);
+            set(cx, layers, now, "hide_locked_masks", Value::Bool(on));
         }
         ids::UNLOCK_ALL_MASKS | ids::LOCK_OTHER_MASKS => {
             let all: Vec<PrimPath> = layers.iter().flat_map(|l| masks_of(stage, l)).collect();
@@ -636,8 +623,7 @@ pub(crate) fn handle(
                         .collect(),
                 )
             };
-            let e = edits(stage, &which, now, "locked", |_| Value::Bool(on));
-            set_many(cx, e);
+            set(cx, &which, now, "locked", Value::Bool(on));
         }
         _ => return false,
     }

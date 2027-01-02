@@ -3186,6 +3186,20 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
     done
 }
 
+/// Group, mask and child pastes share the same command payload.
+#[inline(never)]
+pub(crate) fn paste_content(
+    cx: &mut PanelContext<'_>,
+    parent: &PrimPath,
+    items: &[bae_motion::CopiedContent],
+    at: Option<&PrimPath>,
+) {
+    cx.invoke_with(
+        "content.paste",
+        args!({"parent": parent, "items": items, "at": at}),
+    );
+}
+
 fn copied(session: &SharedSession, id: &str) {
     let mut s = session.lock();
     if id == ids::COPY {
@@ -4325,7 +4339,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                                 pasted.push(row);
                             }
                         }
-                        cx.invoke_with("content.paste", args!({"parent":layer,"items":items}));
+                        paste_content(cx, layer, &items, None);
                     }
                 }
                 if s.content_clipboard
@@ -4409,7 +4423,6 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         ids::PASTE if !s.content_clipboard.is_empty() => {
             // After the selected group, else into each selected layer's
             // container of the same kind (contents, masks, effects …).
-            let items = s.content_clipboard.clone();
             let targets: Vec<(PrimPath, Option<PrimPath>)> = match content.last() {
                 Some(g) => g
                     .parent()
@@ -4418,7 +4431,11 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 None => layers
                     .iter()
                     .filter_map(|l| {
-                        bae_motion::content::content_container(stage, l, &items[0].path)
+                        bae_motion::content::content_container(
+                            stage,
+                            l,
+                            &s.content_clipboard[0].path,
+                        )
                     })
                     .map(|c| (c, None))
                     .collect(),
@@ -4429,10 +4446,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             let parents = targets.iter().map(|(parent, _)| parent.clone()).collect();
             crate::masks::select_added(stage, &mut s, parents);
             for (parent, at) in targets {
-                cx.invoke_with(
-                    "content.paste",
-                    args!({"parent": parent, "items": items, "at": at}),
-                );
+                paste_content(cx, &parent, &s.content_clipboard, at.as_ref());
             }
         }
         // Numpad 0 right after a layer digit is the digit (layer 10, 20 …).

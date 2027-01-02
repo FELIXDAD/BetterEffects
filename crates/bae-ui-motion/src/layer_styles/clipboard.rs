@@ -79,7 +79,7 @@ pub(crate) fn cut(cx: &mut PanelContext<'_>, s: &mut Session) -> bool {
             {
                 cx.invoke_with(
                     "layer.styles",
-                    json!({"layers":[layer],"operation":"convert"}),
+                    crate::args!({"layers":[layer],"operation":"convert"}),
                 );
             }
             for attr in item.tree.spec.attrs.keys().filter(|a| {
@@ -87,12 +87,12 @@ pub(crate) fn cut(cx: &mut PanelContext<'_>, s: &mut Session) -> bool {
             }) {
                 cx.invoke_with(
                     "attr.set",
-                    json!({"path":item.path,"attr":attr,"value":Value::Bool(false)}),
+                    crate::args!({"path":item.path,"attr":attr,"value":Value::Bool(false)}),
                 );
             }
         }
         if !effects.is_empty() {
-            cx.invoke_with("effect.remove", json!({"effects":effects}));
+            cx.invoke_with("effect.remove", crate::args!({"effects":effects}));
         }
     });
     s.selected_groups.clear();
@@ -124,7 +124,7 @@ pub(crate) fn paste(cx: &mut PanelContext<'_>, s: &Session, layers: &[PrimPath])
                 let attrs = &item.tree.spec.attrs;
                 cx.invoke_with(
                     "layer.styles",
-                    json!({
+                    crate::args!({
                         "layers": targets, "operation": "paste",
                         "attrs": attrs, "replace": attrs.contains_key("enabled")
                     }),
@@ -136,7 +136,7 @@ pub(crate) fn paste(cx: &mut PanelContext<'_>, s: &Session, layers: &[PrimPath])
         if !effects.is_empty() {
             cx.invoke_with(
                 "effect.paste",
-                json!({"layers": targets, "effects": effects, "selected": s.selected_effects}),
+                crate::args!({"layers": targets, "effects": effects, "selected": s.selected_effects}),
             );
         }
     });
@@ -169,7 +169,7 @@ pub(crate) fn prepare(cx: &mut PanelContext<'_>, items: &[bae_motion::PasteKeysI
         {
             cx.invoke_with(
                 "layer.styles",
-                json!({"layers":[layer],"operation":"add","style":style}),
+                crate::args!({"layers":[layer],"operation":"add","style":style}),
             );
         }
     }
