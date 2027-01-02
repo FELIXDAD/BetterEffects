@@ -12,7 +12,7 @@ pub struct Resources {
     /// Sorted by name in the order of the validated icon map.
     pub icons: Vec<(String, SkinIcon)>,
     pub background: Option<Arc<egui::ColorImage>>,
-    pub(crate) atlas: Option<crate::pointers::Atlas>,
+    pub(crate) atlas: Option<Arc<std::sync::Mutex<crate::pointers::Atlas>>>,
 }
 
 impl Resources {
@@ -108,12 +108,12 @@ impl Skin {
                 Ok(bytes)
             })? {
                 digest.update(&[atlas.tile as u8]);
-                digest.update(&atlas.sizes);
-                let image = egui::ColorImage::from_rgba_unmultiplied(
-                    [atlas.width, atlas.height],
-                    &atlas.rgba,
-                );
-                set.atlas = Some(crate::pointers::Atlas::new(image, atlas.tile, atlas.sizes));
+                for &size in &atlas.sizes {
+                    digest.update(&[size as u8]);
+                }
+                set.atlas = Some(Arc::new(std::sync::Mutex::new(
+                    crate::pointers::Atlas::new(atlas, 100),
+                )));
             }
             set.icons.reserve(extra.icons.len());
             for (key, path) in &extra.icons {

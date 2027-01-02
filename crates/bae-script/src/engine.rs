@@ -312,6 +312,9 @@ impl Program<'_> {
                 ctx.eval_with_options(text, opts)
             }
             Self::Module(entry) => {
+                if let Some(values) = &entry.settings {
+                    ctx.globals().set("__pluginSettings", values.as_str())?;
+                }
                 entry.module.load(ctx)?;
                 host.caller.load(ctx)?;
                 let caller: rquickjs::Object<'_> = Module::import(ctx, "bae-call")?.finish()?;

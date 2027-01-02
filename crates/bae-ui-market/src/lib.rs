@@ -11,6 +11,7 @@ mod panel;
 mod place;
 mod scanned;
 mod service;
+mod settings;
 mod shelves;
 #[cfg(test)]
 mod tests;

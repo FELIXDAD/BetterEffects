@@ -287,7 +287,7 @@ pub fn plugged_cards() -> (Vec<Skin>, [usize; 2]) {
 
 /// Only a direct selection (including first application at launch) loads
 /// synchronously. Release the registry lock before touching the filesystem.
-fn selected_plugin(id: &str) -> Option<Skin> {
+pub fn selected_plugin(id: &str) -> Option<Skin> {
     let entry = entries().iter().find(|s| s.file.id == id)?.clone();
     entry.load().cloned()
 }

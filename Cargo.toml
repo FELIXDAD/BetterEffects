@@ -403,7 +403,7 @@ opt-level = "z"
 opt-level = "z"
 # Preferences: schema, validation and storage, read once per change.
 [profile.release.package.bae-prefs]
-opt-level = "s"
+opt-level = "z"
 # What was in bae-ui until it became crates of its own.
 [profile.release.package.bae-i18n]
 opt-level = "s"
@@ -574,7 +574,7 @@ opt-level = "s"
 # decodes PNG-sequence footage per frame. No measurable size change (docs/perf.md).
 # Only read at discovery and installation. Frame expressions and native pixel conversion stay at 3.
 [profile.release.package.bae-plugin-manifest]
-opt-level = "s"
+opt-level = "z"
 # Plug-in manifest dependencies: TOML parser and semver.
 [profile.release.package.toml]
 opt-level = "s"

@@ -22,6 +22,125 @@ use bae_model::{PrimPath, Time};
 use egui::{Color32, Painter, Pos2, Shape, Stroke, pos2, vec2};
 
 use crate::theme;
+use bae_prefs::plugin::Local;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
+static CONFIG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+thread_local! {
+    static LOCAL: RefCell<Option<Arc<Local>>> = const { RefCell::new(None) };
+    // A docked view and a floating market can have different egui contexts.
+    static DRAG: RefCell<Option<egui::Context>> = const { RefCell::new(None) };
+}
+
+/// Only resolve the small settings file on the first Agent or settings view.
+pub fn configure(dir: &Path) {
+    let _ = CONFIG.set(dir.to_owned());
+}
+
+fn open_preferences(id: &str) -> Arc<Local> {
+    CONFIG
+        .get()
+        .map(|dir| Local::open(dir, id))
+        .unwrap_or_default()
+}
+
+pub(crate) fn preferences() -> Arc<Local> {
+    LOCAL.with_borrow_mut(|local| local.get_or_insert_with(actors::preferences).clone())
+}
+
+/// Host controls use a namespace which cannot occur in a setting key.
+pub const SIZE: &str = ":size";
+pub const SHOW_NAME: &str = ":show-name";
+
+#[derive(Clone, Copy)]
+struct Display {
+    percent: u16,
+    name: bool,
+    dragging: bool,
+}
+
+impl Display {
+    fn new(local: &Local) -> Self {
+        Self {
+            percent: local
+                .get(SIZE)
+                .as_u64()
+                .filter(|v| (50..=200).contains(v))
+                .unwrap_or(100) as u16,
+            name: local.get(SHOW_NAME).as_bool().unwrap_or(true),
+            dragging: DRAG.with_borrow_mut(|drag| {
+                if drag
+                    .as_ref()
+                    .is_some_and(|c| c.input(|i| i.pointer.any_down()))
+                {
+                    true
+                } else {
+                    *drag = None;
+                    false
+                }
+            }),
+        }
+    }
+
+    fn zoom(self) -> f32 {
+        f32::from(self.percent) / 100.
+    }
+}
+
+/// Shared by Appearance and an actor pack's settings.
+pub fn size_control(ui: &mut egui::Ui, local: &Arc<Local>, label: &str) {
+    let before = Display::new(local).percent;
+    let mut value = f64::from(before);
+    let (_, rect) = ui.allocate_space(vec2((ui.available_width() - 54.).clamp(72., 144.), 24.));
+    let response = crate::widgets::ae_slider(ui, rect, &mut value, 50.0..=200.0, label);
+    if response.is_pointer_button_down_on() {
+        DRAG.set(Some(ui.ctx().clone()));
+    }
+    let percent = value.round() as u16;
+    if before != percent {
+        local.change(&serde_json::json!({(SIZE):percent}), false);
+    }
+    ui.add_space(8.);
+    ui.label(format!("{percent}%"));
+}
+
+pub fn preview(ui: &mut egui::Ui, local: &Local, skin: &crate::skin::Skin) {
+    let display = Display::new(local);
+    let Some(actor) = skin.extension.as_ref().and_then(|e| {
+        e.actors
+            .iter()
+            .find(|a| a.who.starts_with("agent:"))
+            .or_else(|| e.actors.first())
+    }) else {
+        return;
+    };
+    let side = f32::from(actor.size);
+    let (area, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), (side + 10.) * display.zoom() + 12.),
+        egui::Sense::hover(),
+    );
+    if !ui.is_rect_visible(area) {
+        return;
+    }
+    let d = Drawn {
+        agent: true,
+        pose: None,
+        id: String::new(),
+        name: "Agent".into(),
+        alpha: 1.,
+        color: theme::color::ACCENT,
+        doing: None,
+        pos: area.left_center()
+            + vec2(
+                ((area.width() - (side + 64.) * display.zoom()) / 2.).max(6.),
+                (f32::from(actor.anchor[1]) - 5. - side * 1.5) * display.zoom(),
+            ),
+    };
+    let p = ui.painter_at(area);
+    let body = actors::preview(&p, skin, &d, display);
+    badge(&p, &d, display, body, &|_| false);
+}
 
 mod actors;
 pub use actors::actors_active;
@@ -135,6 +254,7 @@ pub struct Trail {
 
 #[derive(Clone, Debug)]
 struct Shown {
+    agent: bool,
     actor: actors::State,
     anchored: bool,
     pos: Pos2,
@@ -152,6 +272,7 @@ struct Shown {
 /// A pointer to draw: where, how opaque.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawn {
+    agent: bool,
     pose: Option<actors::Pose>,
     pub id: String,
     pub pos: Pos2,
@@ -188,7 +309,9 @@ impl Trail {
         for (pos, p) in targets {
             match self.shown.get_mut(&p.id) {
                 Some(s) => {
-                    s.actor.bind(p, s.name != p.name);
+                    let agent = p.kind == PointerKind::Agent;
+                    s.actor.bind(p, s.name != p.name || s.agent != agent);
+                    s.agent = agent;
                     let pinned = if s.actor.matches() {
                         grip(p, *pos)
                     } else {
@@ -217,6 +340,7 @@ impl Trail {
                     self.shown.insert(
                         p.id.clone(),
                         Shown {
+                            agent: p.kind == PointerKind::Agent,
                             actor,
                             anchored: pinned.is_some(),
                             pos: target,
@@ -272,6 +396,7 @@ impl Trail {
                     1.0 - now.saturating_duration_since(g).as_secs_f32() / FADE.as_secs_f32()
                 });
                 Drawn {
+                    agent: s.agent,
                     pose: s.actor.pose(now, s.moved, s.doing.as_deref(), static_only),
                     id: id.clone(),
                     pos: s.pos,
@@ -299,25 +424,49 @@ pub fn paint_in_row(
     row_height: f32,
     obstacle: impl Fn(egui::Rect) -> bool,
 ) {
-    let a = |c: Color32| c.gamma_multiply(d.alpha);
-    let tip = d.pos;
+    let display = if d.agent {
+        Display::new(&preferences())
+    } else {
+        // A collaborator may share the same atlas but never changes its resolution.
+        Display {
+            percent: 100,
+            name: true,
+            dragging: true,
+        }
+    };
     let body = d
         .pose
-        .and_then(|pose| actors::paint(p, pose, tip, d.alpha, row_height * 1.5, d.color));
+        .and_then(|pose| actors::paint(p, pose, d, row_height * 1.5, display));
+    badge(p, d, display, body, &obstacle);
+}
+
+fn badge(
+    p: &Painter,
+    d: &Drawn,
+    display: Display,
+    body: Option<(egui::Rect, Color32)>,
+    obstacle: &dyn Fn(egui::Rect) -> bool,
+) {
+    let a = |c: Color32| c.gamma_multiply(d.alpha);
+    let tip = d.pos;
+    let zoom = display.zoom();
     let arrow = vec![
         tip,
-        tip + vec2(0.0, 15.0),
-        tip + vec2(4.0, 11.5),
-        tip + vec2(7.5, 18.0),
-        tip + vec2(10.0, 16.8),
-        tip + vec2(6.6, 10.5),
-        tip + vec2(11.5, 10.5),
+        tip + vec2(0.0, 15.0) * zoom,
+        tip + vec2(4.0, 11.5) * zoom,
+        tip + vec2(7.5, 18.0) * zoom,
+        tip + vec2(10.0, 16.8) * zoom,
+        tip + vec2(6.6, 10.5) * zoom,
+        tip + vec2(11.5, 10.5) * zoom,
     ];
     p.add(Shape::convex_polygon(
         arrow,
         a(body.map_or(d.color, |(_, c)| c)),
-        Stroke::new(1.0, a(Color32::WHITE)),
+        Stroke::new(zoom, a(Color32::WHITE)),
     ));
+    if !display.name {
+        return;
+    }
     let text = match (&d.doing, body) {
         (Some(doing), None) => format!("{} · {doing}", d.name),
         _ => d.name.clone(),
@@ -334,27 +483,30 @@ pub fn paint_in_row(
         } else {
             Color32::from_rgb(56, 57, 62)
         };
-        let galley = p.layout_no_wrap(text, egui::FontId::proportional(11.), a(ink));
-        let size = galley.size() + vec2(13., 5.);
-        let at = rect.right_center() + vec2(4., -size.y / 2.);
+        let galley = p.layout_no_wrap(text, egui::FontId::proportional(11. * zoom), a(ink));
+        let size = galley.size() + vec2(13., 5.) * zoom;
+        let at = rect.right_center() + vec2(4. * zoom, -size.y / 2.);
         let bounds = p.clip_rect();
         let tag = [
             at,
             at + vec2(0., size.y),
             at - vec2(0., size.y),
-            rect.left_center() - vec2(size.x + 16., size.y / 2.),
+            rect.left_center() - vec2(size.x + 16. * zoom, size.y / 2.),
         ]
         .into_iter()
         .map(|pos| egui::Rect::from_min_size(pos, size))
         .find(|r| bounds.contains_rect(*r) && !obstacle(*r));
         if let Some(tag) = tag {
-            p.rect_filled(tag, 4., a(bg));
+            p.rect_filled(tag, 4. * zoom, a(bg));
             p.rect_filled(
-                egui::Rect::from_min_size(tag.min + vec2(3., 3.), vec2(2., size.y - 6.)),
-                1.,
+                egui::Rect::from_min_size(
+                    tag.min + vec2(3., 3.) * zoom,
+                    vec2(2. * zoom, size.y - 6. * zoom),
+                ),
+                zoom,
                 a(accent),
             );
-            p.galley(tag.min + vec2(8., 2.), galley, a(ink));
+            p.galley(tag.min + vec2(8., 2.) * zoom, galley, a(ink));
         }
         return;
     }
@@ -363,11 +515,17 @@ pub fn paint_in_row(
     } else {
         Color32::WHITE
     };
-    let galley = p.layout_no_wrap(text, theme::small(), a(ink));
-    let at = tip + vec2(12.0, 16.0);
-    let tag = egui::Rect::from_min_size(at, galley.size() + vec2(8.0, 4.0));
-    p.rect_filled(tag, 3.0, a(d.color));
-    p.galley(pos2(tag.left() + 4.0, tag.top() + 2.0), galley, a(ink));
+    let mut font = theme::small();
+    font.size *= zoom;
+    let galley = p.layout_no_wrap(text, font, a(ink));
+    let at = tip + vec2(12.0, 16.0) * zoom;
+    let tag = egui::Rect::from_min_size(at, galley.size() + vec2(8.0, 4.0) * zoom);
+    p.rect_filled(tag, 3.0 * zoom, a(d.color));
+    p.galley(
+        pos2(tag.left() + 4.0 * zoom, tag.top() + 2.0 * zoom),
+        galley,
+        a(ink),
+    );
 }
 
 #[cfg(test)]
@@ -424,6 +582,47 @@ mod tests {
         assert!(shown[0].alpha > 0.0 && shown[0].alpha < 1.0);
         let (shown, _) = trail.update(ms(2500), &[]);
         assert!(shown.is_empty());
+    }
+
+    #[test]
+    fn settings_scale_only_agents_around_the_exact_tip() {
+        let local = Arc::new(Local::default());
+        LOCAL.set(Some(local.clone()));
+        let tip = pos2(31.5, 65.25);
+        let ctx = crate::testing::ctx_with_fonts();
+        for percent in [50, 100, 200] {
+            local.change(
+                &serde_json::json!({(SIZE):percent, (SHOW_NAME):false}),
+                false,
+            );
+            for agent in [true, false] {
+                let mut target = pointer("a");
+                if agent {
+                    target.kind = PointerKind::Agent;
+                }
+                let (drawn, _) = Trail::default().update(Instant::now(), &[(tip, &target)]);
+                let mut out = ctx.run_ui(Default::default(), |ui| paint(ui.painter(), &drawn[0]));
+                out.textures_delta.clear();
+                let arrow = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Path(p) => Some(p),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(arrow.points[0], tip);
+                let zoom = if agent { percent as f32 / 100. } else { 1. };
+                assert_eq!(arrow.points[3], tip + vec2(7.5, 18.) * zoom);
+                assert_eq!(
+                    out.shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, Shape::Text(_))),
+                    !agent
+                );
+            }
+        }
+        LOCAL.take();
     }
 
     #[test]

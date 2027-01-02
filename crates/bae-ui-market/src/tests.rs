@@ -16,7 +16,7 @@ use bae_ui::dialog::DialogHost as _;
 use bae_ui::panel::PanelRequests;
 use bae_ui::{Panel as _, PanelContext, PanelId};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use crate::panel::MarketPanel;
 use crate::service::Service;
@@ -984,6 +984,86 @@ fn assert_market_layout(h: &Harness<'_, App>, width: f32) {
     if let Some(menu) = filter {
         assert!(menu.rect().right() <= search.left() - 27.);
         assert!(!menu.rect().intersects(file));
+    }
+}
+
+#[test]
+fn settings_gear_in_a_narrow_market_edits_only_the_installed_package() {
+    use bae_plugin::settings::Local;
+    let root = tempfile::tempdir().unwrap();
+    let mut h = open(root.path());
+    until(&mut h, "catalog", |h| {
+        h.query_by_label("Install Halftone").is_some()
+    });
+    click(&mut h, "Install Halftone");
+    until(&mut h, "installed", |h| {
+        h.state().store().get("org.bae.halftone").is_ok()
+    });
+    let package = root.path().join("night");
+    fs::create_dir(&package).unwrap();
+    fs::write(package.join("night.toml"), "[colors]\npanel = '#141d2e'\n").unwrap();
+    fs::write(
+        package.join("bae-plugin.toml"),
+        r#"
+schema_version = 1
+[plugin]
+id = "org.test.night"
+name = "Night"
+version = "1.0.0"
+api = "1.3"
+host = ">=0.2.19"
+[[skin]]
+id = "night"
+name = "Night"
+file = "night.toml"
+[[setting]]
+key = "round"
+name = {en="Round", zh="取整"}
+type = "toggle"
+default = true
+"#,
+    )
+    .unwrap();
+    let store = h.state().store();
+    let staged = store.stage(&package).unwrap();
+    let ask = staged.ask();
+    store
+        .install(
+            staged,
+            bae_market::Origin::File,
+            ask.as_ref().map(|a| a.approval.as_str()),
+        )
+        .unwrap();
+    let local = Local::open(&h.state().dirs.config, "org.test.night");
+    let service = h.state().service.clone();
+    service.read_again();
+    h.state_mut().panel.page =
+        crate::panel::Page::Installed(crate::mine::Mine::On(crate::shelves::On::All));
+    h.set_size(egui::vec2(336., 736.));
+    let gear = "Plug-in Settings Night";
+    until(&mut h, "gear", |h| h.query_by_label(gear).is_some());
+    assert!(h.query_by_label("Plug-in Settings Halftone").is_none());
+    for scale in [1., 1.5] {
+        h.set_pixels_per_point(scale);
+        h.run_steps(16);
+        let gear_rect = h.get_by_label(gear).rect();
+        let enabled = h.get_by_label("Enabled Night").rect();
+        assert!(!gear_rect.intersects(enabled));
+        assert!((gear_rect.center().y - enabled.center().y).abs() <= 1.);
+        click(&mut h, gear);
+        until(&mut h, "controls", |h| {
+            h.query_by_label("Restore Defaults").is_some()
+        });
+        h.query_all_by_label("Round")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::CheckBox)
+            .unwrap()
+            .click();
+        h.run_steps(2);
+        assert_eq!(local.get("round"), false);
+        click(&mut h, "Restore Defaults");
+        assert!(local.get("round").is_null());
+        click(&mut h, "Back");
+        assert!(h.query_by_label(gear).is_some());
     }
 }
 

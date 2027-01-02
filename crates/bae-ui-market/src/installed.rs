@@ -360,7 +360,7 @@ impl MarketPanel {
         };
         let picture = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(82.0, ROW_H - 16.0));
         self.picture(ui, service, cover.as_ref(), picture, 4.0);
-        // From the right: the switch, Remove, Update.
+        // From the right: the switch, optional settings, Remove, Update.
         let mut row = action_row(ui, rect, picture.right(), 14., id);
         if !compact {
             row.spacing_mut().item_spacing.x = 10.;
@@ -371,6 +371,17 @@ impl MarketPanel {
         let switch = switch.labeled_toggle(egui::WidgetType::Checkbox, &label, on);
         if switch.clicked() {
             service.enable(id, on);
+        }
+        let actor = service.state().actors.get(id).copied();
+        if crate::settings::available(plugin, actor) {
+            let text = tr("Plug-in Settings");
+            if icons::button(&mut row, Icon::Settings, 24., false)
+                .labeled(egui::WidgetType::Button, &format!("{text} {name}"))
+                .on_hover_text(text)
+                .clicked()
+            {
+                self.editor = Some(crate::settings::Editor::open(service, plugin, actor));
+            }
         }
         // (What came with BAE is only switched off.)
         if !plugin.built_in {
