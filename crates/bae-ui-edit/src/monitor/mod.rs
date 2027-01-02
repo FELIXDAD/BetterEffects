@@ -4,6 +4,7 @@
 
 mod below;
 mod buttons;
+mod leonardo;
 mod pair;
 mod screen;
 
@@ -77,6 +78,10 @@ impl Panel for MonitorPanel {
         let shared = self.session.clone();
         let mut session = shared.lock();
         session.tick(cx.stage, cx.resources, ui.ctx());
+        if bae_ui::suite::leonardo::active(ui.ctx()) {
+            self.page(ui, cx, &mut session);
+            return;
+        }
         let whole = ui.available_rect_before_wrap();
         ui.painter().rect_filled(whole, 0.0, colors::PANEL);
         let shown = session.timeline().cloned();

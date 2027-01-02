@@ -4,8 +4,10 @@ use crate::{EditSession, SharedEdit, pictures::Pictures};
 use bae_app::AppBuilder;
 use bae_edit::query::{Clip, TrackKind};
 use bae_model::{PrimPath, Stage, Time, Value, effect::param_attr};
+use bae_ui::suite::leonardo as skin;
 use bae_ui::{Panel, PanelContext, PanelKind, tr};
 use bae_ui_panels::values::Scrub;
+use egui::{Align2, Color32 as C};
 use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use serde_json::json;
 
@@ -46,6 +48,28 @@ pub fn register(app: &mut AppBuilder) {
         ("Enable node", "启用节点"),
         ("Remove node", "删除节点"),
         ("Grade", "调色"),
+        ("Stills album", "静帧"),
+        ("Albums", "相册"),
+        ("Split screen", "分屏"),
+        ("Compare frames", "划像"),
+        ("Viewer guides", "检视器参考线"),
+        ("Previous clip", "上一个片段"),
+        ("Next clip", "下一个片段"),
+        ("Play reverse", "倒放"),
+        ("Loop playback", "循环"),
+        ("Color match", "色彩匹配"),
+        ("HDR grade", "HDR调色"),
+        ("RGB Mixer", "RGB混合器"),
+        ("Motion Effects", "运动特效"),
+        ("Color slicer", "色彩切片器"),
+        ("Color warper", "色彩扭曲器"),
+        ("Qualifier", "限定器"),
+        ("Tracker", "跟踪器"),
+        ("Smart mask", "AI神奇遮罩"),
+        ("Key", "键"),
+        ("Sizing", "调整大小"),
+        ("Stereo", "立体"),
+        ("Information", "信息"),
         ("Still gallery is session only", "静帧只保留到关闭工程"),
     ]);
     for (id, title, kind) in [
@@ -129,7 +153,7 @@ impl Panel for Grade {
             return;
         }
         if matches!(self.kind, Kind::Stills) {
-            self.gallery(ui);
+            self.gallery(ui, cx);
             return;
         }
         let Some(clip) = clip else {
@@ -177,7 +201,14 @@ fn nodes_ui(
     nodes: &[PrimPath],
     chosen: Option<&PrimPath>,
 ) {
-    ui.horizontal_wrapped(|ui| {
+    let rect = ui.max_rect();
+    let body = skin::title(ui, rect, "Nodes");
+    let row = Rect::from_min_max(
+        pos2(rect.left() + 66., rect.top() + 3.),
+        pos2(rect.right(), body.top()),
+    );
+    let mut bar = skin::child(ui, row, "nodes.actions");
+    bar.horizontal(|ui| {
         if ui.button(format!("+ {}", tr("Add node"))).clicked() {
             add(cx, &clip.path);
         }
@@ -215,14 +246,15 @@ fn nodes_ui(
             }
         }
     });
-    let large = ui.available_rect_before_wrap();
-    ui.painter().rect_filled(large, 0., Color32::from_gray(26));
+    let large = body;
+    let ui = &mut skin::child(ui, body, "nodes.graph");
+    ui.painter().rect_filled(large, 0., skin::PANEL);
     for x in 0..(large.width() / 18.) as i32 {
         for y in 0..(large.height() / 18.) as i32 {
             ui.painter().circle_filled(
                 large.min + vec2(x as f32 * 18. + 9., y as f32 * 18. + 9.),
                 0.8,
-                Color32::from_gray(53),
+                Color32::from_gray(67),
             );
         }
     }
@@ -309,61 +341,239 @@ impl Grade {
     fn strip(
         &mut self,
         ui: &mut Ui,
-        cx: &PanelContext<'_>,
+        cx: &mut PanelContext<'_>,
         s: &mut EditSession,
         all: &[Clip],
         selected: Option<&Clip>,
     ) {
-        egui::ScrollArea::horizontal().show(ui, |ui| {
+        let r = ui.max_rect();
+        let (content, toolbar) = r.split_top_bottom_at_y((r.bottom() - 34.).max(r.top()));
+        let (clips, tracks) =
+            content.split_top_bottom_at_y(content.top() + content.height() * 0.665);
+        let p = ui.painter();
+        p.rect_filled(clips, 0., skin::BAR);
+        p.rect_filled(tracks, 0., skin::DARK);
+        p.rect_filled(toolbar, 0., skin::DARK);
+        let Some(t) = s.timeline().cloned() else {
+            return;
+        };
+        let mut inner = skin::child(ui, clips.shrink(5.), "clip-list");
+        egui::ScrollArea::horizontal().show(&mut inner, |ui| {
             ui.horizontal(|ui| {
                 for (i, c) in all.iter().enumerate() {
-                    let Some(source) = &c.source else { continue };
-                    let h = (ui.available_height() - 18.).clamp(34., 72.);
-                    let (r, hit) = ui.allocate_exact_size(vec2(h * 1.78, h + 16.), Sense::click());
-                    if hit.clicked() {
+                    let Some(source) = &c.source else {
+                        continue;
+                    };
+                    let h = (clips.height() - 51.).clamp(25., 85.);
+                    let (r, hit) = ui.allocate_exact_size(vec2(h * 1.78, h + 39.), Sense::click());
+                    let track = t
+                        .clips()
+                        .find(|(_, clip)| clip.path == c.path)
+                        .map(|(index, _)| t.tracks[index].info.number)
+                        .unwrap_or(1);
+                    let name = crate::name_of(cx.stage, source);
+                    let active = selected.is_some_and(|p| p.path == c.path);
+                    if hit.on_hover_text(&name).clicked() {
                         s.select(&c.path, false, true);
                         s.go_to(c.place.start());
                     }
-                    let image = Rect::from_min_size(r.min, vec2(r.width(), h));
-                    let thumb = self.pictures.of(
-                        ui.ctx(),
-                        (cx.stage, cx.resources),
-                        source,
-                        c.place.clip_time(c.place.start()),
-                    );
-                    let id = thumb.map(|t| t.id()).or_else(|| {
-                        c.place
-                            .contains(s.playhead())
-                            .then(|| program(ui).map(|p| p.0))
-                            .flatten()
+                    let img =
+                        Rect::from_min_size(r.min + vec2(0., 18.), vec2(r.width(), h)).shrink(1.);
+                    let p = ui.painter();
+                    let id = if c.place.contains(s.playhead()) {
+                        program(ui).map(|p| p.0)
+                    } else {
+                        None
+                    }
+                    .or_else(|| {
+                        self.pictures
+                            .of(
+                                ui.ctx(),
+                                (cx.stage, cx.resources),
+                                source,
+                                c.place.clip_time(c.place.start()),
+                            )
+                            .map(|t| t.id())
                     });
                     if let Some(id) = id {
-                        ui.painter().image(id, image, UV, Color32::WHITE);
+                        p.image(id, img, UV, C::WHITE);
                     }
-                    let label = format!("{:02}  {}", i + 1, crate::name_of(cx.stage, source));
-                    ui.painter().text(
-                        r.left_bottom(),
-                        egui::Align2::LEFT_BOTTOM,
-                        label,
-                        egui::FontId::proportional(11.),
-                        Color32::LIGHT_GRAY,
+                    p.rect_stroke(
+                        img,
+                        1.,
+                        Stroke::new(
+                            if active { 2. } else { 1. },
+                            if active { skin::RED } else { skin::MUTED },
+                        ),
+                        StrokeKind::Inside,
                     );
-                    if selected.is_some_and(|p| p.path == c.path) {
-                        ui.painter().rect_stroke(
-                            image,
-                            1.,
-                            Stroke::new(2., CYAN),
-                            StrokeKind::Inside,
-                        );
-                    }
+                    skin::label(
+                        ui,
+                        r.min + vec2(3., 7.),
+                        Align2::LEFT_CENTER,
+                        format!("{:02}   V{track}", i + 1),
+                        11.,
+                        skin::TEXT,
+                    );
+                    skin::label(
+                        ui,
+                        r.right_top() + vec2(-3., 7.),
+                        Align2::RIGHT_CENTER,
+                        crate::timecode::timecode(t.sequence.frame_rate, c.place.start()),
+                        10.,
+                        skin::MUTED,
+                    );
+                    let codec = cx
+                        .stage
+                        .prim(source)
+                        .and_then(|v| v.value("codec").and_then(Value::as_str).map(str::to_owned))
+                        .unwrap_or_else(|| {
+                            if bae_motion::query::comps(cx.stage).contains(source) {
+                                tr("Composition").to_owned()
+                            } else {
+                                name
+                            }
+                        });
+                    skin::center(ui, r.with_min_y(img.bottom()), codec, 11., skin::MUTED);
                 }
             });
         });
+        let p = ui.painter();
+        if tracks.height() > 20. {
+            let bar = tracks.shrink2(vec2(8., 4.));
+            let duration = t.duration().0.max(1);
+            let x =
+                |t: Time| bar.left() + bar.width() * (t.0 as f32 / duration as f32).clamp(0., 1.);
+            for i in 0..=96 {
+                let at = bar.left() + bar.width() * i as f32 / 96.;
+                p.vline(
+                    at,
+                    bar.top()..=bar.top() + if i % 8 == 0 { 7. } else { 3. },
+                    Stroke::new(1., C::from_gray(102)),
+                );
+            }
+            let video: Vec<_> = t
+                .tracks
+                .iter()
+                .enumerate()
+                .filter(|(_, track)| track.info.kind == TrackKind::Video)
+                .map(|(n, _)| n)
+                .collect();
+            let height = ((bar.height() - 10.) / video.len().max(1) as f32).min(18.);
+            for (index, c) in t.clips() {
+                if let Some(n) = video.iter().position(|v| *v == index) {
+                    let y = bar.bottom() - (n + 1) as f32 * height;
+                    let b = Rect::from_min_max(
+                        pos2(x(c.place.start()), y),
+                        pos2(x(c.place.end()), y + height - 1.),
+                    );
+                    p.rect_filled(
+                        b,
+                        1.,
+                        if selected.is_some_and(|u| u.path == c.path) {
+                            C::from_rgb(73, 121, 147)
+                        } else {
+                            C::from_rgb(71, 78, 89)
+                        },
+                    );
+                }
+            }
+            let cursor = x(s.playhead());
+            p.vline(cursor, bar.y_range(), Stroke::new(1.2, skin::RED));
+            p.rect_filled(
+                Rect::from_center_size(pos2(cursor, bar.top() + 2.), vec2(8., 5.)),
+                1.,
+                skin::RED,
+            );
+            let hit = ui.interact(bar, ui.id().with("grade.timeline"), Sense::click_and_drag());
+            if (hit.clicked() || hit.dragged())
+                && let Some(pt) = hit.interact_pointer_pos()
+            {
+                s.go_to(Time(
+                    (((pt.x - bar.left()) / bar.width()).clamp(0., 1.) as f64 * duration as f64)
+                        as i64,
+                ));
+            }
+        }
+        let w = (toolbar.width() / 20.).min(60.);
+        for (n, (key, text)) in [
+            ("raw", "Camera Raw"),
+            ("tiles", "Color match"),
+            ("wheels", "Color wheels"),
+            ("hdr", "HDR grade"),
+            ("mixer", "RGB Mixer"),
+            ("motion", "Motion Effects"),
+            ("curve", "Curves"),
+            ("slice", "Color slicer"),
+            ("warp", "Color warper"),
+            ("picker", "Qualifier"),
+            ("window", "Window"),
+            ("track", "Tracker"),
+            ("mask", "Smart mask"),
+            ("blur", "Blur"),
+            ("key", "Key"),
+            ("resize", "Sizing"),
+            ("stereo", "Stereo"),
+            ("diamond", "Keyframes"),
+            ("scope", "Scopes"),
+            ("info", "Information"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let x = if n < 17 {
+                toolbar.left() + n as f32 * w
+            } else {
+                toolbar.right() - (20 - n) as f32 * w
+            };
+            let b = Rect::from_min_size(pos2(x, toolbar.top() + 2.), vec2(w - 1., 30.));
+            let id = match key {
+                "wheels" => Some("grade.wheels"),
+                "curve" => Some("grade.curves"),
+                "scope" => Some("lumetri_scopes"),
+                _ => None,
+            };
+            if skin::button(ui, b, key, text, id.is_some()).clicked() {
+                if let Some(id) = id {
+                    cx.open_panel(bae_ui::PanelId::new(id));
+                } else {
+                    cx.notice(tr("Not implemented yet."));
+                }
+            }
+            ui.painter()
+                .vline(b.right(), b.y_range(), Stroke::new(1., skin::EDGE));
+        }
     }
-
-    fn gallery(&mut self, ui: &mut Ui) {
+    fn gallery(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let all = ui.max_rect();
+        let body = skin::title(ui, all, "Gallery");
+        let (sidebar, grid) = body.split_left_right_at_x(body.left() + body.width() * 0.27);
+        let p = ui.painter();
+        p.rect_filled(sidebar, 0., skin::DARK);
+        let row = Rect::from_min_size(sidebar.min + vec2(0., 6.), vec2(sidebar.width(), 24.));
+        p.rect_filled(row, 0., C::from_rgb(63, 64, 69));
+        skin::glyph(
+            ui,
+            row.left_center() + vec2(16., 0.),
+            "gallery",
+            skin::MUTED,
+            0.8,
+        );
+        skin::label(
+            ui,
+            row.left_center() + vec2(32., 0.),
+            Align2::LEFT_CENTER,
+            format!("{}  1", tr("Stills album")),
+            11.5,
+            skin::TEXT,
+        );
+        let mut bar = skin::child(
+            ui,
+            Rect::from_min_size(pos2(all.right() - 117., all.top() + 3.), vec2(112., 20.)),
+            "grab",
+        );
         let tag = Id::new("grade.still").value();
-        if ui
+        if bar
             .button(tr("Grab still"))
             .on_hover_text(tr("Still gallery is session only"))
             .clicked()
@@ -399,13 +609,30 @@ impl Grade {
                 }
             }
         }
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (i, still) in self.stills.iter().enumerate().rev() {
-                let size = still.size_vec2() * (ui.available_width() / still.size_vec2().x);
-                ui.image((still.id(), size));
-                ui.label(format!("{:02}", i + 1));
-            }
+        let mut inner = skin::child(ui, grid.shrink(8.), "gallery");
+        egui::ScrollArea::vertical().show(&mut inner, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (i, still) in self.stills.iter().enumerate().rev() {
+                    let size =
+                        still.size_vec2() * (ui.max_rect().width().min(138.) / still.size_vec2().x);
+                    ui.vertical(|ui| {
+                        ui.image((still.id(), size));
+                        ui.label(format!("1.{:02}", i + 1));
+                    });
+                }
+            });
         });
+        if skin::button(
+            ui,
+            Rect::from_center_size(pos2(all.right() - 17., all.top() + 12.), vec2(25., 22.)),
+            "dots",
+            "More",
+            false,
+        )
+        .clicked()
+        {
+            cx.notice(tr("Not implemented yet."));
+        }
     }
 }
 struct GradeEdit<'a, 'b> {
