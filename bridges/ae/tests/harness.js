@@ -43,7 +43,8 @@ function lintJsx(file) {
             check(false, file + ": syntax error: " + e);
         }
     }
-    var lines = src.split("\n");
+    // Drop the carriage return too, so end-anchored comment matches work on Windows.
+    var lines = src.split(/\r\n?|\n/);
     var bad = [
         [/\b(let|const|class)\s/, "ES6 declaration"],
         [/=>/, "arrow function"],
