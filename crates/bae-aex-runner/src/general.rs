@@ -20,7 +20,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use after_effects_sys as ae;
 use bae_aex_host::binary;
-use bae_aex_host::general::{Answer, General, Question};
+use bae_aex_host::general::{Answer, General};
 use bae_aex_host::ipc::{Reply, Request};
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_host::scan::{ARCH, ae_folders, scan};
@@ -39,7 +39,7 @@ pub fn read_request(bytes: &[u8]) -> serde_json::Result<Request> {
     // On Unix the descriptor follows the answer on the same socket. It
     // must be consumed by this reader before a resident reads the next
     // message. TURN serializes requests through handoff to the caller.
-    if let Request::Answer(Answer::Service(_, _, Some((id, spec)))) = &request {
+    if let Request::Answer(Answer(_, _, Some((id, spec)))) = &request {
         let map = spec.open().ok().map(|pixels| (*id, pixels));
         *INCOMING.lock().unwrap_or_else(PoisonError::into_inner) = map;
     }
@@ -137,7 +137,12 @@ impl Turn {
 
 /// Asks BAE; a runner started by hand looks itself. No answer when BAE is not there for it
 /// (a thread of the plug-in's that goes on after its command).
-fn ask(question: Question) -> Option<Answer> {
+fn registry(op: Op, path: &str, data: Value) -> Option<Value> {
+    let question = Call {
+        op,
+        path: path.into(),
+        data,
+    };
     if asks() {
         return None;
     }
@@ -152,13 +157,13 @@ fn ask(question: Question) -> Option<Answer> {
             General::new(files.map(|f| (f, None)).collect(), Box::new(|_| Vec::new()))
         });
         drop(turn);
-        return Some(own.answer(&question));
+        return own.answer(&question).ok();
     }
     if !turn.0.works {
         return None;
     }
     match turn.ask(&Reply::Asks(question))? {
-        Request::Answer(answer) => Some(answer),
+        Request::Answer(Answer(0, data, None)) => Some(data),
         _ => None,
     }
 }
@@ -208,9 +213,7 @@ pub fn service(op: Op, path: &str, data: Value) -> Result<(Value, Option<Lease>)
         path: path.into(),
         data,
     };
-    let Some(Request::Answer(Answer::Service(code, data, loan))) =
-        line.ask(&Reply::Asks(Question::Service(call)))
-    else {
+    let Some(Request::Answer(Answer(code, data, loan))) = line.ask(&Reply::Asks(call)) else {
         return Err(UNAVAILABLE);
     };
     if code != 0 {
@@ -277,13 +280,9 @@ pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
 /// Every effect BAE has: match name, name and category, and whether it is its own.
 pub(crate) fn effects() -> Vec<([String; 3], bool)> {
     let chinese = crate::aegp::is_chinese();
-    match ask(Question::Effects { chinese }) {
-        Some(Answer::Effects(all)) => all
-            .into_iter()
-            .map(|e| ([e.match_name, e.name, e.category], e.own))
-            .collect(),
-        _ => Vec::new(),
-    }
+    registry(Op::Read, "registry/effects", Value::Bool(chinese))
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- the suites
@@ -351,16 +350,12 @@ pub(crate) fn offered_by_another(name: &CStr, version: i32) -> Option<*const c_v
         return None;
     }
     let suite = name.to_str().ok()?;
-    let mut not = None;
+    let mut not: Option<PathBuf> = None;
+    let from = crate::host::plugin_file().unwrap_or_default();
     loop {
-        let question = Question::WhoOffers {
-            from: crate::host::plugin_file().unwrap_or_default(),
-            suite: suite.to_owned(),
-            not,
-        };
-        let Answer::Plugin(plugin) = ask(question)? else {
-            return None;
-        };
+        let data = serde_json::to_value((&from, suite, not)).ok()?;
+        let answer = registry(Op::Read, "registry/provider", data)?;
+        let plugin: Option<PathBuf> = serde_json::from_value(answer).ok()?;
         let Some(plugin) = plugin else {
             nobodys().push(name.to_owned());
             return None;
@@ -372,7 +367,7 @@ pub(crate) fn offered_by_another(name: &CStr, version: i32) -> Option<*const c_v
             );
         }
         if let Some(table) = offered(name, version) {
-            ask(Question::Offered);
+            registry(Op::Command, "registry/offered", Value::Null);
             eprintln!(
                 "bae-aex-runner: suite {suite} v{version} is {}'s",
                 plugin.display()

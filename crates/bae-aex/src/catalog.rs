@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::UNIX_EPOCH;
 
-use bae_aex_host::general::{General, InstalledEffect};
+use bae_aex_host::general::General;
 use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError, TOO_MUCH_MEMORY};
 pub use bae_aex_host::ipc::{NOT_HERE, NOT_PROVIDED};
 use bae_aex_host::model::effect_def;
@@ -929,12 +929,11 @@ fn installed_effects(
     let definitions = registries.definitions.clone();
     Box::new(move |chinese| {
         let all = bae_effects::installed::list(&definitions, pending.waiting(), chinese);
-        let told = |e: bae_app::InstalledEffect| InstalledEffect {
-            own: (definitions.get(&registry_id(&e.match_name)))
-                .is_some_and(|def| def.plugin.is_none()),
-            match_name: e.match_name,
-            name: e.name,
-            category: e.category,
+        let told = |e: bae_app::InstalledEffect| {
+            let own = definitions
+                .get(&registry_id(&e.match_name))
+                .is_some_and(|def| def.plugin.is_none());
+            ([e.match_name, e.name, e.category], own)
         };
         all.into_iter().map(told).collect()
     })

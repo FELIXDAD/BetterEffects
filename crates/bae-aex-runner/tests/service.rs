@@ -1,6 +1,6 @@
 //! Exercise the real control pipe and memory transfer in another process.
 use bae_aex_host::{
-    general::{Answer, Question},
+    general::Answer,
     ipc::{Reply, Request},
     service::Op,
 };
@@ -58,14 +58,14 @@ fn service_transfers_one_frame_and_hands_it_back() {
     mem.map.copy_from_slice(&[1, 2, 3, 4]);
     write_message(
         &mut pipe,
-        &Request::Answer(Answer::Service(0, Value::from(4), Some((7, mem.spec())))),
+        &Request::Answer(Answer(0, Value::from(4), Some((7, mem.spec())))),
     )
     .unwrap();
     #[cfg(unix)]
     mem.send_fd(&pipe).unwrap();
     write_message(
         &mut pipe,
-        &Request::Answer(Answer::Service(0, Value::Bool(true), None)),
+        &Request::Answer(Answer(0, Value::Bool(true), None)),
     )
     .unwrap();
     drop(pipe);
@@ -74,9 +74,7 @@ fn service_transfers_one_frame_and_hands_it_back() {
     let mut replies = File::open(output).unwrap();
     for op in [Op::Frame, Op::Submit(7)] {
         let reply = serde_json::from_slice::<Reply>(&read_message(&mut replies).unwrap()).unwrap();
-        let Reply::Asks(Question::Service(call)) = reply else {
-            panic!()
-        };
+        let Reply::Asks(call) = reply else { panic!() };
         assert_eq!(call.op, op);
         assert_eq!(call.path, "scene/5");
     }

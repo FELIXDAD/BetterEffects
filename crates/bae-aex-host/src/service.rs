@@ -1,7 +1,7 @@
 //! Host operations shared by suites. Routes are registered for a single
 //! runner. Paths are object keys, never files, scripts or command lines.
 
-use crate::general::Answer;
+use crate::general::{Answer, General};
 use bae_ipc::shm::Shm;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -109,7 +109,7 @@ impl Services {
             // The input-render guard belongs to this IPC thread. Checking it
             // on a service thread would cause a control to repaint forever.
             if crate::windows::suppresses_refresh(&call) {
-                return Answer::Service(0, Value::Null, None);
+                return Answer(0, Value::Null, None);
             }
             if !self.routes.iter().any(|(key, _)| *key == "app") {
                 self.set(
@@ -118,12 +118,23 @@ impl Services {
                 );
             }
         }
+        if call.path.starts_with("registry/")
+            && !self.routes.iter().any(|(key, _)| *key == "registry")
+        {
+            self.set(
+                "registry",
+                Box::new(|call, _| {
+                    let data = General::installed().ok_or(UNAVAILABLE)?.answer(&call)?;
+                    Ok((data, None))
+                }),
+            );
+        }
         self.answer(call)
     }
 
     pub(crate) fn answer(&mut self, call: Call) -> Answer {
         self.try_call(call).unwrap_or_else(|code| {
-            Answer::Service(
+            Answer(
                 if code == 0 { UNAVAILABLE } else { code },
                 Value::Null,
                 None,
@@ -167,7 +178,7 @@ impl Services {
             }
             _ => return Err(UNAVAILABLE),
         };
-        Ok(Answer::Service(0, data, spec))
+        Ok(Answer(0, data, spec))
     }
 
     #[cfg(unix)]
@@ -201,7 +212,7 @@ mod tests {
             }),
         );
         host.set("other", Box::new(|_, _| Err(20)));
-        let refused = Answer::Service(515, Value::Null, None);
+        let refused = Answer(515, Value::Null, None);
         let start = Instant::now();
         assert_eq!(host.answer(call(Op::Read, "slow/first")), refused);
         assert!(start.elapsed() >= LIMIT);
@@ -209,14 +220,14 @@ mod tests {
         assert!(start.elapsed() < LIMIT + Duration::from_secs(2));
         assert_eq!(
             host.answer(call(Op::Read, "other/object")),
-            Answer::Service(20, Value::Null, None)
+            Answer(20, Value::Null, None)
         );
         resume.send(()).unwrap();
         let until = Instant::now() + LIMIT;
         loop {
             let answer = host.answer(call(Op::Read, "slow/third"));
             if answer != refused {
-                assert_eq!(answer, Answer::Service(0, Value::Bool(true), None));
+                assert_eq!(answer, Answer(0, Value::Bool(true), None));
                 break;
             }
             assert!(Instant::now() < until);
@@ -252,12 +263,12 @@ mod tests {
         }
         assert_eq!(
             host.answer(call(Op::Command, "test/1")),
-            Answer::Service(20, Value::Null, None)
+            Answer(20, Value::Null, None)
         );
         assert_eq!(host.try_call(call(Op::Frame, "test/1")), Err(UNAVAILABLE));
         assert_eq!(
             host.answer(call(Op::Subscribe, "test/1")),
-            Answer::Service(0, Value::Bool(true), None)
+            Answer(0, Value::Bool(true), None)
         );
     }
 
@@ -279,7 +290,7 @@ mod tests {
         let path = "test/4";
         for op in [Op::Frame, Op::Sound] {
             let other = host.serial;
-            let Answer::Service(0, _, Some((n, _))) = host.answer(call(op, path)) else {
+            let Answer(0, _, Some((n, _))) = host.answer(call(op, path)) else {
                 panic!()
             };
             assert_ne!(other, n);
@@ -289,7 +300,7 @@ mod tests {
         assert_eq!(host.try_call(call(submit, "test/5")), Err(UNAVAILABLE));
         assert_eq!(
             host.answer(call(submit, path)),
-            Answer::Service(0, Value::from(42), None)
+            Answer(0, Value::from(42), None)
         );
         assert_eq!(host.try_call(call(submit, path)), Err(UNAVAILABLE));
     }

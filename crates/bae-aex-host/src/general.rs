@@ -7,7 +7,7 @@
 //! which starts again without ([`General::failed`]).
 //!
 //! BAE knows the files ([`crate::scan::Found::general`]) and answers the runners
-//! ([`Question`]); a runner started by hand looks for them itself.
+//! ([`Call`]); a runner started by hand looks for them itself.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,72 +16,17 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use bae_model::ColdSort;
 use serde::{Deserialize, Serialize};
 
-/// What a runner asks while its plug-in waits for it.
+use crate::service::{Call, Op, UNAVAILABLE};
+use serde_json::Value;
+
+/// Result code, operation data and an optional host-owned buffer.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Question {
-    /// An operation on a resource explicitly offered to this runner.
-    Service(crate::service::Call),
-    /// The next general plug-in that may offer `suite`. It is started then, and the runner
-    /// asks again if it does not offer it, or says [`Question::Offered`].
-    WhoOffers {
-        /// The plug-in file that asks for it.
-        from: PathBuf,
-        /// Its name.
-        suite: String,
-        /// The one of the last answer, which does not.
-        not: Option<PathBuf>,
-    },
-    /// The general plug-in of the last answer runs and offers the suite.
-    Offered,
-    /// Every effect there is.
-    Effects {
-        /// With the names AE's own have in its Chinese version, else in English.
-        chinese: bool,
-    },
-}
+pub struct Answer(pub i32, pub Value, pub Option<(u64, bae_ipc::shm::ShmSpec)>);
 
-impl Question {
-    /// The answer where nothing is known of other plug-ins.
-    pub fn unknown(&self) -> Answer {
-        match self {
-            Question::Service(_) => {
-                Answer::Service(crate::service::UNAVAILABLE, serde_json::Value::Null, None)
-            }
-            Question::WhoOffers { .. } => Answer::Plugin(None),
-            Question::Offered => Answer::Noted,
-            Question::Effects { .. } => Answer::Effects(Vec::new()),
-        }
-    }
-}
+/// The match name, display name, category and whether it is built in.
+pub type InstalledEffect = ([String; 3], bool);
 
-/// The answer to a [`Question`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Answer {
-    /// Result code, operation data and an optional host-owned buffer.
-    Service(i32, serde_json::Value, Option<(u64, bae_ipc::shm::ShmSpec)>),
-    /// To [`Question::WhoOffers`]; none has it.
-    Plugin(Option<PathBuf>),
-    /// To [`Question::Offered`].
-    Noted,
-    /// To [`Question::Effects`].
-    Effects(Vec<InstalledEffect>),
-}
-
-/// An effect as a plug-in is told of it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstalledEffect {
-    /// AE's identity of it.
-    pub match_name: String,
-    /// Its name.
-    pub name: String,
-    /// Its submenu in the Effect menu.
-    pub category: String,
-    /// It is no plug-in's.
-    #[serde(default)]
-    pub own: bool,
-}
-
-/// Lists every effect there is, for [`Question::Effects`].
+/// Lists every effect there is, for the registry service.
 pub type Effects = dyn Fn(bool) -> Vec<InstalledEffect> + Send + Sync;
 
 /// A general plug-in's file.
@@ -142,17 +87,27 @@ impl General {
             .clone()
     }
 
-    /// Answers `question`.
-    pub fn answer(&self, question: &Question) -> Answer {
-        match question {
-            Question::Service(_) => {
-                Answer::Service(crate::service::UNAVAILABLE, serde_json::Value::Null, None)
+    /// The requester path only determines proximity. Never read a path
+    /// provided by a runner: candidates always come from the installed list.
+    pub fn answer(&self, call: &Call) -> Result<Value, i32> {
+        match (call.op, call.path.as_str(), &call.data) {
+            (Op::Read, "registry/provider", Value::Array(args)) => {
+                let [Value::String(from), Value::String(suite), previous] = args.as_slice() else {
+                    return Err(UNAVAILABLE);
+                };
+                let not = match previous {
+                    Value::Null => None,
+                    Value::String(path) => Some(Path::new(path)),
+                    _ => return Err(UNAVAILABLE),
+                };
+                let candidate = self.who_offers(Path::new(from), suite, not);
+                serde_json::to_value(candidate).map_err(|_| UNAVAILABLE)
             }
-            Question::WhoOffers { from, suite, not } => {
-                Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
+            (Op::Command, "registry/offered", Value::Null) => Ok(Value::Null),
+            (Op::Read, "registry/effects", Value::Bool(chinese)) => {
+                serde_json::to_value((self.effects)(*chinese)).map_err(|_| UNAVAILABLE)
             }
-            Question::Offered => Answer::Noted,
-            Question::Effects { chinese } => Answer::Effects((self.effects)(*chinese)),
+            _ => Err(UNAVAILABLE),
         }
     }
 
@@ -289,29 +244,30 @@ mod tests {
             "Vendor/Other.aex",
             b"\0Vendor Suit\0Third Suite\0Vendor Cache\0",
         );
-        let effect = InstalledEffect {
-            match_name: "Vendor Glow".into(),
-            name: "Glow".into(),
-            category: "Vendor".into(),
-            own: false,
-        };
+        let effect: InstalledEffect = (
+            ["Vendor Glow".into(), "Glow".into(), "Vendor".into()],
+            false,
+        );
         let told = vec![effect.clone()];
         let files = [&far, &near, &other].map(|file| (file.clone(), None));
         let general = General::new(files.into(), Box::new(move |_| told.clone()));
+        let provider = |from: PathBuf, suite: &str, not: Option<&PathBuf>| Call {
+            op: Op::Read,
+            path: "registry/provider".into(),
+            data: serde_json::json!([from, suite, not]),
+        };
         let who = |suite: &str, not: Option<&PathBuf>| {
-            let question = Question::WhoOffers {
-                from: root.join("Vendor/Glow.aex"),
-                suite: suite.into(),
-                not: not.cloned(),
-            };
-            match general.answer(&question) {
-                Answer::Plugin(plugin) => plugin,
-                other => panic!("{other:?}"),
-            }
+            let question = provider(root.join("Vendor/Glow.aex"), suite, not);
+            serde_json::from_value::<Option<PathBuf>>(general.answer(&question).unwrap()).unwrap()
         };
         assert_eq!(who("Vendor Suite 1", None).as_ref(), Some(&near));
         assert_eq!(who("Vendor Suite 1", Some(&near)).as_ref(), Some(&far));
-        assert_eq!(general.answer(&Question::Offered), Answer::Noted);
+        let done = Call {
+            op: Op::Command,
+            path: "registry/offered".into(),
+            data: Value::Null,
+        };
+        assert_eq!(general.answer(&done), Ok(Value::Null));
         // The next process is not sent to the wrong one again.
         assert_eq!(who("Vendor Suite 1", None).as_ref(), Some(&far));
         general.failed(&far);
@@ -328,15 +284,27 @@ mod tests {
         assert_eq!(names.len(), 3);
         std::fs::write(&near, b"nothing").unwrap();
         let next = General::new(names, Box::new(|_| Vec::new()));
-        let question = Question::WhoOffers {
-            from: near.clone(),
-            suite: "Other Suite".into(),
-            not: None,
+        let question = provider(near.clone(), "Other Suite", None);
+        assert_eq!(next.answer(&question), Ok(serde_json::json!(near)));
+        let query = Call {
+            op: Op::Read,
+            path: "registry/effects".into(),
+            data: Value::Bool(false),
         };
-        assert_eq!(next.answer(&question), Answer::Plugin(Some(near)));
+        assert_eq!(general.answer(&query), Ok(serde_json::json!([effect])));
         assert_eq!(
-            general.answer(&Question::Effects { chinese: false }),
-            Answer::Effects(vec![effect])
+            general.answer(&Call {
+                op: Op::Command,
+                ..question
+            }),
+            Err(UNAVAILABLE)
+        );
+        assert_eq!(
+            general.answer(&Call {
+                data: Value::Null,
+                ..query
+            }),
+            Err(UNAVAILABLE)
         );
         std::fs::remove_dir_all(&root).unwrap();
     }

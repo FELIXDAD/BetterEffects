@@ -412,16 +412,13 @@ fn info_messages_cross_the_wire_in_command_order() {
         Panel::Append("?".into()),
     ] {
         let data = serde_json::to_value(change).unwrap();
-        let wire =
-            serde_json::to_string(&crate::general::Question::Service(crate::service::Call {
-                op: crate::service::Op::Command,
-                path: "app/panel".into(),
-                data,
-            }))
-            .unwrap();
-        let crate::general::Question::Service(call) = serde_json::from_str(&wire).unwrap() else {
-            panic!("not a panel update")
-        };
+        let wire = serde_json::to_string(&crate::service::Call {
+            op: crate::service::Op::Command,
+            path: "app/panel".into(),
+            data,
+        })
+        .unwrap();
+        let call: crate::service::Call = serde_json::from_str(&wire).unwrap();
         let change = serde_json::from_value(call.data).unwrap();
         state.record(change);
     }
@@ -577,7 +574,7 @@ fn repainting_a_control_that_fetches_frames_stops_on_an_idle_project() {
             request_refresh();
             assert!(matches!(
                 services.for_runner(1, refresh()),
-                crate::general::Answer::Service(0, _, None)
+                crate::general::Answer(0, _, None)
             ));
         });
     }
@@ -586,7 +583,7 @@ fn repainting_a_control_that_fetches_frames_stops_on_an_idle_project() {
 
     assert!(matches!(
         services.for_runner(1, refresh()),
-        crate::general::Answer::Service(0, _, None)
+        crate::general::Answer(0, _, None)
     ));
     assert!(take_refresh());
     control_input(|| std::thread::spawn(request_refresh).join().unwrap());

@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::answers::{Answers, Question};
 use crate::caps::EffectCaps;
 use crate::definitions::{Definition, Told};
-use crate::general::{Answer, General, Question as Asked};
+use crate::general::{Answer, General};
 use crate::keys::{KeySet, KeysHeld};
 use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
@@ -1935,7 +1935,7 @@ pub enum Reply {
     Script(PluginScript),
     /// While a command runs: the plug-in wants to know of others installed with it.
     /// Answered with [`Request::Answer`].
-    Asks(Asked),
+    Asks(crate::service::Call),
     /// [`Request::Stay`].
     Stays(Stays),
     /// The commands in the menus of a plug-in that stays, when they are others. No answer.
@@ -2964,7 +2964,7 @@ impl Runner {
             return Err(self.stop(format!("cannot share the frame memory: {e}")));
         }
         #[cfg(unix)]
-        if matches!(request, Request::Answer(Answer::Service(_, _, Some(_))))
+        if matches!(request, Request::Answer(Answer(_, _, Some(_))))
             && let Some(memory) = self.services.memory()
             && let Err(e) = memory.send_fd(self.stdin.as_ref().expect("open until dropped"))
         {
@@ -3056,27 +3056,17 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
-        if let Asked::Service(call) = question {
-            let tick = call.path == "app/progress" && call.data.get("Tick").is_some();
-            let reply = self.services.for_runner(self.pid(), call);
-            if tick
-                && matches!(
-                    &reply,
-                    Answer::Service(0, serde_json::Value::Bool(false), None)
-                )
-            {
-                self.progress_at = Some(std::time::Instant::now());
-            }
-            self.send(&Request::Answer(reply))?;
-            return Ok(None);
+        let tick = question.path == "app/progress" && question.data.get("Tick").is_some();
+        let provider = question.path == "registry/provider";
+        if provider || question.path == "registry/offered" {
+            self.starting = None;
         }
-        self.starting = None;
-        let answer = match General::installed() {
-            Some(general) => general.answer(&question),
-            None => question.unknown(),
-        };
-        if let Answer::Plugin(plugin) = &answer {
-            self.starting = plugin.clone();
+        let answer = self.services.for_runner(self.pid(), question);
+        if tick && matches!(&answer, Answer(0, serde_json::Value::Bool(false), None)) {
+            self.progress_at = Some(std::time::Instant::now());
+        }
+        if provider && let Answer(0, serde_json::Value::String(file), None) = &answer {
+            self.starting = Some(PathBuf::from(file));
         }
         self.send(&Request::Answer(answer))?;
         Ok(None)
