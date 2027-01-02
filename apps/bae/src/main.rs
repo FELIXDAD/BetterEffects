@@ -109,6 +109,8 @@ pub fn main() -> ExitCode {
     bae_aex::register_camera_luts();
     let mut builder = AppBuilder::new();
     builder.insert_resource(dirs.clone());
+    // The full CLI and the previous crash are known only after modules register.
+    builder.insert_resource(bae_ui_motion::scripts::DeferDiscovery);
     startup::run(assemble_modules(builder).build(), dirs)
 }
 

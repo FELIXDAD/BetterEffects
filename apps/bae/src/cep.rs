@@ -108,7 +108,7 @@ pub(crate) fn key_of(id: &str) -> String {
 /// runs while the app is assembled, before logging starts, so the shell
 /// writes it ([`Discovery::log`]).
 #[derive(Debug)]
-pub struct Discovery(Vec<String>);
+pub struct Discovery(pub(crate) Vec<String>);
 
 impl Discovery {
     pub fn log(&self) {
@@ -548,7 +548,14 @@ pub fn install(app: &mut AppBuilder) {
         modals: modals.clone(),
         plugged: Mutex::default(),
     };
-    let discovery = finder.search();
+    let discovery = if app
+        .resource::<bae_ui_motion::scripts::DeferDiscovery>()
+        .is_none()
+    {
+        finder.search()
+    } else {
+        Vec::new()
+    };
     app.insert_resource(finder.extensions.clone());
     app.insert_resource(Arc::new(Discovery(discovery)));
     let _ = app.register_arc::<dyn bae_ui::DialogHost>("cep", modals.clone());

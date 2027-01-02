@@ -604,9 +604,35 @@ const ZH: &[(&str, &str)] = &[
     // Crash Repair Options at the launch after a crash (AE 26's words; BAE's
     // Safe Mode only leaves out installed plugins).
     ("Crash Repair Options", "崩溃修复选项"),
+    ("Startup Repair Options", "启动修复选项"),
+    (" (Safe Mode)", "（安全模式）"),
+    ("Manage Plugins", "管理增效工具"),
+    ("Reset Preferences", "重置首选项"),
+    ("Disable and Continue", "停用它并继续"),
+    (
+        "Plug-in process crashed: {name} ({step})",
+        "增效工具进程崩溃：{name}（{step}）",
+    ),
+    (
+        "Running at the time of the crash: {name} ({step})",
+        "崩溃时正在运行：{name}（{step}）",
+    ),
+    (
+        "Could not save this change. Check the settings folder and try again.",
+        "无法保存更改，请检查设置文件夹后重试。",
+    ),
+    (
+        crate::ui::crash_repair::BACKUP,
+        "要重置首选项吗？如需恢复，请退出 BAE，用以下备份替换原首选项文件：{path}",
+    ),
+    (crate::ui::crash_repair::MEMORY, "上次会话中 BAE 内存不足。"),
+    (
+        crate::ui::crash_repair::SAFE,
+        "我们建议启动安全模式会话以诊断问题。在安全模式会话期间，不会加载脚本和扩展，并且会禁用第三方效果。",
+    ),
     (
         crate::ui::crash_repair::MESSAGE,
-        "我们检测到您的上次会话发生崩溃。崩溃可能是由存在缺陷的增效工具引起。我们建议启动安全模式会话以诊断问题。在安全模式会话期间，不会加载已安装的增效工具。",
+        "我们检测到您的上次会话发生崩溃。崩溃可能是由增效工具、脚本、扩展或错误的首选项引起。",
     ),
     (
         crate::ui::crash_repair::CARD_MESSAGE,

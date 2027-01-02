@@ -268,6 +268,10 @@ pub fn count_scripts(dir: &Path) -> usize {
     scripts_below(dir).len() + panels.len()
 }
 
+/// The desktop will search after selecting a launch mode. An embedded app
+/// without a launch dialog still discovers its scripts when built.
+pub struct DeferDiscovery;
+
 /// The scripts and panels in the menus, to look for them again while the app runs.
 #[derive(Clone)]
 pub struct ScriptMenus {
@@ -364,7 +368,7 @@ impl ScriptMenus {
         // or subfolder must not change the identity of that same menu item.
         let mut keep = |kind, whose, path: &Path| {
             if whose == Whose::Bae {
-                return true;
+                return !blocked.contains(path);
             }
             if hidden.contains(&(kind, path.file_name())) {
                 blocked.insert(path.to_owned());

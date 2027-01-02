@@ -41,6 +41,7 @@ pub struct PreviousCrash {
     pub copy: Option<PathBuf>,
     /// BAE ended by itself, for want of a graphics card.
     pub card: bool,
+    pub memory: bool,
 }
 
 /// How the message of a report begins that is no crash: BAE had no graphics card any more.
@@ -51,11 +52,13 @@ pub const CARD: &str = "graphics card";
 pub const CARD_STOPPED: &str = "stopped";
 
 /// Whether that is what a report is of, or a crash after the card was lost.
-pub fn card_was_gone(report: &Path) -> bool {
-    std::fs::read_to_string(report).is_ok_and(|text| {
+pub fn cause(report: &Path) -> (bool, bool) {
+    let text = std::fs::read_to_string(report).unwrap_or_default();
+    (
         text.contains(&format!("\nmessage:\n{CARD_GONE}"))
-            || text.contains(&format!("\n{CARD}: {CARD_STOPPED}\n"))
-    })
+            || text.contains(&format!("\n{CARD}: {CARD_STOPPED}\n")),
+        text.contains("\nmessage:\nWindows commit exhausted"),
+    )
 }
 
 /// The recovery copy a crash report names, when it still exists.

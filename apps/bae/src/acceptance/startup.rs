@@ -1138,3 +1138,89 @@ fn a_question_at_the_start_is_over_home() {
     assert!(h.state().workspace.current_alert().is_none());
     assert!(welcome_open(&h));
 }
+
+#[test]
+fn startup_repair_is_keyboard_accessible_and_preserves_the_open_request() {
+    use crate::ui::crash_repair::{self, CrashRepair, Pending};
+    for (key_pressed, request) in [
+        (Key::Enter, crash_repair::CONTINUE),
+        (Key::Escape, crash_repair::CONTINUE),
+    ] {
+        let mut g = Gui::new();
+        g.doc.safe_mode = true;
+        g.workspace.offer_repair(CrashRepair {
+            startup: true,
+            ..Default::default()
+        });
+        g.app.insert_resource(Pending {
+            paths: vec!["Film.aep".into()],
+            shift: true,
+        });
+        let mut h = gui_with(g);
+        settle(&mut h);
+        assert!(h.state().doc.title().contains("(Safe Mode)"));
+        assert!(find_text(&h, "Startup Repair Options").is_some());
+        let row = [
+            "Start in Safe Mode",
+            "Reset Preferences",
+            "Manage Plugins",
+            "Continue",
+        ]
+        .map(|s| button(&h, s).unwrap_or_else(|| panic!("{s}")));
+        for pair in row.windows(2) {
+            assert!(
+                pair[0].right() < pair[1].left()
+                    && (pair[0].center().y - pair[1].center().y).abs() < 1.
+            );
+        }
+        key(&mut h, Modifiers::NONE, key_pressed);
+        assert_eq!(h.state_mut().workspace.take_settings_requests(), [request]);
+        assert_eq!(
+            h.state().app.resource::<Pending>().unwrap().paths[0],
+            std::path::Path::new("Film.aep")
+        );
+    }
+}
+
+#[test]
+fn crash_repair_repeat_uses_the_same_plugin_and_escape_does_not_disable_it() {
+    use crate::ui::crash_repair::{self, CrashRepair};
+    use bae_platform::discovered::{NATIVE, Product, incident::Incident};
+    let root = tempfile::tempdir().unwrap();
+    let dirs = bae_platform::AppDirs::under_root(root.path().join("home"));
+    dirs.create_all().unwrap();
+    let path = root.path().join("Example.aex");
+    std::fs::write(&path, b"not executed").unwrap();
+    for k in [Key::Escape, Key::Enter] {
+        let mut g = Gui::new();
+        g.app.insert_resource(dirs.clone());
+        g.app.insert_resource(crash_repair::Pending {
+            paths: vec![],
+            shift: false,
+        });
+        let note = Incident {
+            product: Product::file(NATIVE, &path),
+            step: "Render".into(),
+            helper: true,
+            repeated: true,
+        };
+        g.workspace.offer_repair(CrashRepair {
+            incident: Some(note),
+            ..Default::default()
+        });
+        let mut h = gui_with(g);
+        settle(&mut h);
+        assert_eq!(find_texts(&h, |s| s.contains("Example (Render)")).len(), 1);
+        assert!(button(&h, "Disable and Continue").is_some());
+        key(&mut h, Modifiers::NONE, k);
+        assert_eq!(
+            h.state_mut().workspace.take_settings_requests(),
+            [crash_repair::CONTINUE]
+        );
+        assert_eq!(
+            dirs.config_file("plug-in-startup.json").exists(),
+            k == Key::Enter
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"not executed");
+    }
+}

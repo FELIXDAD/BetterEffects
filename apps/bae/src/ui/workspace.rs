@@ -1111,8 +1111,17 @@ impl Workspace {
 
     /// The last session crashed: show Crash Repair Options (`copy`: the
     /// recovery copy it wrote, when still on disk; `card`: it had no graphics card any more).
+    pub fn offer_repair(&mut self, dialog: super::crash_repair::CrashRepair) {
+        self.crash_repair = Some(dialog);
+    }
+
+    #[cfg(test)]
     pub fn offer_crash_repair(&mut self, copy: Option<std::path::PathBuf>, card: bool) {
-        self.crash_repair = Some(super::crash_repair::CrashRepair::new(copy, card));
+        self.offer_repair(super::crash_repair::CrashRepair {
+            copy,
+            card,
+            ..Default::default()
+        });
     }
 
     /// A project starts opening or importing (File > Open / New / Import, a
@@ -1502,6 +1511,25 @@ impl Workspace {
                 || self.clear_cache.is_some()
                 || self.ae_import.is_some(),
         );
+        if let Some(dialog) = &mut self.crash_repair
+            && dialog.manage
+        {
+            // Keep the workbench protected. Return to the chooser after using
+            // the actual Installed page, including its confirmation dialogs.
+            let market = resources.get::<Arc<bae_ui_market::Service>>();
+            let ready = market.is_none_or(|m| !m.changing());
+            if bae_ui::dialog::pill(ui, tr("Back"), true, ready).clicked()
+                || ready
+                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                dialog.manage = false;
+            }
+            return self.workbench.present_panel(
+                ui,
+                &cx,
+                bae_ui::PanelId::new(bae_ui::PLUGIN_MARKET),
+            );
+        }
         // AE 26.2.1: Home covers the panels, and the keys that open, start or
         // import something still work; it goes.
         let mut over_home = Vec::new();
@@ -1536,13 +1564,16 @@ impl Workspace {
         });
         out.extend(over_home);
         out.extend(clicked);
-        if let Some(dialog) = &self.crash_repair {
+        if let Some(dialog) = &mut self.crash_repair {
             use super::crash_repair::Choice;
-            match dialog.show(ui.ctx()) {
+            match dialog.show(ui.ctx(), resources, &self.prefs) {
                 None => {}
                 Some(Choice::Continue) => {
                     self.crash_repair = None;
-                    if std::mem::take(&mut self.start_after_crash_repair) {
+                    if resources.get::<super::crash_repair::Pending>().is_some() {
+                        self.host_requests
+                            .push(super::crash_repair::CONTINUE.to_owned());
+                    } else if std::mem::take(&mut self.start_after_crash_repair) {
                         self.start_without_project();
                     }
                 }

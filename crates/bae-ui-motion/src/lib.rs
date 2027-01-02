@@ -406,7 +406,10 @@ impl AppModule for MotionUiModule {
         }
         let scripts_dir = dirs.map(|d| d.data.join("Scripts"));
         // (Those added in the preferences come once these are read.)
-        let folders = dirs.map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
+        let deferred = app.resource::<scripts::DeferDiscovery>().is_some();
+        let folders = dirs
+            .filter(|_| !deferred)
+            .map(|d| bae_aex::script_folders(d, &bae_aex::added_folders()));
         let folders = folders.unwrap_or_default();
         scriptui::install(app);
         script_services::install(app);
@@ -450,7 +453,9 @@ impl AppModule for MotionUiModule {
             turn: Default::default(),
             plugged: Default::default(),
         };
-        scripts.search(|| folders);
+        if !deferred {
+            scripts.search(|| folders);
+        }
         recent.lock().unwrap().check_files();
         app.insert_resource(scripts);
         let script_actions: std::sync::Arc<dyn ActionHandler> =

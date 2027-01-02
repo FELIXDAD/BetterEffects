@@ -34,12 +34,12 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     {
         return bae_plugin::native::runner_main();
     }
-    let global = invocation.global().clone();
+    let mut global = invocation.global().clone();
     let is_subcommand = matches!(invocation, Invocation::Subcommand { .. });
 
     // Sample before cache cleanup or plug-in discovery can delay startup.
-    let recover_skin = (matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none())
-        .then(RecoverSkin::sample);
+    let interactive = matches!(invocation, Invocation::Gui(_)) && global.smoke_test.is_none();
+    let shift = (interactive && !global.safe_mode).then(LaunchShift::sample);
     let dirs_ok = dirs.create_all();
 
     // Subcommands print results on stdout; keep stderr quiet unless asked, and do
@@ -77,9 +77,11 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
     }
     if !is_subcommand && let Some(report) = crash::take_previous_crash(&dirs.crash_reports) {
         tracing::warn!("the previous session crashed; report: {}", report.display());
+        let (card, memory) = crate::emergency::cause(&report);
         app.insert_resource(crate::emergency::PreviousCrash {
             copy: crate::emergency::recovery_copy(&report),
-            card: crate::emergency::card_was_gone(&report),
+            card,
+            memory,
         });
     }
     if !is_subcommand {
@@ -120,8 +122,26 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         }
         store
     });
-    if let Some(sample) = &recover_skin {
-        app.insert_resource(sample.clone());
+    if interactive {
+        crate::ui::crash_repair::prepare(
+            &mut app,
+            &dirs,
+            &mut global,
+            shift.is_some_and(|s| s.held() && shift_down()),
+        );
+    }
+    if global.safe_mode {
+        // A later search in Preferences or the market must not repopulate these.
+        app.remove_resource::<bae_ui_motion::scripts::ScriptMenus>();
+        app.remove_resource::<std::sync::Arc<crate::cep::Finder>>();
+    } else {
+        if let Some(menus) = app.resource::<bae_ui_motion::scripts::ScriptMenus>() {
+            menus.search(|| bae_aex::script_folders(&dirs, &bae_aex::added_folders()));
+        }
+        if let Some(finder) = app.resource::<std::sync::Arc<crate::cep::Finder>>() {
+            let discovery = crate::cep::Discovery(finder.search());
+            app.insert_resource(std::sync::Arc::new(discovery));
+        }
     }
     // Scripts run from the menus, `bae --headless` and MCP all write files
     // only with "Allow Scripts to Write Files and Access Network".
@@ -255,9 +275,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
                     update_data();
                     if let (Some(runtime), prefs) = &skins {
                         crate::skins::from_plug_ins(runtime);
-                        if !recover_skin.as_ref().is_some_and(RecoverSkin::held) {
-                            bae_ui::settings::apply(&prefs.current());
-                        }
+                        bae_ui::settings::apply(&prefs.current());
                     }
                     if let Some(runtime) = &brought
                         && bae_aex::set_plugged_folders(runtime.ae_plugins())
@@ -302,7 +320,7 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
             global,
         } => cli::dispatch(&mut app, &name, &matches, &global),
         Invocation::Headless(global) => crate::headless::run(&mut app, &global),
-        Invocation::Gui(global) => crate::shell::run(app, &global, prefs),
+        Invocation::Gui(_) => crate::shell::run(app, &global, prefs),
     }
 }
 
@@ -380,7 +398,7 @@ fn plugged_presets(app: &App) -> bae_ui_motion::FindPlugged {
 }
 
 #[cfg(target_os = "macos")]
-fn shift_down() -> bool {
+pub(crate) fn shift_down() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGEventSourceFlagsState(state: i32) -> u64;
@@ -391,30 +409,29 @@ fn shift_down() -> bool {
 }
 
 #[cfg(windows)]
-fn shift_down() -> bool {
+pub(crate) fn shift_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
     // SAFETY: VK_SHIFT is a valid virtual key. No pointers or handles.
     unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0 }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn shift_down() -> bool {
+pub(crate) fn shift_down() -> bool {
     false
 }
 
 #[cfg(target_os = "macos")]
 type ShiftRead = Box<dyn FnOnce() -> bool + Send + Sync>;
 
-/// One launch sample, shared by the shell and subsequent market callbacks.
-#[derive(Clone)]
-pub(crate) struct RecoverSkin {
+/// First sample taken while the preference store opens.
+struct LaunchShift {
     #[cfg(target_os = "macos")]
     result: std::sync::Arc<std::sync::LazyLock<bool, ShiftRead>>,
     #[cfg(not(target_os = "macos"))]
     result: bool,
 }
 
-impl RecoverSkin {
+impl LaunchShift {
     #[cfg(target_os = "macos")]
     fn sample() -> Self {
         // The first CoreGraphics call connects to WindowServer. Overlap it

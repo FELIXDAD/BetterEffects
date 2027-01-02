@@ -253,6 +253,11 @@ impl Service {
         self.sources.get()
     }
 
+    pub fn changing(&self) -> bool {
+        let state = self.state();
+        !state.jobs.is_empty() || !state.pending_ae.is_empty()
+    }
+
     pub fn busy(&self) -> bool {
         self.busy.load(Ordering::Acquire)
     }

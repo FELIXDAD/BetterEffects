@@ -540,10 +540,7 @@ const NEW_VERSION: &str = "the new version";
 
 /// Runs the GUI until the window closes. Returns the process exit code.
 pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStore>) -> ExitCode {
-    // Finish the launch sample before any native dialog or event loop can start.
-    let recovering = app
-        .remove_resource::<crate::startup::RecoverSkin>()
-        .is_some_and(|sample| sample.held());
+    let recovering = global.safe_mode;
     // The UI's system fonts load while the window and GPU are being set up.
     bae_ui::theme::prefetch_system_ui_fonts();
     crate::i18n::init_from_env();
@@ -702,7 +699,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     // Smoke tests always start from the default layout and never save it.
     let workbench_file = dirs
         .as_ref()
-        .filter(|_| global.smoke_test.is_none())
+        .filter(|_| global.smoke_test.is_none() && !global.safe_mode)
         .map(|dirs| {
             SettingsFile::<WorkbenchSettings>::new(
                 dirs.state_file(window_state::WORKBENCH_FILE_NAME),
@@ -719,6 +716,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             .is_some_and(|d| crate::ae_import::Records::new(d).last().is_none());
     let workbench_state = loaded.map(|l| l.value.0).unwrap_or_default();
     let mut document = Document::new(app.resource::<Arc<HistoryLog>>().cloned());
+    document.safe_mode = global.safe_mode;
     document.add_module_commands(&app);
     {
         // A rollback's version made on another thread: applied on the next
@@ -846,7 +844,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     crate::i18n::apply_setting(prefs.current().str(bae_prefs::keys::LANGUAGE));
     let skin_notice = if recovering {
         bae_ui::settings::apply_classic(&prefs.current());
-        Some(tr("Opened with Classic for this session.").to_owned())
+        None
     } else {
         let notice = skin_files::restore(app.resource::<AppDirs>(), &prefs.current());
         bae_ui::settings::apply(&prefs.current());
@@ -862,7 +860,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     if let Some(session) = app.resource::<bae_ui_motion::SharedSession>() {
         session.lock().use_system_clipboard();
     }
-    workspace.restore_project_workspace(&document);
+    if !global.safe_mode {
+        workspace.restore_project_workspace(&document);
+    }
     let panels = Proxy::new(proxy.clone());
     workspace.watch_ae_panels(&app, move |key| {
         let _ = panels.send_event(UserEvent::RetireAePanel(key));
@@ -874,11 +874,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     workspace.set_extra_commands(document.command_titles());
     // The last session crashed: Crash Repair Options come first (Home after).
     let mut crash_copy = None;
-    if global.smoke_test.is_none()
-        && let Some(crash) = app.remove_resource::<crate::emergency::PreviousCrash>()
-    {
-        crash_copy.clone_from(&crash.copy);
-        workspace.offer_crash_repair(crash.copy, crash.card);
+    if let Some(dialog) = app.remove_resource::<crate::ui::crash_repair::CrashRepair>() {
+        crash_copy.clone_from(&dialog.copy);
+        workspace.offer_repair(dialog);
     }
     if incoming.is_none() && startup.is_none() && global.smoke_test.is_none() && !global.safe_mode {
         workspace.start_without_project();
@@ -1053,7 +1051,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             shell.opened(path);
         }
         crate::file_association::register_open_with();
-        if let Some(dirs) = shell.app.resource::<AppDirs>() {
+        if !global.safe_mode
+            && let Some(dirs) = shell.app.resource::<AppDirs>()
+        {
             look_for_misplaced(shell.proxy.clone(), dirs.clone());
         }
         shell.start_agent_endpoint();
@@ -1118,6 +1118,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     }
     if shell.restart || shell.restart_safe {
         let safe = shell.restart_safe;
+        let pending = shell
+            .app
+            .remove_resource::<crate::ui::crash_repair::Pending>();
         let project = shell.document.location().map(std::path::Path::to_owned);
         release_shell(shell);
         leaving::wait_put_away();
@@ -1128,7 +1131,15 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             if safe {
                 command.arg("--safe-mode");
             }
-            command.args(project).spawn()
+            command.env_remove(crate::ui::crash_repair::SKIP_SHIFT);
+            if let Some(pending) = pending {
+                command
+                    .env(crate::ui::crash_repair::SKIP_SHIFT, "1")
+                    .args(pending.paths);
+            } else {
+                command.args(project);
+            }
+            command.spawn()
         });
         // The window is gone: the system's message box says why.
         if let Err(error) = launched {
@@ -3510,6 +3521,11 @@ impl Shell {
                 let mut alert = Alert::ok(AlertKind::Info, body);
                 alert.title = title.to_owned();
                 self.workspace.alert(PendingAlert::new(alert));
+            } else if request == crate::ui::crash_repair::CONTINUE {
+                self.quit(
+                    event_loop,
+                    &Invocation::with_params(ids::QUIT, serde_json::json!({"restart":true})),
+                );
             } else if request == crate::ui::crash_repair::START_IN_SAFE_MODE {
                 // Crash Repair Options: the user chose it, no second question.
                 self.quit(event_loop, &restart_in_safe_mode());
@@ -6608,6 +6624,18 @@ impl ApplicationHandler<UserEvent> for Shell {
             Ok(window) => window,
             Err(error) => return self.fail(event_loop, &error),
         };
+        // Ignore Shift released before there was a window. Discovery is
+        // still suspended until the regular launch takes over.
+        if self
+            .app
+            .resource::<crate::ui::crash_repair::Pending>()
+            .is_some_and(|p| p.shift)
+            && !crate::startup::shift_down()
+        {
+            self.restart = true;
+            event_loop.exit();
+            return;
+        }
         match self.create_view(window) {
             Ok(mut view) => {
                 // Screen readers (VoiceOver, Narrator) and UI automation read the
@@ -7337,6 +7365,9 @@ impl ApplicationHandler<UserEvent> for Shell {
             tracing::warn!("the project's edits still being written at exit");
         }
         leaving::puts_away(self.document.take_put_away());
+        if !self.restart {
+            bae_platform::discovered::incident::Incident::end();
+        }
         crate::session::end();
         leaving::step("the agents' connections", CLEANUP);
         if let Some(service) = &self.agents {

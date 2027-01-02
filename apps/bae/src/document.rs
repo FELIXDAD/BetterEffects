@@ -104,6 +104,8 @@ const MANIFEST: &str = "project.json";
 
 /// The open project (an untitled one until a file is opened or saved).
 pub struct Document {
+    /// A property of this session, never written into the project.
+    pub(crate) safe_mode: bool,
     project: Project,
     /// When the user last did something (input, playback): a shared
     /// folder's link waits for a quiet moment before it asks for a large
@@ -719,6 +721,7 @@ impl Document {
         bae_model::project::HistoryRewrite::set_backup_suffix(|| tr(" (before history cleanup)"));
         let project = Project::new();
         let mut doc = Document {
+            safe_mode: false,
             activity: bae_sync::Activity::new(),
             saved: vec![(Line::Main, SavePoint::of(&project.stage))],
             project,
@@ -1159,9 +1162,14 @@ impl Document {
             name = tr("{name} (25.x)").replace("{name}", &name);
         }
         format!(
-            "{} {} - {name}{mark}{branch}{viewing}",
+            "{} {}{} - {name}{mark}{branch}{viewing}",
             bae_platform::APP_NAME,
-            bae_platform::VERSION
+            bae_platform::VERSION,
+            if self.safe_mode {
+                tr(" (Safe Mode)")
+            } else {
+                ""
+            }
         )
     }
 
