@@ -1103,6 +1103,7 @@ mod project;
 pub(crate) mod queue;
 mod register;
 pub(crate) use register::take_classic_request;
+pub(crate) use register::with_preset_names;
 pub(crate) mod render;
 mod scene;
 mod script;

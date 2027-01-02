@@ -584,15 +584,19 @@ static STARTS: OnceLock<Starts> = OnceLock::new();
 
 fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
     let mut found = Vec::new();
+    let mut names = Vec::new();
     for (path, k) in known {
         if k.crashes < CRASHES_BEFORE_GIVING_UP
             && let Ok(stays) = &k.stays
-            && let Some(formats) = &stays.formats
         {
-            found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            names.extend_from_slice(&stays.preset_names);
+            if let Some(formats) = &stays.formats {
+                found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
+            }
         }
     }
     crate::writer::publish(runner_exe, &found);
+    bae_interop_ae::aep::set_preset_names(names);
     crate::reader::publish(runner_exe, found);
 }
 
@@ -1054,6 +1058,7 @@ mod tests {
                 commands: Vec::new(),
                 retry_io: false,
                 formats: Some(Vec::new()),
+                preset_names: Vec::new(),
             })
         };
         let menu = |menu_updates| {

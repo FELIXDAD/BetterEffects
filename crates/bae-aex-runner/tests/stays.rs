@@ -108,6 +108,10 @@ impl Trial {
         let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
         let stays = runner.stay(&plugin, owner).unwrap();
         assert!(stays.idle);
+        assert_eq!(
+            stays.preset_names,
+            [("BAE Fade".into(), "BAE Translated".into())]
+        );
         let [command] = &stays.commands[..] else {
             panic!("{stays:?}");
         };

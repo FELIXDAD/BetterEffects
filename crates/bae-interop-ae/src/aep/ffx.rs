@@ -489,7 +489,14 @@ pub fn read_ffx(bytes: &[u8]) -> Result<Ffx, Error> {
             });
         }
     }
-    untab(&mut out);
+    if bae_i18n::lang() == bae_i18n::Lang::Zh {
+        untab(
+            &mut out,
+            &PRESET_NAMES.read().unwrap_or_else(|e| e.into_inner()),
+        );
+    } else {
+        untab(&mut out, &[]);
+    }
     // Text saved from a layer with Per-character 3D: AE turns it on, and the
     // 3D switch with it, for a text layer the preset goes on (byte 50; the
     // 3D switch is byte 49). A preset without text leaves a layer 2D, as any
@@ -511,6 +518,14 @@ pub fn read_ffx(bytes: &[u8]) -> Result<Ffx, Error> {
     Ok(out)
 }
 
+static PRESET_NAMES: std::sync::RwLock<Vec<(String, String)>> = std::sync::RwLock::new(Vec::new());
+
+/// Replace the translations as a unit after discovery. Reading a preset
+/// never starts a plug-in or calls back to it.
+pub fn set_preset_names(names: Vec<(String, String)>) {
+    *PRESET_NAMES.write().unwrap_or_else(|e| e.into_inner()) = names;
+}
+
 /// A preset marks the names of its own parts with a leading tab, in their
 /// names and in its expressions (`effect("\tFade Master Control")`); AE
 /// drops the marks when it applies the preset. In an expression a mark is a
@@ -518,7 +533,17 @@ pub fn read_ffx(bytes: &[u8]) -> Result<Ffx, Error> {
 /// closing quote, in a string that is no call's argument, after `('` or
 /// `( "` (AE 26.2.1, one crafted preset each; its own 621 presets have all
 /// their 2184 marks after `("`).
-fn untab(ffx: &mut Ffx) {
+fn untab(ffx: &mut Ffx, names: &[(String, String)]) {
+    let local = |name: &str| {
+        names
+            .iter()
+            .find(|(en, _)| en == name)
+            .map(|(_, own)| own.as_str())
+    };
+    let untabbed = |name: &str| match name.strip_prefix('\t') {
+        Some(en) => local(en).unwrap_or(en).to_owned(),
+        None => name.to_owned(),
+    };
     let expression = |spec: &mut AttrSpec| {
         if let Some(x) = &mut spec.expression {
             // A lone tab (`split("\t")`) is no name: AE loses the whole
@@ -527,6 +552,17 @@ fn untab(ffx: &mut Ffx) {
             let mut parts = x.source.split(MARK);
             let mut out = parts.next().unwrap_or_default().to_owned();
             for part in parts {
+                if let Some((en, rest)) = part.split_once('"')
+                    && !en.is_empty()
+                    && !en.contains('\\')
+                    && let Some(own) = local(en)
+                {
+                    // A translation is string data, never expression source.
+                    out.push('(');
+                    out += &serde_json::to_string(own).expect("a string");
+                    out += rest;
+                    continue;
+                }
                 out += if part.starts_with('"') { MARK } else { "(\"" };
                 out += part;
             }
@@ -539,7 +575,11 @@ fn untab(ffx: &mut Ffx) {
     for p in &mut ffx.properties {
         expression(&mut p.spec);
     }
-    fn tree(t: &mut PrimTree, expression: &dyn Fn(&mut AttrSpec)) {
+    fn tree(
+        t: &mut PrimTree,
+        expression: &dyn Fn(&mut AttrSpec),
+        untabbed: &dyn Fn(&str) -> String,
+    ) {
         for (attr, spec) in &mut t.spec.attrs {
             if attr == "name"
                 && let Some(Value::String(n)) = &mut spec.value
@@ -548,20 +588,20 @@ fn untab(ffx: &mut Ffx) {
             }
             expression(spec);
         }
-        t.children.iter_mut().for_each(|c| tree(c, expression));
+        t.children
+            .iter_mut()
+            .for_each(|c| tree(c, expression, untabbed));
     }
     for c in &mut ffx.contents {
-        tree(&mut c.tree, &expression);
+        tree(&mut c.tree, &expression, &untabbed);
     }
     for e in &mut ffx.effects {
         e.name = untabbed(&e.name);
         e.params.values_mut().for_each(expression);
-        e.children.iter_mut().for_each(|c| tree(c, &expression));
+        e.children
+            .iter_mut()
+            .for_each(|c| tree(c, &expression, &untabbed));
     }
-}
-
-fn untabbed(name: &str) -> String {
-    name.strip_prefix('\t').unwrap_or(name).to_owned()
 }
 
 /// The layer a preset's paths start from: references between its parts
@@ -1252,6 +1292,31 @@ mod tests {
         let source = p.spec.expression.as_ref().map(|e| e.source.as_str());
         assert_eq!(source, Some("// \u{a9}\rtime * 10"));
         assert_eq!(p.spec.value, Some(Value::Float(50.0)));
+    }
+
+    #[test]
+    fn translations_change_only_marked_names_and_escape_expression_data() {
+        let path: &[&str] = &["ADBE Transform Group", "ADBE Opacity"];
+        let bytes = preset(&[(path, "Opacity")], &[tdbs(0.5, Some("value"))]);
+        let mut ffx = read_ffx(&bytes).unwrap();
+        let expression = "effect(\"\tBAE Fade\")(\"\tOther\") + effect(\"BAE Fade\")";
+        ffx.properties[0].spec.expression.as_mut().unwrap().source = expression.into();
+        let mut english = ffx.clone();
+        untab(&mut english, &[]);
+        assert_eq!(
+            english.properties[0]
+                .spec
+                .expression
+                .as_ref()
+                .unwrap()
+                .source,
+            expression.replace('\t', "")
+        );
+        untab(&mut ffx, &[("BAE Fade".into(), "Fade\")\\\n".into())]);
+        assert_eq!(
+            ffx.properties[0].spec.expression.as_ref().unwrap().source,
+            r#"effect("Fade\")\\\n")("Other") + effect("BAE Fade")"#
+        );
     }
 
     /// A tab that marks a name goes from an expression, any other stays
