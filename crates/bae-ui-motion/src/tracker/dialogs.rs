@@ -1,4 +1,5 @@
 use super::*;
+use bae_model::ColdCollect as _;
 use bae_model::effect::{ParamKind, param_attr};
 use bae_ui::dialog::{self, Choice, Outcome};
 use bae_ui::widgets::HotNumber;
@@ -357,7 +358,7 @@ impl Options {
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), v))
-        .collect()
+        .cold_map()
     }
 }
 pub(super) const ZH: &[(&str, &str)] = &[
@@ -414,3 +415,35 @@ pub(super) const ZH: &[(&str, &str)] = &[
     ("Missing motion source", "找不到运动源"),
     ("Missing composition", "找不到合成"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_keep_all_nine_settings() {
+        let options = Options {
+            name: "  Pin 1 ".into(),
+            channel: "luminance".into(),
+            enhance: "blur".into(),
+            policy: "stop".into(),
+            threshold: 83.5,
+            subpixel: true,
+            fields: false,
+            radius: 3.25,
+            adapt: false,
+            focused: true,
+        };
+        let values = options.values();
+        assert_eq!(values.len(), 9);
+        assert_eq!(values["name"], Value::String("Pin 1".into()));
+        assert_eq!(values["channel"], Value::Enum(options.channel));
+        assert_eq!(values["enhance"], Value::Enum(options.enhance));
+        assert_eq!(values["low_confidence"], Value::Enum(options.policy));
+        assert_eq!(values["threshold"], Value::Float(83.5));
+        assert_eq!(values["subpixel"], Value::Bool(true));
+        assert_eq!(values["track_fields"], Value::Bool(false));
+        assert_eq!(values["enhance_radius"], Value::Float(3.25));
+        assert_eq!(values["adapt"], Value::Bool(false));
+    }
+}

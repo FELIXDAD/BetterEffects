@@ -14,7 +14,7 @@ use std::sync::{Arc, OnceLock};
 use bae_i18n::tr;
 use bae_media::sequence::{ScannedItem, scan_directory};
 use bae_media::{MediaFormats, MediaLibrary, OpenOptions, SequenceInfo, SequenceMode};
-use bae_model::{ColdSort as _, Time};
+use bae_model::{ColdCollect as _, ColdSort as _, Time};
 use bae_motion::ImportFile;
 use bae_prefs::Preferences;
 
@@ -389,7 +389,7 @@ pub fn probe_file(
                 .asset_attributes()
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), v))
-                .collect();
+                .cold_map();
             if defaults.sequence_range.is_some() && info.sequence.is_some() {
                 attrs.insert("sequence:part".into(), bae_model::Value::Bool(true));
             }
@@ -894,6 +894,11 @@ mod tests {
         let probed = || probe(std::slice::from_ref(&path), &ImportDefaults::default());
         let mut ask = probed();
         assert_eq!(ask.unlabeled, [0]);
+        let attrs = &ask.files[0].attrs;
+        assert_eq!(attrs["width"], bae_model::Value::Int(8));
+        assert_eq!(attrs["height"], bae_model::Value::Int(1));
+        assert_eq!(attrs["has_video"], bae_model::Value::Bool(true));
+        assert_eq!(attrs["has_audio"], bae_model::Value::Bool(false));
         let asks = settle_unlabeled(None, UnlabeledAlpha::AskUser, &mut ask);
         assert_eq!((asks.len(), ask.files.len()), (1, 0));
         let attr = |p: &Probed, key: &str| p.files[0].attrs.get(key).cloned();
