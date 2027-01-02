@@ -105,7 +105,13 @@ impl Plan {
             &packed,
             if folder.is_some() { BESIDE } else { "" },
         )?;
-        for (index, child, plan) in &self.children {
+        for LinkedProject {
+            file: index,
+            origin,
+            project: child,
+            plan,
+        } in &self.children
+        {
             source.check()?;
             let key = &self.files[*index].name;
             let (out, from) = if let Some(dir) = folder {
@@ -113,14 +119,34 @@ impl Plan {
             } else {
                 (Project::open_isolated(path, Some(key))?, String::new())
             };
-            let original = PackSource {
-                location: child
-                    .location()
-                    .or_else(|| plan.locator.package().map(|p| p.path())),
-                cancel: source.cancel,
-                ..PackSource::project(child)
+            // Children were scanned without attachments. Restore their
+            // reference context for the source side of the comparison too.
+            let location = child
+                .location()
+                .or_else(|| plan.locator.package().map(|p| p.path()));
+            let loaded = if check.is_some()
+                && folder.is_none()
+                && !plan.inventory.external_projects.is_empty()
+            {
+                match origin {
+                    FileSource::Disk(p) => Some(Project::open(p)?),
+                    FileSource::Packaged(k) => Some(Project::open_isolated(
+                        location.ok_or_else(|| mismatch(key))?,
+                        Some(k),
+                    )?),
+                }
+            } else {
+                None
             };
-            test(plan, &original, &out, &from)?;
+            let original = PackSource {
+                location,
+                cancel: source.cancel,
+                ..PackSource::project(loaded.as_ref().unwrap_or(child))
+            };
+            test(plan, &original, &out, &from).map_err(|e| match e {
+                PackageError::Unsupported(reason) => mismatch(&format!("{key} — {reason}")),
+                e => e,
+            })?;
         }
         Ok(elapsed)
     }

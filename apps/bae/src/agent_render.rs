@@ -227,15 +227,29 @@ impl GpuFrames {
         stage: &Stage,
         req: &FrameRequest,
     ) -> Result<RgbaImage, bae_render::RenderError> {
-        self.draw_frame(stage, req, false)
+        let image = self.draw_frame(stage, req, false)?;
+        let row = image.width as usize * 4;
+        if image.bytes_per_row as usize != row || image.data.len() < row * image.height as usize {
+            return Err(bae_render::RenderError::Other(format!(
+                "unexpected read-back layout ({:?})",
+                image.format
+            )));
+        }
+        let pixels = image.data[..row * image.height as usize].to_vec();
+        let rgba = RgbaImage {
+            width: image.width,
+            height: image.height,
+            pixels,
+        };
+        Ok(rgba.resized(req.width, req.height))
     }
 
     fn draw_frame(
         &self,
         stage: &Stage,
         req: &FrameRequest,
-        alpha: bool,
-    ) -> Result<RgbaImage, bae_render::RenderError> {
+        working_pixels: bool,
+    ) -> Result<bae_gpu::transfer::ImageData, bae_render::RenderError> {
         let gpu = self
             .gpu()
             .map_err(|e| bae_render::RenderError::Other(e.to_string()))?;
@@ -281,6 +295,33 @@ impl GpuFrames {
                 evaluator: &mut *evaluator,
             };
             let frame = renderer.render_frame_with(&rc, &request, Some(&mut frames))?;
+            if working_pixels {
+                // Compare native working pixels before display conversion or
+                // quantization. Equal 8-bit previews can hide a float mismatch.
+                if let Some(error) = frame.footage_failures.iter().find(|f| !f.missing) {
+                    return Err(bae_render::RenderError::Other(format!(
+                        "{} — {}",
+                        error.file, error.message
+                    )));
+                }
+                if let Some(error) = frame.undrawn_text.first() {
+                    return Err(bae_render::RenderError::Other(error.warning()));
+                }
+                if frame.incomplete
+                    || frame.retry_effect
+                    || !frame.effect_failures.is_empty()
+                    || !frame.effect_shortages.is_empty()
+                {
+                    return Err(bae_render::RenderError::Other(format!(
+                        "{}: incomplete frame",
+                        req.comp
+                    )));
+                }
+                return Ok(bae_gpu::transfer::read_texture(
+                    renderer.gpu(),
+                    &frame.image.texture,
+                )?);
+            }
             // Over the comp's background colour, as the Composition panel shows
             // it, in the working space's own curve (a linearized project's
             // linear buffers encoded, as AE's render queue writes them).
@@ -290,34 +331,13 @@ impl GpuFrames {
             let view = bae_motion::project_settings::display_color_space(stage);
             let shown = bae_render::export::output_color_in(stage, false, &view);
             renderer.set_display_transform(shown.as_ref());
-            renderer.read_rgba8(
-                &frame,
-                if alpha {
-                    OutputAlpha::Straight
-                } else {
-                    OutputAlpha::Over([r, g, b])
-                },
-            )
+            renderer.read_rgba8(&frame, OutputAlpha::Over([r, g, b]))
         });
         evaluator.set_image_samples(None);
         let _ = evaluator.take_warnings();
         // (The next one comes when it comes.)
         renderer.rest();
-        let image = rendered?;
-        let row = image.width as usize * 4;
-        if image.bytes_per_row as usize != row || image.data.len() < row * image.height as usize {
-            return Err(bae_render::RenderError::Other(format!(
-                "unexpected read-back layout ({:?})",
-                image.format
-            )));
-        }
-        let pixels = image.data[..row * image.height as usize].to_vec();
-        let rgba = RgbaImage {
-            width: image.width,
-            height: image.height,
-            pixels,
-        };
-        Ok(rgba.resized(req.width, req.height))
+        rendered
     }
 }
 
@@ -398,15 +418,24 @@ impl bae_package::pack::FrameCheck for PackageFrames {
                 };
                 let a = read(&before, source.stage)?;
                 let b = read(&after, packed.stage)?;
-                if a.pixels != b.pixels {
+                if (a.format, a.width, a.height) != (b.format, b.width, b.height)
+                    || a.width < info.width
+                    || a.height < info.height
+                {
+                    return Err(PackageError::Unsupported(format!(
+                        "{comp} [{frame}] {}×{} / {}×{}",
+                        a.width, a.height, b.width, b.height
+                    )));
+                }
+                if a.data != b.data {
                     let i = a
-                        .pixels
+                        .data
                         .iter()
-                        .zip(&b.pixels)
+                        .zip(&b.data)
                         .position(|(x, y)| x != y)
                         .unwrap_or_default()
-                        / 4;
-                    let width = info.width.max(1) as usize;
+                        / (a.bytes_per_row / a.width.max(1)).max(1) as usize;
+                    let width = a.width.max(1) as usize;
                     return Err(PackageError::Unsupported(format!(
                         "{comp} [{frame}] RGBA ({},{})",
                         i % width,
