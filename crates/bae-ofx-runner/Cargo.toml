@@ -19,7 +19,6 @@ bae-model.workspace = true
 bae-ofx-host.workspace = true
 half.workspace = true
 libloading.workspace = true
-serde_json.workspace = true
 
 [build-dependencies]
 cc.workspace = true

@@ -1179,6 +1179,7 @@ fn prepare(
 // Both plug-in APIs use this non-generic path from an editor-ready definition
 // through the render node to the two live registries.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 fn prepare_defined(
     registries: &AppEffectRegistries,
     notices: &Notices,

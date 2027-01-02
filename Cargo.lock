@@ -1107,7 +1107,6 @@ dependencies = [
  "cc",
  "half",
  "libloading",
- "serde_json",
  "tempfile",
 ]
 

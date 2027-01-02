@@ -23,7 +23,7 @@ fn main() -> io::Result<()> {
     let mut input = io::stdin().lock();
     let mut state = State::default();
     while let Ok(bytes) = read_message(&mut input) {
-        let q = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let q = bae_model::read_json(&bytes).map_err(io::Error::other)?;
         let reply = state.serve(q).unwrap_or_else(Reply::Failed);
         write_message(&mut output, &reply)?;
     }
