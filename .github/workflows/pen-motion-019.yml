@@ -1,0 +1,61 @@
+name: Compare release sizes and pull the two motion path endpoints in a window
+on:
+  push:
+    branches: [tmp/pen-motion-019-4]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  size:
+    runs-on: windows-latest
+    timeout-minutes: 166
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Compare release sizes on the same host
+        run: |
+          set -euo pipefail
+          cp tools/ci/pen_motion_size.py "$RUNNER_TEMP/"
+          current=$(git rev-parse HEAD~1)
+          previous=$(git rev-parse HEAD~2)
+          git switch --detach "$previous"
+          python -u "$RUNNER_TEMP/pen_motion_size.py" base "$previous"
+          git switch --detach "$current"
+          python -u "$RUNNER_TEMP/pen_motion_size.py" product "$current"
+      - name: Drag both ends with the Pen at 100 percent
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          python -u tools/windows/pen_motion.py "$env:RUNNER_TEMP/executables/product/bae.exe" "$env:RUNNER_TEMP/reports/paths" 2>&1 | Tee-Object "$env:RUNNER_TEMP/reports/window.log"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: pen-window-executables
+          path: ${{ runner.temp }}/executables/product/
+          if-no-files-found: warn
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: pen-motion-bytes
+          path: |
+            ${{ runner.temp }}/reports/*/*.json
+            ${{ runner.temp }}/reports/*/hash
+            ${{ runner.temp }}/reports/*/commit
+            ${{ runner.temp }}/reports/*/rustc.txt
+            ${{ runner.temp }}/reports/window.log
+            ${{ runner.temp }}/reports/paths/*.png
+          if-no-files-found: error
+          retention-days: 5
