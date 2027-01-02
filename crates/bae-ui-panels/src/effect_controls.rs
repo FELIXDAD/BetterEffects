@@ -26,7 +26,7 @@ use crate::values::Edit;
 
 mod colorama;
 mod curves;
-mod eq_response;
+pub mod eq_response;
 mod greyed;
 mod header;
 mod hue_range;

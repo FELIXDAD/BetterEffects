@@ -2066,7 +2066,7 @@ impl Sublayer {
         }
         self.by_path.insert(path.clone(), id);
         self.may_refer |= !spec.references.is_empty();
-        self.extension_data.update(id, spec);
+        self.extension_data.update(id, &spec);
         self.nodes.insert(
             id,
             Arc::new(Node {

@@ -11,7 +11,7 @@ mod colorama_ui;
 pub(crate) mod controls;
 mod curves_ui;
 pub mod dictionary;
-mod eq_response;
+use bae_ui_panels::effect_controls::eq_response;
 mod exr;
 mod greyed;
 mod hue_range_ui;

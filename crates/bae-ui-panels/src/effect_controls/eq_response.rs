@@ -2,7 +2,7 @@ use bae_ui::theme::{self, color};
 use egui::{Align2, Sense, Stroke, Ui, pos2, vec2};
 
 /// Magnitude response of the enabled bands on a logarithmic frequency axis.
-pub(super) fn show(ui: &mut Ui, rate: u32, mut value: impl FnMut(u32) -> f64) {
+pub fn show(ui: &mut Ui, rate: u32, mut value: impl FnMut(u32) -> f64) {
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width().min(360.0), 84.0), Sense::hover());
     if !ui.is_rect_visible(rect) || rect.width() < 48.0 {
