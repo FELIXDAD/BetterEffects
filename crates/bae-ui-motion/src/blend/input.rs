@@ -182,6 +182,10 @@ pub(super) fn actions(ctx: &Context, mut modal: bool) -> Vec<Action> {
             false
         })
     });
+    if out.contains(&Edit) {
+        // egui schedules Tab traversal from raw input before this pass.
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    }
     out
 }
 

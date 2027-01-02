@@ -1,14 +1,19 @@
 //! Modal transformations. Blender's axes are X, Z, -Y in composition space.
-use super::input::Action;
+use super::{input::Action, units::Units};
 use crate::{common, render::View, session::SharedSession};
 use bae_anim::glam::{DMat4, DVec3, EulerRot};
 use bae_model::{PrimPath, Time, Value};
 use bae_motion::query;
 use egui::{Context, Id, Pos2};
 
-pub const METRE: f64 = 100.;
-const AXES: [DVec3; 3] = [DVec3::X, DVec3::Z, DVec3::NEG_Y];
-const SLOT: [usize; 3] = [0, 2, 1];
+/// X is stored X, floor Y is stored Z, up Z is negative stored Y.
+fn position_axis(axis: usize) -> (usize, f64) {
+    match axis {
+        1 => (2, 1.0),
+        2 => (1, -1.0),
+        _ => (0, 1.0),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Constraint {
@@ -34,11 +39,13 @@ pub struct Drag {
     pub typed: String,
     projection: View,
     target: Target,
+    units: Units,
 }
 impl Drag {
     pub fn begin(
         ctx: &Context,
         stage: &bae_model::Stage,
+        comp: &PrimPath,
         path: &PrimPath,
         time: Time,
         action: Action,
@@ -92,6 +99,7 @@ impl Drag {
             typed: String::new(),
             projection,
             target,
+            units: Units::of(stage, comp),
         })
     }
     pub fn input(&mut self, action: Action) {
@@ -129,7 +137,8 @@ impl Drag {
         }
     }
     fn axis(&self, c: Constraint) -> DVec3 {
-        let dir = AXES[c.axis];
+        let (index, sign) = position_axis(c.axis);
+        let dir = DVec3::AXES[index] * sign;
         if c.local {
             self.target.world.transform_vector3(dir).normalize_or(dir)
         } else {
@@ -168,8 +177,10 @@ impl Drag {
                                 / f64::from(self.projection.scale.max(0.001))
                         };
                         movement = direction
-                            * number
-                                .map_or_else(|| quantize(projected, METRE * fine), |n| n * METRE);
+                            * number.map_or_else(
+                                || quantize(projected, self.units.ppm * fine),
+                                |n| n * self.units.ppm,
+                            );
                     }
                 }
                 if self.constraint.is_none_or(|c| c.plane) {
@@ -179,9 +190,10 @@ impl Drag {
                         } else {
                             DVec3::X
                         };
-                        movement = movement.normalize_or(fallback) * n * METRE;
+                        movement = movement.normalize_or(fallback) * n * self.units.ppm;
                     } else if snap {
-                        movement = (movement / (METRE * fine)).round() * (METRE * fine);
+                        movement =
+                            (movement / (self.units.ppm * fine)).round() * (self.units.ppm * fine);
                     }
                 }
                 let parent = self.target.parent.inverse();
@@ -199,7 +211,7 @@ impl Drag {
                 for i in 0..3 {
                     if self
                         .constraint
-                        .is_none_or(|c| (i == SLOT[c.axis]) != c.plane)
+                        .is_none_or(|c| (i == position_axis(c.axis).0) != c.plane)
                     {
                         value[i] *= factor;
                     }
@@ -239,6 +251,14 @@ impl Drag {
         } else {
             self.base.to_array()
         }
+    }
+
+    pub fn display(&self, value: [f64; 3]) -> [f64; 3] {
+        let mut units = self.units;
+        if self.target.vertices.is_some() {
+            units.centre = [0.; 3];
+        }
+        units.display(self.attr, value)
     }
 
     pub fn hint(&self) -> String {
@@ -343,6 +363,10 @@ mod tests {
                     DVec2::new(1000., 600.),
                 )),
             },
+            units: Units {
+                ppm: super::super::units::DEFAULT_PPM,
+                centre: [500., 300., 0.],
+            },
             target: Target {
                 origin: DVec3::new(500., 300., 0.),
                 world: DMat4::IDENTITY,
@@ -361,6 +385,9 @@ mod tests {
         }
         d.input(Action::Erase);
         assert_eq!(d.value(d.start, false, false), [0., 125., 0.]);
+        d.units.ppm = 330.;
+        assert_eq!(d.value(d.start, false, false), [0., 412.5, 0.]);
+        d.units.ppm = 100.;
         d.target.world = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_2);
         d.input(Action::Lock(2));
         assert!(d.constraint.unwrap().local);

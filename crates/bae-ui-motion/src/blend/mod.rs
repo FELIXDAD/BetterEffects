@@ -22,6 +22,7 @@ mod properties;
 mod scene;
 mod theme;
 mod timeline;
+mod units;
 mod viewport_ui;
 mod widgets;
 
@@ -249,8 +250,6 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
     ctx.data_mut(|d| d.insert_temp(Id::new("blend.nav"), blender));
     if blender {
         scene::seed(ctx, cx);
-        chrome::show(ctx, cx);
-        timeline::show(ctx, cx);
     }
     let id = Id::new("blend.view");
     let mut view = ctx
@@ -327,7 +326,7 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
                     }
                     view.drag = layer
                         .as_ref()
-                        .and_then(|path| keys::Drag::begin(ctx, cx.stage, path, t, action));
+                        .and_then(|path| keys::Drag::begin(ctx, cx.stage, &comp, path, t, action));
                     if view.drag.is_none() {
                         widgets::notice(cx, "Select an object");
                     }
@@ -369,6 +368,7 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
             if cancel || finish {
                 view.drag = None;
             } else {
+                let value = drag.display(value);
                 ctx.set_cursor_icon(egui::CursorIcon::Move);
                 egui::Area::new(Id::new("blend.hint"))
                     .fixed_pos(mouse + egui::vec2(12., 16.))
@@ -390,6 +390,11 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
         } else if !consumed && view.mesh.is_none() {
             shortcuts(ctx, cx, &session, &comp, layer.as_ref(), t);
         }
+    }
+    if blender {
+        // Consume viewport keys before a toolbar button can handle Enter.
+        chrome::show(ctx, cx);
+        timeline::show(ctx, cx);
     }
     let secondary = ctx.input(|i| (i.pointer.secondary_pressed(), i.pointer.secondary_down()));
     let suppress_menu = view.cancelling || (consumed && secondary.0);
@@ -478,7 +483,7 @@ mod tests {
         assert_eq!(super::theme::PROPS, egui::Color32::from_rgb(61, 61, 61));
         assert_eq!(super::theme::NUM, egui::Color32::from_rgb(84, 84, 84));
         assert_eq!(super::theme::ORANGE, egui::Color32::from_rgb(237, 87, 0));
-        assert_eq!(super::keys::METRE, 100.);
+        assert_eq!(super::units::DEFAULT_PPM, 100.);
         assert!(
             super::ZH
                 .iter()
