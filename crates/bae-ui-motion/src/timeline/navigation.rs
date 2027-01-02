@@ -415,7 +415,7 @@ pub(crate) fn show(ctx: &Context, session: &SharedSession) {
             })
     });
     if let Some(path) = target {
-        s.open_comp(&path);
+        s.activate_comp(&path);
     } else if !outside {
         s.mini_flow = Some(flow);
     }

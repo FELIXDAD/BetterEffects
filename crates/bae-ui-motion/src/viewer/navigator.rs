@@ -109,7 +109,7 @@ pub(super) fn bar(ui: &Ui, cx: &PanelContext<'_>, session: &SharedSession, rect:
             text,
         );
         if resp.clicked() && !current {
-            session.lock().open_comp(comp);
+            session.lock().activate_comp(comp);
         }
         x = r.right() + 13.0;
     }

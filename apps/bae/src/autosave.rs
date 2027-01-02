@@ -363,7 +363,7 @@ impl AutoSave {
         now: Instant,
         prefs: &Preferences,
         doc: &Document,
-        queue: Option<&bae_ui_motion::SharedRenderQueue>,
+        app: Option<&bae_app::App>,
     ) -> Option<anyhow::Result<PathBuf>> {
         if let Some(running) = &self.running {
             let result = match running.rx.try_recv() {
@@ -381,6 +381,7 @@ impl AutoSave {
         if doc.is_saving() {
             return None;
         }
+        let queue = app.and_then(|app| app.resource::<bae_ui_motion::SharedRenderQueue>());
         let started = queue.is_some_and(|q| q.lock().take_render_start());
         let on_render = started && prefs.bool("project.auto_save_on_render_queue");
         if !on_render && self.deadline(prefs).is_none_or(|d| now < d) {
@@ -412,7 +413,11 @@ impl AutoSave {
         }
         let local = self.untitled.as_deref().zip(doc.kept_at());
         let local = local.map(|(dir, at)| Slots::local(dir, at, slots.max));
-        let job = Arc::new(doc.copy_job());
+        let mut job = doc.copy_job();
+        if let Some(view) = app.and_then(crate::view_state::record) {
+            job.set_view(view);
+        }
+        let job = Arc::new(job);
         let writing = self.writing.clone();
         let (writer, folder) = mpsc::channel();
         let quitting = self.quitting.clone();

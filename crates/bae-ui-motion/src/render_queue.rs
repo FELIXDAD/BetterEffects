@@ -3432,7 +3432,10 @@ impl Panel for RenderQueuePanel {
     }
 
     fn tab(&self, _cx: &PanelContext<'_>) -> TabInfo {
-        TabInfo::new(tr("Render Queue"))
+        TabInfo {
+            close_on_hover: true,
+            ..TabInfo::new(tr("Render Queue"))
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut PanelContext<'_>) {
