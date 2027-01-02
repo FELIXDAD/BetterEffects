@@ -4052,6 +4052,29 @@ impl Shell {
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
+            #[cfg(feature = "preview-tour")]
+            if tour::active()
+                && let Some(p) = ui.ctx().pointer_hover_pos()
+            {
+                let down = ui.input(|i| i.pointer.primary_down() || i.pointer.primary_clicked());
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::new("tour.pointer"),
+                ));
+                painter.circle_filled(p, 4., egui::Color32::from_black_alpha(140));
+                painter.circle_stroke(
+                    p,
+                    if down { 10. } else { 5. },
+                    egui::Stroke::new(
+                        1.7,
+                        if down {
+                            egui::Color32::LIGHT_BLUE
+                        } else {
+                            egui::Color32::WHITE
+                        },
+                    ),
+                );
+            }
             // A project dropped where no panel took it opens (#866).
             if let Some(path) = bae_ui::drag::untaken_file(ui.ctx(), files::opens_on_drop) {
                 invocations.extend(open_files_invocation(&[path]));

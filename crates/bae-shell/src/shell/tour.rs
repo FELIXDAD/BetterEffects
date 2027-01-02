@@ -121,7 +121,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     let mut it = line.split_whitespace().skip(1);
     let Some(word) = it.next() else { return };
     eprintln!("input {line} viewport {:?}", ctx.content_rect());
-    if word == "click" || word == "move" {
+    if matches!(word, "click" | "move" | "down" | "up") {
         let mut next = || {
             it.next()
                 .and_then(|s| s.parse::<f32>().ok())
@@ -129,8 +129,11 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         };
         let pos = egui::pos2(next(), next());
         input.events.push(Event::PointerMoved(pos));
-        if word == "click" {
+        if word != "move" {
             for pressed in [true, false] {
+                if (word == "up" && pressed) || (word == "down" && !pressed) {
+                    continue;
+                }
                 input.events.push(Event::PointerButton {
                     pos,
                     button: egui::PointerButton::Primary,

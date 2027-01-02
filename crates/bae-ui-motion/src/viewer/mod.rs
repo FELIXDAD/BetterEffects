@@ -1598,7 +1598,13 @@ impl Panel for CompositionViewer {
                 None => {}
             }
         }
-        let pasteboard = session.lock().panel_background.color();
+        let face = bae_ui::suite::workspace(ui.ctx());
+        let blender = face.as_deref() == Some("blender");
+        let pasteboard = if blender {
+            Color32::from_gray(49)
+        } else {
+            session.lock().panel_background.color()
+        };
         painter.rect_filled(area, 0.0, pasteboard);
         let comp_rect = render::comp_rect(&view, info.width, info.height);
         // Region of interest: only it shows the comp.
@@ -1610,7 +1616,9 @@ impl Panel for CompositionViewer {
             .intersect(comp_rect),
             None => comp_rect,
         };
-        if self.checker {
+        if blender {
+            // The scene view continues through the composition bounds.
+        } else if self.checker {
             checkerboard(&painter, comp_rect.intersect(area), cx.resources);
         } else {
             let c = info.bg_color;
@@ -2050,6 +2058,9 @@ impl Panel for CompositionViewer {
             )),
             ..view
         };
+        if blender || face.as_deref() == Some("blend") {
+            crate::blend::grid(if blender { &painter } else { &clip }, &view, blender);
+        }
         self.last_view = Some(view);
         // Double-clicking a shape tool button: a layer- or comp-sized shape.
         let tools = crate::tools::shared(cx.resources);

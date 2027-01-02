@@ -35,6 +35,8 @@ pub(crate) fn register(app: &mut AppBuilder) {
             "Blender could not export the scene.",
             "Blender 无法导出场景。",
         ),
+        ("Light object", "灯光"),
+        ("Base color", "材质颜色"),
         ("Transform handles", "变换手柄"),
     ]);
     crate::register_panel(
@@ -47,6 +49,21 @@ pub(crate) fn register(app: &mut AppBuilder) {
         "blend.properties",
         PanelKind::new("Object properties", |_| Box::<Properties>::default()),
     );
+}
+
+fn padded(ui: &mut Ui) -> Ui {
+    let inner = ui.max_rect().shrink2(egui::vec2(8., 6.));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    child.style_mut().visuals.selection.stroke.color = egui::Color32::WHITE;
+    child
+}
+fn bright(text: impl Into<String>, active: bool) -> egui::RichText {
+    let name = egui::RichText::new(text);
+    if active {
+        name.color(egui::Color32::WHITE).strong()
+    } else {
+        name
+    }
 }
 
 struct Objects;
@@ -69,6 +86,7 @@ fn new_scene(cx: &mut PanelContext<'_>) {
 
 impl Panel for Objects {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let ui = &mut padded(ui);
         let session = common::session(cx.resources);
         let (comp, selected) = {
             let mut s = session.lock();
@@ -97,7 +115,10 @@ impl Panel for Objects {
                 ("Dolly view", Tool::DollyCursor),
             ] {
                 if ui
-                    .selectable_label(tools.current() == tool, tr(name))
+                    .selectable_label(
+                        tools.current() == tool,
+                        bright(tr(name), tools.current() == tool),
+                    )
                     .clicked()
                 {
                     tools.lock().set(tool);
@@ -128,7 +149,7 @@ impl Panel for Objects {
                 }
             }
             for (name, kind) in [
-                ("Light", LayerKind::Light),
+                ("Light object", LayerKind::Light),
                 ("Camera", LayerKind::Camera),
                 ("Text", LayerKind::Text),
             ] {
@@ -149,7 +170,7 @@ impl Panel for Objects {
                     "–"
                 };
                 if ui
-                    .selectable_label(on, format!(" {mark}  {name}"))
+                    .selectable_label(on, bright(format!(" {mark}  {name}"), on))
                     .clicked()
                 {
                     let mut s = session.lock();
@@ -172,6 +193,7 @@ impl Panel for Objects {
 
 impl Panel for Properties {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        let ui = &mut padded(ui);
         let session = common::session(cx.resources);
         let (layer, time) = {
             let s = session.lock();
@@ -202,6 +224,7 @@ impl Panel for Properties {
             (
                 "Material Options",
                 &[
+                    ("Base color", "mesh:base_color"),
                     ("Ambient", "material:ambient"),
                     ("Diffuse", "material:diffuse"),
                     ("Specular Intensity", "material:specular_intensity"),
@@ -232,33 +255,129 @@ impl Panel for Properties {
                 ui.separator();
                 ui.strong(tr(section));
                 for &(name, attr) in fields {
-                    let Some(value) = common::current_value(
-                        self.eval.get(cx.stage),
-                        cx.stage,
-                        &layer,
-                        attr,
-                        time,
-                    ) else {
+                    let mesh = query::layer_kind(cx.stage, &layer).as_deref() == Some("mesh");
+                    if attr.starts_with("mesh:") && !mesh {
+                        continue;
+                    }
+                    let preview = session
+                        .lock()
+                        .scrub
+                        .as_ref()
+                        .and_then(|s| s.value_for(&layer, attr))
+                        .cloned();
+                    let Some(value) = preview
+                        .or_else(|| {
+                            common::current_value(
+                                self.eval.get(cx.stage),
+                                cx.stage,
+                                &layer,
+                                attr,
+                                time,
+                            )
+                        })
+                        .or_else(|| default_value(attr))
+                    else {
                         continue;
                     };
-                    ui.horizontal_wrapped(|ui| {
+                    ui.horizontal(|ui| {
                         ui.set_min_height(20.);
+                        ui.spacing_mut().item_spacing.x = 3.;
                         ui.add_sized([72., 18.], egui::Label::new(tr(name)).truncate());
-                        let edit = common::value_editor(
-                            ui,
-                            ui.id().with((&layer, attr)),
-                            attr,
-                            &value,
-                            3,
-                            tr(name),
-                            false,
-                            common::value_range(cx.stage, &layer, attr),
-                        );
+                        let edit = if let Value::Vec3(values) = value {
+                            xyz(ui, attr, values)
+                        } else {
+                            common::value_editor(
+                                ui,
+                                ui.id().with((&layer, attr)),
+                                attr,
+                                &value,
+                                3,
+                                tr(name),
+                                false,
+                                common::value_range(cx.stage, &layer, attr),
+                            )
+                        };
                         common::apply_edit(cx, &session, &layer, attr, time, edit);
                     });
                 }
             }
         });
+    }
+}
+
+fn xyz(ui: &mut Ui, attr: &str, mut values: [f64; 3]) -> common::Edit {
+    let width = ((ui.available_width() - 8.) / 3.).max(40.);
+    let mut edit = common::Edit::None;
+    for (i, prefix) in ["X ", "Y ", "Z "].into_iter().enumerate() {
+        let hit = ui.add_sized(
+            [width, 20.],
+            egui::DragValue::new(&mut values[i])
+                .prefix(prefix)
+                .speed(if attr == "transform:position" {
+                    1.0
+                } else {
+                    0.25
+                })
+                .max_decimals(2),
+        );
+        if hit.drag_stopped() || hit.changed() {
+            let v = Value::Vec3(values);
+            edit = if hit.dragged() {
+                common::Edit::Live(v)
+            } else {
+                common::Edit::Commit(v)
+            };
+        }
+    }
+    edit
+}
+
+fn default_value(attr: &str) -> Option<Value> {
+    match attr {
+        "mesh:base_color" => Some(Value::Color([0.8, 0.8, 0.8, 1.])),
+        "transform:orientation" => Some(Value::Vec3([0.; 3])),
+        _ => None,
+    }
+}
+
+/// Draw the floor in the current camera's projection behind the rendered RGBA image.
+/// Y is down in the composition, so its horizontal world plane is X/Z.
+pub(crate) fn grid(p: &egui::Painter, view: &crate::render::View, blender: bool) {
+    use bae_anim::glam::DVec3;
+    use egui::{Color32, Stroke};
+    let Some((_, size)) = view.camera else { return };
+    let origin = DVec3::new(size.x / 2., size.y / 2., 0.);
+    let step = 100.;
+    let axis = if blender { 1. } else { 0.58 };
+    for k in -32i32..=32 {
+        let gray = if k % 5 == 0 {
+            if blender { 79 } else { 43 }
+        } else if blender {
+            62
+        } else {
+            27
+        };
+        for (dir, across, color) in [
+            (DVec3::X, DVec3::Z, Color32::from_rgb(191, 72, 76)),
+            (DVec3::Z, DVec3::X, Color32::from_rgb(77, 160, 91)),
+        ] {
+            let stroke = if k == 0 {
+                Stroke::new(1.3, color.gamma_multiply(axis))
+            } else {
+                Stroke::new(0.7, Color32::from_gray(gray))
+            };
+            let base = origin + across * (f64::from(k) * step);
+            let mut last = None;
+            for a in -16..=16 {
+                let next = view
+                    .project(base + dir * (f64::from(a) * step * 2.), true)
+                    .filter(|v| v.is_finite());
+                if let (Some(a), Some(b)) = (last, next) {
+                    p.line_segment([a, b], stroke);
+                }
+                last = next;
+            }
+        }
     }
 }
 

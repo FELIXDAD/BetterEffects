@@ -428,7 +428,10 @@ impl Workbench {
                         "Ctrl+Alt+"
                     };
                     if ui
-                        .selectable_label(n == index, format!("{title}     {prefix}{}", n + 1))
+                        .selectable_label(
+                            n == index,
+                            selected_text(&format!("{title}     {prefix}{}", n + 1), n == index),
+                        )
                         .clicked()
                     {
                         ui.close();

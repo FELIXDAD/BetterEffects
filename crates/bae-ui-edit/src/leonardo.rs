@@ -530,7 +530,11 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
     ];
     ui.horizontal(|ui| {
         for (i, name) in ["Master", "R", "G", "B"].iter().enumerate() {
-            ui.selectable_value(channel, i, tr(name));
+            ui.selectable_value(
+                channel,
+                i,
+                egui::RichText::new(tr(name)).color(Color32::WHITE),
+            );
         }
         if ui.button(tr("Reset")).clicked() {
             let old = e.get(39);
