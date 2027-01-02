@@ -2711,3 +2711,70 @@ fn what_counts_the_colours_a_mask_hides() {
         assert!(area < 60 * 60, "{effects:?}: {area}");
     }
 }
+
+/// A small matte used to clip the triangles of this folded patch at a
+/// different viewport. Both paths must sample the same part of the picture.
+#[test]
+fn a_matte_does_not_change_the_viewport_of_a_folded_bezier_patch() {
+    let Some(gpu) = context() else { return };
+    let mut renderer = renderer(&gpu);
+    let dir = tempfile::tempdir().unwrap();
+    let main = PrimPath::new("/comps/main").unwrap();
+    let source = picture_file(dir.path(), [200, 140], [0, 0, 200, 140]);
+    let picture = RenderLayer::new(main.child("picture").unwrap(), source);
+    let mut picture = with_effects(
+        picture,
+        &[(
+            "ADBE BEZMESH",
+            vec![
+                (1, Value::Vec2([191.59403996163758, -6.111012551297286])),
+                (2, Value::Vec2([21.385837274391882, 134.62965076649354])),
+                (3, Value::Vec2([190.85954240195943, 56.37084357143033])),
+                (4, Value::Vec2([177.97567377085286, 114.10930730256514])),
+                (5, Value::Vec2([204.21687471335736, 64.75292848478901])),
+                (7, Value::Vec2([-8.967690010770262, 40.18860257467112])),
+                (9, Value::Vec2([200.86692174988144, -9.333046582869603])),
+                (10, Value::Vec2([101.86400080602817, 104.38146266690825])),
+                (11, Value::Vec2([118.04252401549533, 106.43730511624001])),
+                (12, Value::Vec2([115.59622827244735, 75.64886854872273])),
+                (14, Value::Int(5)),
+            ],
+        )],
+    );
+    picture.track_matte = Some(TrackMatte {
+        layer: 1,
+        mode: TrackMatteMode::Alpha,
+    });
+    let mut matte = RenderLayer::new(
+        main.child("matte").unwrap(),
+        LayerContent::Solid {
+            color: [1.; 4],
+            width: 15,
+            height: 23,
+        },
+    );
+    matte.visible = false;
+    matte.transform = DAffine2::from_translation(DVec2::new(25., 45.));
+    let mut comp = RenderComp::new(main, 200, 140);
+    comp.layers = vec![picture, matte];
+    let mut draw = |whole_layers| {
+        let request = RenderRequest {
+            purpose: RenderPurpose::Final,
+            depth: BitDepth::Float32,
+            whole_layers,
+            ..RenderRequest::full()
+        };
+        let frame = renderer.render_frame(&comp, &request).unwrap();
+        assert!(!frame.incomplete);
+        let mut image = frame.image.clone();
+        image.rect = IRect::from_size(200, 140);
+        (Pixels::download(&gpu, &image), frame.stats.effect_texels)
+    };
+    let (a, shown) = draw(false);
+    let (b, full) = draw(true);
+    let (error, at, _) = common::max_diff(&a, &b, b.rect);
+    eprintln!("Bezier Warp {shown} / {full} texels, max error {error:?} at {at:?}");
+    assert!(b.data.iter().any(|p| p[3] > 0.));
+    assert_eq!(error, 0.0);
+    assert!(shown > 0 && shown < full);
+}

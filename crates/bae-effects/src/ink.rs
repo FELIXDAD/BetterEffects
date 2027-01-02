@@ -23,7 +23,6 @@ const FROM_INK: &[&str] = &[
     "ADBE Bilateral",
     "ADBE Reduce Interlace Flicker",
     "ADBE Sharpen",
-    "ADBE Smart Blur",
     // Channel
     "ADBE Arithmetic",
     "ADBE Invert",

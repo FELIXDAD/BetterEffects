@@ -96,10 +96,23 @@ pub(super) fn draw(
             .create_view(&Default::default())
     });
     let mesh = subdivisions(&net, p.f(14));
-    let [w, h] = roi.size().map(|n| n as f32);
+    // Clipping a folded triangle at the matte changes interpolated source
+    // coordinates. Keep the viewport, move it by whole pixels and draw only
+    // the requested texels. Standalone draws can supply the layer extent.
+    let viewport =
+        p.p.output_all
+            .copied()
+            .or(p.p.input_all)
+            .filter(|area| {
+                area.contains(&roi)
+                    && area.width().max(area.height()) as u32
+                        <= rt.device.limits().max_texture_dimension_2d
+            })
+            .unwrap_or(roi);
+    let [w, h] = viewport.size().map(|n| n as f32);
     let mut u = UniformWriter::with_size(208);
     image_grid::image_coords(&mut u, 0, input, grid);
-    u.f32s(32, &[roi.x0 as f32, roi.y0 as f32, w, h])
+    u.f32s(32, &[viewport.x0 as f32, viewport.y0 as f32, w, h])
         .f32s(
             48,
             &[
@@ -143,7 +156,18 @@ pub(super) fn draw(
             occlusion_query_set: None,
             multiview_mask: None,
         });
-    pass.set_viewport(0., 0., w, h, 0., 1.);
+    pass.set_viewport(
+        (viewport.x0 - roi.x0) as f32,
+        (viewport.y0 - roi.y0) as f32,
+        w,
+        h,
+        0.,
+        1.,
+    );
+    if viewport != roi {
+        let [width, height] = roi.size();
+        pass.set_scissor_rect(0, 0, width, height);
+    }
     pass.set_bind_group(0, &group, &[offset]);
     for pipeline in &pipelines {
         pass.set_pipeline(pipeline);

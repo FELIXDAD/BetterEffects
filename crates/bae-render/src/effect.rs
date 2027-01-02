@@ -798,6 +798,9 @@ pub struct EffectParams<'a> {
     /// Where its input was planned, in the same pixels: the image it gets may be less, and
     /// there is nothing around that. `None`: not known.
     pub input_rect: Option<IRect>,
+    /// The output viewport before a matte or the visible area narrowed the request,
+    /// in render texels. Raster effects can keep their clip coordinates unchanged.
+    pub output_all: Option<&'a IRect>,
     /// What the effect's layer holds.
     pub layer_kind: LayerKind,
     /// The background colour of the comp the layer is in (straight RGBA).
@@ -959,6 +962,7 @@ impl<'a> EffectParams<'a> {
             input_all: None,
             hidden_colors: false,
             input_rect: None,
+            output_all: None,
             layer_kind: LayerKind::Av,
             comp_background: [0.0, 0.0, 0.0, 1.0],
             mask_paths: &[],

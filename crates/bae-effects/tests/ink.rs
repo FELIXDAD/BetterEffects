@@ -490,3 +490,28 @@ fn check(first: usize) {
     // Colour and noise effects, the blurs, Drop Shadow, Glow...
     assert!(checked.len() > 20, "{checked:?}");
 }
+
+/// Smart Blur in Overlay Edge mode softens the alpha of the last row of ink.
+#[test]
+fn smart_blur_keeps_the_soft_edge_outside_the_ink() {
+    let Some(gpu) = context() else { return };
+    let fx = common::builtin("ADBE Smart Blur");
+    let instance = instance("ADBE Smart Blur", vec![(3, Value::Int(3))]);
+    let params = EffectParams {
+        layer_bounds: COMP,
+        layer_kind: LayerKind::Text,
+        input_all: Some(COMP),
+        ..EffectParams::new(&instance)
+    };
+    let bounds = fx
+        .effect()
+        .ink_output(&params, INK)
+        .unwrap()
+        .intersect(&COMP);
+    let whole = draw(&gpu, fx, &params, &picture, COMP, COMP);
+    let cropped = draw(&gpu, fx, &params, &picture, INK, bounds);
+    let error = difference(&whole, &cropped);
+    eprintln!("Smart Blur {bounds:?}, max error {error:?}");
+    assert!(bounds != COMP);
+    assert!(error <= tolerance_scale(&gpu) / 1024.0);
+}

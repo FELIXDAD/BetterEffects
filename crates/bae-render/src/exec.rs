@@ -856,6 +856,7 @@ pub(crate) fn execute(
                     .filter_map(|(m, id)| Some((m.clone(), outputs[id.index()].clone()?)))
                     .collect();
                 let mut params = effect_params(fx, graph);
+                params.output_all = Some(graph.uncut.get(drawing).unwrap_or(&node.rect));
                 let before = fx.before().and_then(|id| outputs[id.index()].clone());
                 params.part = fx.part.map(|part| crate::effect::EffectPart {
                     index: part.index,
