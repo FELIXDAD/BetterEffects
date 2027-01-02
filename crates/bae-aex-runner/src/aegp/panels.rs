@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use after_effects_sys as ae;
 
 use super::{bad, ok};
-use crate::gaps::not_yet;
+use crate::gaps::unavailable;
 use crate::general;
 use crate::stay::Window;
 
@@ -92,9 +92,9 @@ unsafe extern "C" fn register(
     let (Some(name), Some(create)) = (unsafe { name(text) }, create) else {
         return bad();
     };
-    if !general::stays() {
-        not_yet("panels of effects");
-    }
+    // An effect registers its command and panel twice: during discovery
+    // and in the UI process started for its first command. Keep each
+    // process's own callback. Never forward a view or pointer to another.
     let mut all = all();
     all.retain(|p| p.name != name);
     all.push(Panel {
@@ -155,7 +155,8 @@ unsafe extern "C" fn toggle(text: *const c_char) -> ae::A_Err {
         return ok();
     }
     if !general::stays() {
-        return ok();
+        // Discovery and frame workers do not own a window event loop.
+        return unavailable("AEGP_ToggleVisibility");
     }
     let Some(window) = Window::new(&name) else {
         return crate::gaps::refused(ae::A_Err_GENERIC as ae::A_Err);
@@ -219,4 +220,28 @@ unsafe extern "C" fn is_shown(
 pub(crate) fn float(on: bool) {
     let windows: Vec<Window> = all().iter().filter_map(|p| p.window).collect();
     windows.into_iter().for_each(|w| w.float(on));
+}
+
+#[test]
+fn discovery_accepts_the_hook_but_cannot_claim_to_show_a_window() {
+    unsafe extern "C" fn make(
+        _: *mut c_void,
+        _: *mut c_void,
+        _: *mut c_void,
+        _: *mut c_void,
+        _: *mut Functions,
+        _: *mut *mut c_void,
+    ) -> ae::A_Err {
+        3
+    }
+    let name = c"Test discovery panel".as_ptr();
+    let mut visible = 1;
+    // SAFETY: a static callback and label, and a live visibility output.
+    unsafe {
+        assert_eq!(register(1, name, Some(make), std::ptr::null_mut(), 0), 0);
+        assert_eq!(toggle(name), 515);
+        assert_eq!(is_shown(name, &mut visible, std::ptr::null_mut()), 0);
+        assert_eq!(visible, 0);
+        assert_eq!(unregister(name), 0);
+    }
 }
