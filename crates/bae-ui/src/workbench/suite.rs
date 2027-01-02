@@ -113,7 +113,7 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             (
                 55.,
                 row(vec![
-                    (20., tabs(&["edit_project", "edit_effects"])),
+                    (20., tabs(&["grade.pool", "edit_effects"])),
                     (29., tabs(&["edit_source"])),
                     (29., tabs(&["edit_program"])),
                     (22., tabs(&["edit_effect_controls"])),
@@ -137,7 +137,7 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             (
                 393.,
                 row(vec![
-                    (552., tabs(&["grade.stills", "edit_project"])),
+                    (552., tabs(&["grade.stills", "grade.pool"])),
                     (622., tabs(&["edit_program"])),
                     (552., tabs(&["grade.nodes", "edit_effects"])),
                 ]),

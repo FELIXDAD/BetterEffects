@@ -1,5 +1,6 @@
 //! The color page controls the effects on the selected timeline clip. The program
 //! monitor, scopes and timeline all see the same clip time and uncommitted scrub.
+mod pool;
 pub(crate) mod primaries;
 use crate::{EditSession, SharedEdit, pictures::Pictures};
 use bae_app::AppBuilder;
@@ -31,7 +32,14 @@ enum Kind {
 
 pub fn register(app: &mut AppBuilder) {
     primaries::register();
+    app.register(
+        "grade.pool",
+        PanelKind::new("Media pool", |_| Box::<pool::Pool>::default()).edits_project(),
+    )
+    .expect("unique media pool");
     bae_ui::i18n::register(&[
+        ("Master bin", "主媒体夹"),
+        ("Media bins", "媒体夹"),
         ("Add node", "添加节点"),
         ("Add Lumetri", "添加 Lumetri"),
         ("Choose a clip", "请选择片段"),

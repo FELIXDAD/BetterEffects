@@ -426,7 +426,7 @@ impl Workbench {
             &[
                 (95., 65., "gallery", "Gallery", "grade.stills"),
                 (175., 75., "tiles", "LUT library", ""),
-                (265., 77., "media", "Media pool", "edit_project"),
+                (265., 77., "media", "Media pool", "grade.pool"),
                 (357., 59., "clips", "Clips", "grade.clips"),
                 (1284., 89., "deliver", "Quick export", "export"),
                 (1388., 77., "timeline", "Edit timeline", "leonardo"),
@@ -436,7 +436,7 @@ impl Workbench {
             ]
         } else {
             &[
-                (144., 77., "media", "Media pool", "edit_project"),
+                (144., 77., "media", "Media pool", "grade.pool"),
                 (236., 77., "fx", "Effects library", "edit_effects"),
                 (328., 65., "timeline", "Index", ""),
                 (408., 101., "audio", "Sound library", ""),
@@ -465,7 +465,7 @@ impl Workbench {
             let on = matches!(
                 dest,
                 "grade.stills" | "grade.clips" | "grade.nodes" | "edit_effect_controls"
-            ) || (!color && dest == "edit_project");
+            ) || (!color && dest == "grade.pool");
             if on || hit.hovered() {
                 ui.painter()
                     .rect_filled(cell, 4., if hit.hovered() { TOOL } else { PANEL });
@@ -622,7 +622,7 @@ pub fn active(ctx: &egui::Context) -> bool {
 pub(crate) fn pane(ui: &mut Ui, r: Rect, id: &str) -> Rect {
     ui.painter().rect_filled(r, 0., PANEL);
     match id {
-        "edit_project" => title(ui, r, "Media pool"),
+        "grade.pool" => title(ui, r, "Media pool"),
         "edit_effect_controls" => title(ui, r, "Inspector"),
         "edit_effects" => title(ui, r, "Effects library"),
         "edit_meters" => title(ui, r, "Mixer"),

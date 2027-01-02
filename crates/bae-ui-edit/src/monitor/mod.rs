@@ -292,6 +292,11 @@ impl MonitorPanel {
         };
         screen.want(&wanted, ui.ctx());
         if let Some(picture) = screen.picture() {
+            if bae_ui::suite::leonardo::active(ui.ctx()) {
+                let key = egui::Id::new(("pool.frame", &s.path));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(key, (cx.stage.revision(), picture)));
+            }
             if session.deck == Deck::Program
                 && bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("leonardo_color")
                 && let Some(texture) = screen.program_texture()
