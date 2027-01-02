@@ -1,0 +1,44 @@
+name: Check both outcomes of emergency saves in a live window
+on:
+  push:
+    branches: ['tmp/sdk-019-commit-restart*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 28
+          persist-credentials: false
+      - name: Pinned tools
+        run: |
+          rustup toolchain install || rustup show
+          python -m pip install -q pywin32 psutil pillow uiautomation
+          python -c "import uiautomation as a, inspect;print(inspect.signature(a.WalkControl))"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+
+      - name: Trigger the terminal handler without pressuring the system
+        run: |
+          set -eu
+          git apply .github/trigger.patch
+          cargo build --locked --release -p bae >build.log 2>&1 || { tail -18 build.log; exit 1; }
+          mkdir trial
+          cp target/release/bae.exe trial/
+      - name: Open real copy and compare the original plus unsaved paths and attributes
+        run: python -u .github/check.py saved
+      - name: Check the outcome without a project snapshot
+        if: ${{ !cancelled() && hashFiles('trial/bae.exe') != '' }}
+        run: python -u .github/check.py empty

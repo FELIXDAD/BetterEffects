@@ -1,0 +1,20 @@
+--- a/apps/bae/src/shell/win_memory.rs
++++ b/apps/bae/src/shell/win_memory.rs
+@@ -188,6 +188,17 @@
+         RESULT.store(2, Ordering::Release);
+     }
+     READY.store(true, Ordering::Release);
++    if let Some(marker) = std::env::var_os("BAE_TEST_RECOVER") {
++        if marker == "before-snapshot" {
++            stop(COMMIT_LIMIT);
++        }
++        std::thread::spawn(move || {
++            while !std::path::Path::new(&marker).is_file() {
++                std::thread::sleep(std::time::Duration::from_millis(100));
++            }
++            stop(COMMIT_LIMIT);
++        });
++    }
+     // SAFETY: both callbacks live until process exit.
+     unsafe {
+         let _ = PREVIOUS.set(SetUnhandledExceptionFilter(Some(unhandled)));
