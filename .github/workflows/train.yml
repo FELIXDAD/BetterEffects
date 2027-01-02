@@ -1,0 +1,122 @@
+name: Moving selected groups on the integration branch
+'on':
+  push:
+    branches: [tmp/train-019-groups4095]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  size:
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, target: x86_64-pc-windows-msvc, cap: 53}
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CAP: ${{ matrix.cap }}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 4}
+    - name: Measure both revisions with the delivery profile
+      run: |
+        set -euo pipefail
+        mkdir "$RUNNER_TEMP/results"
+        rustc -V | tee "$RUNNER_TEMP/results/toolchain.txt"
+        grep -F 'rustc 1.100.1 ' "$RUNNER_TEMP/results/toolchain.txt"
+        if [ "$RUNNER_OS" = macOS ]; then
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$PWD=/bae --remap-path-prefix=$HOME=/home"
+        else
+          test -z "${RUSTFLAGS:-}"
+        fi
+        for label in before after; do
+          rev=2f792b345b1e44e61437f7b3caaafa2d509ce033
+          if [ "$label" = after ]; then rev=c79c15213ee07218e2bdce421d1ede7bb5cae57e; fi
+          git switch --quiet --detach "$rev"
+          test "$(git rev-parse HEAD)" = "$rev"
+          export BAE_BUILD_SHA="$rev"
+          report="$RUNNER_TEMP/results/$label.json"
+          if [ "$RUNNER_OS" = Windows ]; then report=$(cygpath -m "$report"); fi
+          rc=0
+          cargo xtask size --no-breakdown --json "$report" || rc=$?
+          git diff --exit-code HEAD
+          python3 - "$report" "$rc" <<'PY'
+        import hashlib, json, os, sys
+        from pathlib import Path
+        report=Path(sys.argv[1])
+        data=json.loads(report.read_bytes())
+        bin=Path(data['binary'])
+        run=bin.with_name('bae-aex-runner'+bin.suffix)
+        image=bin.read_bytes()
+        files=list(Path('target').rglob('packages.deflate'))
+        found=[f for f in files if f.stat().st_size>0 and f.read_bytes() in image]
+        print('Packages',files,'matching',found)
+        pk=found[0] if found else None
+        assert data['version']=='0.2.19' and data['target']==os.environ['TARGET'] and data['enforced']
+        assert data['built_bytes']==bin.stat().st_size and run.stat().st_size>0
+        assert data['budget_bytes']==int(os.environ['CAP'])*1048576
+        assert data['pass']==(int(sys.argv[2])==0)==(data['bytes']<=data['budget_bytes'])
+        assert os.environ['BAE_BUILD_SHA'].encode() in bin.read_bytes()
+        data.pop('binary')
+        data.update(commit=os.environ['BAE_BUILD_SHA'],helper=run.stat().st_size,packed=pk.stat().st_size if pk else None,
+                    packed_sha256=hashlib.sha256(pk.read_bytes()).hexdigest() if pk else None,sha256=hashlib.sha256(bin.read_bytes()).hexdigest())
+        report.write_text(json.dumps(data,indent=2))
+        print(data)
+        PY
+        done
+        python3 - <<'PY'
+        import json,os
+        from pathlib import Path
+        out=Path(os.environ['RUNNER_TEMP'])/'results'
+        before,after=(json.loads((out/(lab+'.json')).read_bytes()) for lab in ['before','after'])
+        assert before['sha256']!=after['sha256']
+        if before['packed_sha256'] and after['packed_sha256']:
+            assert before['packed_sha256']==after['packed_sha256']
+        print('Deltas', {k:after[k]-before[k] for k in ['bytes','helper']})
+        assert after['pass'] and after['bytes']-before['bytes']<=5000
+        PY
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: bytes-Windows
+        retention-days: 7
+        path: ${{ runner.temp }}/results/
+  selection:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, target: aarch64-apple-darwin}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      BAE_BUILD_SHA: 'c79c15213ee07218e2bdce421d1ede7bb5cae57e'
+    steps:
+    - uses: actions/checkout@v4
+      with: {ref: 'c79c15213ee07218e2bdce421d1ede7bb5cae57e', persist-credentials: false}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: '${{ matrix.target }}-build', save-if: false}
+    - name: Check script selection through a folder move
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        export BAE_HOME="$RUNNER_TEMP/visitor"
+        failed=0
+        cases=(a_comp_keeps_its_time_and_selection_when_it_moves selected_groups_are_selected_properties what_is_selected_in_a_layer_selects_the_layer each_comp_keeps_its_selection)
+        cargo test --locked -p bae-script --test scripts -- "${cases[@]}" --test-threads=1 2>&1 | tee script.log || failed=1
+        for t in "${cases[@]}"; do grep -F "$t ... ok" script.log || failed=1; done
+        cargo clippy --locked -p bae-script --all-targets -- -D warnings 2>&1 | tee clippy.log || failed=1
+        exit "$failed"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: checks-${{ runner.os }}
+        retention-days: 7
+        path: |
+          script.log
+          clippy.log
