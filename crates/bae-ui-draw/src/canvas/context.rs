@@ -53,6 +53,7 @@ impl Canvas {
             top.clamp(self.area.top(), self.area.bottom() - height),
         );
         let bar = Rect::from_min_size(origin, vec2(width, height));
+        self.context_rect = Some(bar);
         self.context_paint.look(&self.state, cx.stage);
         let id = ui.id().with("selection.bar");
         let _ = ui.interact(bar, id, Sense::click_and_drag());

@@ -80,6 +80,7 @@ pub struct Canvas {
     looks: HashMap<PrimPath, Look>,
     tiles: Option<Tiles>,
     context_paint: crate::paint::Painted,
+    context_rect: Option<Rect>,
     select: Select,
     shapes: Shapes,
     direct: Direct,
@@ -113,6 +114,7 @@ impl Canvas {
             looks: HashMap::new(),
             tiles: None,
             context_paint: Default::default(),
+            context_rect: None,
             select: Select::default(),
             shapes: Shapes::default(),
             direct: Direct::default(),
@@ -706,7 +708,13 @@ impl Panel for Canvas {
             return;
         };
         let units = tiles.units();
-        self.work(ui, cx, &response, screen, &units, !taken);
+        // Selection tools inspect raw presses inside the canvas, including
+        // controls painted over it. Only a drag already in flight may pass.
+        let over_bar = self
+            .context_rect
+            .take()
+            .is_some_and(|rect| ui.rect_contains_pointer(rect));
+        self.work(ui, cx, &response, screen, &units, !taken && !over_bar);
         if rails.is_some() {
             self.context_bar(ui, cx, screen);
         }
