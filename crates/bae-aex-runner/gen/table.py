@@ -172,7 +172,9 @@ for (owner, name), versions in suites.items():
 for group, owner, version, name, has, where in rows:
     if group in ("suite", "group"):
         continue
-    kind, how = notes.get((group, name), ("", ""))
+    # Several unrelated structs have a name, dimension or opaque member.
+    note = notes.get((owner, name)) if group == "field" else None
+    kind, how = note or notes.get((group, name), ("", ""))
     state = KIND[kind] if kind else "做了" if has == "yes" else "没做"
     at, function = place(owner, name) if group == "callback" and has == "yes" else ("", "")
     test = tested(owner, name, function) if has == "yes" else ""

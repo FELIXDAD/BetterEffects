@@ -99,6 +99,10 @@ passed_through = {
     "PF_SliderDef": {"value_str", "value_desc"},
     "PF_FixedSliderDef": {"value_str", "value_desc"},
     "PF_FloatSliderDef": {"value_desc", "exponent", "useExponent"},
+    # A missing typed channel clears both whole structures. answers.tsv
+    # distinguishes this from returning a real channel and its reference.
+    "PF_ChannelDesc": {"channel_type", "name", "data_type", "dimension"},
+    "PF_ChannelRef": {"opaque"},
 }
 for struct in STRUCTS:
     for name in fields(struct):
