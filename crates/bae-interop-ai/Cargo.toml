@@ -18,6 +18,7 @@ default = []
 render = ["bae-vector/render", "dep:bae-render", "dep:parking_lot", "dep:rustc-hash", "dep:tracing"]
 
 [dependencies]
+bae-ai-bridge.workspace = true
 # Illustrator keeps its texts as After Effects does.
 bae-interop-ae.workspace = true
 bae-model.workspace = true
