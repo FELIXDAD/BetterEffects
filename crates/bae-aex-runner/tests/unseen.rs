@@ -22,6 +22,13 @@ const RUNNER: &str = env!("CARGO_BIN_EXE_bae-aex-runner");
 /// The window that has the front, as BAE's has: its title.
 const OURS: &str = "BAE's own";
 
+/// The tests share the foreground and the plug-in's environment. Keep the desktop
+/// until the runner exits, or `answer` can find another test's "BAE asks" box by title.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static DESKTOP: Mutex<()> = Mutex::new(());
+    DESKTOP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn title_of(window: windows_sys::Win32::Foundation::HWND) -> String {
     let mut title = [0_u16; 100];
     // SAFETY: writes at most the length of `title`.
@@ -247,6 +254,7 @@ fn ask(
 
 #[test]
 fn only_windows_the_user_asked_for_are_seen() {
+    let _desktop = alone();
     let folder = std::env::temp_dir().join(format!("bae-aex-unseen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
@@ -256,7 +264,7 @@ fn only_windows_the_user_asked_for_are_seen() {
     std::fs::copy(library, &plugin).unwrap();
     let (asks, log) = (folder.join("asks"), folder.join("log"));
     let said = || std::fs::read_to_string(&log).unwrap_or_default();
-    // SAFETY: nothing else reads them yet.
+    // SAFETY: the other tests that start the plug-in wait for the desktop.
     unsafe {
         std::env::set_var("BAE_OPENS_WINDOWS_ASKS", &asks);
         std::env::set_var("BAE_OPENS_WINDOWS_LOG", &log);
@@ -455,6 +463,7 @@ fn a_plugin_that_waits_in_its_own_window_ends_with_bae() {
 }
 
 fn waits_and_ends(visible: bool) {
+    let _desktop = alone();
     let folder =
         std::env::temp_dir().join(format!("bae-aex-ends-{}-{visible}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
@@ -472,6 +481,7 @@ fn waits_and_ends(visible: bool) {
         .args(["--exact", "it_waits_and_bae_ends", "--nocapture"])
         .env(PART, &plugin)
         .env("BAE_OPENS_WINDOWS_ASKS", &asks)
+        .env_remove("BAE_OPENS_WINDOWS_LOG")
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&said.stdout).into_owned();
