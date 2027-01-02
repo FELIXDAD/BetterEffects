@@ -531,6 +531,77 @@ impl Workbench {
         }
     }
 
+    /// Keep a draggable title region between the document path and compact controls.
+    pub(super) fn art_title(
+        &mut self,
+        ui: &mut Ui,
+        stage: &Stage,
+        rect: Rect,
+        title: &str,
+        dirty: bool,
+    ) {
+        let p = ui.painter();
+        p.rect_filled(rect, 0., egui::Color32::from_gray(89));
+        titlebar::page_controls(ui, rect, dirty);
+        let x = rect.left() + 85.;
+        let home = Rect::from_center_size(pos2(x, rect.center().y), vec2(27., 26.));
+        let path = self.suite.as_ref().unwrap();
+        let depth = path.trail.len();
+        let icon = if depth == 0 {
+            Icon::Home
+        } else {
+            Icon::ChevronLeft
+        };
+        icons::paint(p, home.shrink(5.), icon, color::ICON);
+        let hit = ui.interact(home, ui.id().with("art.home"), egui::Sense::click());
+        let mut back = hit
+            .on_hover_text(tr(if depth == 0 { "Home" } else { "Back" }))
+            .clicked()
+            .then_some(depth.saturating_sub(1));
+        let tools = rect.with_min_x(home.right()).with_max_x(rect.right() - 42.);
+        let right = if tools.width() > 166. {
+            self.application_tools(ui, tools, 1)
+        } else {
+            tools.right()
+        };
+        let left = home.right() + 8.;
+        if right > left {
+            let room = rect.with_min_x(left).with_max_x(right);
+            let mut row = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(room)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            row.set_clip_rect(room);
+            for (i, item) in self.suite.as_ref().unwrap().trail.iter().enumerate() {
+                if row.link(&item.title).clicked() {
+                    back = Some(i);
+                }
+                row.label("›");
+            }
+            let area = row.available_rect_before_wrap();
+            if area.width() > 12. {
+                let p = row.painter().with_clip_rect(area);
+                p.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    title,
+                    egui::FontId::proportional(12.),
+                    color::TEXT_STRONG,
+                );
+            }
+        }
+        if let Some(i) = back {
+            if depth == 0 {
+                self.requests
+                    .invocations
+                    .push(Invocation::new(ids::OPEN_PROJECT));
+            } else {
+                self.back(stage, i);
+            }
+        }
+    }
+
     pub(super) fn suite_bar(
         &mut self,
         ui: &mut Ui,

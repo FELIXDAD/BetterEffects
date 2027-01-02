@@ -98,7 +98,7 @@ pub fn source(stage: &Stage, path: &PrimPath) -> Option<Source> {
     let mut at = path.clone();
     let mut own = None;
     for _ in 0..8 {
-        let v = stage.prim(&at)?;
+        let Some(v) = stage.prim(&at) else { break };
         let text = |key: &str| v.value(key).and_then(Value::as_str);
         if let Some(icon) = text("source:format").and_then(extension) {
             return Some(icon);
@@ -122,11 +122,17 @@ pub fn source(stage: &Stage, path: &PrimPath) -> Option<Source> {
         if v.is_a(&PrimType::PHOTO) && v.value("psd:of").is_some() {
             return extension("psd");
         }
+        let art = bae_model::document::is_art(&v);
         if v.value("ai:of").is_some() || v.value("ai:artboard").is_some() {
-            return extension("ai");
+            if !art {
+                return extension("ai");
+            }
+            // Old imports only have object ids. Prefer the actual file format
+            // on the enclosing document (e.g. EPS) when available.
+            own = extension("ai");
         }
         if v.is_a(&PrimType::DRAWING) {
-            return Some(Source::Own(1));
+            return own.or(Some(Source::Own(1)));
         }
         if v.is_a(&PrimType::PHOTO) {
             return Some(Source::Own(3));
@@ -147,11 +153,8 @@ pub fn source(stage: &Stage, path: &PrimPath) -> Option<Source> {
                 _ => Some(Source::Own(0)),
             };
         }
-        if v.is_a(&PrimType::ARTBOARD)
-            || v.is_a(&PrimType::ART_LAYER)
-            || v.is_a(&PrimType::ART_GROUP)
-        {
-            own = Some(Source::Own(1));
+        if art {
+            own.get_or_insert(Source::Own(1));
         } else if v.is_a(&PrimType::PHOTO_LAYER) {
             own = Some(Source::Own(3));
         } else if own.is_none() {

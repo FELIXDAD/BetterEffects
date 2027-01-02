@@ -1645,6 +1645,8 @@ impl Dock {
             0.0,
             if photo {
                 crate::suite::photo::PANEL
+            } else if crate::suite::workspace(ui.ctx()).as_deref() == Some("draw") {
+                egui::Color32::from_gray(82)
             } else if self.blend_chrome {
                 color::APP_BG
             } else {
@@ -1768,7 +1770,12 @@ impl Dock {
         if crate::suite::workspace(ui.ctx()).as_deref() == Some("photo") {
             ui.painter().rect_filled(bar, 0., crate::suite::photo::BAR);
         } else {
-            theme::bar_fill(ui.painter(), bar, color::PANEL);
+            if crate::suite::workspace(ui.ctx()).as_deref() == Some("draw") {
+                ui.painter()
+                    .rect_filled(bar, 0., egui::Color32::from_gray(65));
+            } else {
+                theme::bar_fill(ui.painter(), bar, color::PANEL);
+            }
         }
         let font = theme::body();
         let baseline = bar.top() + geom::BASELINE - compact * 0.5;
