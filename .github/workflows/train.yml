@@ -1,0 +1,97 @@
+name: Check sharing with the packaged application
+'on':
+  push:
+    branches: ['tmp/train-019-sharing-mac2-home']
+permissions: {}
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions: {contents: write}
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: ['19-19']
+    defaults: {run: {shell: bash}}
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+      PAIR: ${{ matrix.pair }}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Verify the draft and download immutable inputs
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$RUNNER_ENVIRONMENT" = github-hosted
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json isDraft,isPrerelease,targetCommitish --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        mkdir archive results
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-aarch64-macos.dmg' -D archive
+        file_digest() {
+          if [ "$RUNNER_OS" = macOS ]; then shasum -a 256 -c -; else sha256sum -c -; fi
+        }
+        if [[ "$PAIR" == *18* ]]; then
+          gh release download v0.2.18 -p 'BAE-0.2.18-x86_64-windows.zip' -D archive
+          echo '9405679e0f619a45929f652c21e1f4b72b08591a9c852aaa7bcc24945692a7a8  archive/BAE-0.2.18-x86_64-windows.zip' | file_digest
+        fi
+        echo '6d1894780012f80d6b8c896d67e7986dadf6a5a1fa75baf08fbaf1624057dd78  archive/BAE-0.2.19-aarch64-macos.dmg' | file_digest
+        printf 'commit=%s\ncandidate=%s\npackages=%s\n' '054b08da6c847362c24e6e1b2479e83590171cf2' '6d1894780012f80d6b8c896d67e7986dadf6a5a1fa75baf08fbaf1624057dd78' "$PAIR" >results/source.txt
+    - name: Verify both archives and use the real desktop clipboard
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" = macOS ]; then
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install -q pillow
+          export SEAL_AX="$RUNNER_TEMP/ax"
+          swiftc tools/windows/seal_mac.swift -o "$SEAL_AX"
+          "$SEAL_AX" resolution normal
+        else
+          powershell.exe -NoProfile -NonInteractive -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force'
+          python -m pip install -q comtypes
+        fi
+        python -B -u - <<'PY' | tee results/checks.txt
+        import hashlib, os, sys, tempfile, subprocess as sp
+        from pathlib import Path
+        sys.path.insert(0,'tools/windows')
+        from seal_package import unpack
+        pair = os.environ["PAIR"].split("-")
+        paths = {}
+        for v in sorted(set(pair)):
+            package = "BAE-0.2.19-aarch64-macos.dmg" if v == "19" else "BAE-0.2.18-x86_64-windows.zip"
+            digest = "c214dadb27c97498f8a5671557bdacb7b298b40e359e5f1b69d362951cd9c80b" if v == "19" else "10e92330e6c6365972e9906b158fe8d5909d07f4"
+            exe = unpack(Path("archive",package).resolve(), Path("subject"+v).resolve())
+            binary = exe.read_bytes()
+            if v == "19":
+                assert hashlib.sha256(binary).hexdigest() == digest and len(binary) == 45131808
+                assert b'054b08da6c847362c24e6e1b2479e83590171cf2' in binary
+            else:
+                assert digest.encode() in binary and len(binary) == 55564800
+            paths[v] = str(exe)
+        host, guest = (paths[v] for v in pair)
+        if sys.platform == "win32":
+            sp.run([sys.executable,"-B","-u","tools/windows/share_desktop.py",host,guest], check=True, timeout=570)
+        else:
+            with tempfile.TemporaryDirectory() as d:
+                log = Path(d,"check.log")
+                result = sp.run([sys.executable,"-B","-u","tools/windows/share_fixture.py",host,log,guest], timeout=570)
+                if log.exists():
+                    print(log.read_text(encoding="utf-8"))
+                result.check_returncode()
+        PY
+        grep -q '^PASS reconnected-with-five-comps' results/checks.txt
+        grep -q '^PASS guest complete' results/checks.txt
+        if [ "$RUNNER_OS" = Windows ]; then
+          grep -q '^PASS no edits after removal' results/checks.txt
+          grep -q '^PASS still-disconnected' results/checks.txt
+        fi
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: share-mac-${{ matrix.pair }}
+        path: |
+          results/source.txt
+          results/checks.txt
+        retention-days: 7
