@@ -66,9 +66,53 @@ impl Draw<'_, '_> {
             (_, 0.0) => (CELL, 1.0),
             (_, side) => (Vec2::splat(side), side * 0.115),
         };
+        // Keep the full set in the window table so every keyboard shortcut
+        // and flyout still works when the short toolbox is showing.
+        let artboard = suite && self.window.id == "ai.tools";
+        let expanded = Id::new("ai.tools.advanced");
+        let advanced = artboard && ui.data(|d| d.get_temp::<bool>(expanded).unwrap_or_default());
+        let compact: Vec<_> = if artboard && !advanced {
+            [
+                "selection",
+                "direct_selection",
+                "pen",
+                "curvature",
+                "rectangle",
+                "paintbrush",
+                "type",
+                "rotate",
+                "eraser",
+                "shape_builder",
+                "gradient",
+                "dimension",
+                "eyedropper",
+                "shaper",
+                "blend",
+                "artboard",
+                "objects_on_path",
+                "zoom",
+            ]
+            .into_iter()
+            .filter_map(|id| {
+                slots
+                    .iter()
+                    .find(|s| s.parts.first().is_some_and(|p| p.id == id))
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
+        let count = if compact.is_empty() {
+            slots.len()
+        } else {
+            compact.len()
+        };
+        if artboard && !advanced {
+            ui.add_space(24.);
+        }
         let room = ui.available_width();
-        let across = ((room / cell.x) as usize).clamp(1, slots.len());
-        let down = slots.len().div_ceil(across);
+        let across = ((room / cell.x) as usize).clamp(1, count);
+        let down = count.div_ceil(across);
         let size = vec2(across as f32 * cell.x, down as f32 * cell.y);
         let (all, _) = ui.allocate_exact_size(size, Sense::hover());
         let middle = match across {
@@ -76,12 +120,32 @@ impl Draw<'_, '_> {
             _ => 0.0,
         };
         let all = all.translate(vec2(middle, 0.0));
-        for (i, slot) in slots.iter().enumerate() {
+        for i in 0..count {
+            let slot = compact.get(i).copied().unwrap_or(&slots[i]);
             let at = vec2((i % across) as f32, (i / across) as f32) * cell;
             let rect = Rect::from_min_size(all.min + at, cell).shrink(around);
             if !slot.parts.is_empty() {
                 self.slot(ui, rect, &slot.parts);
             }
+        }
+    }
+
+    pub(super) fn more_tools(ui: &mut Ui) {
+        let room = ui.available_width();
+        let expanded = Id::new("ai.tools.advanced");
+        let advanced = ui.data(|d| d.get_temp::<bool>(expanded).unwrap_or_default());
+        let switch = tr(if advanced {
+            "Basic toolbar"
+        } else {
+            "Advanced toolbar"
+        });
+        let button = egui::Button::new(if advanced { "«" } else { "•••" }).frame(false);
+        if ui
+            .add_sized([room, 24.], button)
+            .on_hover_text(switch)
+            .clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(expanded, !advanced));
         }
     }
 

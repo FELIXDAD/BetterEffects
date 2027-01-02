@@ -88,6 +88,7 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
         ("Restore", "还原"),
         ("Essentials", "基本功能"),
         ("Share", "共享"),
+        ("Notifications", "通知"),
         ("Search panels", "搜索面板"),
         ("No matching panels", "没有匹配的面板"),
         ("Workspace", "工作区"),

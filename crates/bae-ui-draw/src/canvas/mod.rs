@@ -239,6 +239,137 @@ impl Canvas {
         }
     }
 
+    /// Status controls act on the canvas view. Changing boards never edits the artwork.
+    fn status(
+        &mut self,
+        ui: &mut Ui,
+        stage: &Stage,
+        drawing: &PrimPath,
+        bar: Rect,
+        tool: Tool,
+    ) -> f32 {
+        let painter = ui.painter().with_clip_rect(bar);
+        let cell =
+            |x: f32, w: f32| Rect::from_min_size(bar.min + vec2(x, 0.), vec2(w, bar.height()));
+        let write = |x: f32, text: &str| {
+            painter.text(
+                bar.left_center() + vec2(x, 0.),
+                egui::Align2::LEFT_CENTER,
+                text,
+                egui::FontId::proportional(11.),
+                color::TEXT,
+            );
+        };
+        let hit = |x, w, id: &str| {
+            let rect = cell(x, w).intersect(bar);
+            let r = ui.interact(rect, ui.id().with(("status", id)), Sense::click());
+            if r.hovered() {
+                painter.rect_filled(rect, 1., Color32::from_gray(61));
+            }
+            r
+        };
+        let mut look = self.look(stage, drawing);
+        let zoom = hit(0., 75., "zoom");
+        write(6., &format!("{:.2}%", look.zoom * 100.));
+        write(60., "▾");
+        egui::Popup::menu(&zoom).show(|ui| {
+            for z in [12.5, 25., 50., 66.67, 75., 100., 150., 200., 400., 800.] {
+                if ui.button(format!("{z}%")).clicked() {
+                    look.zoom_to(self.area, z / 100., self.area.center(), view::DRAWING);
+                    self.looks.insert(drawing.clone(), look);
+                    ui.close();
+                }
+            }
+            if ui.button(tr("Fit Artboard in Window")).clicked() {
+                self.act(ids::FIT_ARTBOARD, stage, drawing);
+                ui.close();
+            }
+        });
+        if bar.width() < 290. {
+            return 76.;
+        }
+        let rotation = hit(76., 60., "angle");
+        write(84., &format!("{:.0}°", look.turned));
+        write(121., "▾");
+        egui::Popup::menu(&rotation).show(|ui| {
+            ui.label(tr("Not done yet"));
+        });
+        let boards = query::artboards(stage, drawing);
+        let active = self.state.lock().board(stage);
+        let current = boards
+            .iter()
+            .position(|b| Some(b) == active.as_ref())
+            .unwrap_or_default();
+        let mut next = None;
+        let last = boards.len().saturating_sub(1);
+        for (x, symbol, at) in [
+            (138., "|◀", 0),
+            (156., "◀", current.saturating_sub(1)),
+            (232., "▶", (current + 1).min(last)),
+            (250., "▶|", last),
+        ] {
+            if current != at && hit(x, 18., symbol).clicked() {
+                next = Some(at);
+            }
+            painter.text(
+                cell(x, 18.).center(),
+                egui::Align2::CENTER_CENTER,
+                symbol,
+                egui::FontId::proportional(9.),
+                if at == current {
+                    Color32::from_gray(127)
+                } else {
+                    color::TEXT
+                },
+            );
+        }
+        let pick = hit(175., 56., "artboard");
+        write(181., &(current + 1).to_string());
+        write(215., "▾");
+        egui::Popup::menu(&pick).show(|ui| {
+            for (i, board) in boards.iter().enumerate() {
+                let name = query::artboard_info(stage, board)
+                    .map(|a| a.name)
+                    .unwrap_or_default();
+                if ui
+                    .selectable_label(current == i, format!("{}  {name}", i + 1))
+                    .clicked()
+                {
+                    next = Some(i);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(board) = next.and_then(|i| boards.get(i)) {
+            self.state.lock().choose_board(board.clone());
+            self.act(ids::FIT_ARTBOARD, stage, drawing);
+        }
+        for x in [75., 136., 174., 231., 269.] {
+            painter.vline(
+                bar.left() + x,
+                bar.y_range(),
+                Stroke::new(1., Color32::from_gray(58)),
+            );
+        }
+        if bar.width() < 515. {
+            return 270.;
+        }
+        if let Some(tools) = crate::windows::tables().get(crate::tools::TOOLS) {
+            tools.each(&mut |part| {
+                if Tool::of(part.id) == Some(tool) {
+                    painter.text(
+                        cell(270., 205.).center(),
+                        egui::Align2::CENTER_CENTER,
+                        part.name.get(),
+                        egui::FontId::proportional(11.),
+                        color::TEXT,
+                    );
+                }
+            });
+        }
+        475.
+    }
+
     /// What a menu item or a key asks.
     fn act(&mut self, action: &str, stage: &Stage, drawing: &PrimPath) {
         let area = self.area;
@@ -607,20 +738,20 @@ impl Panel for Canvas {
                     );
                 };
                 if let Some(text) = message {
-                    write(hint, 10., tr(text));
+                    let center = hint.left_center() + vec2(15., 0.);
+                    p.circle_stroke(center, 6., Stroke::new(1., color::TEXT));
+                    p.text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        "?",
+                        egui::FontId::proportional(10.),
+                        color::TEXT,
+                    );
+                    write(hint, 29., tr(text));
                 }
-                if let Some(look) = self.looks.get(&drawing) {
-                    write(status, 8., &format!("{:.2}%", look.zoom * 100.));
-                }
-                if let Some(tools) = crate::windows::tables().get(crate::tools::TOOLS) {
-                    tools.each(&mut |part| {
-                        if Tool::of(part.id) == Some(tool) {
-                            write(status, 272., part.name.get());
-                        }
-                    });
-                }
+                let width = self.status(ui, cx.stage, &drawing, status, tool);
                 let (page, vertical) = page.split_left_right_at_x(page.right() - 13.);
-                let horizontal = status.with_min_x((status.left() + 418.).min(status.right()));
+                let horizontal = status.with_min_x((status.left() + width).min(status.right()));
                 rails = Some((vertical, horizontal));
                 page
             } else {

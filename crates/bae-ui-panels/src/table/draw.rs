@@ -43,6 +43,14 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
     ui.push_id(window.id, |ui| {
         ui.spacing_mut().interact_size.y = row;
         ui.spacing_mut().item_spacing = vec2(GAP, if row > 20.0 { 8.0 } else { 4.0 });
+        if window.id == "ai.properties" && bae_ui::suite::enabled(ui.ctx()) {
+            ui.spacing_mut().interact_size.y = 21.;
+            ui.spacing_mut().item_spacing.y = 7.;
+        }
+        if window.id == "ps.layers" && bae_ui::suite::enabled(ui.ctx()) {
+            ui.spacing_mut().interact_size.y = 21.;
+            ui.spacing_mut().item_spacing.y = 5.;
+        }
         match window.place {
             // (That is the system's.)
             Place::Menus => {}
@@ -60,6 +68,7 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
                         match window.id {
                             "ai.tools" => 3,
                             "ps.tools" => 1,
+                            "ps.layers" => 4,
                             "edit_tools" => 7,
                             _ => metrics::PANEL_PADDING as i8,
                         }
@@ -67,7 +76,15 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
                         metrics::PANEL_PADDING as i8
                     };
                     let frame = egui::Frame::new().inner_margin(pad);
-                    frame.show(ui, |ui| draw.parts(ui, &window.parts, true));
+                    frame.show(ui, |ui| {
+                        if window.id == "ps.tools" && bae_ui::suite::enabled(ui.ctx()) {
+                            ui.add_space(9.);
+                        }
+                        draw.parts(ui, &window.parts, true);
+                        if window.id == "ai.tools" && bae_ui::suite::enabled(ui.ctx()) {
+                            Draw::more_tools(ui);
+                        }
+                    });
                 });
             }
         }
@@ -137,6 +154,13 @@ impl Draw<'_, '_> {
             match part.kind {
                 // (Nor is there a space for what is not shown.)
                 _ if is_panels_menu(part) || !self.is_so(part.shown) => {}
+                Kind::Toggle
+                    if self.window.id == "ps.tools"
+                        && part.id == "quick_mask"
+                        && bae_ui::suite::enabled(ui.ctx()) =>
+                {
+                    self.side.own(ui, self.cx, part);
+                }
                 Kind::Column | Kind::Slot => {
                     let n = more.iter().take_while(|p| p.kind == part.kind).count();
                     let these = &parts[parts.len() - more.len() - 1..][..n + 1];
@@ -213,8 +237,12 @@ impl Draw<'_, '_> {
                 let key = ui.id().with("open");
                 let was: bool = ui.data(|d| d.get_temp(key)).unwrap_or(open);
                 let mut open = was;
+                let properties =
+                    self.window.id == "ai.properties" && bae_ui::suite::enabled(ui.ctx());
                 ui.horizontal(|ui| {
-                    widgets::disclosure(ui, &mut open);
+                    if !properties {
+                        widgets::disclosure(ui, &mut open);
+                    }
                     let title = form::heading(ui, part.name.get());
                     open ^= title.interact(Sense::click()).clicked();
                 });
@@ -223,6 +251,36 @@ impl Draw<'_, '_> {
                 }
                 if open {
                     self.parts(ui, &part.parts, can);
+                    if properties {
+                        let related = match part.name.en {
+                            "Transform" => Some("ai.transform"),
+                            "Appearance" => Some("ai.appearance"),
+                            "Align" => Some("ai.align"),
+                            _ => None,
+                        };
+                        if let Some(id) = related {
+                            let (area, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 13.),
+                                Sense::hover(),
+                            );
+                            let more = area.with_min_x(area.right() - 24.);
+                            let arrow = ui.interact(more, ui.id().with(id), Sense::click());
+                            ui.painter().text(
+                                more.center(),
+                                Align2::CENTER_CENTER,
+                                "•••",
+                                egui::FontId::proportional(10.),
+                                if arrow.hovered() {
+                                    Color32::WHITE
+                                } else {
+                                    color::TEXT
+                                },
+                            );
+                            if arrow.on_hover_text(part.name.get()).clicked() {
+                                self.cx.open_panel(id);
+                            }
+                        }
+                    }
                 }
             }
             // (With a width they are a list at the left: Preferences.)
@@ -551,12 +609,13 @@ impl Draw<'_, '_> {
                 shown = (shown * digits).round() / digits;
             }
         }
+        let boxed = matches!(self.window.id, "ai.properties" | "ps.layers")
+            && bae_ui::suite::enabled(ui.ctx());
         let hot = HotNumber::new(&mut shown)
             .speed(n.by * unit.times)
             .decimals(n.decimals.into())
             .suffix(unit.sign)
             .range(from..=to)
-            .field_width(wide)
             .mixed(mixed)
             .text(&written, &read)
             .keys(self.window.keys)
@@ -566,7 +625,19 @@ impl Draw<'_, '_> {
             NumberKeys::Illustrator => hot.round(Id::new(self.window.id), n.turn),
             NumberKeys::AfterEffects => hot,
         };
-        let field = ui.add(hot);
+        let field = if boxed {
+            let painter = ui.painter().clone();
+            let bg = painter.add(egui::Shape::Noop);
+            let field = ui.add(hot.boxed(wide).tint(color::TEXT_STRONG));
+            let ink = if field.hovered() { 36 } else { 26 };
+            painter.set(
+                bg,
+                egui::Shape::rect_filled(field.rect.expand(1.), 2., Color32::from_gray(ink)),
+            );
+            field
+        } else {
+            ui.add(hot.field_width(wide))
+        };
         going |= field.dragged_by(PointerButton::Primary);
         ends |= field.drag_stopped_by(PointerButton::Primary);
         if n.live {

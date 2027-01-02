@@ -91,6 +91,21 @@ pub fn prepare(ctx: &Context, root: &mut Node) {
         .position(|n| matches!(n,Node::Frame(f) if has(f,"ps.rail")))
         && i + 1 < sizes.len()
     {
+        // Upgrade precisely the previous built-in split, leaving hand-sized docks alone.
+        if let Node::Split {
+            axis: Axis::Column,
+            sizes: heights,
+            children: groups,
+        } = &mut children[i + 1]
+            && heights.as_slice() == [304., 302., 328.]
+            && groups.len() == 3
+            && groups
+                .iter()
+                .zip(["ps.color", "ps.properties", "ps.layers"])
+                .all(|(g, id)| matches!(g,Node::Frame(f) if has(f,id)))
+        {
+            heights.copy_from_slice(&[309., 313., 312.]);
+        }
         let rail = sizes[i];
         let w = &mut sizes[i + 1];
         let saved = Id::new("photo.dock.previous");
