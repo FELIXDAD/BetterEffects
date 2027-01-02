@@ -1186,6 +1186,7 @@ impl GpuPreview {
             if let Some(session) = resources.get::<crate::session::SharedSession>() {
                 session.lock().channel_frame = self.engine.channels.clone();
             }
+            bae_render::view_timing::count(bae_render::view_timing::Phase::RasterShown, 1);
             self.last = Some(key);
             self.awaited = None;
             self.shown_time = Some(key.1);
@@ -1881,6 +1882,7 @@ impl GpuPreview {
                 }
                 self.rect = Some(frame.rect);
                 self.direct_source = Some(source);
+                bae_render::view_timing::count(bae_render::view_timing::Phase::RasterShown, 1);
                 self.live_generation = self.live_generation.wrapping_add(1);
                 // Viewer timing (`--log bae_ui_motion::viewer=debug`).
                 tracing::debug!(

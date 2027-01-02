@@ -28,10 +28,11 @@ pub enum Phase {
     CyclesConvert,
     CyclesShown,
     Draws,
+    RasterShown,
 }
 use Phase::*;
-const N: usize = Draws as usize + 1;
-const HEADER: &str = "elapsed_us,frame_us,acquire_us,ui_us,eval_us,bounds_us,pick_us,render_us,execute_us,mesh_us,finish_us,submit_us,wait_us,window_us,present_us,scene_us,ipc_us,convert_us,shown,draws,presented";
+const N: usize = RasterShown as usize + 1;
+const HEADER: &str = "elapsed_us,frame_us,acquire_us,ui_us,eval_us,bounds_us,pick_us,render_us,execute_us,mesh_us,finish_us,submit_us,wait_us,window_us,present_us,scene_us,ipc_us,convert_us,shown,draws,raster,presented";
 
 struct Trace {
     start: Instant,
