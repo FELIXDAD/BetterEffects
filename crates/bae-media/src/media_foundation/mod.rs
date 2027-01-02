@@ -124,6 +124,10 @@ impl MediaFormat for MediaFoundationFormat {
     }
 }
 
+pub(crate) fn software_frame(path: &Path, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
+    Source::open_with_hardware(path, false)?.decode_cpu(request)
+}
+
 struct Source {
     reader: IMFSourceReader,
     info: MediaInfo,
@@ -786,13 +790,17 @@ impl Source {
         Ok(())
     }
 
+    #[cold]
+    fn warn(&self, message: std::fmt::Arguments<'_>) {
+        tracing::warn!(path = %self.info.path.display(), "{message}");
+    }
+
     fn reject_picture(&mut self, pts: i64) -> MediaError {
         self.next = None;
         self.retry_earlier = true;
-        tracing::warn!(
-            pts,
-            "Media Foundation reported a corrupt frame, discarding it"
-        );
+        self.warn(format_args!(
+            "Media Foundation reported a corrupt frame at {pts}, discarding it"
+        ));
         MediaError::Canceled
     }
 
@@ -800,7 +808,9 @@ impl Source {
     // sample, including its normal CPU readback path. Stop trying for this reader.
     fn disable_preroll(&mut self, error: MediaError) {
         self.preroll = None;
-        tracing::warn!("disabling the DXVA preroll cache for this decoder: {error}");
+        self.warn(format_args!(
+            "disabling the DXVA preroll cache for this decoder: {error}"
+        ));
     }
 
     fn can_retain_preroll(&self, gpu: &MediaGpu) -> bool {
@@ -1236,10 +1246,9 @@ impl MediaSource for Source {
                 Ok(Some(frame)) => return Ok(frame),
                 Ok(None) => {}
                 Err(error) => {
-                    tracing::warn!(
-                        path = %self.info.path.display(),
+                    self.warn(format_args!(
                         "decoded frames cannot be shared with the renderer ({error}); reading them back"
-                    );
+                    ));
                     self.share_failed = true;
                     self.preroll = None;
                     self.shared_picture = None;
