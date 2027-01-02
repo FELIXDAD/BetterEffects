@@ -1,0 +1,33 @@
+name: Check project handoff linux1
+on:
+  push:
+    branches: ['tmp/baez-no-loss-linux1']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - name: Handoff
+        run: |
+          set -eo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libvulkan1 mesa-vulkan-drivers
+          export BAE_HOME="$RUNNER_TEMP/bae-test"
+          result=0
+          cargo clippy --locked -p bae-package -p bae-model --all-targets --message-format short -- -D warnings || result=1
+          cargo test --locked -p bae-package --test pack --test fonts --test verify --test trim --no-fail-fast -- --nocapture || result=1
+          cargo clippy --locked -p bae-shell -p bae-ui-motion -p bae-render -p bae-interop-ae --all-targets --message-format short -- -D warnings || result=1
+          cargo test --locked -p bae-ui-motion --lib dialogs::package_project:: || result=1
+          cargo test --locked -p bae-ui-motion --lib dialogs::collect_files:: || result=1
+          exit $result
