@@ -1667,3 +1667,233 @@ fn collect_does_not_send_private_checkpoint_paths() {
 fn pack_does_not_send_private_checkpoint_paths() {
     handoff_omits_local_checkpoints(false);
 }
+
+fn use_only() -> PackOptions {
+    PackOptions {
+        roots: vec![p("/main")],
+        include_unused: false,
+        reduce: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn handoff_expression_names_proxies_and_uncertain_lookups() {
+    let mut fx = Fixture::empty();
+    fx.create("/main", "Comp");
+    fx.layer("/main/title", "text", None);
+    fx.create("/nested", "Comp");
+    fx.set("/nested", "name", json!({"type":"string","value":"图形"}));
+    fx.layer("/nested/clip", "footage", Some(("asset_ref", "/still")));
+    for (id, name) in [
+        ("/data", "表格.csv"),
+        ("/still", "still.png"),
+        ("/still/proxy", "proxy.png"),
+        ("/other", "other.wav"),
+    ] {
+        let path = fx.root.join(name);
+        write(&path, name.as_bytes());
+        fx.asset(id, "footage", Some(&path));
+        fx.set(id, "name", json!({"type":"string","value":name}));
+    }
+    let source =
+        r#"comp( /* a */ '图形').width + footage("表格.csv").width // footage("other.wav")"#;
+    let set = |fx: &mut Fixture, text: &str| {
+        fx.run(
+            "attr.set_expression",
+            json!({"path":"/main/title","attr":"opacity","source":text}),
+        );
+    };
+    set(&mut fx, source);
+    let out = fx.root.join("表达式.baez");
+    pack(&fx.source(), &out, &use_only(), WriteOptions::default()).unwrap();
+    let opened = open_project(out).unwrap();
+    assert!(opened.project.stage.has_prim(&p("/nested")));
+    assert!(!opened.project.stage.has_prim(&p("/other")));
+    for id in ["/data", "/still", "/still/proxy"] {
+        assert!(
+            matches!(opened.locate(&p(id)), AssetLocation::Packaged { .. }),
+            "{id}"
+        );
+    }
+    for text in [
+        "footage('other' + ext)",
+        "thisProject.item(i)",
+        "comp(name)",
+        "let f = footage; f(x)",
+    ] {
+        set(&mut fx, text);
+        let report = scan(&fx.source(), &use_only()).unwrap();
+        assert_eq!(report.stats.packed, 4, "{text}");
+    }
+}
+
+#[test]
+fn handoff_reports_holes_and_requires_consent_before_overwriting() {
+    let (mut fx, _) = Fixture::new();
+    fs::remove_file(fx.root.join("renders/seq/shot_0002.png")).unwrap();
+    let out = fx.root.join("safe.baez");
+    write(&out, b"previous");
+    let report = scan(&fx.source(), &Default::default()).unwrap();
+    let detail = serde_json::to_string(&report).unwrap();
+    for s in [
+        "shot_0002.png",
+        "/comps/pre/layers/seq",
+        "/comps/other/layers/x",
+        "gone/d.mov",
+    ] {
+        assert!(detail.contains(s), "{s} in {detail}");
+    }
+    assert!(
+        pack(
+            &fx.source(),
+            &out,
+            &Default::default(),
+            WriteOptions { overwrite: true }
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(&out).unwrap(), b"previous");
+    assert!(
+        fx.registry
+            .execute(
+                &mut fx.project.stage,
+                &who(),
+                "package.collect",
+                json!({"output":fx.root.join("folder/copy.bae")})
+            )
+            .is_err()
+    );
+    let partial = PackOptions {
+        fail_on_missing: false,
+        ..Default::default()
+    };
+    let report = pack(
+        &fx.source(),
+        &out,
+        &partial,
+        WriteOptions { overwrite: true },
+    )
+    .unwrap();
+    assert!(!report.is_self_contained());
+    let reader = PackageReader::open(out).unwrap();
+    assert!(reader.contains("assets/shot/shot_0003.png"));
+}
+
+#[test]
+fn handoff_walks_linked_projects_and_survives_unpack() {
+    let mut fx = Fixture::empty();
+    let base = fx.root.join("原始");
+    fs::create_dir(&base).unwrap();
+    let mut originals = Vec::new();
+    for (id, next) in [("A", "B"), ("B", "C"), ("C", "A")] {
+        fx.project = Project::new();
+        let loc = base.join(format!("{id}.bae"));
+        fx.project.save_as(&loc).unwrap();
+        fx.create("/main", "Comp");
+        fx.create("/main/link", "Folder");
+        fx.run("prim.set_references",json!({"path":"/main/link","references":[{"project":format!("../{next}.bae"),"prim":"/main"}]}));
+        let clip = base.join(id).join("同名.wav");
+        write(&clip, id.as_bytes());
+        fx.asset("/clip", "footage", Some(&clip));
+        fx.layer("/main/sound", "audio", Some(("asset_ref", "/clip")));
+        let shared = base.join("shared.json");
+        if !shared.exists() {
+            write(&shared, b"{}");
+        }
+        fx.asset("/common", "footage", Some(&shared));
+        fx.project.save().unwrap();
+        originals.extend([loc, clip]);
+    }
+    let before = Originals::capture(&originals);
+    fx.project = Project::open(base.join("A.bae")).unwrap();
+    let out = fx.root.join("film.baez");
+    pack(&fx.source(), &out, &Default::default(), Default::default()).unwrap();
+    before.assert_unchanged();
+    fs::rename(&base, fx.root.join("moved")).unwrap();
+    let check = |out: &Path| {
+        let opened = open_project(out).unwrap();
+        let pkg = opened.assets.package().unwrap();
+        assert_eq!(
+            pkg.entries().filter(|e| e.name.ends_with(".bae")).count(),
+            2
+        );
+        assert_eq!(
+            pkg.entries().filter(|e| e.name.ends_with(".json")).count(),
+            1
+        );
+        let mut stage = &opened.project.stage;
+        for id in ["A", "B", "C"] {
+            let item = stage.prim(&p("/clip")).unwrap();
+            let f = AssetFile::from_prim(&item).unwrap();
+            assert_eq!(
+                pkg.read_entry(f.relative.as_deref().unwrap()).unwrap(),
+                id.as_bytes()
+            );
+            if id != "C" {
+                let key = stage.prim(&p("/main/link")).unwrap().references()[0]
+                    .project
+                    .as_ref()
+                    .unwrap()
+                    .clone();
+                stage = stage.attached_project(&key).unwrap();
+            }
+        }
+    };
+    check(&out);
+    let folder = fx.root.join("folder/new.bae");
+    unpack(&out, &folder).unwrap();
+    let a = Project::open(&folder).unwrap();
+    assert!(a.stage.attached_projects().next().is_some());
+    let again = fx.root.join("new.baez");
+    pack(
+        &PackSource::project(&a),
+        &again,
+        &Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    check(&again);
+}
+
+#[test]
+fn handoff_effect_and_literal_paths_are_portable() {
+    let mut fx = Fixture::empty();
+    fx.create("/main", "Comp");
+    fx.layer("/main/layer", "footage", None);
+    fx.create("/main/layer/fx", "Effect");
+    let lut = fx.root.join("调色.cube");
+    let data = fx.root.join("data.json");
+    write(&lut, b"lut");
+    write(&data, b"{}");
+    fx.set(
+        "/main/layer/fx",
+        "lut_file",
+        json!({"type":"string","value":bae_model::asset::to_slash(&lut)}),
+    );
+    fx.run("attr.set_expression",json!({"path":"/main/layer","attr":"opacity","source":format!("read('{}')",bae_model::asset::to_slash(&data))}));
+    let out = fx.root.join("out.baez");
+    pack(&fx.source(), &out, &use_only(), Default::default()).unwrap();
+    let opened = open_project(out).unwrap();
+    let stage = &opened.project.stage;
+    let reader = opened.assets.package().unwrap();
+    let effect = stage.prim(&p("/main/layer/fx")).unwrap();
+    assert_eq!(
+        reader
+            .read_entry(effect.value("lut_file").unwrap().as_str().unwrap())
+            .unwrap(),
+        b"lut"
+    );
+    let layer = stage.prim(&p("/main/layer")).unwrap();
+    assert!(
+        layer
+            .attr("opacity")
+            .unwrap()
+            .expression
+            .as_ref()
+            .unwrap()
+            .source
+            .contains("assets/data.json")
+    );
+    assert_eq!(reader.read_entry("assets/data.json").unwrap(), b"{}");
+}
