@@ -10,6 +10,42 @@ pub fn total_bytes() -> Option<u64> {
 
 pub use platform::{available_bytes, resident_bytes, under_pressure};
 
+/// Keep this much commit for in-flight work, decoders and the system
+/// before starting another plug-in runner or caching more frames.
+#[cfg(windows)]
+pub const COMMIT_ROOM: u64 = 3 << 30;
+
+#[cfg(windows)]
+pub use platform::available_with_commit;
+
+/// Private bytes can be committed without ever becoming resident. Sample
+/// system and process commit together, only when writing a memory record.
+#[cfg(windows)]
+pub fn commit_log() -> String {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+    };
+    let mut info = PERFORMANCE_INFORMATION::default();
+    // SAFETY: the output buffer is writable and its size is passed in bytes.
+    let ok = unsafe { K32GetPerformanceInfo(&mut info, size_of_val(&info) as u32) } != 0;
+    let pages = |n: usize| ok.then_some((n * info.PageSize) as u64);
+    let mib = |n: Option<u64>| n.map_or(-1, |b| (b >> 20) as i64);
+    let (helpers, largest) = crate::process::helper_commit();
+    format!(
+        ", commit MiB: system {}/{}, BAE {}, helpers {}, largest {}",
+        mib(pages(info.CommitTotal)),
+        mib(pages(info.CommitLimit)),
+        mib(crate::process::memory_of_pid(std::process::id())),
+        helpers >> 20,
+        largest >> 20,
+    )
+}
+
+#[cfg(not(windows))]
+pub fn commit_log() -> &'static str {
+    ""
+}
+
 /// Memory the system can give to a program that needs it for a moment: on macOS programs'
 /// memory that has not been used for a while too, which it compresses then
 /// ([`available_bytes`] leaves that out: what is to be kept, as the preview's frames, goes by
@@ -251,13 +287,20 @@ mod platform {
     /// physical memory and what is left of the commit limit (another
     /// program's commitments use it up even while RAM looks free).
     pub fn available_bytes() -> Option<u64> {
+        available_with_commit().map(|(free, _)| free)
+    }
+
+    /// The same sample, with the remaining commit separately.
+    pub fn available_with_commit() -> Option<(u64, u64)> {
         let mut status = MEMORYSTATUSEX {
             dwLength: size_of::<MEMORYSTATUSEX>() as u32,
             ..Default::default()
         };
         // SAFETY: status is writable and carries its own size as the API requires.
-        (unsafe { GlobalMemoryStatusEx(&mut status) } != 0)
-            .then(|| status.ullAvailPhys.min(status.ullAvailPageFile))
+        (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then(|| {
+            let commit = status.ullAvailPageFile;
+            (status.ullAvailPhys.min(commit), commit)
+        })
     }
 
     /// Whether the system says memory is short. Windows: not asked; the

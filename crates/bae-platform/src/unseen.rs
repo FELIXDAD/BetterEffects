@@ -381,6 +381,8 @@ mod tests {
             let mut it = start(&program, &set, unseen).unwrap();
             assert_eq!(it.unseen, unseen);
             assert!(it.process.try_wait().unwrap().is_none());
+            let (total, largest) = crate::process::helper_commit();
+            assert!(total >= largest && largest > 0);
             let ask = b"echo %BAE_UNSEEN_TEST% %PATH% %SystemRoot%\r\nexit 7\r\n";
             it.stdin.write_all(ask).unwrap();
             let mut said = String::new();

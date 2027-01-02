@@ -29,9 +29,35 @@ pub struct Helper {
     id: u32,
 }
 
+// Keep only helpers owned by this host, including those still loading.
+// Their process handles remain open until after removal from this list.
+#[cfg(windows)]
+static HELPERS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(windows)]
+pub(crate) fn helper_commit() -> (u64, u64) {
+    HELPERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter_map(|&pid| memory_of_pid(pid))
+        .fold((0, 0), |(sum, max), value| (sum + value, max.max(value)))
+}
+
+#[cfg(windows)]
+impl Drop for Helper {
+    fn drop(&mut self) {
+        HELPERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|pid| *pid != self.id);
+    }
+}
+
 #[cfg(windows)]
 impl Helper {
     pub(crate) fn new(process: std::os::windows::io::OwnedHandle, id: u32) -> Self {
+        HELPERS.lock().unwrap_or_else(|e| e.into_inner()).push(id);
         Helper { process, id }
     }
 

@@ -473,6 +473,13 @@ fn warm_up_threads(available: Option<u64>) -> usize {
 /// The system has [`WARM_UP_ROOM`] free for another runner (or does not
 /// tell).
 fn room_for_runner() -> bool {
+    #[cfg(windows)]
+    {
+        use bae_platform::memory::{COMMIT_ROOM, available_with_commit};
+        available_with_commit()
+            .is_none_or(|(free, commit)| free >= WARM_UP_ROOM && commit >= COMMIT_ROOM)
+    }
+    #[cfg(not(windows))]
     free_for_runners().is_none_or(|free| free >= WARM_UP_ROOM)
 }
 
@@ -791,6 +798,14 @@ fn reclaim_idle(now: Instant) {
     for plugin in plugins_open() {
         plugin.rest(now);
     }
+    #[cfg(windows)]
+    if bae_platform::memory::available_with_commit()
+        .is_some_and(|(_, left)| left < bae_platform::memory::COMMIT_ROOM)
+    {
+        for plugin in plugins_open() {
+            drop(plugin.stop_idle(now, &AHEAD_SLOTS, OWN_IDLE_NEEDED, OWN_IDLE_NEEDED));
+        }
+    }
     let room = room_for_runner();
     let left = card_left();
     let full = left.is_some_and(|left| left < CARD_ROOM);
@@ -888,7 +903,7 @@ fn in_the_way(plugins: &[Arc<Plugin>], but: &Plugin, now: Instant, slots: &Slots
 
 /// Stops the runners nothing uses, without waiting for them; whether there were any
 /// ([`bae_aex_host::memory::make_room_with`]).
-fn give_memory_back() -> bool {
+pub fn give_memory_back() -> bool {
     let (now, idle) = (Instant::now(), OWN_IDLE_NEEDED);
     let plugins = plugins_open();
     let stop = |p: &Arc<Plugin>| p.stop_idle(now, &AHEAD_SLOTS, idle, idle);
@@ -997,15 +1012,31 @@ const NO_PROCESS: u32 = u32::MAX;
 /// frames some give most of it back. Those that render ahead all work at once, effects'
 /// own ones one after another.
 fn taken_again() -> u64 {
+    pending_except(None)
+}
+
+/// Count a starting runner only once: at the final check it is already
+/// registered, but will be charged separately at its most recent size.
+fn pending_except(starting: Option<&std::sync::atomic::AtomicU32>) -> u64 {
     use std::sync::atomic::Ordering::Relaxed;
     let own = |p: &Arc<Plugin>| p.holds.load(Relaxed).saturating_sub(p.rests.load(Relaxed));
     let mut takes = plugins_open().iter().map(own).max().unwrap_or(0);
     AHEAD_RUNNERS.lock().retain(|runner| {
+        if starting.is_some_and(|pid| std::ptr::eq(pid, runner.pid.as_ref())) {
+            return true;
+        }
         let holds = match runner.pid.load(Relaxed) {
             0 => Some(0),
             NO_PROCESS => None,
             pid => bae_platform::process::memory_of_pid(pid),
         };
+        // A sibling may still be drawing its first, largest frame. All
+        // runners of the effect share this peak.
+        if starting.is_some()
+            && let Some(now) = holds
+        {
+            runner.peak.fetch_max(now, Relaxed);
+        }
         takes += holds.map_or(0, |now| runner.peak.load(Relaxed).saturating_sub(now));
         holds.is_some()
     });
@@ -1064,6 +1095,11 @@ fn room_for(each: u64, free: Option<u64>, held: u64, budget: u64, few: usize) ->
 fn room_at_work(each: u64, free: Option<u64>, taken_again: u64) -> usize {
     let left = |free: u64| free.saturating_sub(taken_again + LEFT_AT_WORK) / each.max(1);
     free.map_or(usize::MAX, |free| left(free) as usize)
+}
+
+#[cfg(any(windows, test))]
+fn leaves_commit(left: u64, reserve: u64, charge: u64, other: u64) -> bool {
+    left.saturating_sub(reserve).saturating_sub(other) >= charge.max(64 << 20)
 }
 
 /// Runners rendering ahead a plug-in has whatever they hold, while the system
@@ -1708,6 +1744,23 @@ impl Plugin {
         stopped
     }
 
+    /// The driver's memory query can take time. Recheck commit afterwards,
+    /// even for CPU-only effects, using what this effect actually committed.
+    #[cfg(windows)]
+    fn commit_fits(&self, starting: &std::sync::atomic::AtomicU32) -> bool {
+        use bae_platform::memory::{COMMIT_ROOM, available_with_commit};
+        use std::sync::atomic::Ordering::Relaxed;
+        let owned = bae_platform::process::memory_of_pid(self.pid.load(Relaxed)).unwrap_or(0);
+        let other = pending_except(Some(starting));
+        let charge = self
+            .weighs
+            .load(Relaxed)
+            .max(owned)
+            .max(self.peak.load(Relaxed));
+        available_with_commit()
+            .is_none_or(|(_, left)| leaves_commit(left, COMMIT_ROOM, charge, other))
+    }
+
     /// Starts the runners frames are rendered ahead in, up to `pool`, each
     /// on a thread of its own, all at once: a runner that is not ready yet
     /// takes no frame, and the render thread never waits for one to start.
@@ -1764,7 +1817,13 @@ impl Plugin {
                 .spawn({
                     let turn = turn.take();
                     move || {
-                        let room = || !ONE_BY_ONE || plugin.draws_off_the_card() || card_has_room();
+                        let room = || {
+                            let card =
+                                !ONE_BY_ONE || plugin.draws_off_the_card() || card_has_room();
+                            #[cfg(windows)]
+                            let card = card && plugin.commit_fits(&process);
+                            card
+                        };
                         plugin.start_ahead_runner(&warm, &process, room, turn);
                     }
                 });
@@ -1803,7 +1862,7 @@ impl Plugin {
         };
         if !room() {
             tracing::info!(
-                "{}: no other process, the graphics card has little left",
+                "{}: no other process, graphics memory or system commit is low",
                 self.name
             );
             process.store(NO_PROCESS, Relaxed);
@@ -5484,6 +5543,16 @@ mod tests {
         assert_eq!(runners(900 * mb, 5100 * mb), 0);
         // Windows says the same twice.
         assert_eq!(for_runners(7 * gb, 7 * gb), 7 * gb);
+    }
+
+    #[test]
+    fn new_runner_leaves_commit_for_the_pending_frames() {
+        let gb = 1u64 << 30;
+        let fits = |left| leaves_commit(left, 3 * gb, 2 * gb, gb);
+        assert!(fits(6 * gb));
+        assert!(!fits(6 * gb - 1));
+        assert!(!fits(0));
+        assert!(fits(8 * gb));
     }
 
     /// A plug-in starts only as many runners to render ahead as the memory

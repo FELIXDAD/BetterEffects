@@ -81,6 +81,8 @@ mod win_save;
 #[cfg(windows)]
 pub(crate) use win_save::preset_shortcut;
 #[cfg(windows)]
+mod win_memory;
+#[cfg(windows)]
 mod win_stuck;
 mod window_state;
 
@@ -1025,9 +1027,23 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         }
         shell.start_agent_endpoint();
         shell.start_illustrator_link();
+        #[cfg(windows)]
+        {
+            let proxy = shell.proxy.clone();
+            bae_media::memory::on_low_commit(move || {
+                if bae_media::memory::low_commit() {
+                    bae_aex::effect::give_memory_back();
+                }
+                let _ = proxy.send_event(UserEvent::Repaint {
+                    delay: Duration::ZERO,
+                });
+            });
+        }
         shell.emergency = Some(crate::emergency::Emergency::install(
             crate::headless::recovery_dir(&shell.app),
         ));
+        #[cfg(windows)]
+        win_memory::prepare();
     }
     if let Err(error) = event_loop.run_app(&mut shell) {
         tracing::error!("event loop error: {error}");
@@ -3837,7 +3853,10 @@ impl Shell {
     /// A GPU allocation failed (once per run): caches already gave memory
     /// back, BAE goes on with the last picture; the user learns why.
     fn show_gpu_memory_notice(&mut self) {
-        if bae_media::memory::take_low_ram() {
+        let ram = bae_media::memory::take_low_ram();
+        #[cfg(windows)]
+        let ram = ram && !bae_media::memory::low_commit();
+        if ram {
             self.set_notice(tr("System memory is low, so BAE has paused idle caching and reduced preview memory use.").to_owned());
         }
         let out = bae_media::memory::take_notice();
@@ -3884,6 +3903,14 @@ impl Shell {
             && !std::mem::replace(&mut self.styles_lack_told, true)
         {
             self.set_notice(tr(STYLES_LACK).to_owned());
+        }
+        #[cfg(windows)]
+        {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if bae_media::memory::low_commit() && !SAID.swap(true, Ordering::Relaxed) {
+                self.set_notice(tr("Windows is running low on virtual memory. Close some apps or increase the virtual memory size.").to_owned());
+            }
         }
     }
 

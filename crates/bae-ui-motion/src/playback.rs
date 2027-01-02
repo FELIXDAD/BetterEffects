@@ -644,10 +644,11 @@ impl DisplayCache {
             let dropped = frames.saturating_sub(self.ram.stats().entries);
             if dropped > 0 {
                 tracing::info!(
-                    "preview RAM budget {} → {} MiB: {dropped} cached frames dropped{}",
+                    "preview RAM budget {} → {} MiB: {dropped} cached frames dropped{}{}",
                     old_budget >> 20,
                     ram_budget >> 20,
-                    if order.is_some() { " (playing)" } else { "" }
+                    if order.is_some() { " (playing)" } else { "" },
+                    bae_platform::memory::commit_log()
                 );
             }
             self.uncached.clear();
@@ -3520,11 +3521,12 @@ fn memory_sample(reserve: u64) -> (MemorySample, Option<u64>) {
     {
         let mib = |b: Option<u64>| b.map_or(-1, |b| (b >> 20) as i64);
         tracing::info!(
-            "preview memory: cache {} MiB of {} MiB, rest of the process {} MiB, system available {} MiB",
+            "preview memory: cache {} MiB of {} MiB, rest of the process {} MiB, system available {} MiB{}",
             s.cached >> 20,
             ram.budget() >> 20,
             mib(s.other_resident),
             mib(s.available),
+            bae_platform::memory::commit_log(),
         );
         *logged = s;
     }
@@ -3687,6 +3689,15 @@ fn ram_budget_now(shared: &Shared, reserved_gb: i64, explicit: bool) -> u64 {
         pressure,
         Instant::now(),
     );
+    // A lack of commit can call for releasing even the usual RAM floor.
+    #[cfg(windows)]
+    let budget = match free {
+        Some(left) if bae_media::memory::low_commit() => {
+            let reserve = bae_platform::memory::COMMIT_ROOM + (512 << 20);
+            budget.min((sample.cached + left).saturating_sub(reserve))
+        }
+        _ => budget,
+    };
     // Resident pages of drivers and other processes are invisible to the
     // frame cache. Give back the missing headroom even on a discrete GPU.
     let budget = match free {
