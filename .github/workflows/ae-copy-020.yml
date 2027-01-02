@@ -1,0 +1,64 @@
+name: Selected layers between applications
+on:
+  push:
+    branches: ['tmp/ae-copy-020-*']
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: ae-copy-020, cache-on-failure: true }
+      - name: Check the bridge under the script harness
+        if: runner.os == 'Windows'
+        run: node bridges/ae/tests/node-run.js harness.js
+      - name: Selected layer command and file round trip
+        run: |
+          set -eo pipefail
+          mkdir -p results
+          cargo test --locked -p bae-motion --test from_ae -p bae-host --test to_after_effects -- --test-threads=1 |& tee results/files.txt | tail -42
+      - name: Clipboard, script exchange, shortcuts and alerts
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          mkdir -p results
+          cargo test --locked -p bae-catalog -p bae-platform -p bae-ui-motion -p bae-interop-ae -p bae-shell --lib -- after_effects:: exchange::tests::another_selection_is_noticed win_keys::tests::a_shortcut_with_alt catalog_bin_holds_the_source_tables --test-threads=1 |& tee results/layers.txt | tail -55
+          cargo test --locked -p xtask plist_has_every_required_key |& tee results/plist.txt | tail -12
+      - name: Clippy
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-catalog -p bae-shell -p bae-platform -p bae-host -p bae-motion -p bae-interop-ae -p bae-ui-motion -p xtask --all-targets -- -D warnings |& tee results/lint.txt | tail -65
+      - name: Native key dispatch without AE
+        if: always() && !cancelled() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes
+          cargo build --locked -p bae
+          if ($LASTEXITCODE) { exit 1 }
+          python -u ae_keys.py target/debug/bae.exe results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layers-${{ runner.os }}
+          path: |
+            results/*.txt
+            results/*.png
+          retention-days: 3
