@@ -219,6 +219,16 @@ struct Picture {
 }
 
 impl Picture {
+    // The viewer may publish vector guides before the GPU frame arrives.
+    // Lifting those would pin an empty wireframe for the whole expansion.
+    fn can_lift(&self) -> bool {
+        self.ready
+            && self
+                .items
+                .iter()
+                .any(|s| s.shape.texture_id() != egui::TextureId::default())
+    }
+
     fn at(&self, rect: Rect, alpha: f32) -> Self {
         // The animated aperture may be as flat as a clip. Cover it with the
         // original aspect ratio and crop, preserving round objects and type.
@@ -1192,7 +1202,7 @@ impl Navigator {
                 && matches!(motion.origin, Some((_, false)))
                 && motion.from.overlay.is_none()
             {
-                motion.item = dest.image().filter(|p| p.ready).cloned();
+                motion.item = dest.image().filter(|p| p.can_lift()).cloned();
             }
             if ready && motion.handoff.is_none() {
                 motion.handoff = Some(seconds);
@@ -1382,6 +1392,18 @@ mod tests {
         }
         assert!((last.max - end.max).length() < 0.2);
         assert!(flight.picture(&destination, DURATION).is_none());
+    }
+
+    #[test]
+    fn drill_waits_for_a_texture_before_pinning_the_viewer() {
+        let rect = Rect::from_min_size(pos2(20., 10.), vec2(160., 90.));
+        let mut frame = image(rect, 7);
+        assert!(frame.can_lift());
+        frame.ready = false;
+        assert!(!frame.can_lift());
+        frame.ready = true;
+        frame.items[0].shape = Shape::rect_filled(rect, 0., Color32::GRAY);
+        assert!(!frame.can_lift());
     }
 
     #[test]
