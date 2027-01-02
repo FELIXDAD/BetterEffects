@@ -19,6 +19,8 @@ use crate::layer::{CreateLayer, CreateLayerParams};
 use crate::query::{self, ASSETS_FOLDER};
 use crate::util::{child, create, ensure_folder, fail, set};
 
+pub mod scene;
+
 pub struct ImportItems;
 
 /// One file to import.

@@ -11,18 +11,7 @@ use std::path::{Path, PathBuf};
 
 const PICK: &str = "suite.locate_blender";
 const CHOICE: &str = "blender-path.txt";
-const EXPORT: &str = r#"
-import bpy, sys, os
-print('Using Blender', bpy.app.version_string, flush=True)
-if not bpy.data.filepath or not os.path.samefile(bpy.data.filepath, sys.argv[-2]):
-    raise RuntimeError('Blender did not load the requested scene')
-op = bpy.ops.export_scene.gltf
-keys = op.get_rna_type().properties.keys()
-if not all(k in keys for k in ('filepath', 'export_format')):
-    raise RuntimeError('This Blender glTF exporter does not support filepath and export_format')
-if 'FINISHED' not in op(filepath=sys.argv[-1], export_format='GLB'):
-    raise RuntimeError('Blender cancelled glTF export')
-"#;
+const EXPORT: &str = include_str!("blend_export.py");
 
 pub(super) fn register(app: &mut AppBuilder) {
     bae_ui::i18n::register(&[
@@ -39,6 +28,23 @@ pub(super) fn register(app: &mut AppBuilder) {
             "所选 Blender 版本低于工程的保存版本。",
         ),
         ("No GLB was produced.", "没有生成 GLB 文件。"),
+        (
+            "Could not read the scene settings.",
+            "无法读取三维场景参数。",
+        ),
+        ("Import 3D Scene", "导入三维场景"),
+        (
+            "Unsupported lights or cameras were skipped: {names}",
+            "未导入不支持的灯光或摄像机：{names}",
+        ),
+        (
+            "Long animation sampled every {n} frames.",
+            "长动画每隔 {n} 帧采样一次。",
+        ),
+        (
+            "Light power uses the original numbers as percentages. Brightness may differ.",
+            "灯光功率按原数值转为百分比，亮度可能不同。",
+        ),
     ]);
     if let Err(e) = app.register_arc::<dyn ActionHandler>(PICK, std::sync::Arc::new(Picker)) {
         tracing::warn!("Blender picker: {e}");
@@ -121,7 +127,13 @@ fn convert(source: &Path, dir: &Path, blender: &Path) -> Result<PathBuf, String>
     let folder = dir.join("models").join(stamp.to_string());
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let source = std::path::absolute(source).map_err(|e| e.to_string())?;
-    let out = folder.join("scene.glb");
+    let out = folder
+        .join(
+            source
+                .file_name()
+                .ok_or_else(|| tr("Could not import model.").to_owned())?,
+        )
+        .with_extension("glb");
     let result = without_console(&mut std::process::Command::new(blender))
         .args(["--background", "--factory-startup", "--disable-autoexec"])
         .arg(&source)
@@ -206,17 +218,89 @@ fn start(resources: &Resources, path: PathBuf, selected: Option<PathBuf>) {
                 }
             }
         } else {
-            path
+            path.clone()
         };
-        let probe = bae_import::probe(&[file], &Default::default());
-        if probe.files.is_empty() {
-            say(tr("Could not import model."));
-            return;
+        let mut notes = Vec::new();
+        let scene = if is_blend(&path) {
+            let settings = file.with_extension("glb.json");
+            let Ok(data) = std::fs::read(&settings).and_then(|b| {
+                serde_json::from_slice::<serde_json::Value>(&b).map_err(std::io::Error::other)
+            }) else {
+                say(tr("Could not read the scene settings."));
+                return;
+            };
+            let _ = std::fs::remove_file(settings);
+            if let Some(rig) = data["rig"].as_array() {
+                let mut skipped = Vec::new();
+                let mut lights = false;
+                for o in rig {
+                    match o["kind"].as_str() {
+                        Some("POINT" | "SPOT" | "SUN") => lights = true,
+                        Some("PERSP") => (),
+                        _ => skipped.push(o["name"].as_str().unwrap_or("?")),
+                    }
+                }
+                if !skipped.is_empty() {
+                    notes.push(
+                        tr("Unsupported lights or cameras were skipped: {names}")
+                            .replace("{names}", &skipped.join(", ")),
+                    );
+                }
+                if lights {
+                    notes.push(tr("Light power uses the original numbers as percentages. Brightness may differ.").to_owned());
+                }
+            }
+            if let Some(step) = data["step"].as_u64().filter(|s| *s > 1) {
+                notes.push(
+                    tr("Long animation sampled every {n} frames.")
+                        .replace("{n}", &step.to_string()),
+                );
+            }
+            Some(data)
+        } else {
+            None
+        };
+        use bae_render::model::{ModelFile, State, UNIT_PIXELS, get_file};
+        let model = match get_file(&ModelFile::from(file.as_path()), true) {
+            State::Ready(model) => model,
+            State::Failed(reason) => {
+                tracing::warn!("Scene geometry: {reason}");
+                say(&format!("{} {reason}", tr("Could not import model.")));
+                return;
+            }
+            State::Loading => {
+                say(tr("Could not import model."));
+                return;
+            }
+        };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let clips: Vec<_> = model
+            .motion
+            .iter()
+            .flat_map(|m| &m.clips)
+            .map(|c| (&c.name, c.seconds))
+            .collect();
+        let source = bae_motion::ImportFile {
+            path: file.to_string_lossy().into_owned(),
+            name,
+            markers: Vec::new(),
+            folder: None,
+            attrs: [
+                ("kind".into(), bae_model::Value::Enum("model".into())),
+                ("width".into(), bae_model::Value::Int(1000)),
+                ("height".into(), bae_model::Value::Int(1000)),
+                (
+                    bae_model::asset::MODEL_CLIPS.into(),
+                    bae_model::Value::String(json!(clips).to_string()),
+                ),
+            ]
+            .into(),
+        };
+        let params = json!({"comp":comp,"file":source,"scene":scene,"centre":model.centre,"size":model.size,"unit_pixels":UNIT_PIXELS});
+        actions.send(Invocation::with_params("item.import_scene", params));
+        if !notes.is_empty() {
+            tracing::info!("Scene import: {}", notes.join(" "));
+            say(&notes.join(" "));
         }
-        let mut params = json!({"files":probe.files,"create_comp":comp.is_none()});
-        if let Some(c) = comp {
-            params["comp"] = json!(c);
-        }
-        actions.send(Invocation::with_params("item.import", params));
     });
 }

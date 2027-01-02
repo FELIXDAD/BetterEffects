@@ -1442,11 +1442,21 @@ impl Shell {
     }
 
     fn run_and_show(&mut self, inv: &mut Invocation) -> Outcome {
-        if inv.id != "suite.place" || !bae_platform::is_suite() {
+        if !matches!(inv.id.as_str(), "suite.place" | "item.import_scene")
+            || !bae_platform::is_suite()
+        {
             return self.run_watched(inv);
         }
         let (outcome, output) = self.document.run_with_output(inv);
         if matches!(outcome, Outcome::Changed) {
+            if inv.id == "item.import_scene" {
+                if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output)
+                    && let Some(craft) = self.workspace.crafts().get("motion")
+                {
+                    craft.show(self.document.stage(), &path, Some(bae_model::Time::ZERO));
+                }
+                return outcome;
+            }
             if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output["show"].clone())
             {
                 self.pending.push(Invocation::with_params(

@@ -253,6 +253,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(CreateFolder),
         r.register(MoveItems),
         r.register(ImportItems),
+        r.register(import::scene::ImportScene),
         r.register(NewItem),
         r.register(photoshop::ImportPhotoshop),
         r.register(photoshop::ReloadPhotoshop),
