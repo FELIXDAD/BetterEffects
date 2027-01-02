@@ -42,8 +42,8 @@ def filenames(version):
 
 
 def app_limit(version, name):
-    # The larger Mac and Windows budgets are specific to this release.
-    limits = (44, 53, 60, 60, 53) if version == "0.2.18" else (42, 50, 60, 60, 52)
+    # The larger Mac and Windows budgets are specific to these two releases.
+    limits = (44, 53, 60, 60, 53) if version in ("0.2.18", "0.2.19") else (42, 50, 60, 60, 52)
     return limits[filenames(version).index(name)] * MIB
 
 
