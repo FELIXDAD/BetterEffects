@@ -581,7 +581,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         .open
         .first()
         .filter(|p| {
-            files::opens_as_ae(p) || files::opens_as_premiere(p) || bae_host::files::leaves_alone(p)
+            bae_platform::is_suite()
+                || files::opens_as_ae(p)
+                || files::opens_as_premiere(p)
+                || bae_host::files::leaves_alone(p)
         })
         .map(|p| open_files_invocation(std::slice::from_ref(p)));
     if let Some(path) = startup.filter(|_| startup_ae.is_none()) {
@@ -1377,6 +1380,45 @@ impl Shell {
             self.open_aex_dialog(inv.params);
             self.request_redraw();
             return;
+        }
+        let mut inv = inv;
+        if let Some(suite) = self.app.resource::<bae_ui::suite::Suite>()
+            && matches!(
+                inv.id.as_str(),
+                ids::OPEN_PROJECT | "draw.open" | "photo.open_files"
+            )
+        {
+            let Some(path) = inv.params["path"]
+                .as_str()
+                .map(std::path::PathBuf::from)
+                .or_else(|| self.dialogs().pick_project())
+            else {
+                return;
+            };
+            match path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "drp" | "edl" | "aaf" => {
+                    self.pending.push(Invocation::with_params(ids::NOTICE,serde_json::json!({"text":crate::i18n::tr("Not implemented yet. Export FCP XML or OTIO.")})));
+                    self.request_redraw();
+                    return;
+                }
+                "ai" | "psd" | "psb" | "blend" | "glb" | "gltf" | "obj" | "fbx" => {
+                    let import = suite.import;
+                    self.workspace.suite_open(Some(&path));
+                    import(self.app.resources(), path);
+                    self.request_redraw();
+                    return;
+                }
+                _ => {
+                    inv.id = ids::OPEN_PROJECT.into();
+                    inv.params["path"] = serde_json::json!(path);
+                }
+            }
         }
         let Some(mut inv) = self
             .workspace
@@ -4833,7 +4875,23 @@ fn open_paths_invocation(app: &App, paths: &[std::path::PathBuf]) -> Option<Invo
     // A project opens (an After Effects one too, as in AE); other files are
     // imported.
     if let Some(project) = paths.iter().find(|p| {
-        bae_model::project::is_named_project_or_package(p)
+        (bae_platform::is_suite()
+            && p.extension().and_then(|v| v.to_str()).is_some_and(|s| {
+                matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "ai" | "psd"
+                        | "psb"
+                        | "blend"
+                        | "glb"
+                        | "gltf"
+                        | "obj"
+                        | "fbx"
+                        | "drp"
+                        | "edl"
+                        | "aaf"
+                )
+            }))
+            || bae_model::project::is_named_project_or_package(p)
             || p.file_name().is_some_and(|n| n == "project.json")
             || crate::files::opens_as_ae(p)
             || crate::files::opens_as_premiere(p)

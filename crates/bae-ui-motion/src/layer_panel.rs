@@ -176,6 +176,32 @@ pub(crate) fn edit_text(cx: &mut PanelContext<'_>, layer: &PrimPath) -> bool {
 }
 
 /// Resolve a timeline or Composition viewer double-click with AE's Composition preferences.
+pub(crate) fn expand(cx: &mut PanelContext<'_>, layer: &PrimPath, rect: egui::Rect) -> bool {
+    if cx.resources.get::<bae_ui::suite::Suite>().is_none() {
+        return false;
+    }
+    let stage = cx.stage;
+    let source = stage
+        .prim(layer)
+        .and_then(|v| v.value("source"))
+        .and_then(|v| v.as_prim_ref());
+    let (face, path) = if crate::common::is_3d(stage, layer) {
+        ("blend", layer)
+    } else if let Some(p) = source
+        && bae_model::document::shown(stage, p, None).is_some()
+    {
+        ("draw", p)
+    } else if let Some(p) = source
+        && bae_model::document::photo(stage, p).is_some()
+    {
+        ("photo", p)
+    } else {
+        return false;
+    };
+    cx.invoke_with("suite.enter",serde_json::json!({"face":face,"path":path,"layer":layer,"rect":bae_ui::suite::bounds(rect)}));
+    true
+}
+
 pub(crate) fn open_clicked(
     cx: &mut PanelContext<'_>,
     session: &SharedSession,

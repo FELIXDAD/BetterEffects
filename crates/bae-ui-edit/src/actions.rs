@@ -87,13 +87,16 @@ pub(crate) fn register(app: &mut AppBuilder, habits: &Habits) {
     let owner = app.current_owner();
     app.registry::<ActionInfo>().batch(|tx| {
         for (id, title) in habits.actions {
+            if tx.contains(id) {
+                continue;
+            }
             let known = tx.register(owner.clone(), *id, ActionInfo::new(*title));
             debug_assert!(known.is_ok(), "{id}");
         }
     });
     app.registry::<CommandVariant>().batch(|tx| {
         for (n, (command, params, title)) in habits.doings().enumerate() {
-            let id = format!("{command}.{n}");
+            let id = format!("edit.{command}.{n}");
             let known = tx.register(
                 owner.clone(),
                 id,

@@ -223,6 +223,7 @@ fn script_save(app: &App, inv: &Invocation) -> Option<bae_ui_motion::script_serv
 /// project, AE #231).
 pub fn project_opened(app: &App, doc: &Document, workspace: &mut crate::ui::Workspace) {
     workspace.dismiss_home();
+    workspace.suite_open(None);
     restore(app, doc);
     workspace.restore_project_workspace(doc);
     if let Some(queue) = app.resource::<bae_ui_motion::SharedRenderQueue>() {
@@ -255,6 +256,7 @@ pub fn open_read_project(
         location.set(doc.location().map(std::path::Path::to_owned));
     }
     project_opened(app, doc, workspace);
+    workspace.suite_open(Some(&bae_host::files::project_path(path)));
     if let Some(requests) = app.resource::<bae_ui_motion::script_services::Requests>() {
         requests.read(Ok(()));
     }

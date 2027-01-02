@@ -70,6 +70,7 @@ pub use panel::{
 };
 pub use read_only::ProjectReadOnly;
 pub use toolbar::Toolbar;
+pub use workbench::suite;
 pub use workbench::{ToolbarBadge, Workbench, WorkbenchContext, WorkbenchState};
 pub use workspace::WorkspacePreset;
 

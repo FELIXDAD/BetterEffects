@@ -65,6 +65,12 @@ impl FileDialogs for Native {
         let mut all = PROJECT_EXTENSIONS.to_vec();
         all.extend([BAEZ_EXTENSION, "aep", "mogrt"]);
         all.extend(premiere.then_some("prproj"));
+        if bae_platform::is_suite() {
+            all.extend([
+                "prproj", "xml", "otio", "ai", "psd", "psb", "blend", "glb", "gltf", "obj", "fbx",
+                "drp", "edl", "aaf",
+            ]);
+        }
         #[cfg(target_os = "macos")]
         {
             dialog
@@ -89,16 +95,27 @@ impl FileDialogs for Native {
     }
 
     fn pick_save_path(&mut self, name: &str, dir: Option<&Path>) -> Option<PathBuf> {
+        let mut types = vec![(own_project(), bae_platform::product().extension)];
+        if bae_platform::is_suite() {
+            types = bae_ui::suite::FACES
+                .iter()
+                .map(|(_, title, ext)| (*title, *ext))
+                .collect();
+        }
+        types.extend([
+            (tr("BAE Package"), "baez"),
+            (tr("After Effects Project (.aep)"), "aep"),
+        ]);
         #[cfg(target_os = "macos")]
         {
             let mut dialog = self
                 .files()
                 .set_title(tr("Save As"))
                 .set_file_name(name)
-                .set_format_label(tr("Format:"))
-                .add_filter(own_project(), &[bae_platform::product().extension])
-                .add_filter(tr("BAE Package"), &["baez"])
-                .add_filter(tr("After Effects Project (.aep)"), &["aep"]);
+                .set_format_label(tr("Format:"));
+            for (name, extension) in &types {
+                dialog = dialog.add_filter(*name, &[*extension]);
+            }
             if let Some(dir) = dir {
                 dialog = dialog.set_directory(dir);
             }
@@ -111,11 +128,7 @@ impl FileDialogs for Native {
                 title: tr("Save As"),
                 name,
                 dir,
-                types: &[
-                    (own_project(), bae_platform::product().extension),
-                    (tr("BAE Package"), "baez"),
-                    (tr("After Effects Project (.aep)"), "aep"),
-                ],
+                types: &types,
                 parent: self.parent.as_deref().and_then(hwnd),
             })
         }

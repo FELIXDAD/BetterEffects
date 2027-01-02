@@ -760,6 +760,26 @@ impl TimelinePanel {
             && let Some(clip) = track.clips().iter().find(|c| c.place.contains(time))
             && let Some(item) = &clip.source
         {
+            if bae_ui::suite::enabled(ui.ctx())
+                && stage
+                    .prim(item)
+                    .is_some_and(|p| p.is_a(&bae_model::PrimType::COMP))
+            {
+                let (from, to) = clip
+                    .place
+                    .source_range(t.sequence.frame_rate.frame_duration());
+                let rect = egui::Rect::from_min_max(
+                    egui::pos2(scale.x(clip.place.start()), row.rect.top()),
+                    egui::pos2(scale.x(clip.place.end()), row.rect.bottom()),
+                )
+                .intersect(scale.area);
+                crate::actions::later(
+                    ui.ctx(),
+                    "suite.enter",
+                    serde_json::json!({"face":"motion","path":item,"clip":clip.path,"rect":bae_ui::suite::bounds(rect),"time":clip.place.clip_time(session.playhead()).clamp(from,to)}),
+                );
+                return;
+            }
             // Its source, as far as the clip shows it.
             let mut source = source.lock();
             source.show(item);

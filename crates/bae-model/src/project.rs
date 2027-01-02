@@ -61,7 +61,7 @@ pub const BAEZ_EXTENSION: &str = "baez";
 pub const BAE_EXTENSION: &str = "bae";
 /// What a project in one file is called: `.bae`, or `.bai`, `.bpr` and `.bps` when BAI, BPR or
 /// BPS made it, on their own. The files are the same, and each program opens all of them.
-pub const PROJECT_EXTENSIONS: [&str; 4] = [BAE_EXTENSION, "bai", "bpr", "bps"];
+pub const PROJECT_EXTENSIONS: [&str; 6] = [BAE_EXTENSION, "bai", "bpr", "bps", "brp", "bblend"];
 
 /// `path` has the name of a project: one of [`PROJECT_EXTENSIONS`]. By name, no disk access.
 pub fn is_named_project(path: &Path) -> bool {

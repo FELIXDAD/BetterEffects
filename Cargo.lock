@@ -1676,6 +1676,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "better"
+version = "0.2.5"
+dependencies = [
+ "bae-platform",
+ "bae-shell",
+ "bae-ui",
+ "bae-ui-draw",
+ "bae-ui-edit",
+ "bae-ui-motion",
+ "bae-ui-photo",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

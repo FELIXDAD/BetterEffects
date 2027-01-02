@@ -39,6 +39,7 @@ use crate::toolbar::Toolbar;
 use crate::workspace::WorkspacePreset;
 use crate::{titlebar, widgets};
 
+pub mod suite;
 pub use shortcuts::CommandEntry;
 pub(crate) use shortcuts::ZH as SHORTCUTS_ZH;
 /// Folder of the Keyboard Shortcuts presets in the config folder.
@@ -143,6 +144,7 @@ const AE_TOOLS: [(Icon, &str); 18] = [
 ];
 
 pub struct Workbench {
+    suite: Option<suite::Navigator>,
     dock: Dock,
     panels: HashMap<PanelId, Box<dyn Panel>>,
     kinds: Arc<Registry<PanelKind>>,
@@ -202,7 +204,7 @@ pub struct Workbench {
 impl Workbench {
     /// A workbench over the app's registries, restoring `state`.
     pub fn new(app: &mut App, state: WorkbenchState) -> Self {
-        Self::with_registries(
+        let mut this = Self::with_registries(
             app.registry::<PanelKind>(),
             app.registry::<WorkspacePreset>(),
             app.registry::<Keymap>(),
@@ -215,7 +217,11 @@ impl Workbench {
         .with_toolbars(app.registry::<dyn Toolbar>())
         .with_dialog_hosts(app.registry::<dyn crate::dialog::DialogHost>())
         .with_crafts(app.registry::<dyn Craft>())
-        .with_menus(app.registry::<crate::menu::MenuItemSpec>())
+        .with_menus(app.registry::<crate::menu::MenuItemSpec>());
+        this.suite = app
+            .resource::<suite::Suite>()
+            .map(|_| suite::Navigator::default());
+        this
     }
 
     /// Menu items (`Registry<MenuItemSpec>`), for the Keyboard Shortcuts tree.
@@ -432,6 +438,7 @@ impl Workbench {
             keymaps_gen: u64::MAX,
             extensions_gen: u64::MAX,
             active: String::new(),
+            suite: None,
             keymap: Keymap::default(),
             state,
             requests: PanelRequests::default(),
@@ -564,6 +571,7 @@ impl Workbench {
             return false;
         }
         if id != self.active {
+            self.remember_face();
             self.capture();
             self.load_workspace(id);
         }
@@ -618,7 +626,7 @@ impl Workbench {
         let gone: Vec<PanelId> = self
             .panels
             .keys()
-            .filter(|p| !keep.contains(p))
+            .filter(|p| self.suite.is_none() && !keep.contains(p))
             .cloned()
             .collect();
         for id in gone {
@@ -830,6 +838,7 @@ impl Workbench {
         let modal = self.modal_open(cx.resources) || crate::color_picker::open_last_pass(ui.ctx());
         crate::panel::set_modal_open(ui.ctx(), modal);
         if !modal {
+            self.suite_keys(ui.ctx(), cx.stage);
             let hits = self.collect_shortcuts(ui.ctx(), cx.resources, None);
             self.requests.invocations.extend(hits);
         }
@@ -841,44 +850,60 @@ impl Workbench {
         // Toolbar strip: tools on the left, workspaces on the right.
         // AE 26: the toolbar right under the title bar's line, 40 pt, then a
         // 2 pt black gap above the panels.
-        let top = full.top() + titlebar::height();
+        let mut top = full.top() + titlebar::height();
+        if self.suite.is_some() {
+            self.suite_bar(
+                ui,
+                cx.stage,
+                Rect::from_min_size(pos2(full.left(), top), vec2(full.width(), 30.)),
+            );
+            top += 30.;
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
+        }
+        let use_tabs = self.suite.is_some() && self.active == "blender";
         let toolbar = Rect::from_min_max(
             pos2(full.left(), top),
             pos2(full.right(), top + metrics::TOOLBAR_H),
         );
         ui.painter().rect_filled(toolbar, 0.0, color::PANEL);
-        let bar_w = WORKSPACE_BAR_W.min(toolbar.width() * 0.5);
-        let ws_rect = Rect::from_min_max(pos2(full.right() - bar_w, toolbar.top()), toolbar.max);
-        ui.painter().vline(
-            ws_rect.left() - 0.5,
-            toolbar.y_range(),
-            egui::Stroke::new(1.0, color::APP_BG),
-        );
-        let mut tools_right = ws_rect.left();
-        if let Some(badge) = cx.resources.get::<Arc<dyn ToolbarBadge>>().cloned() {
-            let area = Rect::from_min_max(
-                pos2(toolbar.center().x, toolbar.top()),
-                pos2(ws_rect.left() - 8.0, toolbar.bottom()),
+        if use_tabs {
+            self.suite_pages(ui, toolbar);
+        } else {
+            let bar_w = WORKSPACE_BAR_W.min(toolbar.width() * 0.5);
+            let ws_rect =
+                Rect::from_min_max(pos2(full.right() - bar_w, toolbar.top()), toolbar.max);
+            ui.painter().vline(
+                ws_rect.left() - 0.5,
+                toolbar.y_range(),
+                egui::Stroke::new(1.0, color::APP_BG),
             );
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(area)
-                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
-            );
-            if let Some(inv) = badge.ui(&mut child, cx.resources, cx.stage) {
-                self.requests.invocations.push(inv);
+            let mut tools_right = ws_rect.left();
+            if let Some(badge) = cx.resources.get::<Arc<dyn ToolbarBadge>>().cloned() {
+                let area = Rect::from_min_max(
+                    pos2(toolbar.center().x, toolbar.top()),
+                    pos2(ws_rect.left() - 8.0, toolbar.bottom()),
+                );
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(area)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                );
+                if let Some(inv) = badge.ui(&mut child, cx.resources, cx.stage) {
+                    self.requests.invocations.push(inv);
+                }
+                if child.min_rect().width() > 0.0 {
+                    tools_right = child.min_rect().left() - 8.0;
+                }
             }
-            if child.min_rect().width() > 0.0 {
-                tools_right = child.min_rect().left() - 8.0;
+            let keymap_id = self.keymap_id();
+            if let Some(tb) = self.toolbars.get(&keymap_id) {
+                self.module_toolbar(ui, cx, &*tb, &keymap_id, toolbar, tools_right);
+            } else if keymap_id == "ae" {
+                self.tools(ui, toolbar, tools_right);
             }
+            self.workspace_bar(ui, ws_rect);
         }
-        let keymap_id = self.keymap_id();
-        if let Some(tb) = self.toolbars.get(&keymap_id) {
-            self.module_toolbar(ui, cx, &*tb, &keymap_id, toolbar, tools_right);
-        } else if keymap_id == "ae" {
-            self.tools(ui, toolbar, tools_right);
-        }
-        self.workspace_bar(ui, ws_rect);
 
         // AE has no status strip: the panels reach the window's bottom edge.
         // The status line (GPU, frame time) is drawn only while
@@ -903,11 +928,19 @@ impl Workbench {
                 .show(ui.ctx(), status);
         }
 
+        let mut bottom = status_rect.top();
+        if self.suite.is_some() && self.suite_index() == 4 {
+            bottom -= 38.;
+            self.suite_pages(
+                ui,
+                Rect::from_min_size(pos2(full.left(), bottom), vec2(full.width(), 38.)),
+            );
+        }
         // Dock.
         let dock_rect = Rect::from_min_max(
             pos2(full.left() + 1.0, toolbar.bottom() + metrics::TOOLBAR_GAP),
             // AE leaves a 1 pt black edge under the panels.
-            pos2(full.right() - 1.0, status_rect.top() - 1.0),
+            pos2(full.right() - 1.0, bottom - 1.0),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(dock_rect));
         let kinds = self.kinds.snapshot();
@@ -1327,6 +1360,10 @@ impl Workbench {
     /// Run `inv` if the focused panel or the workbench handles it. Returns `false`
     /// when the shell should handle it (undo/redo, application, model commands).
     pub fn handle(&mut self, inv: &Invocation, cx: &WorkbenchContext<'_>) -> bool {
+        if self.suite.is_some() && inv.id == "suite.enter" {
+            self.enter(inv, cx.stage);
+            return true;
+        }
         if let Some(id) = self.dock.focused_panel().cloned()
             && let Some(panel) = self.panels.get_mut(&id)
         {

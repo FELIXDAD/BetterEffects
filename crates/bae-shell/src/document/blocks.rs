@@ -562,7 +562,7 @@ impl Document {
     }
 }
 
-fn note_original(manifest: &mut bae_model::ProjectManifest, project: Option<&Path>) {
+pub(super) fn note_original(manifest: &mut bae_model::ProjectManifest, project: Option<&Path>) {
     if let Some(project) = project.and_then(Path::to_str) {
         manifest.extra.insert(COPY_OF.to_owned(), project.into());
     }

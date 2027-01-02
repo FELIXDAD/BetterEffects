@@ -79,6 +79,9 @@ fn notice_hover_id() -> egui::Id {
 /// build kind translated (the line itself stays English for logs).
 /// The program as its windows call it: a package to try says so, and of which day it is.
 pub fn program_name() -> String {
+    if bae_platform::is_suite() {
+        return bae_platform::SUITE.name.into();
+    }
     let name = bae_platform::product().name;
     match bae_platform::trial() {
         Some(day) => tr("{name} Trial {day}")
@@ -693,6 +696,10 @@ impl Workspace {
     /// No project at startup: AE's Home screen (Preferences ▸ Startup &
     /// Repair ▸ Enable Home Screen), after Crash Repair Options when those show.
     pub fn start_without_project(&mut self) {
+        if bae_platform::is_suite() {
+            self.dismiss_home();
+            return;
+        }
         // An open or import already started (a project double-clicked in
         // Finder arrives just after launch): no Home over it.
         if self.project_requested {
@@ -1074,6 +1081,10 @@ impl Workspace {
 
     /// Lets the focused panel and the workbench handle `inv`; returns it back if the
     /// shell has to (undo/redo, application actions, model commands).
+    pub fn suite_open(&mut self, path: Option<&std::path::Path>) {
+        self.workbench.suite_open(path);
+    }
+
     pub fn handle(
         &mut self,
         inv: Invocation,

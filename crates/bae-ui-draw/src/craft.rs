@@ -26,6 +26,10 @@ impl Craft for DrawCraft {
         crate::WORKSPACE
     }
 
+    fn clear_selection(&self) {
+        self.0.lock().select(Vec::new());
+    }
+
     fn selection(&self) -> Selection {
         let state = self.0.lock();
         let (open, objects) = state.now();

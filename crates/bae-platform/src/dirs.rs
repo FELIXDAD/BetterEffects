@@ -184,6 +184,9 @@ impl AppDirs {
             return self;
         }
         let own = named(&Names::of(product, trial));
+        if product == &crate::SUITE {
+            return own;
+        }
         let common = |bae, own| if trial { own } else { bae };
         Self {
             user_plugins: self.user_plugins,

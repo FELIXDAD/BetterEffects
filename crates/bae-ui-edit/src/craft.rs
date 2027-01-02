@@ -48,6 +48,17 @@ impl Craft for EditCraft {
         WORKSPACE
     }
 
+    fn clear_selection(&self) {
+        self.ask(|s| {
+            s.selected.clear();
+            s.points = None;
+            s.marked.clear();
+            s.items.clear();
+        });
+    }
+    fn sequence_time(&self, stage: &Stage, clip: &PrimPath, time: Time) -> Option<Time> {
+        Some(query::clip(stage, clip, 0)?.place.time_of(time))
+    }
     fn selection(&self) -> Selection {
         self.ask(|s| {
             let clips = s.chosen().into_iter().map(Part::Clip);

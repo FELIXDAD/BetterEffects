@@ -158,6 +158,12 @@ pub fn opens_on_drop(path: &Path) -> bool {
 /// A Premiere project, in the program that has a timeline for it. (BAE imports the sequences
 /// of one as comps, as After Effects does.)
 pub fn opens_as_premiere(path: &Path) -> bool {
+    if bae_platform::is_suite() {
+        return is_premiere_project(path)
+            || path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("xml") || e.eq_ignore_ascii_case("otio"));
+    }
     bae_platform::product().workspace == bae_platform::BPR.workspace && is_premiere_project(path)
 }
 
@@ -216,6 +222,9 @@ pub fn is_foreign_folder(path: &Path) -> bool {
 /// Whether the project `path` names is another program's, and this one is a package to try
 /// ([`bae_platform::trial`]): it opens a copy, and saves under a name of its own.
 pub fn leaves_alone(path: &Path) -> bool {
+    if bae_platform::is_suite() {
+        return bae_model::project::is_named_project_or_package(&project_path(path));
+    }
     bae_platform::trial().is_some() && of_another(&project_path(path), bae_platform::product())
 }
 
@@ -239,7 +248,9 @@ pub fn with_project_extension(path: PathBuf) -> PathBuf {
             .find(|k| e.eq_ignore_ascii_case(k))
     });
     match known {
-        Some(_) if leaves_alone(&path) => path.with_extension(bae_platform::product().extension),
+        Some(_) if !bae_platform::is_suite() && leaves_alone(&path) => {
+            path.with_extension(bae_platform::product().extension)
+        }
         Some(ext) => path.with_extension(ext),
         None => {
             let mut name = path.into_os_string();

@@ -14,6 +14,7 @@ mod history;
 mod layers;
 mod names;
 mod open;
+pub use open::open as open_document;
 mod painting;
 mod pictures;
 mod properties;

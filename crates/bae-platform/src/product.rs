@@ -56,6 +56,19 @@ pub static BPS: Product = Product {
     extension: "bps",
 };
 
+/// Isolated preview. Deliberately excluded from release packaging and associations.
+pub static SUITE: Product = Product {
+    name: "Better 六合一原型 2027-01-03",
+    binary: "better",
+    about: "Better 六合一原型 2027-01-03",
+    workspace: "motion",
+    extension: "bae",
+};
+
+pub fn is_suite() -> bool {
+    product() == &SUITE
+}
+
 /// All of them.
 pub static PRODUCTS: &[&Product] = &[&BAE, &BAI, &BPR, &BPS];
 
@@ -63,6 +76,9 @@ pub static PRODUCTS: &[&Product] = &[&BAE, &BAI, &BPR, &BPS];
 /// yet (`cargo xtask dist --trial`, docs/packs.md). It keeps to itself: its folders are its own,
 /// and projects of the other programs are opened as copies.
 pub fn trial() -> Option<&'static str> {
+    if is_suite() {
+        return Some("2027-01-03");
+    }
     option_env!("BAE_TRIAL").filter(|day| !day.is_empty())
 }
 

@@ -328,7 +328,9 @@ impl TimelinePanel {
         if resp.clicked() {
             select_layer(session, stage, layer, ui.input(|i| i.modifiers));
         }
-        if bae_ui::clicks::double_clicked(&resp) {
+        if bae_ui::clicks::double_clicked(&resp)
+            && (ui.input(|i| i.modifiers.alt) || !crate::layer_panel::expand(cx, layer, resp.rect))
+        {
             crate::layer_panel::open_clicked(
                 cx,
                 session,

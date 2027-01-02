@@ -60,6 +60,17 @@ impl Craft for MotionCraft {
         crate::menus::WORKSPACE
     }
 
+    fn clear_selection(&self) {
+        if let Some(session) = self.session() {
+            let mut s = session.lock();
+            s.selected_layers.clear();
+            s.selected_keys.clear();
+            s.selected_props.clear();
+            s.selected_effects.clear();
+            s.selected_items.clear();
+        }
+    }
+
     fn selection(&self) -> Selection {
         self.ask(|s| {
             let layers = s.selected_layers.iter().cloned().map(Part::Layer);

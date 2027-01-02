@@ -1,0 +1,498 @@
+//! The preview keeps the document, history and every craft alive for the lifetime of the window.
+use super::*;
+use crate::Node;
+use bae_model::{PrimPath, Time};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+pub struct Suite {
+    pub import: fn(&Resources, PathBuf),
+    pub reduce_motion: bool,
+}
+pub const FACES: [(&str, &str, &str); 6] = [
+    ("motion", "BetterEffects", "bae"),
+    ("draw", "BetterArtboard", "bai"),
+    ("edit", "BetterProduction", "bpr"),
+    ("photo", "BetterPhotoStudio", "bps"),
+    ("leonardo", "BetterLeonardo", "brp"),
+    ("blend", "BetterBlend", "bblend"),
+];
+
+pub fn face_for(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ai" | "bai" => "draw",
+        "psd" | "psb" | "bps" => "photo",
+        "prproj" | "bpr" => "edit",
+        "brp" | "otio" | "xml" => "leonardo",
+        "bblend" | "blend" | "glb" | "gltf" | "fbx" | "obj" => "blend",
+        _ => "motion",
+    }
+}
+
+pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
+    app.insert_resource(suite);
+    crate::i18n::register(&[
+        ("Not implemented yet.", "还没做。"),
+        (
+            "Not implemented yet. Export FCP XML or OTIO.",
+            "还没做。请从达芬奇导出 FCP XML 或 OTIO。",
+        ),
+        ("Cut page", "剪切"),
+        ("Edit page", "编辑"),
+        ("Color page", "调色"),
+        ("Deliver", "交付"),
+        ("Media page", "媒体"),
+        ("AE layout", "像 AE"),
+        ("Blender layout", "Blender 界面"),
+        ("Layout", "布局"),
+        ("Modeling", "建模"),
+        ("Sculpting", "雕刻"),
+        ("UV Editing", "UV 编辑"),
+        ("Shading", "着色"),
+        ("Animation", "动画"),
+        ("Rendering", "渲染"),
+        ("Compositing", "合成"),
+        ("Scene objects", "物体列表"),
+        ("Object properties", "物体属性"),
+        ("Color nodes", "节点"),
+        ("Color wheels", "色轮"),
+        ("Stills", "静帧库"),
+        ("Clips", "片段"),
+    ]);
+    let tabs = Node::tabs;
+    let row = Node::row;
+    let col = Node::column;
+    let mut add = |id: &str, title: &str, craft: &str, keymap: &str, root| {
+        app.register(
+            id,
+            WorkspacePreset::new(title, keymap, root)
+                .craft(craft)
+                .order(100),
+        )
+        .expect("unique suite workspace");
+    };
+    add(
+        "leonardo",
+        "BetterLeonardo",
+        "edit",
+        "pr",
+        col(vec![
+            (
+                55.,
+                row(vec![
+                    (23., tabs(&["edit_project", "edit_effects"])),
+                    (30., tabs(&["edit_source"])),
+                    (47., tabs(&["edit_program", "edit_effect_controls"])),
+                ]),
+            ),
+            (
+                45.,
+                row(vec![
+                    (94., tabs(&["edit_timeline"])),
+                    (6., tabs(&["edit_meters"])),
+                ]),
+            ),
+        ]),
+    );
+    add(
+        "leonardo_color",
+        "Color page",
+        "edit",
+        "pr",
+        col(vec![
+            (
+                51.,
+                row(vec![
+                    (20., tabs(&["grade.stills"])),
+                    (48., tabs(&["edit_program"])),
+                    (32., tabs(&["grade.nodes"])),
+                ]),
+            ),
+            (14., tabs(&["grade.clips"])),
+            (
+                35.,
+                row(vec![
+                    (42., tabs(&["grade.wheels"])),
+                    (28., tabs(&["grade.curves"])),
+                    (30., tabs(&["lumetri_scopes"])),
+                ]),
+            ),
+        ]),
+    );
+    add(
+        "leonardo_deliver",
+        "Deliver",
+        "edit",
+        "pr",
+        row(vec![
+            (34., tabs(&["pr.export"])),
+            (
+                66.,
+                col(vec![
+                    (65., tabs(&["edit_program"])),
+                    (35., tabs(&["edit_timeline"])),
+                ]),
+            ),
+        ]),
+    );
+    add(
+        "blend",
+        "BetterBlend",
+        "motion",
+        "ae",
+        col(vec![
+            (
+                68.,
+                row(vec![
+                    (19., tabs(&["blend.objects", "project"])),
+                    (57., tabs(&["composition"])),
+                    (
+                        24.,
+                        tabs(&["blend.properties", "effect_controls", "effects"]),
+                    ),
+                ]),
+            ),
+            (32., tabs(&["timeline"])),
+        ]),
+    );
+    add(
+        "blender",
+        "Blender layout",
+        "motion",
+        "ae",
+        row(vec![
+            (
+                76.,
+                col(vec![
+                    (80., tabs(&["composition"])),
+                    (20., tabs(&["timeline"])),
+                ]),
+            ),
+            (
+                24.,
+                col(vec![
+                    (36., tabs(&["blend.objects"])),
+                    (
+                        64.,
+                        tabs(&["blend.properties", "effect_controls", "effects"]),
+                    ),
+                ]),
+            ),
+        ]),
+    );
+}
+
+#[derive(Default)]
+pub(super) struct Navigator {
+    trail: Vec<Parent>,
+    last: [Option<String>; 6],
+    origin: Option<(Rect, bool)>,
+}
+struct Parent {
+    workspace: String,
+    title: String,
+    selected: Option<PrimPath>,
+    clip: Option<PrimPath>,
+    rect: Rect,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    path: PrimPath,
+    face: String,
+    layer: Option<PrimPath>,
+    clip: Option<PrimPath>,
+    time: Option<Time>,
+    rect: [f32; 4],
+}
+
+pub fn workspace(ctx: &Context) -> Option<String> {
+    ctx.data(|d| d.get_temp(egui::Id::new("suite.workspace")))
+}
+pub fn enabled(ctx: &Context) -> bool {
+    workspace(ctx).is_some()
+}
+pub fn bounds(r: Rect) -> [f32; 4] {
+    [r.left(), r.top(), r.right(), r.bottom()]
+}
+
+impl Workbench {
+    fn suite_index(&self) -> usize {
+        match self.active.as_str() {
+            "blend" | "blender" => 5,
+            "leonardo" | "leonardo_color" | "leonardo_deliver" => 4,
+            _ => FACES
+                .iter()
+                .position(|f| f.0 == self.craft_id())
+                .unwrap_or(0),
+        }
+    }
+
+    pub fn suite_open(&mut self, path: Option<&Path>) {
+        if let Some(nav) = &mut self.suite {
+            nav.trail.clear();
+            nav.origin = None;
+            if let Some(path) = path {
+                self.switch_workspace(face_for(path));
+            }
+        }
+    }
+
+    pub(super) fn remember_face(&mut self) {
+        if self.suite.is_some() {
+            let index = self.suite_index();
+            self.suite.as_mut().unwrap().last[index] = Some(self.active.clone());
+        }
+    }
+    fn choose(&mut self, index: usize) {
+        let Some(nav) = &self.suite else { return };
+        let id = nav.last[index]
+            .clone()
+            .unwrap_or_else(|| FACES[index].0.into());
+        self.switch_workspace(&id);
+    }
+
+    fn suite_title(&self, stage: &Stage) -> String {
+        let name = self.craft().and_then(|c| c.selection().open).map(|p| {
+            stage
+                .prim(&p)
+                .and_then(|v| v.value("name"))
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| p.name().to_owned())
+        });
+        name.unwrap_or_else(|| FACES[self.suite_index()].1.into())
+    }
+
+    fn enter(&mut self, inv: &Invocation, stage: &Stage) {
+        let Ok(e) = serde_json::from_value::<Entry>(inv.params.clone()) else {
+            self.unfinished();
+            return;
+        };
+        let [l, t, r, b] = e.rect;
+        let rect = Rect::from_min_max(pos2(l, t), pos2(r, b));
+        let parent = Parent {
+            workspace: self.active.clone(),
+            title: self.suite_title(stage),
+            selected: e.layer.or_else(|| e.clip.clone()),
+            clip: e.clip,
+            rect,
+        };
+        let Some(preset) = self.preset(&e.face) else {
+            self.unfinished();
+            return;
+        };
+        if !self
+            .crafts
+            .get(&preset.craft)
+            .is_some_and(|c| c.show(stage, &e.path, e.time))
+        {
+            self.unfinished();
+            return;
+        }
+        let nav = self.suite.as_mut().unwrap();
+        nav.trail.push(parent);
+        nav.origin = Some((rect, false));
+        self.switch_workspace(&e.face);
+    }
+    fn back(&mut self, stage: &Stage, index: usize) {
+        while let Some(nav) = &mut self.suite {
+            if nav.trail.len() <= index {
+                break;
+            }
+            let parent = nav.trail.pop().unwrap();
+            nav.origin = Some((parent.rect, true));
+            let time = self.crafts.get("motion").and_then(|c| c.selection().time);
+            self.switch_workspace(&parent.workspace);
+            if let (Some(craft), Some(p)) = (self.craft(), parent.selected) {
+                let t = parent
+                    .clip
+                    .as_ref()
+                    .and_then(|clip| craft.sequence_time(stage, clip, time?));
+                craft.show(stage, &p, t);
+            }
+        }
+    }
+
+    fn unfinished(&mut self) {
+        self.requests.invocations.push(Invocation::with_params(
+            ids::NOTICE,
+            json!({"text":tr("Not implemented yet.")}),
+        ));
+    }
+    fn suite_keys(&mut self, ctx: &Context, stage: &Stage) {
+        if self.suite.is_none() || ctx.text_edit_focused() {
+            return;
+        }
+        let mods = ctx.input(|i| i.modifiers);
+        if mods.command && mods.alt && !mods.shift {
+            for (index, key) in [
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
+                Key::Num4,
+                Key::Num5,
+                Key::Num6,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if ctx.input_mut(|i| i.consume_key(mods, key)) {
+                    self.choose(index);
+                    return;
+                }
+            }
+        }
+        let depth = self.suite.as_ref().unwrap().trail.len();
+        if depth == 0
+            || ctx.egui_is_using_pointer()
+            || ctx
+                .data(|d| d.get_temp::<bool>(egui::Id::new("blend.transform")))
+                .unwrap_or_default()
+        {
+            return;
+        }
+        let up = if cfg!(target_os = "macos") {
+            egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::ALT
+        };
+        if ctx.input_mut(|i| i.consume_key(up, Key::ArrowUp)) {
+            self.back(stage, depth - 1);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            if let Some(c) = self.craft()
+                && !c.selection().parts.is_empty()
+            {
+                c.clear_selection();
+            } else {
+                self.back(stage, depth - 1);
+            }
+        }
+    }
+
+    fn suite_bar(&mut self, ui: &mut Ui, stage: &Stage, rect: Rect) {
+        ui.painter().rect_filled(rect, 0., color::PANEL);
+        let mut bar = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(vec2(8., 0.)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let index = self.suite_index();
+        let depth = self.suite.as_ref().unwrap().trail.len();
+        let mut back = None;
+        if bar.add_enabled(depth > 0, egui::Button::new("←")).clicked() {
+            back = Some(depth - 1);
+        }
+        for (i, p) in self.suite.as_ref().unwrap().trail.iter().enumerate() {
+            if bar.link(&p.title).clicked() {
+                back = Some(i);
+            }
+            bar.label("›");
+        }
+        bar.strong(self.suite_title(stage));
+        bar.separator();
+        for (name, id) in [
+            ("Open Project", ids::OPEN_PROJECT),
+            ("Save As", ids::SAVE_AS),
+        ] {
+            if bar.button(tr(name)).clicked() {
+                self.requests.invocations.push(Invocation::new(id));
+            }
+        }
+        if index == 2 && bar.button(tr("Color page")).clicked() {
+            self.switch_workspace("leonardo_color");
+        }
+        bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.menu_button(format!("{}  ▾", FACES[index].1), |ui| {
+                for (n, (_, title, _)) in FACES.iter().enumerate() {
+                    let prefix = if cfg!(target_os = "macos") {
+                        "⌘⌥"
+                    } else {
+                        "Ctrl+Alt+"
+                    };
+                    if ui
+                        .selectable_label(n == index, format!("{title}     {prefix}{}", n + 1))
+                        .clicked()
+                    {
+                        ui.close();
+                        self.choose(n);
+                    }
+                }
+            });
+            if index == 5 {
+                for (id, name) in [("blender", "Blender layout"), ("blend", "AE layout")] {
+                    if ui.selectable_label(self.active == id, tr(name)).clicked() {
+                        self.switch_workspace(id);
+                    }
+                }
+            }
+        });
+        if let Some(i) = back {
+            self.back(stage, i);
+        }
+    }
+    fn suite_pages(&mut self, ui: &mut Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 0., color::PANEL);
+        let mut bar = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let pages = if self.active == "blender" {
+            [
+                ("Layout", "blender"),
+                ("Modeling", ""),
+                ("Sculpting", ""),
+                ("UV Editing", ""),
+                ("Shading", ""),
+                ("Animation", ""),
+                ("Rendering", ""),
+            ]
+        } else {
+            [
+                ("Media page", ""),
+                ("Cut page", ""),
+                ("Edit page", "leonardo"),
+                ("Fusion", ""),
+                ("Color page", "leonardo_color"),
+                ("Fairlight", ""),
+                ("Deliver", "leonardo_deliver"),
+            ]
+        };
+        let w = (rect.width() / 7. - bar.spacing().item_spacing.x).min(118.);
+        bar.add_space((rect.width() - 7. * (w + bar.spacing().item_spacing.x)) * 0.5);
+        for (title, id) in pages {
+            if bar
+                .add_sized(
+                    [w, rect.height() - 6.],
+                    egui::Button::new(tr(title)).selected(self.active == id),
+                )
+                .clicked()
+                && !self.switch_workspace(id)
+            {
+                self.unfinished();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn suite_suffixes() {
+        for (face, _, ext) in super::FACES {
+            assert_eq!(
+                super::face_for(std::path::Path::new(&format!(
+                    "Shot.{}",
+                    ext.to_ascii_uppercase()
+                ))),
+                face
+            );
+        }
+    }
+}

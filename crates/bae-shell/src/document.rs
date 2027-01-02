@@ -807,6 +807,9 @@ impl Document {
 
     /// Active file or project folder. Untitled projects have no location.
     pub fn location(&self) -> Option<&Path> {
+        if bae_platform::is_suite() {
+            return self.project.location();
+        }
         self.origin().or_else(|| self.project.location())
     }
 
@@ -2118,8 +2121,12 @@ impl Document {
 
     /// `opened` in no place of its own: the first save asks where.
     fn copy_of(opened: OpenedProject) -> anyhow::Result<OpenedProject> {
+        let original = opened.project.location().map(Path::to_owned);
         let mut project = Project::from_stage(opened.project.stage);
         project.manifest = opened.project.manifest;
+        if bae_platform::is_suite() {
+            blocks::note_original(&mut project.manifest, original.as_deref());
+        }
         // The new document has no base directory. Point loose media at the
         // template's actual files. Embedded media travels with its package.
         if let Some(base) = opened.assets.base_dir() {

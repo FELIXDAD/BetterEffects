@@ -149,6 +149,12 @@ pub trait Craft: Send + Sync + 'static {
 
     /// For agents (`selection_get`), the others on the project, and commands of the shell.
     fn selection(&self) -> Selection;
+    /// Escape clears the active craft's selection before navigating up.
+    fn clear_selection(&self) {}
+    /// Map a source frame back to its containing sequence.
+    fn sequence_time(&self, _stage: &Stage, _clip: &PrimPath, _time: Time) -> Option<Time> {
+        None
+    }
 
     /// The compositions, drawings or sequences open in tabs, in their order.
     fn open(&self) -> Vec<PrimPath>;
