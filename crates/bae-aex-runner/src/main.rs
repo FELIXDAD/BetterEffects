@@ -62,6 +62,11 @@ fn main() {
     // A crash says where it happened and what the plug-in was doing.
     bae_aex_runner::report_crashes();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(&args[..], [command] if command == "--ofx-index") {
+        #[cfg(windows)]
+        ends_with_bae();
+        end(u8::from(bae_ofx_runner::catalog().is_err()))
+    }
     if matches!(&args[..], [command] if command == "--ofx") {
         #[cfg(windows)]
         ends_with_bae();
@@ -907,6 +912,7 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::Catalog(_) => Reply::Failed("Unexpected catalog request".into()),
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),

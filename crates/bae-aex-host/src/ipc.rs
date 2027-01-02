@@ -1721,6 +1721,8 @@ pub enum FileRead {
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// A cache operation in the native index helper.
+    Catalog(crate::catalog::Query),
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
@@ -1876,6 +1878,8 @@ pub enum ItemView {
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    /// A cache hit or request to supervise a separate probe.
+    Catalog(crate::catalog::Answer),
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
     /// The result of file verification, distinct from a failed call.
@@ -2404,7 +2408,7 @@ impl Runner {
 
     /// Starts `program` (the runner executable).
     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, None, false)
+        Self::started(program, None, false, false)
     }
 
     /// [`Runner::start`] for the plug-in file `plugin`: without CUDA when that
@@ -2412,18 +2416,38 @@ impl Runner {
     /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
         let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
-        Self::started(program, Some(plugin), unseen)
+        Self::started(program, Some(plugin), unseen, false)
     }
 
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
     /// windows are for them.
     pub fn start_for_user(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        let mut runner = Self::started(program, Some(plugin), false)?;
+        let mut runner = Self::started(program, Some(plugin), false, false)?;
         runner.for_user = true;
         Ok(runner)
     }
 
-    fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
+    /// The catalog process cannot execute a bundle. It resolves cache hits
+    /// and sends misses back to the supervising editor.
+    pub fn start_catalog(program: &Path) -> Result<Runner, RunnerError> {
+        Self::started(program, None, false, true)
+    }
+    pub fn catalog(
+        &mut self,
+        query: crate::catalog::Query,
+    ) -> Result<crate::catalog::Answer, RunnerError> {
+        match self.exchange(&Request::Catalog(query), self.load_timeout)? {
+            Reply::Catalog(reply) => Ok(reply),
+            _ => Err(RunnerError::Failed("Invalid plug-in index response".into())),
+        }
+    }
+
+    fn started(
+        program: &Path,
+        plugin: Option<&Path>,
+        unseen: bool,
+        index: bool,
+    ) -> Result<Runner, RunnerError> {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
@@ -2454,9 +2478,13 @@ impl Runner {
         if cfg!(windows) {
             set.push((ENDS_WITH_ENV, &bae));
         }
-        let mode = plugin
-            .filter(|p| p.extension().is_some_and(|ext| ext == "ofx"))
-            .map(|_| "--ofx");
+        let mode = if index {
+            Some("--ofx-index")
+        } else {
+            plugin
+                .filter(|p| p.extension().is_some_and(|ext| ext == "ofx"))
+                .map(|_| "--ofx")
+        };
         #[cfg(unix)]
         let (mut child, stdin, mut stdout, stderr, unseen) = {
             use std::os::fd::OwnedFd;

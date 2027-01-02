@@ -607,6 +607,7 @@ dependencies = [
  "bae-ipc",
  "bae-model",
  "bae-platform",
+ "parking_lot",
  "serde",
  "serde_json",
  "tempfile",

@@ -6,6 +6,12 @@ use bae_ofx_runner::State;
 use std::io;
 
 fn main() -> io::Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--ofx-index")
+    {
+        return bae_ofx_runner::catalog();
+    }
     let mut output = protocol_output()?;
     // A buffered reader would swallow the SCM_RIGHTS marker after the request.
     #[cfg(unix)]

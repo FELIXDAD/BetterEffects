@@ -73,6 +73,7 @@
 mod answers;
 pub mod binary;
 pub mod caps;
+pub mod catalog;
 pub mod definitions;
 pub mod error;
 pub mod general;

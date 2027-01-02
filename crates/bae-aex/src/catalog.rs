@@ -3,26 +3,27 @@
 //! cached per file until it changes), registered like BAE's own effects. An
 //! effect BAE implements itself keeps BAE's implementation.
 
+pub(crate) use bae_aex_host::catalog::stamp;
+use bae_aex_host::catalog::{
+    BLOCKED, CRASHED, CRASHES_BEFORE_GIVING_UP, Cache, CachedFile, GAVE_UP, GeneralFile, SILENT,
+    of_file, read_cached,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::UNIX_EPOCH;
 
 use bae_aex_host::general::{General, InstalledEffect};
-use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError, TOO_MUCH_MEMORY};
+use bae_aex_host::ipc::{CLOSED, EffectInfo, NO_RUNNER, Runner, RunnerError};
 pub use bae_aex_host::ipc::{NOT_HERE, NOT_PROVIDED};
 use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
-use bae_aex_host::scan::{
-    Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, is_adobes, scan,
-};
+use bae_aex_host::scan::{Found, Installed, LEADS_NOWHERE, NO_CODE, NO_EFFECT, SHUT, scan};
 use bae_app::Owner;
 use bae_model::ColdCollect as _;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
-use parking_lot::{Mutex, MutexGuard};
-use serde::{Deserialize, Serialize};
+use parking_lot::Mutex;
 
 use crate::effect::{AexEffect, Ours, Plugin};
 
@@ -31,112 +32,6 @@ mod products;
 
 /// Owner and plug-in id of every AE effect in the registries.
 pub const OWNER: &str = bae_aex_host::model::COMPAT_PLUGIN_ID;
-
-/// What a plug-in file's effects set up, as of the file's stamp.
-#[derive(Clone, Serialize, Deserialize)]
-struct CachedFile {
-    stamp: (u64, u64),
-    effects: Vec<Result<EffectInfo, String>>,
-}
-
-impl CachedFile {
-    /// Why the file's effects were not there, if none of `effects` was: it did not start.
-    fn failed(&self, effects: &[Installed]) -> Option<&str> {
-        if effects.is_empty() {
-            return self
-                .effects
-                .iter()
-                .all(Result::is_err)
-                .then(|| self.effects.first()?.as_ref().err().map(String::as_str))
-                .flatten();
-        }
-        let of = |e: &Installed| {
-            let own = self.effects.get(e.effect as usize);
-            // (One that could not be described has one error for all.)
-            own.or(self.effects.first().filter(|r| r.is_err()))
-        };
-        let mut found = effects.iter().filter_map(of);
-        let first = found.next()?.as_ref().err()?;
-        found.all(Result::is_err).then_some(first)
-    }
-
-    /// Whether this is still to be believed of `effects`. A plug-in that did not start is tried
-    /// again when BAE is started or searches `again`: what it lacked may be there now. Only
-    /// when the user has BAE search, where trying it anew cannot help by itself or does harm.
-    fn stands(&self, effects: &[Installed], again: bool) -> bool {
-        if effects.is_empty() {
-            // Do not reopen a declined module or a licence prompt on startup.
-            return !again || self.effects.iter().all(Result::is_ok);
-        }
-        let known = [NOT_PROVIDED, CLOSED, TOO_MUCH_MEMORY];
-        let failed = self.failed(effects);
-        failed.is_none_or(|why| !again && known.iter().any(|text| why.contains(text)))
-    }
-}
-
-/// How many starts in a row a plug-in file may crash the runner when its
-/// effects are read before BAE stops trying, until the file or BAE (the
-/// runner) changes.
-const CRASHES_BEFORE_GIVING_UP: u32 = 3;
-
-/// A plug-in file that crashed the runner when its effects were read.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Crashes {
-    /// The file's stamp then.
-    stamp: (u64, u64),
-    /// The runner build that crashed.
-    runner: (u64, u64),
-    /// Starts in a row it crashed in (each reads it twice).
-    times: u32,
-}
-
-/// What a description holds and how the runner gets it. Raise it when either
-/// changes: every installed plug-in is read again then, which takes a minute
-/// and more with a few hundred of them, at the user's next start. 2: a
-/// parameter that repeats an id has AE's for it.
-const DESCRIPTION_FORMAT: u32 = 2;
-
-/// The descriptions of the installed plug-ins, kept from one BAE build to the
-/// next while [`DESCRIPTION_FORMAT`] stays.
-#[derive(Serialize, Deserialize)]
-struct Cache {
-    #[serde(skip)]
-    changed: bool,
-    #[serde(default)]
-    format: u32,
-    runner: (u64, u64),
-    /// What each file's effects set up. A crash is not kept here: it is
-    /// tried again ([`Cache::crashes`]).
-    files: BTreeMap<PathBuf, CachedFile>,
-    /// Plug-in files that crashed the runner when described: tried again
-    /// at the next start, until [`CRASHES_BEFORE_GIVING_UP`] starts in a
-    /// row crashed; then not until the file or the runner changes. (The
-    /// `crashed` of earlier caches, never tried again, is left behind.)
-    #[serde(default)]
-    crashes: BTreeMap<PathBuf, Crashes>,
-    /// Plug-in files that did not answer the last time they were read, and their stamps then:
-    /// read after all others at every start, since it may have been the computer's fault (a
-    /// service of the system's or a licence's that hangs).
-    #[serde(default)]
-    silent: BTreeMap<PathBuf, (u64, u64)>,
-    /// Plug-in files macOS kept from running when described, and their
-    /// quarantine value then: not described again until it changes (the
-    /// user allows it).
-    #[serde(default)]
-    blocked: BTreeMap<PathBuf, String>,
-    /// The general plug-ins there were: an effect that did not start for want of a suite is
-    /// read again when they are others.
-    #[serde(default)]
-    general: BTreeMap<PathBuf, GeneralFile>,
-}
-
-/// A general plug-in's file.
-#[derive(Clone, Serialize, Deserialize)]
-struct GeneralFile {
-    stamp: (u64, u64),
-    /// The names of suites in it, once it was read ([`General::names`]).
-    names: Option<Vec<String>>,
-}
 
 /// A `com.apple.quarantine` value macOS does not let run: the user has
 /// not allowed the downloaded file yet (flag 0x40).
@@ -174,11 +69,6 @@ fn blocked_quarantine(path: &Path) -> Option<String> {
 fn blocked_quarantine(_: &Path) -> Option<String> {
     None
 }
-
-const BLOCKED: &str = "macOS is blocking it";
-const CRASHED: &str = "it crashed BAE's plug-in runner when its effects were read";
-const GAVE_UP: &str = "it crashed BAE's plug-in runner each of the last";
-const SILENT: &str = "it did not answer when its effects were read";
 
 /// The causes this catalog knows for a plug-in file that is not loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,52 +222,6 @@ impl Unused {
     }
 }
 
-/// Why a plug-in macOS keeps from running is not loaded, and what to do.
-fn blocked_message(path: &Path) -> String {
-    format!(
-        "{0}: {BLOCKED} (it was downloaded and has not been allowed to run): allow it in System Settings > Privacy & Security, or remove its quarantine with xattr -dr com.apple.quarantine \"{0}\", then restart BAE",
-        path.display()
-    )
-}
-
-/// Why a plug-in file that did not answer when its effects were read is not loaded (`why`: how
-/// long it was waited for), and when it is tried again.
-fn silent_message(path: &Path, why: &str) -> String {
-    format!(
-        "{}: {SILENT} ({why}); tried again, after all others, when BAE next starts",
-        path.display()
-    )
-}
-
-/// Why a plug-in file whose effects crashed the runner `times` starts in a
-/// row is not loaded (`why`: how the runner ended this time), and when it
-/// is tried again.
-fn crash_message(path: &Path, why: Option<&str>, times: u32) -> String {
-    let why = why.map_or_else(String::new, |w| format!(" ({w})"));
-    if times >= CRASHES_BEFORE_GIVING_UP {
-        format!(
-            "{}: {GAVE_UP} {times} times its effects were read{why}; tried again when the file or BAE changes",
-            path.display()
-        )
-    } else {
-        format!(
-            "{}: {CRASHED}{why}; tried again when BAE next starts ({times} of {CRASHES_BEFORE_GIVING_UP})",
-            path.display()
-        )
-    }
-}
-
-/// Size and modification time (ns) of a plug-in file or bundle.
-pub(crate) fn stamp(path: &Path) -> (u64, u64) {
-    let meta = std::fs::metadata(path).ok();
-    let modified = meta
-        .as_ref()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos() as u64);
-    (meta.map_or(0, |m| m.len()), modified)
-}
-
 /// AE's localised category key (`$$$/…/Category/Distort=Distort`) as its
 /// English name.
 pub fn category(raw: &str) -> &str {
@@ -431,56 +275,6 @@ impl CacheFile {
             }
         }
         cache.write(&self.path);
-    }
-}
-
-impl Cache {
-    fn open(path: &Path, runner_exe: &Path) -> Self {
-        let runner = stamp(runner_exe);
-        match std::fs::read(path)
-            .ok()
-            .and_then(|b| bae_model::read_json::<Cache>(&b).ok())
-        {
-            Some(c) if c.runner == runner && c.format == DESCRIPTION_FORMAT => c,
-            // Another BAE build: only what the last one could not read.
-            Some(mut c) if c.format == DESCRIPTION_FORMAT => {
-                c.files
-                    .retain(|_, file| file.effects.iter().all(|e| e.is_ok()));
-                Cache {
-                    changed: true,
-                    format: DESCRIPTION_FORMAT,
-                    runner,
-                    ..c
-                }
-            }
-            found => {
-                let (crashes, silent, blocked) = found
-                    .map(|c| (c.crashes, c.silent, c.blocked))
-                    .unwrap_or_default();
-                Cache {
-                    changed: false,
-                    format: DESCRIPTION_FORMAT,
-                    runner,
-                    files: BTreeMap::new(),
-                    crashes,
-                    silent,
-                    blocked,
-                    general: BTreeMap::new(),
-                }
-            }
-        }
-    }
-    fn write(&mut self, path: &Path) {
-        if !self.changed {
-            return;
-        }
-        let result = serde_json::to_vec(self)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| bae_platform::settings::write_atomic(path, &bytes));
-        match result {
-            Ok(()) => self.changed = false,
-            Err(error) => tracing::warn!("Could not save AE plug-in descriptions: {error}"),
-        }
     }
 }
 
@@ -1084,15 +878,6 @@ fn include_announced(found: &mut Vec<Installed>, others: &mut Vec<Installed>, mu
     others.insert(before.unwrap_or(others.len()), new);
 }
 
-/// `why` with the file's path before it, unless it has that.
-fn of_file(path: &Path, why: String) -> String {
-    let path = path.display().to_string();
-    match why.starts_with(&path) {
-        true => why,
-        false => format!("{path}: {why}"),
-    }
-}
-
 struct Scan {
     registries: AppEffectRegistries,
     notices: Notices,
@@ -1120,121 +905,16 @@ fn read_file(
     wanted: bool,
     again: bool,
 ) -> (Vec<Result<EffectInfo, String>>, Option<String>) {
-    let blocked = blocked_quarantine(path);
-    let mut cache = cache.lock();
-    // Crashes of this file as it is, by this runner.
-    let crashed = cache
-        .crashes
-        .get(path)
-        .filter(|c| c.stamp == stamp && c.runner == cache.runner)
-        .map_or(0, |c| c.times);
-    // Why the file is not loaded, for a notice.
-    let mut not_loaded = None;
-    // The same as last time is not said again.
-    let before = cache.files.get(path).filter(|c| c.stamp == stamp);
-    let before = before.and_then(|c| c.failed(effects)).map(str::to_owned);
-    let described = match cache.files.get(path) {
-        // A failure from before macOS's block was known is tried again.
-        Some(c)
-            if c.stamp == stamp
-                && c.stands(effects, again)
-                && !(blocked.is_some() && before.is_some()) =>
-        {
-            c.effects.clone()
-        }
-        _ if blocked.is_none() && crashed >= CRASHES_BEFORE_GIVING_UP && !again => {
-            let message = crash_message(path, None, crashed);
-            not_loaded = Some(message.clone());
-            vec![Err(message)]
-        }
-        _ if blocked.is_some() && cache.blocked.get(path) == blocked.as_ref() && !again => {
-            vec![Err(blocked_message(path))]
-        }
-        _ => {
-            // A project reader must be able to describe a different file
-            // while this runner is loading its plug-in.
-            let described = MutexGuard::unlocked(&mut cache, || {
-                let first = describe(path, wanted);
-                // A crash that does not happen again is passed over (a
-                // quarantined file would only hang again, and so would
-                // a plug-in that did not answer: it is tried next start).
-                match (&first, &blocked) {
-                    (Err(e @ RunnerError::Crashed(why)), None) if !e.timed_out() => {
-                        tracing::warn!(
-                            "AE plug-in {}: the runner crashed reading its effects ({why}); reading them once more",
-                            path.display()
-                        );
-                        describe(path, wanted)
-                    }
-                    (Err(RunnerError::CudaCrashed), _) => describe(path, wanted),
-                    _ => first,
-                }
-            });
-            cache.changed = true;
-            // A quarantined file the user has not allowed hangs in
-            // macOS's check when it is loaded.
-            let was_silent = cache.silent.remove(path) == Some(stamp);
-            if let (Err(RunnerError::Crashed(_)), Some(value)) = (&described, &blocked) {
-                cache.blocked.insert(path.to_owned(), value.clone());
-                vec![Err(blocked_message(path))]
-            } else if let Err(e @ RunnerError::Crashed(why)) = &described
-                && e.timed_out()
-            {
-                cache.files.remove(path);
-                cache.blocked.remove(path);
-                cache.crashes.remove(path);
-                cache.silent.insert(path.to_owned(), stamp);
-                let message = silent_message(path, why);
-                // (Not said again at every start.)
-                not_loaded = (!was_silent).then(|| message.clone());
-                vec![Err(message)]
-            } else if let Err(RunnerError::Crashed(why)) = &described {
-                // Not kept with the files: tried again next start.
-                cache.files.remove(path);
-                cache.blocked.remove(path);
-                let times = crashed + 1;
-                let runner = cache.runner;
-                cache.crashes.insert(
-                    path.to_owned(),
-                    Crashes {
-                        stamp,
-                        runner,
-                        times,
-                    },
-                );
-                let message = crash_message(path, Some(why), times);
-                not_loaded = Some(message.clone());
-                vec![Err(message)]
-            } else {
-                cache.blocked.remove(path);
-                cache.crashes.remove(path);
-                let read = described
-                    .unwrap_or_else(|e| vec![Err(e.to_string())])
-                    .into_iter()
-                    .map(|r| r.map_err(|e| of_file(path, e)));
-                let file = CachedFile {
-                    stamp,
-                    effects: read.collect(),
-                };
-                // Said when it is new, not at every start. (Of a file with several, that
-                // one of them lacks something of BAE's; Adobe's own BAE does not need.)
-                let lacks = |e: &&String| e.contains(NOT_PROVIDED);
-                let mut errors = file.effects.iter().filter_map(|e| e.as_ref().err());
-                let whole = file.failed(effects).filter(|_| !is_adobes(path));
-                not_loaded = (errors.find(lacks).map(String::as_str).or(whole))
-                    .filter(|why| before.as_deref() != Some(why))
-                    .map(str::to_owned);
-                let read = file.effects.clone();
-                cache.files.insert(path.to_owned(), file);
-                read
-            }
-        }
-    };
-    if blocked.is_some() && cache.blocked.contains_key(path) {
-        not_loaded = Some(blocked_message(path));
-    }
-    drop(cache);
-    (described, not_loaded)
+    read_cached(
+        cache,
+        describe,
+        path,
+        effects,
+        stamp,
+        wanted,
+        again,
+        blocked_quarantine(path),
+    )
 }
 
 impl Scan {
@@ -1607,6 +1287,7 @@ mod dialog_test;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bae_aex_host::catalog::{Crashes, DESCRIPTION_FORMAT, blocked_message};
 
     /// A first search, with `describe` instead of a runner.
     fn first_with(

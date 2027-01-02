@@ -1,4 +1,6 @@
 //! OpenFX helper. One loaded bundle per process, one instance per effect Prim.
+mod catalog;
+pub use catalog::catalog;
 pub mod gpu;
 mod native;
 mod pixels;

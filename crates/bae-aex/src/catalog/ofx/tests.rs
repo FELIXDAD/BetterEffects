@@ -60,6 +60,32 @@ fn declined_modules_keep_real_diagnostics_and_launch_only_once() {
         }
         eprintln!("scan {pass} {}", unused[0].why);
         assert_eq!(std::fs::read(&marker).unwrap(), b"x");
+        // Even a forced rescan with an empty index must honour a per-file
+        // disable. No new description or failed startup is recorded.
+        let startup = known.startup.as_ref().unwrap();
+        let mut rows = startup.rows();
+        assert_eq!(rows.len(), 1);
+        rows[0].enabled = false;
+        startup.save(&rows).unwrap();
+        startup.begin();
+        let mut skipped = Registered::default();
+        let empty = temp.path().join("fresh/ae.json");
+        assert!(
+            register(
+                &registries,
+                &Notices::default(),
+                &CacheFile::new(empty),
+                &known,
+                &mut skipped,
+                true,
+            )
+            .is_empty()
+        );
+        assert!(skipped.problems.is_empty());
+        assert_eq!(startup.disabled().len(), 1);
+        assert_eq!(std::fs::read(&marker).unwrap(), b"x");
+        rows[0].enabled = true;
+        startup.save(&rows).unwrap();
     }
 }
 
