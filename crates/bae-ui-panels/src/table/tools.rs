@@ -120,6 +120,22 @@ impl Draw<'_, '_> {
             _ => 0.0,
         };
         let all = all.translate(vec2(middle, 0.0));
+        // Only the opt-in window inspector installs this entry. Report the
+        // glyph itself, excluding flyout triangles and selection borders.
+        if suite && ui.is_visible() && ui.is_enabled() {
+            ui.data_mut(|d| {
+                let key = Id::new("tour.slots");
+                if let Some(mut boxes) = d.get_temp::<Vec<[f32; 4]>>(key) {
+                    for i in 0..count {
+                        let at = vec2((i % across) as f32, (i / across) as f32) * cell;
+                        let center = all.min + at + cell * 0.5;
+                        let area = Rect::from_center_size(center, Vec2::splat(GLYPH));
+                        boxes.push([area.left(), area.top(), area.right(), area.bottom()]);
+                    }
+                    d.insert_temp(key, boxes);
+                }
+            });
+        }
         for i in 0..count {
             let slot = compact.get(i).copied().unwrap_or(&slots[i]);
             let at = vec2((i % across) as f32, (i / across) as f32) * cell;
