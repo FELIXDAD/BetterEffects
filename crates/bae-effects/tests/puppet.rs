@@ -134,6 +134,10 @@ fn a_rejected_mesh_store_does_not_read_back_each_frame() {
         return;
     };
     let mut renderer = Renderer::new(ctx.clone());
+    // Exercise the read-back guard on real draws. Otherwise a cached frame
+    // both hides a repeated read and skips the effect entirely after undo.
+    renderer.set_frame_cache_budget(0);
+    renderer.set_layer_cache(None);
     bae_effects::register(
         &mut bae_model::EffectRegistry::new(),
         renderer.effects_mut(),
@@ -189,20 +193,21 @@ fn a_rejected_mesh_store_does_not_read_back_each_frame() {
         let frame = renderer
             .render_frame(comp, &RenderRequest::default())
             .unwrap();
+        assert!(!frame.from_cache);
         renderer
             .read_rgba8(&frame, OutputAlpha::Premultiplied)
             .unwrap()
     };
-    let wait = |stage: &Stage, path: &PrimPath| {
+    let wait = |stage: &Stage, path: &PrimPath, step: &str| {
         (0..100)
             .find_map(|_| {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 take_trace_in(path, stage)
             })
-            .expect("fresh trace")
+            .unwrap_or_else(|| panic!("missing trace on {step}"))
     };
     draw(&mut renderer, &stage, &comp);
-    let first = wait(&stage, &effect);
+    let first = wait(&stage, &effect, "first draw");
     let mut params = json!({"effect":effect,"outlines":first});
     params[bae_model::BY_ITSELF] = true.into();
     assert!(matches!(
@@ -234,7 +239,8 @@ fn a_rejected_mesh_store_does_not_read_back_each_frame() {
         },
     );
     let input = draw(&mut renderer, &stage, &comp);
-    let trace = bae_effects::effects::puppet::Mask::from_value(&wait(&stage, &effect)).unwrap();
+    let trace =
+        bae_effects::effects::puppet::Mask::from_value(&wait(&stage, &effect, "reset")).unwrap();
     assert!(trace.on.contains(&false) && trace.on.contains(&true));
     // The pin translated the solid by four pixels after the wipe.
     for x in [4usize, 27] {
@@ -244,18 +250,18 @@ fn a_rejected_mesh_store_does_not_read_back_each_frame() {
     stage.undo(&author).unwrap();
     comp.layers[0].effects.remove(0);
     draw(&mut renderer, &stage, &comp);
-    assert_eq!(wait(&stage, &effect), first);
+    assert_eq!(wait(&stage, &effect, "undo"), first);
     comp.layers[0].content = LayerContent::Solid {
         color: [1., 0., 0., 1.],
         width: 48,
         height: 32,
     };
     draw(&mut renderer, &stage, &comp);
-    assert_ne!(wait(&stage, &effect), first);
+    assert_ne!(wait(&stage, &effect, "resize"), first);
     let other = effect.parent().unwrap().child("Other").unwrap();
     comp.layers[0].effects[0].path = other.clone();
     draw(&mut renderer, &stage, &comp);
-    wait(&stage, &other);
+    wait(&stage, &other, "new effect path");
 }
 
 /// What meshes of After Effects cost a frame on the processor: five characters' worth of layers
