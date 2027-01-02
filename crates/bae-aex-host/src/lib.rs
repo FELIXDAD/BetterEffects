@@ -91,6 +91,7 @@ pub mod resolve;
 pub mod scan;
 pub mod selector;
 pub mod sequence;
+pub mod service;
 pub mod shaders;
 pub mod smart;
 pub mod stay;

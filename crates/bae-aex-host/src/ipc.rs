@@ -2302,6 +2302,7 @@ impl FrameHold {
 
 /// A running `bae-aex-runner`.
 pub struct Runner {
+    services: crate::service::Services,
     child: Helper,
     /// Open until the runner is let go.
     stdin: Option<RunnerInput>,
@@ -2378,6 +2379,18 @@ fn serves(plugin: &Path, effect: u32) -> String {
 }
 
 impl Runner {
+    /// Install one allowlisted domain on this runner. The handler is called
+    /// on the host's calling thread. It must not synchronously call a runner.
+    pub fn set_service(
+        &mut self,
+        domain: &'static str,
+        handler: impl FnMut(crate::service::Call, Option<Shm>) -> crate::service::Response
+        + Send
+        + 'static,
+    ) {
+        self.services.set(domain, Box::new(handler));
+    }
+
     /// Starts `program` (the runner executable).
     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
         Self::started(program, None, false)
@@ -2483,6 +2496,7 @@ impl Runner {
             })
             .map_err(|e| RunnerError::Start(e.to_string()))?;
         Ok(Runner {
+            services: Default::default(),
             child,
             stdin: Some(stdin),
             replies,
@@ -2951,6 +2965,13 @@ impl Runner {
         {
             return Err(self.stop(format!("cannot share the frame memory: {e}")));
         }
+        #[cfg(unix)]
+        if matches!(request, Request::Answer(Answer::Service(_, _, Some(_))))
+            && let Some(memory) = self.services.memory()
+            && let Err(e) = memory.send_fd(self.stdin.as_ref().expect("open until dropped"))
+        {
+            return Err(self.stop(format!("cannot share host buffer: {e}")));
+        }
         Ok(())
     }
 
@@ -3037,6 +3058,11 @@ impl Runner {
         let Ok(Reply::Asks(question)) = bae_model::read_json::<Reply>(bytes) else {
             return Ok(Some(message));
         };
+        if let Asked::Service(call) = question {
+            let reply = self.services.answer(call);
+            self.send(&Request::Answer(reply))?;
+            return Ok(None);
+        }
         if let Asked::Panel(update) = question {
             crate::windows::post(update);
             self.send(&Request::Answer(Answer::Noted))?;

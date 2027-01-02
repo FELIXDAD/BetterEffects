@@ -24,6 +24,9 @@ use bae_aex_host::general::{Answer, General, Question};
 use bae_aex_host::ipc::{Reply, Request};
 use bae_aex_host::pipl::PluginKind;
 use bae_aex_host::scan::{ARCH, ae_folders, scan};
+use bae_aex_host::service::{Call, Op, UNAVAILABLE};
+use bae_ipc::shm::Mapping;
+use serde_json::Value;
 
 use crate::host::{open_library, suites};
 
@@ -32,7 +35,15 @@ use crate::host::{open_library, suites};
 /// reply visitor in the executable. Script scenes already use read_json.
 #[inline(never)]
 pub fn read_request(bytes: &[u8]) -> serde_json::Result<Request> {
-    bae_model::read_json(bytes)
+    let request = bae_model::read_json(bytes)?;
+    // On Unix the descriptor follows the answer on the same socket. It
+    // must be consumed by this reader before a resident reads the next
+    // message. TURN serializes requests through handoff to the caller.
+    if let Request::Answer(Answer::Service(_, _, Some((id, spec)))) = &request {
+        let map = spec.open().ok().map(|pixels| (*id, pixels));
+        *INCOMING.lock().unwrap_or_else(PoisonError::into_inner) = map;
+    }
+    Ok(request)
 }
 
 /// Write one framed reply to the protocol output.
@@ -150,6 +161,79 @@ fn ask(question: Question) -> Option<Answer> {
         Request::Answer(answer) => Some(answer),
         _ => None,
     }
+}
+
+static INCOMING: Mutex<Option<(u64, Mapping)>> = Mutex::new(None);
+
+/// An image or sound lent by the host. Distinct from the current render mapping.
+pub struct Lease {
+    id: u64,
+    path: String,
+    memory: Mapping,
+}
+
+impl std::ops::Deref for Lease {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.memory
+    }
+}
+impl std::ops::DerefMut for Lease {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.memory
+    }
+}
+
+impl Lease {
+    /// Surrender the mapping before letting the host inspect its contents.
+    pub fn submit(self, data: Value) -> Result<Value, i32> {
+        let Self { id, path, memory } = self;
+        drop(memory);
+        service(Op::Submit(id), &path, data).map(|(value, _)| value)
+    }
+}
+
+/// Read, command, subscribe or acquire storage. Only successful Frame/Sound
+/// requests return a lease. An unregistered domain never falls back to scripts.
+pub fn service(op: Op, path: &str, data: Value) -> Result<(Value, Option<Lease>), i32> {
+    if asks() {
+        return Err(UNAVAILABLE);
+    }
+    let mut line = turn();
+    if !line.0.works {
+        return Err(UNAVAILABLE);
+    }
+    let call = Call {
+        op,
+        path: path.into(),
+        data,
+    };
+    let Some(Request::Answer(Answer::Service(code, data, loan))) =
+        line.ask(&Reply::Asks(Question::Service(call)))
+    else {
+        return Err(UNAVAILABLE);
+    };
+    if code != 0 {
+        return Err(code);
+    }
+    let lease = match (loan, matches!(op, Op::Frame | Op::Sound)) {
+        (None, false) => None,
+        (Some((id, _)), true) => {
+            let (_, memory) = INCOMING
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .filter(|(token, _)| *token == id)
+                .ok_or(UNAVAILABLE)?;
+            Some(Lease {
+                id,
+                path: path.into(),
+                memory,
+            })
+        }
+        _ => return Err(UNAVAILABLE),
+    };
+    Ok((data, lease))
 }
 
 fn render_ui() -> bool {

@@ -1,0 +1,195 @@
+//! Host operations shared by suites. Routes are registered for a single
+//! runner. Paths are object keys, never files, scripts or command lines.
+
+use crate::general::Answer;
+use bae_ipc::shm::Shm;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Transport refusal. A registered handler supplies the operation's own error.
+pub const UNAVAILABLE: i32 = 515;
+
+/// The same operations serve every suite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Op {
+    /// Read data already available to this runner.
+    Read,
+    /// Execute an allowed existing application command.
+    Command,
+    /// Subscribe to a change announced via the existing Now notifications.
+    Subscribe,
+    /// Borrow host-owned storage for an image.
+    Frame,
+    /// Borrow host-owned storage for samples.
+    Sound,
+    /// Hand back the last buffer to its original endpoint, exactly once.
+    Submit(u64),
+}
+
+/// One request. The handler validates its schema and object permissions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Call {
+    pub op: Op,
+    pub path: String,
+    pub data: Value,
+}
+
+/// Only an image or sample request can return a mapping.
+pub type Response = Result<(Value, Option<Shm>), i32>;
+type Handle = Box<dyn FnMut(Call, Option<Shm>) -> Response + Send>;
+
+#[derive(Default)]
+pub(crate) struct Services {
+    routes: Vec<(&'static str, Handle)>,
+    serial: u64,
+    outstanding: Option<(String, Shm)>,
+}
+
+impl Services {
+    pub(crate) fn set(&mut self, domain: &'static str, handle: Handle) {
+        self.routes.retain(|(key, _)| *key != domain);
+        if self
+            .outstanding
+            .as_ref()
+            .is_some_and(|(path, _)| path.split_once('/').is_some_and(|(key, _)| key == domain))
+        {
+            self.outstanding = None;
+        }
+        self.routes.push((domain, handle));
+    }
+
+    pub(crate) fn answer(&mut self, call: Call) -> Answer {
+        self.try_call(call).unwrap_or_else(|code| {
+            Answer::Service(
+                if code == 0 { UNAVAILABLE } else { code },
+                Value::Null,
+                None,
+            )
+        })
+    }
+
+    fn try_call(&mut self, call: Call) -> Result<Answer, i32> {
+        let path = &call.path;
+        if path.len() > 1024
+            || path.contains(['\\', ':', '\0'])
+            || path.split('/').any(|p| matches!(p, "" | "." | ".."))
+        {
+            return Err(UNAVAILABLE);
+        }
+        let (domain, _) = path.split_once('/').ok_or(UNAVAILABLE)?;
+        let (_, serve) = self
+            .routes
+            .iter_mut()
+            .find(|(key, _)| *key == domain)
+            .ok_or(UNAVAILABLE)?;
+        let memory = match call.op {
+            Op::Submit(token) => {
+                if token != self.serial || self.outstanding.as_ref().is_none_or(|(p, _)| p != path)
+                {
+                    return Err(UNAVAILABLE);
+                }
+                self.outstanding.take().map(|(_, storage)| storage)
+            }
+            _ => None,
+        };
+        let loan = matches!(call.op, Op::Frame | Op::Sound).then(|| path.clone());
+        let (data, returned) = serve(call, memory)?;
+        let spec = match (loan, returned) {
+            (None, None) => None,
+            (Some(path), Some(memory)) if !memory.map.is_empty() => {
+                self.serial = self.serial.checked_add(1).ok_or(UNAVAILABLE)?;
+                let spec = memory.spec();
+                self.outstanding = Some((path, memory));
+                Some((self.serial, spec))
+            }
+            _ => return Err(UNAVAILABLE),
+        };
+        Ok(Answer::Service(0, data, spec))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn memory(&self) -> Option<&Shm> {
+        self.outstanding.as_ref().map(|(_, shm)| shm)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn call(op: Op, path: &str) -> Call {
+        Call {
+            op,
+            path: path.into(),
+            data: Value::Null,
+        }
+    }
+    #[test]
+    fn service_rejects_bad_routes_and_preserves_real_failures() {
+        let mut host = Services::default();
+        host.set(
+            "test",
+            Box::new(|c, _| match c.op {
+                Op::Command => Err(20),
+                _ => Ok((Value::Bool(true), None)),
+            }),
+        );
+        for path in [
+            "test",
+            "test/../x",
+            "test/",
+            "/test/a",
+            "test/C:\\x",
+            "other/x",
+            "test//x",
+            "test/./a",
+        ] {
+            assert_eq!(
+                host.try_call(call(Op::Read, path)),
+                Err(UNAVAILABLE),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            host.answer(call(Op::Command, "test/1")),
+            Answer::Service(20, Value::Null, None)
+        );
+        assert_eq!(host.try_call(call(Op::Frame, "test/1")), Err(UNAVAILABLE));
+        assert_eq!(
+            host.answer(call(Op::Subscribe, "test/1")),
+            Answer::Service(0, Value::Bool(true), None)
+        );
+    }
+
+    #[test]
+    fn service_submits_only_the_latest_loan_once_to_the_original_target() {
+        let mut host = Services::default();
+        host.set(
+            "test",
+            Box::new(|c, m| match c.op {
+                Op::Frame | Op::Sound => {
+                    let mut m = Shm::create(32).unwrap();
+                    m.map[0] = 42;
+                    Ok((Value::Null, Some(m)))
+                }
+                Op::Submit(_) => Ok((Value::from(m.unwrap().map[0]), None)),
+                _ => Err(UNAVAILABLE),
+            }),
+        );
+        let path = "test/4";
+        for op in [Op::Frame, Op::Sound] {
+            let other = host.serial;
+            let Answer::Service(0, _, Some((n, _))) = host.answer(call(op, path)) else {
+                panic!()
+            };
+            assert_ne!(other, n);
+        }
+        let submit = Op::Submit(host.serial);
+        assert_eq!(host.try_call(call(Op::Submit(1), path)), Err(UNAVAILABLE));
+        assert_eq!(host.try_call(call(submit, "test/5")), Err(UNAVAILABLE));
+        assert_eq!(
+            host.answer(call(submit, path)),
+            Answer::Service(0, Value::from(42), None)
+        );
+        assert_eq!(host.try_call(call(submit, path)), Err(UNAVAILABLE));
+    }
+}

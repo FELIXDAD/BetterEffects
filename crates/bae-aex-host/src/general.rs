@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 /// What a runner asks while its plug-in waits for it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Question {
+    /// An operation on a resource explicitly offered to this runner.
+    Service(crate::service::Call),
     /// A frame command has requested a panel redraw.
     Refresh,
     /// Read the toolbar or choose an extended suite tool.
@@ -50,6 +52,9 @@ impl Question {
     /// The answer where nothing is known of other plug-ins.
     pub fn unknown(&self) -> Answer {
         match self {
+            Question::Service(_) => {
+                Answer::Service(crate::service::UNAVAILABLE, serde_json::Value::Null, None)
+            }
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
@@ -62,6 +67,8 @@ impl Question {
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
+    /// Result code, operation data and an optional host-owned buffer.
+    Service(i32, serde_json::Value, Option<(u64, bae_ipc::shm::ShmSpec)>),
     /// Active extended tool, if the toolbar was available.
     Tool(Option<u8>),
     /// The user asked this particular operation to stop.
@@ -152,6 +159,9 @@ impl General {
     /// Answers `question`.
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
+            Question::Service(_) => {
+                Answer::Service(crate::service::UNAVAILABLE, serde_json::Value::Null, None)
+            }
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
             Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
