@@ -2533,7 +2533,7 @@ impl GraphEditor {
                 .iter()
                 .filter_map(|e| e.time.map(|t| (e.key.clone(), t)))
                 .collect();
-            cx.invoke_with("key.edit", json!({ "edits": edits }));
+            crate::common::edit_keys(cx, &edits);
             let mut s = session.lock();
             if let Some(k) = s.key_preview.as_mut().filter(|k| k.owner == "graph") {
                 k.committed = Some((stage.revision(), std::time::Instant::now()));
@@ -3006,7 +3006,7 @@ fn toggle_interpolation(cx: &mut PanelContext<'_>, p: &Prop, key: &KeyRef, selec
     };
     let keys = crate::timeline::clicked_set(selected, key);
     let edits = crate::timeline::click_conversion(k, &keys, false);
-    cx.invoke_with("key.edit", json!({ "edits": edits }));
+    crate::common::edit_keys(cx, &edits);
 }
 
 /// Keys → one interpolation for both sides (Graph Editor Hold / Linear / Auto Bezier
@@ -3036,7 +3036,7 @@ pub(crate) fn convert_keys(cx: &mut PanelContext<'_>, keys: &[KeyRef], to: &str)
             e
         })
         .collect();
-    cx.invoke_with("key.edit", json!({ "edits": edits }));
+    crate::common::edit_keys(cx, &edits);
 }
 
 // ---------------------------------------------------------------------------

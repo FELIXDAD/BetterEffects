@@ -412,7 +412,7 @@ impl Curve {
         out
     }
 
-    fn sample_spatial(&self, seg: usize, t: Time) -> Value {
+    fn spatial_distance(&self, seg: usize, t: Time) -> (usize, f64) {
         let span = &self.spans[self.span_of[seg]];
         let (a, b) = (&self.keys[span.first], &self.keys[span.last]);
         let total = *span.cumulative.last().expect("span");
@@ -432,7 +432,30 @@ impl Curve {
             .clamp(1, span.cumulative.len() - 1)
             - 1;
         let k = span.first + rel;
-        let p = self.segments[k].point_at_length(s - span.cumulative[rel]);
+        (k, s - span.cumulative[rel])
+    }
+
+    /// The two keys and Bezier parameter at a motion-path insertion. The
+    /// adjacent handles shorten by u and 1-u, even on a time-eased segment.
+    pub fn spatial_split(&self, t: Time) -> Option<(Time, Time, f64)> {
+        let i = self.locate(t).ok()?;
+        if self.kind != CurveKind::Spatial
+            || self.keys[i].interp_out == Interpolation::Hold
+            || self.keys[i + 1].interp_in == Interpolation::Hold
+        {
+            return None;
+        }
+        let (k, distance) = self.spatial_distance(i, t);
+        Some((
+            self.keys[k].time,
+            self.keys[k + 1].time,
+            self.segments[k].param_at_length(distance),
+        ))
+    }
+
+    fn sample_spatial(&self, seg: usize, t: Time) -> Value {
+        let (k, distance) = self.spatial_distance(seg, t);
+        let p = self.segments[k].point_at_length(distance);
         match self.keys[k].value {
             Value::Vec2(_) => Value::Vec2([p[0], p[1]]),
             _ => Value::Vec3(p),

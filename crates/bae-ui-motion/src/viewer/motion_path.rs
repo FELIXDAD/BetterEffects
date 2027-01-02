@@ -11,7 +11,7 @@
 //! it; Cmd/Ctrl-drag breaks them apart); Cmd/Ctrl-drag a keyframe square to pull new
 //! handles out of it. Each drag is one `key.edit`, or one `attr.set_many` for separated axes.
 //!
-//! With the Convert Vertex tool: a click on a square toggles the keyframe
+//! With the Pen or Convert Vertex tool: a click on a square toggles the keyframe
 //! between linear (no handles) and Auto Bezier; a drag pulls new handles out
 //! of it (AE).
 //!
@@ -24,20 +24,19 @@ mod separated;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::args;
 use bae_anim::glam::{DMat4, DVec3};
 use bae_anim::{AttrOverride, Curve, CurveKind, EvaluatedComp, LayerTiming};
 use bae_model::{AttrSpec, PrimPath, Time};
 use bae_motion::query::{self, CompInfo};
 use bae_motion::{KeyEdit, KeyRef};
 use bae_ui::PanelContext;
-use egui::{Color32, CursorIcon, Pos2, Rect, Response, Stroke, Ui, vec2};
-use serde_json::json;
+use egui::{Color32, Pos2, Rect, Response, Stroke, Ui, vec2};
 
 use super::prefs::ViewerPrefs;
-use crate::graph::{comps, recompose};
 use crate::render::View;
 use crate::session::SharedSession;
-use crate::tools::Tool;
+use crate::tools::{Tool, cursor};
 
 const POSITION: &str = "transform:position";
 const ANCHOR: &str = "transform:anchor_point";
@@ -92,9 +91,14 @@ enum PathDrag {
         origin: Pos2,
         others: Vec<KeyRef>,
     },
-    /// A handle (`out`: the outgoing one); `split`: Cmd/Ctrl held at the press, the
-    /// other handle stays.
-    Handle { key: KeyRef, out: bool, split: bool },
+    /// A handle. Pull from a square for a symmetric pair, split to
+    /// leave the other side alone, otherwise preserve its length.
+    Handle {
+        key: KeyRef,
+        out: bool,
+        split: bool,
+        pull: bool,
+    },
 }
 
 /// Motion-path state of a Composition panel.
@@ -104,13 +108,9 @@ pub(crate) struct MotionPathState {
     /// The primary button went down on a square or handle (what it hit, where) and
     /// is still down: the gesture is the motion path's from the press on (the
     /// Selection tool reacts at mouse-down).
-    pressed: Option<(KeyRef, Option<bool>, Pos2)>,
+    pressed: Option<(KeyRef, Hit, Pos2)>,
     /// Last frame's keyframe squares on screen (the right-click menu).
     on_screen: Vec<(KeyRef, Pos2)>,
-    /// Last frame's frame dots on screen: where a Position key at that
-    /// frame would go.
-    dots: Vec<(Pos2, KeyRef)>,
-    /// Last frame's geometry, for tests.
     /// The selected layers with keyed Position (including separated axes), for a
     /// project version and selection: not every selected layer looked up
     /// each frame.
@@ -134,7 +134,6 @@ impl MotionPathState {
         self.drag = None;
         self.pressed = None;
         self.on_screen.clear();
-        self.dots.clear();
         #[cfg(test)]
         {
             self.last = Drawn::default();
@@ -187,7 +186,7 @@ pub(crate) struct PathFrame {
     /// The press, click or drag is the motion path's: the Selection tool must not
     /// also act on it.
     pub owns: bool,
-    pub cursor: Option<CursorIcon>,
+    pub cursor: Option<cursor::Cursor>,
 }
 
 /// A point whose motion shows, below a layer: a puppet pin's Position or an
@@ -210,6 +209,7 @@ struct LayerPath {
     timing: LayerTiming,
     /// The values' space (a layer's Position: its parent's) → comp space.
     to_comp: DMat4,
+    three_d: bool,
     color: Color32,
 }
 
@@ -229,26 +229,38 @@ impl LayerPath {
                 || (self.axes.is_some() && separated::NAMES.contains(&key.attr.as_str())))
     }
 
-    fn screen(&self, view: &View, p: DVec3) -> Pos2 {
-        let c = self.to_comp.transform_point3(p);
-        view.to_screen(bae_anim::glam::DVec2::new(c.x, c.y))
+    fn screen(&self, view: &View, p: DVec3) -> Option<Pos2> {
+        view.project(self.to_comp.transform_point3(p), self.three_d)
     }
 
-    /// Pointer → parent space.
-    fn parent_point(&self, view: &View, pos: Pos2) -> DVec3 {
+    /// Position moves in the view plane at the key's depth. A 2D point
+    /// on a 3D layer stays in that layer's plane.
+    fn parent_point(&self, view: &View, pos: Pos2, at: DVec3) -> Option<DVec3> {
         let c = view.to_comp(pos);
-        self.to_comp
-            .inverse()
-            .transform_point3(DVec3::new(c.x, c.y, 0.0))
+        let point = if self.three_d
+            && let Some((camera, size)) = &view.camera
+        {
+            let normal = if self.attr == POSITION {
+                camera.direction()
+            } else {
+                self.to_comp.z_axis.truncate().normalize_or_zero()
+            };
+            super::gizmo3d::on_plane(camera, *size, c, self.to_comp.transform_point3(at), normal)?
+        } else {
+            c.extend(0.)
+        };
+        Some(self.to_comp.inverse().transform_point3(point))
     }
 }
 
-fn vec3(v: &[f64]) -> DVec3 {
-    DVec3::new(
-        v.first().copied().unwrap_or(0.0),
-        v.get(1).copied().unwrap_or(0.0),
-        v.get(2).copied().unwrap_or(0.0),
-    )
+/// A frame dot only needs the position. Don't build a graph component
+/// vector for each frame of each path.
+fn point(value: &bae_model::Value) -> Option<DVec3> {
+    match value {
+        bae_model::Value::Vec2([x, y]) => Some(DVec3::new(*x, *y, 0.)),
+        bae_model::Value::Vec3(v) => Some(DVec3::from_array(*v)),
+        _ => None,
+    }
 }
 
 fn time_window(now: Time, width: Time, rate: f64) -> std::ops::RangeInclusive<Time> {
@@ -338,7 +350,7 @@ fn selected_points(
 }
 
 /// The paths of the `keyed` selected layers ([`MotionPathState::keyed_layers`])
-/// and of `points` (`overrides` and `edits` applied as live drag previews).
+/// and of `points` (including live overrides).
 #[allow(clippy::too_many_arguments)]
 fn layer_paths(
     cx: &PanelContext<'_>,
@@ -349,7 +361,6 @@ fn layer_paths(
     prefs: &ViewerPrefs,
     (mode, now): (PathMode, Time),
     overrides: &[AttrOverride],
-    edits: &[KeyEdit],
 ) -> Vec<LayerPath> {
     let stage = cx.stage;
     let color = |layer: &PrimPath| {
@@ -381,7 +392,6 @@ fn layer_paths(
             .get(&l.path)
             .copied()
             .unwrap_or_else(|| query::key_timing(stage, &l.path));
-        let edited_here = edits.iter().any(|e| e.key.path == l.path);
         let visible = |spec: &AttrSpec| match mode {
             PathMode::None | PathMode::Keys(0) => false,
             PathMode::Time(window) => {
@@ -394,12 +404,11 @@ fn layer_paths(
         if bae_motion::dimensions::is_separated(stage, &l.path) {
             // Check both time ranges before constructing either component curve.
             if !l.switches.three_d
-                && (edited_here
-                    || separated::NAMES.into_iter().any(|attr| {
-                        live_spec(stage, overrides, &l.path, attr).is_some_and(visible)
-                    }))
+                && separated::NAMES
+                    .into_iter()
+                    .any(|attr| live_spec(stage, overrides, &l.path, attr).is_some_and(visible))
             {
-                let (spec, axes) = separated::Axes::read(stage, &l.path, overrides, edits);
+                let (spec, axes) = separated::Axes::read(stage, &l.path, overrides, &[]);
                 out.push(LayerPath {
                     prim: l.path.clone(),
                     attr: POSITION.to_owned(),
@@ -407,6 +416,7 @@ fn layer_paths(
                     axes: Some(axes),
                     timing,
                     to_comp: comp.parent_space(l),
+                    three_d: false,
                     color: color(&l.path),
                 });
             }
@@ -416,10 +426,10 @@ fn layer_paths(
             continue;
         };
         // Nothing of it shows at this time: it is not even copied.
-        if !edited_here && !visible(spec) {
+        if !visible(spec) {
             continue;
         }
-        let spec = edited(spec, &l.path, POSITION, edits);
+        let spec = spec.clone();
         let to_comp = comp.parent_space(l);
         out.push(LayerPath {
             prim: l.path.clone(),
@@ -428,6 +438,7 @@ fn layer_paths(
             axes: None,
             timing,
             to_comp,
+            three_d: l.switches.three_d,
             color: color(&l.path),
         });
     }
@@ -437,9 +448,10 @@ fn layer_paths(
             out.push(LayerPath {
                 prim: p.prim.clone(),
                 attr: p.attr.clone(),
-                spec: edited(spec, &p.prim, &p.attr, edits),
+                spec: spec.clone(),
                 axes: None,
                 timing: query::key_timing(stage, &p.layer),
+                three_d: l.switches.three_d && p.attr != ANCHOR && !l.effects_in_comp_space(),
                 to_comp: if p.attr == ANCHOR {
                     l.world_matrix
                 } else {
@@ -450,18 +462,6 @@ fn layer_paths(
         }
     }
     out
-}
-
-/// `spec`, the property `attr` of `prim`, with those of `edits` that are its.
-fn edited(spec: &AttrSpec, prim: &PrimPath, attr: &str, edits: &[KeyEdit]) -> AttrSpec {
-    let ours: Vec<&KeyEdit> = edits
-        .iter()
-        .filter(|e| e.key.path == *prim && e.key.attr == attr)
-        .collect();
-    match ours.is_empty() {
-        true => spec.clone(),
-        false => bae_motion::apply_key_edits(attr, spec, &ours).0,
-    }
 }
 
 /// Geometry of the paths: dots, keyframe squares and handles on screen.
@@ -497,13 +497,10 @@ fn geometry(
                 let kt = p.timing.layer_time(ct);
                 let point = match &p.axes {
                     Some(axes) => Some(axes.point(kt)),
-                    None => curve
-                        .as_ref()
-                        .and_then(|c| comps(&c.sample(kt)))
-                        .map(|v| vec3(&v)),
+                    None => curve.as_ref().and_then(|c| point(&c.sample(kt))),
                 };
-                if let Some(point) = point {
-                    d.dots.push(p.screen(view, point));
+                if let Some(screen) = point.and_then(|v| p.screen(view, v)) {
+                    d.dots.push(screen);
                     d.dot_times.push(kt);
                 }
             }
@@ -516,16 +513,19 @@ fn geometry(
             let Some(k) = p.spec.keyframes.get(t) else {
                 continue;
             };
-            let Some(v) = comps(&k.value) else {
+            let Some(at) = point(&k.value) else {
                 continue;
             };
-            let at = vec3(&v);
             let kr = p.key(*t);
-            d.keys.push((kr.clone(), p.screen(view, at)));
+            let Some(screen) = p.screen(view, at) else {
+                continue;
+            };
+            d.keys.push((kr.clone(), screen));
             for (out, tangent) in [(false, k.spatial_in), (true, k.spatial_out)] {
-                if let Some(tg) = tangent.filter(|tg| tg.iter().any(|c| c.abs() > 1e-9)) {
-                    d.handles
-                        .push((kr.clone(), out, p.screen(view, at + DVec3::from_array(tg))));
+                if let Some(tg) = tangent.filter(|tg| tg.iter().any(|c| c.abs() > 1e-9))
+                    && let Some(handle) = p.screen(view, at + DVec3::from_array(tg))
+                {
+                    d.handles.push((kr.clone(), out, handle));
                 }
             }
         }
@@ -535,56 +535,61 @@ fn geometry(
 }
 
 /// The edits a drag makes with the pointer at `pointer`.
-fn drag_edit(drag: &PathDrag, paths: &[LayerPath], view: &View, pointer: Pos2) -> Vec<KeyEdit> {
-    drag_edit_one(drag, paths, view, pointer).unwrap_or_default()
-}
-
-fn drag_edit_one(
+fn drag_edit(
     drag: &PathDrag,
     paths: &[LayerPath],
     view: &View,
     pointer: Pos2,
-) -> Option<Vec<KeyEdit>> {
+    edits: &mut Vec<KeyEdit>,
+) -> Option<()> {
     let (key, path) = match drag {
         PathDrag::Key { key, .. } | PathDrag::Handle { key, .. } => {
             (key, paths.iter().find(|p| p.has(key))?)
         }
     };
     let kf = path.spec.keyframes.get(&key.time)?;
-    let at = vec3(&comps(&kf.value)?);
-    let mut e = KeyEdit::new(key.clone());
+    let at = point(&kf.value)?;
     match drag {
         PathDrag::Key { origin, others, .. } => {
-            let delta = path.parent_point(view, pointer) - path.parent_point(view, *origin);
+            let delta =
+                path.parent_point(view, pointer, at)? - path.parent_point(view, *origin, at)?;
             if let Some(axes) = &path.axes {
-                return Some(axes.edits(key, others, delta));
+                *edits = axes.edits(key, others, delta);
+                return Some(());
             }
-            let moved = |value: &bae_model::Value| {
-                let v = comps(value)?;
-                let moved: Vec<f64> = v
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| c + [delta.x, delta.y, 0.0].get(i).copied().unwrap_or(0.0))
-                    .collect();
-                Some(recompose(value, &moved))
-            };
-            let mut out = Vec::new();
             for key in std::iter::once(key).chain(others) {
                 let Some(k) = path.spec.keyframes.get(&key.time) else {
                     continue;
                 };
                 let mut e = KeyEdit::new(key.clone());
-                e.value = Some(moved(&k.value)?);
-                out.push(e);
+                let mut moved = point(&k.value)?;
+                moved.x += delta.x;
+                moved.y += delta.y;
+                if path.three_d {
+                    moved.z += delta.z;
+                }
+                e.value = Some(if matches!(k.value, bae_model::Value::Vec2(_)) {
+                    bae_model::Value::Vec2(moved.truncate().to_array())
+                } else {
+                    bae_model::Value::Vec3(moved.to_array())
+                });
+                edits.push(e);
             }
-            return Some(out);
+            Some(())
         }
-        PathDrag::Handle { out, split, .. } => {
-            let t = path.parent_point(view, pointer) - at;
-            let t = DVec3::new(t.x, t.y, 0.0);
+        PathDrag::Handle {
+            out, split, pull, ..
+        } => {
+            let mut e = KeyEdit::new(key.clone());
+            let mut t = path.parent_point(view, pointer, at)? - at;
+            if !path.three_d || path.attr != POSITION {
+                t.z = 0.;
+            }
             let other = if *out { kf.spatial_in } else { kf.spatial_out };
             let mirrored = if *split {
                 other
+            } else if *pull {
+                Some((-t).to_array())
             } else {
                 // A continuous keyframe: the other handle turns with this one and
                 // keeps its length (or mirrors this one when it had none).
@@ -606,12 +611,36 @@ fn drag_edit_one(
             e.spatial_out = tout;
             e.spatial_continuous = Some(!*split);
             e.spatial_auto_bezier = Some(false);
+            edits.push(e);
+            Some(())
         }
     }
-    Some(vec![e])
 }
 
 impl MotionPathState {
+    fn prepare_add(
+        &self,
+        stage: &bae_model::Stage,
+        paths: &mut [LayerPath],
+        edits: &mut Vec<KeyEdit>,
+    ) -> Option<bae_model::Value> {
+        let (key, Hit::Add, _) = self.pressed.as_ref()? else {
+            return None;
+        };
+        let path = paths.iter_mut().find(|p| p.has(key))?;
+        if path.spec.keyframes.contains_key(&key.time)
+            || query::locked_layer_of(stage, &key.path).is_some()
+        {
+            return None;
+        }
+        if let Some(axes) = &path.axes {
+            let [x, y] = separated::NAMES.map(|attr| KeyRef::new(key.path.clone(), attr, key.time));
+            *edits = axes.edits(&x, &[y], DVec3::ZERO);
+            return None;
+        }
+        insert_point(path, key, edits)
+    }
+
     /// The keyframe whose square is at `pos` (last frame's), if any.
     pub(crate) fn key_at(&self, pos: Pos2) -> Option<KeyRef> {
         self.on_screen
@@ -645,33 +674,75 @@ fn convert_edit(key: &KeyRef, paths: &[LayerPath]) -> Option<KeyEdit> {
     Some(e)
 }
 
-/// The Pen or Add Vertex tool pressed at `pos`: on a frame dot of a motion
-/// path, a Position keyframe at that frame (AE), and true.
-pub(crate) fn add_key(state: &MotionPathState, cx: &mut PanelContext<'_>, pos: Pos2) -> bool {
-    let Some((_, k)) = state
-        .dots
-        .iter()
-        .filter(|(p, _)| p.distance(pos) <= PICK)
-        .min_by(|a, b| a.0.distance(pos).total_cmp(&b.0.distance(pos)))
-    else {
-        return false;
-    };
-    let keyed = query::attr_spec(cx.stage, &k.path, &k.attr)
-        .is_some_and(|s| s.keyframes.contains_key(&k.time));
-    if !keyed
-        && query::locked_layer_of(cx.stage, &k.path).is_none()
-        && let Some(value) = query::sample_attr(cx.stage, &k.path, &k.attr, k.time)
-    {
-        cx.invoke_with(
-            "attr.set_at",
-            json!({"path": k.path, "attr": k.attr, "time": k.time, "value": value}),
-        );
+/// Prepare the same point for preview and release. The new key has no
+/// handles until it is dragged. Keep the two outer portions of the old
+/// handles, measured along the actual curve (not in elapsed frames).
+fn insert_point(
+    path: &mut LayerPath,
+    key: &KeyRef,
+    edits: &mut Vec<KeyEdit>,
+) -> Option<bae_model::Value> {
+    let curve = Curve::new(&path.spec.keyframes, CurveKind::Spatial)?;
+    let value = curve.sample(key.time);
+    if let Some((a, b, u)) = curve.spatial_split(key.time) {
+        for (t, out, scale) in [(a, true, u), (b, false, 1. - u)] {
+            let neighbor = path.spec.keyframes.get(&t)?;
+            let side = if out {
+                neighbor.spatial_out
+            } else {
+                neighbor.spatial_in
+            };
+            if let Some(v) = side.filter(|v| *v != [0.; 3]) {
+                let mut e = KeyEdit::new(path.key(t));
+                let handle = Some(v.map(|n| n * scale));
+                if out {
+                    e.spatial_out = handle;
+                } else {
+                    e.spatial_in = handle;
+                }
+                e.spatial_auto_bezier = Some(false);
+                edits.push(e);
+            }
+        }
     }
-    true
+    path.spec
+        .keyframes
+        .insert(key.time, bae_model::Keyframe::linear(value.clone()));
+    Some(value)
 }
 
-/// Draw the motion paths of the selected layers and, with the Selection tool, edit
-/// them.
+#[derive(Clone, Copy, PartialEq)]
+enum Hit {
+    Square,
+    Handle(bool),
+    Add,
+}
+
+fn convert_selection(
+    key: &KeyRef,
+    paths: &[LayerPath],
+    selected: &[KeyRef],
+    skip_target: bool,
+    edits: &mut Vec<KeyEdit>,
+) {
+    if !skip_target && let Some(e) = convert_edit(key, paths) {
+        edits.push(e);
+    }
+    if selected.contains(key) {
+        for k in selected {
+            if k.time != key.time
+                && k.path == key.path
+                && k.attr == key.attr
+                && let Some(e) = convert_edit(k, paths)
+            {
+                edits.push(e);
+            }
+        }
+    }
+}
+
+/// Draw and edit the selected motion paths. A single press belongs to
+/// either the path, the layer, or the mask tools until release.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frame(
     state: &mut MotionPathState,
@@ -727,7 +798,7 @@ pub(crate) fn frame(
     let keyed = state.keyed_layers(cx.stage, &selected_layers);
     // Drag preview: live overrides (viewer layer drag, timeline scrub / key
     // preview) plus the local edit this motion-path drag would make now.
-    let base = layer_paths(
+    let mut base = layer_paths(
         cx,
         &keyed,
         &selected_layers,
@@ -736,27 +807,34 @@ pub(crate) fn frame(
         prefs,
         (mode, now),
         overrides,
-        &[],
     );
-    let preview = match (&state.drag, pointer) {
-        (Some(d), Some(p)) => drag_edit(d, &base, view, p),
-        _ => Vec::new(),
-    };
-    let paths = if preview.is_empty() {
-        base
-    } else {
-        layer_paths(
-            cx,
-            &keyed,
-            &selected_layers,
-            &points,
-            comp,
-            prefs,
-            (mode, now),
-            overrides,
-            &preview,
-        )
-    };
+    let selected = session.lock().selected_keys.clone();
+    let mut preview = Vec::new();
+    let mut added = state.prepare_add(cx.stage, &mut base, &mut preview);
+    if let (Some(d), Some(p)) = (&state.drag, pointer) {
+        if drag_edit(d, &base, view, p, &mut preview).is_none() {
+            preview.clear();
+            added = None;
+        } else if let PathDrag::Handle {
+            key, pull: true, ..
+        } = d
+        {
+            convert_selection(key, &base, &selected, true, &mut preview);
+        }
+    }
+    let mut paths = base;
+    if let Some(first) = preview.first()
+        && let Some(path) = paths.iter_mut().find(|p| p.has(&first.key))
+    {
+        if path.axes.is_some() {
+            let (spec, axes) = separated::Axes::read(cx.stage, &path.prim, overrides, &preview);
+            path.spec = spec;
+            path.axes = Some(axes);
+        } else {
+            let refs: Vec<_> = preview.iter().collect();
+            path.spec = bae_motion::apply_key_edits(&path.attr, &path.spec, &refs).0;
+        }
+    }
     let mut drawn = geometry(info, view, &paths, mode, now);
     for (_, d) in &mut drawn {
         if !shown.tangents {
@@ -770,17 +848,6 @@ pub(crate) fn frame(
         .iter()
         .flat_map(|(_, d)| d.keys.iter().cloned())
         .collect();
-    state.dots = drawn
-        .iter()
-        .filter(|(pi, _)| paths[*pi].axes.is_none())
-        .flat_map(|(pi, d)| {
-            d.dots
-                .iter()
-                .zip(&d.dot_times)
-                .map(|(p, t)| (*p, paths[*pi].key(*t)))
-        })
-        .collect();
-    let selected = session.lock().selected_keys.clone();
     let axes_for = |key: &KeyRef| {
         paths
             .iter()
@@ -832,153 +899,187 @@ pub(crate) fn frame(
         }
     }
 
-    let converting = tool == Tool::ConvertVertex;
-    if tool != Tool::Selection && !converting {
+    let converting = matches!(tool, Tool::Pen | Tool::ConvertVertex);
+    let deleting = tool == Tool::DeleteVertex;
+    let adding = matches!(tool, Tool::Pen | Tool::AddVertex);
+    if tool != Tool::Selection
+        && (!converting && !adding && !deleting
+            || anchor_layer.is_some() && tool != Tool::ConvertVertex)
+    {
         state.drag = None;
         state.pressed = None;
         out.owns = false;
         return out;
     }
-    let hit = |pos: Pos2| -> Option<(KeyRef, Option<bool>)> {
+    let hit = |pos: Pos2| -> Option<(KeyRef, Hit)> {
         let near = |p: &Pos2| p.distance(pos) <= PICK.max(size);
-        for (_, d) in &drawn {
-            if let Some((k, o, _)) = d.handles.iter().find(|(_, _, h)| near(h)) {
-                return Some((k.clone(), Some(*o)));
+        if !deleting {
+            for (_, d) in &drawn {
+                if let Some((k, o, _)) = d.handles.iter().find(|(_, _, h)| near(h)) {
+                    return Some((k.clone(), Hit::Handle(*o)));
+                }
             }
         }
-        // The square at the current time sits on the layer itself: dragging there
-        // moves the layer with the Selection tool (same value change, and every
-        // selected layer moves along).
-        let at_cti =
-            |k: &KeyRef| crate::common::key_here(cx.stage, &k.path, &k.attr, now) == Some(k.time);
-        for (_, d) in &drawn {
-            if let Some((k, _)) = d
-                .keys
-                .iter()
-                .find(|(k, p)| near(p) && (anchor_layer.is_some() || !at_cti(k)))
-            {
-                return Some((k.clone(), None));
+        // Only Selection yields the current key to a layer drag.
+        for (pi, d) in &drawn {
+            if let Some((k, _)) = d.keys.iter().find(|(k, p)| {
+                near(p)
+                    && (tool != Tool::Selection
+                        || anchor_layer.is_some()
+                        || crate::common::key_here(cx.stage, &k.path, &k.attr, now) != Some(k.time))
+            }) {
+                if converting && paths[*pi].axes.is_some() {
+                    return None;
+                }
+                return Some((k.clone(), Hit::Square));
             }
         }
-        None
+        if !adding {
+            return None;
+        }
+        let mut nearest = None;
+        let mut distance = PICK;
+        for (pi, d) in &drawn {
+            // The stroke between widely spaced frame dots is also a target.
+            for (i, pair) in d.dots.windows(2).enumerate() {
+                let (a, b) = (pair[0], pair[1]);
+                let r = super::gizmo3d::segment_distance(pos, a, b);
+                if r <= distance {
+                    let t = d.dot_times[i + usize::from(b.distance_sq(pos) < a.distance_sq(pos))];
+                    if !paths[*pi].spec.keyframes.contains_key(&t) {
+                        nearest = Some((*pi, t));
+                        distance = r;
+                    }
+                }
+            }
+        }
+        nearest.map(|(pi, t)| (paths[pi].key(t), Hit::Add))
     };
     let mods = ui.input(|i| i.modifiers);
-    if state.drag.is_none()
-        && let Some(pos) = resp.hover_pos()
-        && hit(pos).is_some()
-    {
-        out.cursor = Some(CursorIcon::Default);
+    if let Some((_, target)) = resp.hover_pos().and_then(hit) {
+        let action = match target {
+            Hit::Add => Tool::AddVertex,
+            _ if converting => Tool::ConvertVertex,
+            _ => tool,
+        };
+        out.cursor = Some(cursor::for_tool(action, Default::default()));
     }
-    let press = ui.input(|i| i.pointer.press_origin());
-    // A press on a square or handle: ours until the button comes up.
     if ui.input(|i| i.pointer.primary_pressed())
-        && let Some(pos) = press
         && resp.hovered()
-        && let Some((k, handle)) = hit(pos)
+        && let Some(pos) = ui.input(|i| i.pointer.press_origin()).or(pointer)
+        && let Some((k, target)) = hit(pos)
     {
-        state.pressed = Some((k, handle, pos));
+        state.pressed = Some((k, target, pos));
         out.owns = true;
     }
-    // Convert Vertex: a click toggles linear / Auto Bezier (one key.edit).
-    if converting
-        && resp.clicked_by(egui::PointerButton::Primary)
-        && let Some((k, None, _)) = state.pressed.clone()
+    if resp.clicked_by(egui::PointerButton::Primary)
+        && let Some((k, Hit::Square, _)) = state.pressed.clone()
     {
-        out.owns = true;
-        if query::locked_layer_of(cx.stage, &k.path).is_none()
-            && let Some(e) = convert_edit(&k, &paths)
-        {
-            cx.invoke_with("key.edit", json!({ "edits": [e] }));
-        }
-    } else if resp.clicked_by(egui::PointerButton::Primary)
-        && let Some((k, None, _)) = state.pressed.clone()
-    {
-        // Clicks select keyframes (Shift adds or removes).
-        out.owns = true;
-        let mut s = session.lock();
         let keys = axes_for(&k)
             .map(|a| a.keys(&k.path, k.time))
-            .unwrap_or_else(|| vec![k]);
-        if !mods.shift {
-            s.selected_keys = keys;
-        } else if keys.iter().all(|k| s.selected_keys.contains(k)) {
-            s.selected_keys.retain(|k| !keys.contains(k));
+            .unwrap_or_else(|| vec![k.clone()]);
+        if deleting || converting {
+            if query::locked_layer_of(cx.stage, &k.path).is_none() {
+                if deleting {
+                    cx.invoke_with("key.delete", args!({"keys":keys}));
+                    session.lock().selected_keys.retain(|x| !keys.contains(x));
+                } else {
+                    convert_selection(&k, &paths, &selected, false, &mut preview);
+                    if !selected.contains(&k) {
+                        session.lock().selected_keys = keys;
+                    }
+                }
+            }
         } else {
-            for k in keys {
-                if !s.selected_keys.contains(&k) {
-                    s.selected_keys.push(k);
-                }
-            }
-        }
-    }
-    // Drag start on a square or handle.
-    if resp.drag_started_by(egui::PointerButton::Primary)
-        && let Some((k, handle, pos)) = state.pressed.clone()
-    {
-        out.owns = true;
-        if query::locked_layer_of(cx.stage, &k.path).is_none() {
-            state.drag = Some(match (handle, axes_for(&k)) {
-                (None, Some(axes)) => axes.start(session, k, pos),
-                // Convert Vertex drags one handle on its own (AE).
-                (Some(o), _) => PathDrag::Handle {
-                    key: k,
-                    out: o,
-                    split: mods.command || converting,
-                },
-                // Cmd/Ctrl-drag (or Convert Vertex) on a square pulls out new
-                // handles.
-                (None, None) if mods.command || converting => PathDrag::Handle {
-                    key: k,
-                    out: true,
-                    split: false,
-                },
-                (None, None) => {
-                    let mut s = session.lock();
-                    if !s.selected_keys.contains(&k) {
-                        s.selected_keys = vec![k.clone()];
-                    }
-                    let same = |o: &&KeyRef| **o != k && o.path == k.path && o.attr == k.attr;
-                    let others = s.selected_keys.iter().filter(same).cloned().collect();
-                    PathDrag::Key {
-                        key: k,
-                        origin: pos,
-                        others,
-                    }
-                }
-            });
-        }
-    }
-    // Commit one command for both axes, including keys missing on one axis.
-    if state.drag.is_some() && ui.input(|i| i.pointer.any_released()) {
-        let edits = match (&state.drag, pointer) {
-            (Some(d), Some(p)) => {
-                let base = layer_paths(
-                    cx,
-                    &keyed,
-                    &selected_layers,
-                    &points,
-                    comp,
-                    prefs,
-                    (mode, now),
-                    &[],
-                    &[],
-                );
-                drag_edit(d, &base, view, p)
-            }
-            _ => Vec::new(),
-        };
-        state.drag = None;
-        out.owns = true;
-        if let Some(first) = edits.first() {
-            if separated::NAMES.contains(&first.key.attr.as_str()) {
-                cx.invoke_with("attr.set_many", json!({"edits":separated::values(&edits)}));
+            let mut s = session.lock();
+            if !mods.shift {
+                s.selected_keys = keys;
+            } else if keys.iter().all(|k| s.selected_keys.contains(k)) {
+                s.selected_keys.retain(|k| !keys.contains(k));
             } else {
-                cx.invoke_with("key.edit", json!({ "edits": edits }));
+                for k in keys {
+                    if !s.selected_keys.contains(&k) {
+                        s.selected_keys.push(k);
+                    }
+                }
             }
         }
+    }
+    if resp.drag_started_by(egui::PointerButton::Primary)
+        && !deleting
+        && let Some((k, target, pos)) = state.pressed.clone()
+        && query::locked_layer_of(cx.stage, &k.path).is_none()
+    {
+        state.drag = match (target, axes_for(&k)) {
+            (Hit::Add, Some(_)) => None,
+            (Hit::Square, Some(axes)) => Some(axes.start(session, k, pos)),
+            (Hit::Handle(o), _) => Some(PathDrag::Handle {
+                key: k,
+                out: o,
+                split: mods.command || converting,
+                pull: false,
+            }),
+            (_, None) if target == Hit::Add || mods.command || converting => {
+                let out = paths
+                    .iter()
+                    .find(|p| p.has(&k))
+                    .and_then(|p| p.spec.keyframes.last_key_value())
+                    .is_none_or(|(time, _)| *time != k.time);
+                if !selected.contains(&k) {
+                    session.lock().selected_keys = vec![k.clone()];
+                }
+                Some(PathDrag::Handle {
+                    key: k,
+                    out,
+                    split: false,
+                    pull: true,
+                })
+            }
+            (_, None) => {
+                let mut s = session.lock();
+                if !s.selected_keys.contains(&k) {
+                    s.selected_keys = vec![k.clone()];
+                }
+                let same = |o: &&KeyRef| **o != k && o.path == k.path && o.attr == k.attr;
+                let others = s.selected_keys.iter().filter(same).cloned().collect();
+                Some(PathDrag::Key {
+                    key: k,
+                    origin: pos,
+                    others,
+                })
+            }
+        };
+    }
+    // A drag only touches a local spec until release. Inserting a point and
+    // pulling out its handles must undo together.
+    if out.owns && ui.input(|i| i.pointer.primary_released()) {
+        // The entire click can arrive in one UI frame.
+        if ui.input(|i| i.pointer.primary_pressed()) {
+            added = state.prepare_add(cx.stage, &mut paths, &mut preview);
+        }
+        cx.one_step(|cx| {
+            if let (Some((k, Hit::Add, _)), Some(value)) = (&state.pressed, added) {
+                cx.invoke_with(
+                    "attr.set_at",
+                    args!({"path":k.path,"attr":k.attr,"time":k.time,"value":value,"exact":true}),
+                );
+                session.lock().selected_keys = vec![k.clone()];
+            }
+            if let Some(first) = preview.first() {
+                if separated::NAMES.contains(&first.key.attr.as_str()) {
+                    cx.invoke_with(
+                        "attr.set_many",
+                        args!({"edits":separated::values(&preview)}),
+                    );
+                } else {
+                    crate::common::edit_keys(cx, &preview);
+                }
+            }
+        });
     }
     // The gesture ends with the button (after its click was handled above).
-    if !ui.input(|i| i.pointer.primary_down()) && state.drag.is_none() {
+    if !ui.input(|i| i.pointer.primary_down()) {
+        state.drag = None;
         state.pressed = None;
     }
     out
@@ -991,7 +1092,7 @@ mod tests {
     use bae_model::{AuthorId, CommandRegistry, Stage, Value};
     use bae_ui::{Panel, PanelContext, PanelId, PanelRequests};
     use egui::{Event, Modifiers, PointerButton, RawInput};
-    use serde_json::Value as Json;
+    use serde_json::{Value as Json, json};
 
     use super::*;
     use crate::session::SharedSession;
@@ -1214,6 +1315,313 @@ mod tests {
                 .keyframes[&Time(t)]
                 .clone()
         }
+    }
+
+    impl H {
+        fn tool(&mut self, tool: Tool) {
+            self.resources
+                .get::<SharedTools>()
+                .unwrap()
+                .lock()
+                .set(tool);
+            self.frame(Vec::new(), Modifiers::NONE);
+        }
+
+        fn two_keys(&mut self) {
+            self.run("key.delete", json!({"keys":[self.key(SEC)]}));
+            let session = self.session();
+            let comp = session.lock().active_comp.clone().unwrap();
+            let info = query::comp_info(&self.stage, &comp).unwrap();
+            session.lock().set_time(&info, Time(2 * SEC));
+            self.tool(Tool::Pen);
+        }
+    }
+
+    #[test]
+    fn pen_pulls_both_path_ends_including_the_playhead_and_splits_an_existing_handle() {
+        let mut h = H::new();
+        h.two_keys();
+        let original = [h.kf(0), h.kf(2 * SEC)];
+        for (t, x) in [(0, 40.), (2 * SEC, -40.)] {
+            let at = h.key_pos(t);
+            let dest = at + vec2(x, -40.) * h.scale();
+            h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+            assert!(h.button(at, true, Modifiers::NONE).invocations.is_empty());
+            for p in [at.lerp(dest, 0.6), dest, dest] {
+                assert!(
+                    h.frame(vec![Event::PointerMoved(p)], Modifiers::NONE)
+                        .invocations
+                        .is_empty()
+                );
+            }
+            assert!(
+                h.drawn()
+                    .handles
+                    .iter()
+                    .any(|(k, o, p)| k.time == Time(t) && *o == (t == 0) && p.distance(dest) < 0.1)
+            );
+            assert_eq!(h.kf(t), original[usize::from(t != 0)]);
+            let r = h.button(dest, false, Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1);
+            assert_eq!(r.invocations[0].id, "key.edit");
+            h.apply(&r);
+            assert!(h.viewer.pen.drawing.is_none());
+            let k = h.kf(t);
+            assert!(k.flags.spatial_continuous && !k.flags.spatial_auto_bezier);
+            let a = DVec3::from_array(k.spatial_in.unwrap());
+            let b = DVec3::from_array(k.spatial_out.unwrap());
+            assert!((a + b).length() < 0.01);
+            assert!((b.x - 40.).abs() < 0.01);
+            assert_eq!(k.value, original[usize::from(t != 0)].value);
+        }
+        let hp = h
+            .drawn()
+            .handles
+            .iter()
+            .find(|(k, o, _)| k.time == Time::ZERO && *o)
+            .unwrap()
+            .2;
+        let before = h.kf(0);
+        let r = h.drag(hp, hp + vec2(0., -23.), Modifiers::NONE);
+        h.apply(&r);
+        assert_eq!(h.kf(0).spatial_in, before.spatial_in);
+        assert_ne!(h.kf(0).spatial_out, before.spatial_out);
+        assert!(!h.kf(0).flags.spatial_continuous);
+        h.stage.undo(&h.author).unwrap();
+        assert_eq!(h.kf(0), before);
+        for _ in 0..2 {
+            h.stage.undo(&h.author).unwrap();
+        }
+        assert_eq!([h.kf(0), h.kf(2 * SEC)], original);
+    }
+
+    #[test]
+    fn pen_click_toggles_selected_squares_and_delete_removes_only_the_target() {
+        let mut h = H::new();
+        h.two_keys();
+        h.session().lock().selected_keys = vec![h.key(0), h.key(2 * SEC)];
+        for (tool, curved) in [
+            (Tool::Pen, true),
+            (Tool::ConvertVertex, false),
+            (Tool::DeleteVertex, false),
+        ] {
+            h.tool(tool);
+            let at = h.key_pos(2 * SEC);
+            h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+            h.button(at, true, Modifiers::NONE);
+            let r = h.button(at, false, Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1);
+            h.apply(&r);
+            assert_eq!(h.kf(0).flags.spatial_auto_bezier, curved);
+            if tool == Tool::DeleteVertex {
+                assert_eq!(h.drawn().keys.len(), 1);
+            } else {
+                assert_eq!(h.kf(2 * SEC).flags.spatial_auto_bezier, curved);
+            }
+            for _ in 0..40 {
+                h.frame(vec![], Modifiers::NONE);
+            }
+        }
+    }
+
+    #[test]
+    fn pen_adds_a_point_and_pulls_handles_in_the_same_gesture() {
+        for tool in [Tool::Pen, Tool::AddVertex] {
+            let mut h = H::new();
+            h.two_keys();
+            h.tool(tool);
+            let at = h.drawn().dots[30];
+            let dest = at + vec2(0., -40.) * h.scale();
+            let r = h.drag(at, dest, Modifiers::NONE);
+            assert!(!r.invocations.is_empty());
+            assert!(
+                r.invocations
+                    .iter()
+                    .all(|i| bae_ui::action::step_of(i)
+                        == bae_ui::action::step_of(&r.invocations[0]))
+            );
+            assert!(
+                r.invocations.len() == 1 || bae_ui::action::step_of(&r.invocations[0]).is_some()
+            );
+            h.apply(&r);
+            assert_eq!(h.drawn().keys.len(), 3);
+            assert!(h.kf(SEC).flags.spatial_continuous);
+            assert!((h.kf(SEC).spatial_out.unwrap()[1] + 40.).abs() < 0.01);
+            assert!(h.viewer.pen.drawing.is_none());
+        }
+    }
+
+    #[test]
+    fn add_and_delete_vertex_apply_to_both_separated_axes_without_tangents() {
+        let mut h = H::new();
+        h.two_keys();
+        h.run(
+            "transform.separate_dimensions",
+            json!({"layers":[h.layer],"separated":true}),
+        );
+        for (tool, count) in [(Tool::AddVertex, 3), (Tool::DeleteVertex, 2)] {
+            h.tool(tool);
+            let at = h.drawn().dots[30];
+            h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+            h.button(at, true, Modifiers::NONE);
+            let r = h.button(at, false, Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1);
+            h.apply(&r);
+            assert!(h.drawn().handles.is_empty());
+            for attr in separated::NAMES {
+                assert_eq!(
+                    query::attr_spec(&h.stage, &h.layer, attr)
+                        .unwrap()
+                        .keyframes
+                        .len(),
+                    count
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pen_edits_visible_pin_effect_and_three_d_keyframes() {
+        for kind in ["pin", "effect", "3d"] {
+            let mut h = H::new();
+            h.two_keys();
+            let (path, attr) = match kind {
+                "3d" => {
+                    h.run(
+                        "attr.set",
+                        json!({"path":h.layer,"attr":"three_d","value":Value::Bool(true)}),
+                    );
+                    h.run("attr.set_at",json!({"path":h.layer,"attr":POSITION,"time":2*SEC,"value":Value::Vec3([300.,250.,280.])}));
+                    (h.layer.clone(), POSITION)
+                }
+                "pin" => {
+                    let out = h.run(
+                        "puppet.add_pin",
+                        json!({"layer":h.layer,"at":[2.,2.],"time":0}),
+                    );
+                    (
+                        PrimPath::new(out["pin"].as_str().unwrap()).unwrap(),
+                        "position",
+                    )
+                }
+                _ => {
+                    let mut app = bae_app::AppBuilder::new();
+                    app.add_module(bae_effects::EffectsModule);
+                    let mut app = app.build();
+                    bae_motion::effect::register_effect_commands(
+                        &mut h.reg,
+                        app.registry::<bae_model::EffectDef>(),
+                    );
+                    let out = h.run(
+                        "effect.apply",
+                        json!({"layers":[h.layer],"match_name":"ADBE Point Control"}),
+                    );
+                    (
+                        PrimPath::new(out["effects"][0].as_str().unwrap()).unwrap(),
+                        "param:0001",
+                    )
+                }
+            };
+            let key = KeyRef::new(path.clone(), attr, Time(2 * SEC));
+            if kind != "3d" {
+                h.run(
+                    "attr.set_animated",
+                    json!({"path":path,"attr":attr,"animated":true,"time":0}),
+                );
+                for (time, x) in [(0, 2.), (2 * SEC, 18.)] {
+                    h.run(
+                        "attr.set_at",
+                        json!({"path":path,"attr":attr,"time":time,"value":Value::Vec2([x,x])}),
+                    );
+                }
+                h.session().lock().selected_props = vec![(path.clone(), attr.to_string())];
+            }
+            h.session().lock().selected_keys = vec![key.clone()];
+            h.frame(vec![], Modifiers::NONE);
+            let at = h
+                .drawn()
+                .keys
+                .iter()
+                .find(|(k, _)| *k == key)
+                .unwrap_or_else(|| panic!("{kind} key not visible"))
+                .1;
+            if kind == "3d" {
+                let view = h.viewer.last_view.unwrap();
+                assert!(view.camera.is_some());
+                let expected = view.project(DVec3::new(300., 250., 280.), true).unwrap();
+                assert!(at.distance(expected) < 0.1);
+                assert!(at.distance(view.to_screen(DVec2::new(300., 250.))) > 1.);
+            }
+            let dest = at + vec2(-20., -20.) * h.scale();
+            let r = h.drag(at, dest, Modifiers::NONE);
+            assert_eq!(r.invocations.len(), 1, "{kind}");
+            h.apply(&r);
+            let k = &query::attr_spec(&h.stage, &path, attr).unwrap().keyframes[&key.time];
+            assert!(
+                k.flags.spatial_continuous && k.spatial_in.unwrap()[1] < -1.,
+                "{kind} {k:?}"
+            );
+            assert!(k.spatial_in.unwrap()[2].abs() < 1e-6);
+            assert!(
+                h.drawn()
+                    .handles
+                    .iter()
+                    .any(|(target, out, p)| *target == key && !*out && p.distance(dest) < 0.1),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn pen_split_keeps_the_sample_and_shortens_the_outer_handles() {
+        let mut h = H::new();
+        h.two_keys();
+        let mut a = KeyEdit::new(h.key(0));
+        let mut b = KeyEdit::new(h.key(2 * SEC));
+        a.spatial_out = Some([40., -40., 0.]);
+        b.spatial_in = Some([-40., 40., 0.]);
+        h.run("key.edit", json!({"edits":[a,b]}));
+        h.tool(Tool::Pen);
+        let at = h.drawn().dots[30];
+        h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+        h.button(at, true, Modifiers::NONE);
+        let r = h.button(at, false, Modifiers::NONE);
+        h.apply(&r);
+        assert!(h.key_pos(SEC).distance(at) < 0.1);
+        assert!((h.kf(0).spatial_out.unwrap()[0] - 20.).abs() < 0.1);
+        assert!((h.kf(2 * SEC).spatial_in.unwrap()[0] + 20.).abs() < 0.1);
+    }
+
+    #[test]
+    fn fast_pen_click_between_sparse_frame_dots_adds_just_one_key() {
+        let mut h = H::new();
+        h.two_keys();
+        // Five frames to cover 250 comp pixels. The pointer is over the
+        // painted line but outside the hit radius of every dot.
+        let mut e = KeyEdit::new(h.key(2 * SEC));
+        e.time = Some(Time(SEC / 6));
+        h.run("key.edit", json!({"edits":[e]}));
+        h.tool(Tool::Pen);
+        let at = h.drawn().dots[2].lerp(h.drawn().dots[3], 0.4);
+        assert!(h.drawn().dots.iter().all(|p| p.distance(at) > PICK));
+        h.frame(vec![Event::PointerMoved(at)], Modifiers::NONE);
+        let r = h.frame(
+            [true, false]
+                .map(|pressed| Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                })
+                .to_vec(),
+            Modifiers::NONE,
+        );
+        assert_eq!(r.invocations.len(), 1);
+        assert_eq!(r.invocations[0].id, "attr.set_at");
+        h.apply(&r);
+        assert_eq!(h.drawn().keys.len(), 3);
+        assert!(h.viewer.pen.drawing.is_none());
+        assert_eq!(h.drawn().keys[1].0.time, Time(SEC / 15));
     }
 
     /// The Convert Vertex tool on a square: linear → Auto Bezier → linear.
