@@ -563,6 +563,7 @@ fn load(
     };
     let start = Instant::now();
     let max = gpu.device().limits().max_texture_dimension_2d;
+    let faults = bae_gpu::Faults::begin();
     let result = read_file(&path, max, buf).and_then(|header| {
         let frame = target([header.w, header.h]);
         let tex = frame.view().texture();
@@ -570,6 +571,11 @@ fn load(
             .map_err(|e| io::Error::other(e.to_string()))?;
         Ok((frame, header))
     });
+    if faults.count() != 0 {
+        // The file is intact. Do not publish a blank or recycled target.
+        tracing::warn!("discarding a failed disk preview upload");
+        return None;
+    }
     let mut s = state.lock().unwrap();
     let current = s.epoch == epoch;
     match result {
@@ -1090,6 +1096,22 @@ mod tests {
             drop(cache);
             wait(|| shown().is_empty().then_some(()));
             cache = setup();
+            assert!(cache.worth_reading(key, FRAME));
+            // The file was intact. A failed GPU upload must neither publish
+            // the target nor evict the stored frame needed for the retry.
+            let failed = load(
+                &cache.state,
+                &gpu,
+                key,
+                None,
+                |size| {
+                    let target = OutputTarget::new(gpu.device(), size);
+                    bae_gpu::simulate_error();
+                    target
+                },
+                &mut Vec::new(),
+            );
+            assert!(failed.is_none(), "published a rejected disk upload");
             assert!(cache.worth_reading(key, FRAME));
             let (frame, r) = cache.read(key, &gpu).unwrap();
             assert_eq!(r, rect);
