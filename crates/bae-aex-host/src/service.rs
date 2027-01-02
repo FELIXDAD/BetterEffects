@@ -5,6 +5,8 @@ use crate::general::Answer;
 use bae_ipc::shm::Shm;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
 
 /// Transport refusal. A registered handler supplies the operation's own error.
 pub const UNAVAILABLE: i32 = 515;
@@ -41,6 +43,47 @@ pub struct Call {
 pub type Response = Result<(Value, Option<Shm>), i32>;
 type Handle = Box<dyn FnMut(Call, Option<Shm>) -> Response + Send>;
 
+const LIMIT: Duration = Duration::from_secs(3);
+
+/// One lazy, serial worker per registered domain. The calling thread is the
+/// runner's IPC worker. Do not accumulate commands behind a stuck handler,
+/// or let a late response (in particular a mapping) answer a different call.
+fn bounded(domain: &'static str, handle: Handle) -> Handle {
+    let (request, work) = channel();
+    let (send, results) = channel();
+    let mut start = Some((handle, work, send));
+    let mut busy = false;
+    Box::new(move |call, memory| {
+        if busy {
+            drop(results.try_recv().map_err(|_| UNAVAILABLE)?);
+            busy = false;
+        }
+        let begin = Instant::now();
+        if let Some((mut handle, work, send)) = start.take() {
+            std::thread::Builder::new()
+                .name("bae-aex-service".into())
+                .spawn(move || {
+                    for (call, memory) in work {
+                        if send.send(handle(call, memory)).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .map_err(|_| UNAVAILABLE)?;
+        }
+        request.send((call, memory)).map_err(|_| UNAVAILABLE)?;
+        match results.recv_timeout(LIMIT.saturating_sub(begin.elapsed())) {
+            Ok(answer) => answer,
+            Err(RecvTimeoutError::Disconnected) => Err(UNAVAILABLE),
+            Err(RecvTimeoutError::Timeout) => {
+                busy = true;
+                tracing::warn!("plug-in service {domain} did not respond within 3s");
+                Err(UNAVAILABLE)
+            }
+        }
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct Services {
     routes: Vec<(&'static str, Handle)>,
@@ -58,7 +101,7 @@ impl Services {
         {
             self.outstanding = None;
         }
-        self.routes.push((domain, handle));
+        self.routes.push((domain, bounded(domain, handle)));
     }
 
     pub(crate) fn answer(&mut self, call: Call) -> Answer {
@@ -126,6 +169,44 @@ mod tests {
             data: Value::Null,
         }
     }
+    #[test]
+    fn service_timeout_refuses_work_until_the_late_result_is_discarded() {
+        let (resume, wait) = channel();
+        let mut host = Services::default();
+        host.set(
+            "slow",
+            Box::new(move |c, _| {
+                if c.path == "slow/first" {
+                    wait.recv().unwrap();
+                    return Ok((Value::Bool(false), None));
+                }
+                Ok((Value::Bool(true), None))
+            }),
+        );
+        host.set("other", Box::new(|_, _| Err(20)));
+        let refused = Answer::Service(515, Value::Null, None);
+        let start = Instant::now();
+        assert_eq!(host.answer(call(Op::Read, "slow/first")), refused);
+        assert!(start.elapsed() >= LIMIT);
+        assert_eq!(host.answer(call(Op::Command, "slow/second")), refused);
+        assert!(start.elapsed() < LIMIT + Duration::from_secs(2));
+        assert_eq!(
+            host.answer(call(Op::Read, "other/object")),
+            Answer::Service(20, Value::Null, None)
+        );
+        resume.send(()).unwrap();
+        let until = Instant::now() + LIMIT;
+        loop {
+            let answer = host.answer(call(Op::Read, "slow/third"));
+            if answer != refused {
+                assert_eq!(answer, Answer::Service(0, Value::Bool(true), None));
+                break;
+            }
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn service_rejects_bad_routes_and_preserves_real_failures() {
         let mut host = Services::default();
