@@ -34,6 +34,10 @@ command	PF_Cmd	PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	20-aex-compat: sequence data f
 command	PF_Cmd	PF_Cmd_SEQUENCE_FLATTEN	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_RESETUP	20-aex-compat: sequence data for rendering
 command	PF_Cmd	PF_Cmd_SEQUENCE_SETUP	20-aex-compat: sequence data for rendering
+field	PF_ChannelDesc	channel_type	aex-compat 3.16: solid and depth channel queries, channel_type
+field	PF_ChannelDesc	data_type	aex-compat 3.16: solid and depth channel queries, data_type
+field	PF_ChannelDesc	dimension	aex-compat 3.16: solid and depth channel queries, dimension
+field	PF_ChannelRef	opaque	aex-compat 3.16: solid and depth channel queries, opaque
 field	PF_CheckoutResult	max_result_rect	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_height	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_width	20-aex-compat: the part asked for
@@ -182,6 +186,7 @@ suite	AEGP Layer Suite	AEGP_IsLayerUsedAsTrackMatte	20-aex-compat: what the comp
 suite	AEGP Layer Suite	AEGP_IsLayerVideoReallyOn	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Layer Suite	AEGP_IsVideoActive	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP Mask Suite	PF_MaskWorldWithPath	aex-runner masking.rs: AE's answers
+suite	AEGP Memory Suite	AEGP_GetMemStats	aex-compat 3.16: default reporting, six reads
 suite	AEGP PF Interface Suite	AEGP_ConvertEffectToCompTime	20-aex-compat: what the comp, its layers and saved values answer
 suite	AEGP PF Interface Suite	AEGP_GetEffectCamera	20-aex-compat: AE's default camera, and the layer the user is at
 suite	AEGP PF Interface Suite	AEGP_GetEffectCameraMatrix	20-aex-compat: AE's default camera, and the layer the user is at
@@ -209,7 +214,12 @@ suite	AEGP Register Suite	AEGP_RegisterAboutStringHook	aex-compat 3.16: Register
 suite	AEGP Register Suite	AEGP_RegisterIO	tests/aeio.rs: v6 registration result only, not file dispatch
 suite	AEGP Register Suite	AEGP_RegisterPresetLocalizationString	aex-compat 3.16: Register 6 in GeneralMain, result 0 only
 suite	AEGP Register Suite	AEGP_RegisterVersionHook	aex-compat 3.16: Register 6 in GeneralMain, error 20
+suite	AEGP Render Options Suite	AEGP_GetFieldRender	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Options Suite	AEGP_GetRenderGuideLayers	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Options Suite	AEGP_GetRenderQuality	aex-compat 3.16: Render Options 4, property readback only
 suite	AEGP Render Options Suite	AEGP_SetFieldRender	aex-compat 3.16: progressive source
+suite	AEGP Render Options Suite	AEGP_SetRenderGuideLayers	aex-compat 3.16: Render Options 4, property readback only
+suite	AEGP Render Options Suite	AEGP_SetRenderQuality	aex-compat 3.16: Render Options 4, property readback only
 suite	AEGP Render Queue Suite	AEGP_GetRenderQueueState	aex-compat 3.16: requesting queue state from SmartFX
 suite	AEGP Render Suite	AEGP_CancelAsyncRequest	aex-compat 3.16: two outstanding frames
 suite	AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	20-aex-compat: layers rendered for plug-ins

@@ -7,7 +7,7 @@
 接口函数	SP Suites Suite	2	登记自己的接口、按名字取	做了	通用插件给效果提供接口靠它	general.rs	有	
 接口函数	AEGP Guide Suite		AEGP_GuideSuite1、2	不用	26.5 才有，AE 26.2 也不给			
 入口	效果		PiPL、PluginDataEntryFunction2（代码登记）	做了		host.rs	有	
-入口	通用插件（AEGP）		入口函数	一半	只在效果要它的接口时启动	general.rs	有	
+入口	通用插件（AEGP）		入口函数	一半	只在效果要它的接口时启动	general.rs	有	量过
 GPU	框架		Metal	做了		gpu.rs	有	
 GPU	框架		CUDA	做了		gpu.rs	有	
 GPU	框架		DirectX 12	没做	告诉插件没有，它走处理器：画面对，慢	gpu.rs		

@@ -25,7 +25,7 @@ AEGP Utility Suite	AEGP_CharPalSetStrokeColor	part	非渲染命令把颜色传�
 AEGP Utility Suite	AEGP_ShowHideAllFloaters	none	没有统一切换浮动调色板的入口，返回 515 并记录函数名，不改变工作区面板
 AEGP Utility Suite	AEGP_UpdateFontList	nothing	BAE 自己会看到新装的字体
 AEGP Memory Suite	AEGP_SetMemReportingOn	part	开关助手进程退出时的泄漏报告，在结束钩子之后才统计。AE 的报错时机待测
-AEGP Memory Suite	AEGP_GetMemStats	part	按插件编号统计本套件未归还的句柄数量和总字节数，包含调整后的大小。按公开说明实现，待 AE 对照
+AEGP Memory Suite	AEGP_GetMemStats	part	默认读取为 0 块、0 字节。打开报告后按插件和当前大小统计存活句柄，开启时的 AE 返回未测
 PF AE Adv App Suite	PF_InfoDrawText	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_InfoDrawColor	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
 PF AE Adv App Suite	PF_InfoDrawText3	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
@@ -99,7 +99,7 @@ AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切�
 AEGP Effect Suite	AEGP_AddEffectMask	part	按顺序追加同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
 AEGP Effect Suite	AEGP_SetEffectMask	part	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放
 AEGP Render Options Suite	AEGP_SetFieldRender	part	保存场选择。逐行素材原尺寸、半尺寸裁切时三种选择都保留每行。隔行素材的采样时刻待测
-AEGP Render Options Suite	AEGP_GetFieldRender	part	读取保存的场选择，逐行素材设置三种场的出图已对照，读回值待测
+AEGP Render Options Suite	AEGP_GetFieldRender	part	读回场选择 0、1、2，逐行素材的三种场出图已对照
 AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	记得住，画的时候不看
 AEGP Render Options Suite	AEGP_SetRenderQuality	part	记得住，画的时候不看
@@ -147,3 +147,8 @@ Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回
 Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现
 AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
+PF_ChannelDesc	name	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelDesc	channel_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelDesc	data_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelDesc	dimension	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
+PF_ChannelRef	opaque	part	未找到时清空引用，尚不能借出有效通道的引用
