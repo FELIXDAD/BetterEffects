@@ -1175,10 +1175,44 @@ pub struct SourceItem {
     pub footage: Option<Footage>,
 }
 
+/// An EXR source at the current composition time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExrFrame {
+    /// Only the host needs the resolved file, range and sequence ordering.
+    #[serde(skip)]
+    pub file: PathBuf,
+    /// Zero-based frame after time remapping, trimming and loops. None for stills.
+    pub frame: Option<i64>,
+    /// Imported sequence range.
+    #[serde(skip)]
+    pub range: Option<(i64, i64)>,
+    /// Sequence sorted by file name.
+    #[serde(skip)]
+    pub alphabetical: bool,
+}
+
+#[test]
+fn the_runner_only_knows_an_exr_is_a_sequence_and_its_frame() {
+    let source = ExrFrame {
+        file: PathBuf::from("private-proxy.exr"),
+        frame: Some(23),
+        range: Some((7, 49)),
+        alphabetical: true,
+    };
+    let encoded = serde_json::to_string(&source).unwrap();
+    assert_eq!(encoded, r#"{"frame":23}"#);
+    let read: ExrFrame = serde_json::from_str(&encoded).unwrap();
+    assert!(read.file.as_os_str().is_empty());
+    assert_eq!(read.frame, source.frame);
+}
+
 /// What footage is made of, and how it is read (AE's Footage suite).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Footage {
+    /// Resolved source selected by the render graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exr: Option<std::sync::Arc<ExrFrame>>,
     /// Its file; empty: a solid or a placeholder.
     pub file: String,
     /// A solid's colour.
@@ -2304,6 +2338,7 @@ impl FrameHold {
 pub struct Runner {
     services: crate::service::Services,
     child: Helper,
+    inputs: Option<crate::input::Sources>,
     /// Open until the runner is let go.
     stdin: Option<RunnerInput>,
     replies: Receiver<io::Result<Vec<u8>>>,
@@ -2503,6 +2538,7 @@ impl Runner {
             shm: None,
             output: None,
             spare: None,
+            inputs: None,
             shm_id: 0,
             mapped: false,
             told_where: false,
@@ -2935,6 +2971,11 @@ impl Runner {
     fn exchange(&mut self, request: &Request, timeout: Duration) -> Result<Reply, RunnerError> {
         self.send(request)?;
         self.receive(timeout)
+    }
+
+    /// Share evaluated sources with the input service only while handling a frame.
+    pub fn input_sources(&mut self) -> crate::input::Sources {
+        self.inputs.get_or_insert_with(Default::default).clone()
     }
 
     /// Writes `request` to the runner (with the frame memory, the first
@@ -3374,6 +3415,10 @@ impl Runner {
                 comp: self.list_told(comp),
                 context: self.told(instance, context),
             };
+            let _sources = self
+                .inputs
+                .as_ref()
+                .map(|s| s.enter(comp, context, frame.scale));
             return match self.exchange_frame(&request)? {
                 Reply::Bounds(said) => {
                     self.answers.keep(&question, &said);
@@ -3510,6 +3555,10 @@ impl Runner {
     ) -> Result<(), RunnerError> {
         let mut again = false;
         loop {
+            let _sources = self
+                .inputs
+                .as_ref()
+                .map(|s| s.enter(comp, context, frame.scale));
             let context = self.told(instance, context);
             let comp = self.list_told(comp);
             let shm = self

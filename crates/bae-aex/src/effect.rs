@@ -36,6 +36,7 @@ use crate::gpu_frame::{FrameBuffers, FramePasses};
 use crate::learned::{AtOnce, Found};
 use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 
+mod channels;
 pub mod dialog;
 pub mod drawn;
 mod excess;
@@ -43,6 +44,11 @@ mod hearing;
 mod idle;
 mod moments;
 mod own_blur;
+
+/// Install the same EXR reader on stand-alone test runners as on registered effects.
+pub fn enable_channels(runner: &mut Runner) {
+    channels::install(runner);
+}
 pub mod scene;
 pub mod scripts;
 
@@ -1235,6 +1241,7 @@ impl Plugin {
         // between them none does.
         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
         let mut runner = start(&self.runner_exe, &self.path)?;
+        enable_channels(&mut runner);
         if self.match_name.starts_with("S_") {
             runner.starts_alone(&SAPPHIRE);
         }
@@ -4714,7 +4721,18 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
-            footage: s.footage.as_ref().map(footage),
+            footage: s.footage.as_ref().map(|source| {
+                let mut out = footage(source);
+                out.exr = l.exr.as_ref().and_then(|e| {
+                    Some(Arc::new(bae_aex_host::ipc::ExrFrame {
+                        file: e.file.clone()?,
+                        frame: e.sequence.map(|rate| rate.time_to_frame(e.source_time)),
+                        range: e.range,
+                        alphabetical: e.alphabetical,
+                    }))
+                });
+                out
+            }),
         }),
         light: f.light.as_ref().map(|(kind, source)| {
             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
@@ -4727,6 +4745,7 @@ fn layer_facts(
 fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
     bae_aex_host::ipc::Footage {
         file: f.file.clone(),
+        exr: None,
         color: f.color,
         rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
         alpha: f.alpha.clone(),

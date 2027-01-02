@@ -137,6 +137,7 @@ fn facts(item: Item, proxy: bool) -> Result<Facts, E> {
             inverted: on(5),
             matte: (color(6).unwrap_or_default()).map(|v| (v * 255.0).round() as u8),
             loops: number(7) as i32,
+            exr: None,
         },
         seconds: number(10),
         has_audio: on(11),
