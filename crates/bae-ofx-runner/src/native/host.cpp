@@ -1,0 +1,444 @@
+// This translation unit alone sees the OFX ABI. All C++ objects stay in the helper.
+#include "suites.hpp"
+
+static Props hostProps;
+static OfxHost host = {&hostProps, fetch};
+static const char *depths[] = {kOfxBitDepthByte, kOfxBitDepthShort, kOfxBitDepthHalf,
+                               kOfxBitDepthFloat};
+static const char *contexts[] = {kOfxImageEffectContextFilter, kOfxImageEffectContextGeneral,
+                                 kOfxImageEffectContextGenerator, kOfxImageEffectContextTransition};
+static const char *channels[] = {kOfxImageComponentRGBA, kOfxImageComponentRGB,
+                                 kOfxImageComponentAlpha};
+static constexpr unsigned output = ~0u;
+
+extern "C" OfxHost *ofx_host() {
+    auto &h = hostProps;
+    h.set(kOfxPropType, kOfxTypeImageEffectHost);
+    h.set(kOfxPropName, "rimfx");
+    h.set(kOfxPropLabel, "rimfx");
+    h.put(kOfxPropAPIVersion, {1, 5, 1});
+    h.put(kOfxPropVersion, {0, 2, 20});
+    h.set(kOfxImageEffectHostPropIsBackground, 1);
+    h.set(kOfxImageEffectHostPropNativeOrigin, kOfxHostNativeOriginTopLeft);
+    h.set(kOfxImageEffectPropCPURenderSupported, "true");
+    h.set(kOfxImageEffectPropSupportsTiles, 0);
+    h.set(kOfxImageEffectPropSupportsOverlays, 0);
+    h.set(kOfxImageEffectPropSupportsMultiResolution, 1);
+    h.set(kOfxImageEffectPropTemporalClipAccess, 1);
+    h.set(kOfxImageEffectPropSupportsMultipleClipDepths, 0);
+    h.set(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
+    h.set(kOfxParamHostPropSupportsCustomInteract, 0);
+    h.set(kOfxParamHostPropSupportsStringAnimation, 0);
+    h.set(kOfxParamHostPropSupportsCustomAnimation, 0);
+    h.set(kOfxParamHostPropSupportsChoiceAnimation, 1);
+    h.set(kOfxParamHostPropSupportsBooleanAnimation, 1);
+    h.set(kOfxParamHostPropSupportsStrChoice, 1);
+    setMany(&h, kOfxImageEffectPropSupportedContexts, 4, contexts);
+    setMany(&h, kOfxImageEffectPropSupportedPixelDepths, 4, depths);
+    setMany(&h, kOfxImageEffectPropSupportedComponents, 3, channels);
+    return &host;
+}
+static bool success(int status) { return status == kOfxStatOK || status == kOfxStatReplyDefault; }
+static int call(OfxPlugin *p, const char *action, Fx *fx = nullptr, Props *in = nullptr,
+                Props *out = nullptr) {
+    try {
+        return p->mainEntry(action, fx, in, out);
+    } catch (...) {
+        diagnostic = string("Exception during ") + action;
+        return kOfxStatErrFatal;
+    }
+}
+
+struct Module {
+    OfxPlugin *plugin;
+    Fx descriptor;
+    bool loaded = false;
+    std::map<uint64_t, Fx> instances;
+    explicit Module(OfxPlugin *p) : plugin(p) {}
+    void forget(uint64_t id) {
+        auto it = instances.find(id);
+        if (it == instances.end())
+            return;
+        if (it->second.created)
+            call(plugin, kOfxActionDestroyInstance, &it->second);
+        instances.erase(it);
+    }
+    ~Module() {
+        while (!instances.empty())
+            forget(instances.begin()->first);
+        if (loaded)
+            call(plugin, kOfxActionUnload);
+    }
+};
+
+struct Description {
+    const char *id, *label, *context, *group;
+    unsigned major, minor, count;
+    int depth;
+};
+extern "C" const char *ofx_reason() { return diagnostic.c_str(); }
+extern "C" void ofx_close(Module *m) { delete m; }
+extern "C" void ofx_forget(Module *m, uint64_t id) { m->forget(id); }
+extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
+    diagnostic.clear();
+    auto fail = [](const char *why, int code = 0) -> Module * {
+        diagnostic = string(why) + (code ? " (" + std::to_string(code) + ")" : "") +
+                     (diagnostic.empty() ? "" : ": " + diagnostic);
+        return nullptr;
+    };
+    if (!p || !p->pluginApi || std::strcmp(p->pluginApi, kOfxImageEffectPluginApi) ||
+        p->apiVersion != 1 || !p->pluginIdentifier || !p->mainEntry || !p->setHost)
+        return fail("Unsupported OpenFX API");
+    auto m = std::make_unique<Module>(p);
+    p->setHost(&host);
+    int status = call(p, kOfxActionLoad);
+    if (!success(status))
+        return fail("Plugin declined Load on rimfx", status);
+    m->loaded = true;
+    auto &d = m->descriptor;
+    d.set(kOfxPropName, p->pluginIdentifier);
+    d.set(kOfxPropType, kOfxTypeImageEffect);
+    d.set(kOfxPluginPropFilePath, path);
+    d.set(kOfxImageEffectPropPluginHandle, static_cast<void *>(p));
+    d.set(kOfxImageEffectPropCPURenderSupported, "true");
+    d.set(kOfxImageEffectPropSupportsTiles, 1);
+    d.set(kOfxImageEffectPropSupportsMultiResolution, 1);
+    status = call(p, kOfxActionDescribe, &d);
+    if (!success(status))
+        return fail("OpenFX Describe failed", status);
+    if (!std::strcmp(d.text(kOfxImageEffectPropCPURenderSupported), "false"))
+        return fail("GPU rendering required");
+    const char *context = nullptr;
+    for (auto c : contexts)
+        if (d.has(kOfxImageEffectPropSupportedContexts, c)) {
+            context = c;
+            break;
+        }
+    if (!context)
+        return fail("No supported OpenFX context");
+    Props in;
+    d.set(kOfxImageEffectPropContext, context);
+    in.set(kOfxImageEffectPropContext, context);
+    status = call(p, kOfxImageEffectActionDescribeInContext, &d, &in);
+    if (!success(status))
+        return fail("OpenFX DescribeInContext failed", status);
+    int depth = -1;
+    for (int i = 0; i < 4; i++)
+        if (d.has(kOfxImageEffectPropSupportedPixelDepths, depths[i]))
+            depth = i;
+    if (depth < 0)
+        return fail("No supported pixel depth");
+    d.depth = depth;
+    bool hasOutput = false, source = false;
+    for (auto &c : d.clips) {
+        if (c.name == "Output") {
+            c.port = output;
+            hasOutput = true;
+        } else if (c.name == "Source" || c.name == "SourceFrom") {
+            c.port = 0;
+            source = true;
+        } else {
+            auto &param = d.controls.params.emplace_back();
+            param.kind = "Layer";
+            param.name = c.name;
+            param.count = 0;
+            param.set(kOfxPropLabel, c.text(kOfxPropLabel));
+            c.port = unsigned(d.controls.params.size());
+        }
+        const char *format = nullptr;
+        for (auto name : channels)
+            if (c.has(kOfxImageEffectPropSupportedComponents, name)) {
+                format = name;
+                break;
+            }
+        if (!format)
+            return fail("No supported components");
+        c.set(kOfxImageEffectPropComponents, format);
+        c.set(kOfxImageEffectPropPixelDepth, depths[depth]);
+    }
+    if (!hasOutput || (!source && !std::strcmp(context, kOfxImageEffectContextFilter)))
+        return fail("Missing required clips");
+    *out = {p->pluginIdentifier,
+            d.text(kOfxPropLabel, 0, p->pluginIdentifier),
+            context + std::strlen("OfxImageEffectContext"),
+            d.text(kOfxImageEffectPluginPropGrouping),
+            p->pluginVersionMajor,
+            p->pluginVersionMinor,
+            unsigned(d.controls.params.size()),
+            depth};
+    return m.release();
+}
+
+struct Definition {
+    const char *name, *label, *kind, *parent, *text, *coord;
+    double values[4], lo, hi, min, max;
+    int enabled, hidden, animate;
+};
+extern "C" void ofx_param(Module *m, unsigned i, Definition *out) {
+    auto &p = m->descriptor.controls.params.at(i);
+    auto value = [&](const char *key, double fallback, int j = 0) {
+        auto v = p.get(key, j);
+        return !v ? fallback : (p.integral ? v->integer : v->real);
+    };
+    double low = p.integral ? -2147483648.0 : -1e30, high = p.integral ? 2147483647. : 1e30;
+    out->name = p.name.c_str();
+    out->label = p.text(kOfxPropLabel);
+    out->kind = p.kind.c_str();
+    out->parent = p.text(kOfxParamPropParent);
+    out->coord = p.text(kOfxParamPropDefaultCoordinateSystem);
+    out->text = p.text(kOfxParamPropDefault);
+    for (int j = 0; j < 4; ++j)
+        out->values[j] = value(kOfxParamPropDefault, 0, j);
+    out->lo = value(kOfxParamPropMin, low);
+    out->hi = value(kOfxParamPropMax, high);
+    out->min = value(kOfxParamPropDisplayMin, std::max(0., out->lo));
+    out->max = value(kOfxParamPropDisplayMax, std::min(100., out->hi));
+    out->enabled = p.number(kOfxParamPropEnabled, 1);
+    out->hidden = p.number(kOfxParamPropSecret, 0);
+    out->animate = p.number(kOfxParamPropAnimates, 0);
+}
+extern "C" const char *ofx_choice(Module *m, unsigned i, int j, int key) {
+    auto &p = m->descriptor.controls.params.at(i);
+    return p.text(key ? kOfxParamPropChoiceEnum : kOfxParamPropChoiceOption, j, nullptr);
+}
+struct Value {
+    double numbers[4];
+    const char *text;
+    int present;
+};
+struct Plan {
+    int rect[4];
+    int roi[4];
+    unsigned count;
+    unsigned ports[256];
+    double frames[256];
+};
+
+static void configure(Fx &f, Sample s, const Value *values) {
+    f.sample = s;
+    f.set(kOfxPropType, kOfxTypeImageEffectInstance);
+    f.set(kOfxImageEffectPropProjectPixelAspectRatio, s.par);
+    f.set(kOfxImageEffectPropFrameRate, s.rate);
+    f.set(kOfxImageEffectInstancePropEffectDuration, s.duration);
+    f.put(kOfxImageEffectPropProjectSize, {s.width * s.par, double(s.height)});
+    f.put(kOfxImageEffectPropProjectExtent, {s.width * s.par, double(s.height)});
+    f.put(kOfxImageEffectPropProjectOffset, {0., 0.});
+    for (auto &c : f.clips) {
+        bool connected = c.port == 0 || c.port == output || values[c.port - 1].present;
+        c.set(kOfxImageClipPropConnected, int(connected));
+        c.set(kOfxImagePropPixelAspectRatio, s.par);
+        c.set(kOfxImageEffectPropFrameRate, s.rate);
+        c.set(kOfxImageEffectPropUnmappedFrameRate, s.rate);
+        c.put(kOfxImageEffectPropFrameRange, {0., std::max(0., s.duration - 1)});
+        c.put(kOfxImageEffectPropUnmappedFrameRange, {0., std::max(0., s.duration - 1)});
+        c.set(kOfxImageClipPropUnmappedPixelDepth, depths[f.depth]);
+        c.set(kOfxImageClipPropUnmappedComponents, c.text(kOfxImageEffectPropComponents));
+        c.set(kOfxImageEffectPropPreMultiplication, kOfxImagePreMultiplied);
+        c.set(kOfxImageClipPropFieldOrder, kOfxImageFieldNone);
+        c.rod = {0., 0., s.width * s.par, double(s.height)};
+    }
+}
+static void setRect(int *dst, const Props &p, const char *key, Sample s) {
+    if (!p.get(key, 3))
+        return;
+    auto pixel = [&](int i) {
+        double v = p.get(key, i)->real;
+        if (!std::isfinite(v))
+            v = 0;
+        return std::clamp(((i % 2) ? s.height - v : v / s.par) * s.scale, -1e7, 1e7);
+    };
+    dst[0] = int(std::floor(pixel(0)));
+    dst[1] = int(std::floor(pixel(3)));
+    dst[2] = int(std::ceil(pixel(2)));
+    dst[3] = int(std::ceil(pixel(1)));
+}
+extern "C" int ofx_prepare(Module *m, uint64_t id, const Sample *sample, const Value *values,
+                           Plan *plan) {
+    auto &f = m->instances.try_emplace(id, m->descriptor).first->second;
+    auto s = *sample;
+    const bool changedTime = f.sample.time != s.time;
+    configure(f, s, values);
+    Props in, out;
+    in.set(kOfxPropTime, s.time);
+    in.put(kOfxImageEffectPropRenderScale, {s.scale, s.scale});
+    in.set(kOfxPropChangeReason, changedTime ? kOfxChangeTime : kOfxChangeUserEdited);
+    vector<Param *> changes;
+    for (auto &p : f.controls.params) {
+        const auto &v = *values++;
+        p.set(kOfxPropType, kOfxTypeParameterInstance);
+        if (!p.count)
+            continue;
+        bool changed = false;
+        if (p.textual) {
+            string str = v.text ? v.text : p.text(kOfxParamPropDefault);
+            changed = str != p.value;
+            p.value = str;
+        } else
+            for (int j = 0; j < p.count; ++j) {
+                auto d = p.get(kOfxParamPropDefault, j);
+                double a = v.present ? v.numbers[j] : !d ? 0 : p.integral ? d->integer : d->real;
+                if (p.kind == "Choice" && v.present)
+                    a -= 1;
+                if ((p.kind == "Double2D" || p.kind == "Integer2D") && v.present) {
+                    a /= s.scale;
+                    if (p.has(kOfxParamPropDoubleType, kOfxParamDoubleTypeXYAbsolute))
+                        a = j == 1 ? s.height - a : a * s.par;
+                }
+                if (p.integral)
+                    a = std::clamp(std::round(a), -2147483648., 2147483647.);
+                changed |= p.values[j] != a;
+                p.values[j] = a;
+            }
+        if (changed)
+            changes.push_back(&p);
+    }
+    auto invoke = [&](const char *a, Props *args, Props *result) {
+        return call(m->plugin, a, &f, args, result);
+    };
+    if (!f.created) {
+        f.set(kOfxPropInstanceData, static_cast<void *>(nullptr));
+        int status = invoke(kOfxActionCreateInstance, nullptr, nullptr);
+        if (!success(status))
+            return status;
+        f.created = true;
+    } else if (!changes.empty()) {
+        int status = invoke(kOfxActionBeginInstanceChanged, &in, nullptr);
+        if (!success(status))
+            return status;
+        for (auto p : changes) {
+            in.set(kOfxPropType, kOfxTypeParameter);
+            in.set(kOfxPropName, p->name.c_str());
+            status = invoke(kOfxActionInstanceChanged, &in, nullptr);
+            if (!success(status))
+                break;
+        }
+        int end = invoke(kOfxActionEndInstanceChanged, &in, nullptr);
+        if (!success(status))
+            return status;
+        if (!success(end))
+            return end;
+    }
+    int status = invoke(kOfxImageEffectActionGetClipPreferences, nullptr, &out);
+    if (!success(status))
+        return status;
+    for (auto &c : f.clips) {
+        for (auto prefix : {"OfxImageClipPropComponents_", "OfxImageClipPropDepth_"}) {
+            auto key = string(prefix) + c.name;
+            auto val = out.get(key.c_str());
+            if (!val)
+                continue;
+            if (prefix[16] == 'C') {
+                if (!c.has(kOfxImageEffectPropSupportedComponents, val->text.c_str()))
+                    return kOfxStatErrUnsupported;
+                c.set(kOfxImageEffectPropComponents, val->text.c_str());
+            } else if (val->text != depths[f.depth])
+                return kOfxStatErrUnsupported;
+        }
+    }
+    if (!plan)
+        return kOfxStatOK;
+    out = {};
+    status = invoke(kOfxImageEffectActionGetRegionOfDefinition, &in, &out);
+    if (!success(status))
+        return status;
+    if (status == kOfxStatOK)
+        setRect(plan->rect, out, kOfxImageEffectPropRegionOfDefinition, s);
+    in.put(kOfxImageEffectPropRegionOfInterest, {0., 0., s.width * s.par, double(s.height)});
+    out = {};
+    status = invoke(kOfxImageEffectActionGetRegionsOfInterest, &in, &out);
+    if (!success(status))
+        return status;
+    if (status == kOfxStatOK)
+        setRect(plan->roi, out, "OfxImageClipPropRoI_Source", s);
+    out = {};
+    status = invoke(kOfxImageEffectActionGetFramesNeeded, &in, &out);
+    if (!success(status))
+        return status;
+    for (auto &c : f.clips) {
+        if (c.port == output || !c.number(kOfxImageClipPropConnected))
+            continue;
+        auto name = "OfxImageClipPropFrameRange_" + c.name;
+        for (int i = 0; out.get(name.c_str(), i + 1); i += 2) {
+            double lo = out.get(name.c_str(), i)->real, hi = out.get(name.c_str(), i + 1)->real;
+            if (!std::isfinite(lo) || !std::isfinite(hi) || hi < lo || hi - lo > 255 ||
+                std::abs(lo) > 1e12)
+                return kOfxStatErrValue;
+            for (double t = lo; t <= hi; t += 1.) {
+                if (c.port == 0 && t == s.time)
+                    continue;
+                if (plan->count >= 256)
+                    return kOfxStatErrMemory;
+                plan->ports[plan->count] = c.port;
+                plan->frames[plan->count++] = t;
+            }
+        }
+    }
+    return kOfxStatOK;
+}
+extern "C" int ofx_channels(Module *m, uint64_t id, unsigned port) {
+    for (auto &c : m->instances.at(id).clips)
+        if (c.port == port) {
+            auto t = c.text(kOfxImageEffectPropComponents);
+            return !std::strcmp(t, kOfxImageComponentAlpha) ? 1
+                   : !std::strcmp(t, kOfxImageComponentRGB) ? 3
+                                                            : 4;
+        }
+    return 0;
+}
+extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned n) {
+    auto &f = m->instances.at(id);
+    auto s = f.sample;
+    Props in, seq, identity;
+    const int height = int(std::round(s.height * s.scale));
+    in.set(kOfxPropTime, s.time);
+    in.set(kOfxImageEffectPropFieldToRender, kOfxImageFieldNone);
+    in.put(kOfxImageEffectPropRenderScale, {s.scale, s.scale});
+    in.set(kOfxImageEffectPropSequentialRenderStatus, 0);
+    in.set(kOfxImageEffectPropInteractiveRenderStatus, 0);
+    for (auto &clip : f.clips) {
+        clip.images.clear();
+        for (unsigned i = 0; i < n; ++i) {
+            auto &p = planes[i];
+            if (p.port != clip.port || p.w <= 0 || p.h <= 0)
+                continue;
+            auto &im = clip.images.emplace_back();
+            im.time = p.time;
+            im.set(kOfxPropType, kOfxTypeImage);
+            im.set(kOfxImagePropData, static_cast<void *>(p.data));
+            im.set(kOfxImagePropRowBytes, p.stride);
+            im.set(kOfxImagePropPixelAspectRatio, s.par);
+            im.set(kOfxImagePropField, kOfxImageFieldNone);
+            im.set(kOfxImagePropUniqueIdentifier,
+                   (std::to_string(id) + "-" + std::to_string(i) + "-" + std::to_string(p.time))
+                       .c_str());
+            im.put(kOfxImageEffectPropRenderScale, {s.scale, s.scale});
+            for (auto key : {kOfxImageEffectPropComponents, kOfxImageEffectPropPixelDepth,
+                             kOfxImageEffectPropPreMultiplication})
+                im.set(key, clip.text(key));
+            int y = height - p.y - p.h;
+            im.put(kOfxImagePropBounds, {p.x, y, p.x + p.w, y + p.h});
+            im.put(kOfxImagePropRegionOfDefinition, {p.x, y, p.x + p.w, y + p.h});
+            if (p.port == output)
+                in.put(kOfxImageEffectPropRenderWindow, {p.x, y, p.x + p.w, y + p.h});
+        }
+    }
+    seq = in;
+    seq.put(kOfxImageEffectPropFrameRange, {s.time, s.time});
+    seq.set(kOfxImageEffectPropFrameStep, 1.);
+    seq.set(kOfxPropIsInteractive, 0);
+    int status = call(m->plugin, kOfxImageEffectActionBeginSequenceRender, &f, &seq);
+    if (success(status)) {
+        status = call(m->plugin, kOfxImageEffectActionIsIdentity, &f, &in, &identity);
+        if (success(status) || status == kOfxStatFailed) {
+            // Even identity renders must be callable; the graph may request a new format.
+            status = call(m->plugin, kOfxImageEffectActionRender, &f, &in);
+        }
+        int end = call(m->plugin, kOfxImageEffectActionEndSequenceRender, &f, &seq);
+        if (status == kOfxStatOK && !success(end))
+            status = end;
+    }
+    for (auto &c : f.clips)
+        c.images.clear();
+    f.sample.cancel = nullptr;
+    return status;
+}

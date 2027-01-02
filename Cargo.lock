@@ -585,6 +585,7 @@ dependencies = [
  "bae-media",
  "bae-model",
  "bae-motion",
+ "bae-ofx-host",
  "bae-platform",
  "bae-plugin",
  "bae-render",
@@ -1077,6 +1078,31 @@ dependencies = [
  "rayon",
  "schemars",
  "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "bae-ofx-host"
+version = "0.2.19"
+dependencies = [
+ "bae-aex-host",
+ "bae-ipc",
+ "bae-model",
+ "serde",
+]
+
+[[package]]
+name = "bae-ofx-runner"
+version = "0.2.19"
+dependencies = [
+ "bae-aex-host",
+ "bae-ipc",
+ "bae-model",
+ "bae-ofx-host",
+ "cc",
+ "half",
+ "libloading",
  "serde_json",
  "tempfile",
 ]

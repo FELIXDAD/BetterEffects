@@ -213,6 +213,7 @@ fn find_ae_libraries() {
 fn info(module: &Module) -> EffectInfo {
     let d = &module.descriptor;
     EffectInfo {
+        native: None,
         version: Some(d.version),
         name: d.name.clone(),
         category: d.category.clone(),

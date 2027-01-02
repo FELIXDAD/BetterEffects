@@ -1418,6 +1418,10 @@ pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
 /// What an effect is, after its global and parameter setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInfo {
+    /// An external host can supply a native definition, including stable parameter names
+    /// and values that do not fit the legacy descriptor. Absent for AE modules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<Box<bae_model::EffectDef>>,
     /// Effect version at global setup. Older description caches omitted it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<crate::pipl::EffectVersion>,

@@ -1575,6 +1575,7 @@ mod tests {
                     return Ok(vec![Err(format!("{NOT_PROVIDED}A Suite v1"))]);
                 }
                 Ok(vec![Ok(EffectInfo {
+                    native: None,
                     version: None,
                     match_name: format!("Vendor {name}"),
                     name,
@@ -1654,6 +1655,7 @@ mod tests {
                 asked.fetch_add(1, Ordering::Relaxed);
                 let name = path.file_stem().unwrap().to_string_lossy().into_owned();
                 Ok(vec![Ok(EffectInfo {
+                    native: None,
                     version: None,
                     match_name: name.clone(),
                     name,
@@ -1750,6 +1752,7 @@ mod tests {
                             return Ok(Vec::new());
                         }
                         Ok(vec![Ok(EffectInfo {
+                            native: None,
                             version: None,
                             name: "Needed".into(),
                             category: "Test".into(),
@@ -1826,6 +1829,7 @@ mod tests {
                     ));
                 }
                 Ok(vec![Ok(EffectInfo {
+                    native: None,
                     version: None,
                     match_name: format!("Vendor {name}"),
                     name,
@@ -2200,6 +2204,7 @@ mod tests {
 
     fn described(match_name: &str) -> EffectInfo {
         EffectInfo {
+            native: None,
             version: None,
             name: match_name.into(),
             category: "Test".into(),
@@ -2305,6 +2310,7 @@ mod tests {
                 Box::new(move |_, _| {
                     counted.fetch_add(1, Ordering::SeqCst);
                     Ok(vec![Ok(EffectInfo {
+                        native: None,
                         version: None,
                         name: "Told".into(),
                         category: "Test".into(),
@@ -2426,6 +2432,7 @@ mod tests {
                     crash()
                 } else {
                     Ok(vec![Ok(EffectInfo {
+                        native: None,
                         version: None,
                         name: "Fuse".into(),
                         category: "Test".into(),
