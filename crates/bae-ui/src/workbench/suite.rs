@@ -48,8 +48,9 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             "Not implemented yet. Export FCP XML or OTIO.",
             "还没做。请从达芬奇导出 FCP XML 或 OTIO。",
         ),
-        ("Cut page", "剪切"),
-        ("Edit page", "编辑"),
+        ("Photo page", "照片"),
+        ("Cut page", "快编"),
+        ("Edit page", "剪辑"),
         ("Color page", "调色"),
         ("Deliver", "交付"),
         ("Media page", "媒体"),
@@ -59,7 +60,11 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
         ("Modeling", "建模"),
         ("Sculpting", "雕刻"),
         ("UV Editing", "UV 编辑"),
-        ("Shading", "着色"),
+        ("Shading", "着色方式"),
+        ("Texture Paint", "纹理绘制"),
+        ("Geometry Nodes", "几何节点"),
+        ("Scripting", "脚本"),
+        ("Compositing workspace", "合成处理"),
         ("Animation", "动画"),
         ("Rendering", "渲染"),
         ("Compositing", "合成"),
@@ -469,19 +474,24 @@ impl Workbench {
                 .max_rect(rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        let pages = if self.active == "blender" {
-            [
+        let pages: &[(&str, &str)] = if self.active == "blender" {
+            &[
                 ("Layout", "blender"),
                 ("Modeling", ""),
                 ("Sculpting", ""),
                 ("UV Editing", ""),
+                ("Texture Paint", ""),
                 ("Shading", ""),
                 ("Animation", ""),
                 ("Rendering", ""),
+                ("Compositing workspace", ""),
+                ("Geometry Nodes", ""),
+                ("Scripting", ""),
             ]
         } else {
-            [
+            &[
                 ("Media page", ""),
+                ("Photo page", ""),
                 ("Cut page", ""),
                 ("Edit page", "leonardo"),
                 ("Fusion", ""),
@@ -490,9 +500,12 @@ impl Workbench {
                 ("Deliver", "leonardo_deliver"),
             ]
         };
-        let w = (rect.width() / 7. - bar.spacing().item_spacing.x).min(118.);
-        bar.add_space((rect.width() - 7. * (w + bar.spacing().item_spacing.x)) * 0.5);
-        for (title, id) in pages {
+        let count = pages.len() as f32;
+        let spacing = bar.spacing().item_spacing.x;
+        let w = (rect.width() / count - spacing).clamp(1., 118.);
+        bar.set_clip_rect(bar.clip_rect().intersect(rect));
+        bar.add_space(((rect.width() - count * (w + spacing)) * 0.5).max(0.));
+        for &(title, id) in pages {
             if bar
                 .add_sized(
                     [w, rect.height() - 6.],

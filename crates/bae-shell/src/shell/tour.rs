@@ -80,6 +80,14 @@ pub(super) fn scene(doc: &mut Document, workspace: &mut Workspace) {
         "effect.apply",
         json!({"layers":[clip["clips"][0]],"match_name":"ADBE Lumetri"}),
     );
+    if let Some(target) = std::env::var_os("BETTER_SAMPLE") {
+        let path = std::path::Path::new(&target);
+        if !path.exists()
+            && let Err(error) = doc.save_a_copy(path)
+        {
+            eprintln!("Sample project: {error:#}");
+        }
+    }
     for (key, path) in [
         ("motion", c),
         ("draw", &drawing["path"]),
