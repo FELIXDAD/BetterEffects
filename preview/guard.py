@@ -39,7 +39,8 @@ if os.name=='nt':
     K.ResumeThread.restype=W.DWORD
     ROOT=Path(r'D:\AITEMP\bae-heavy-019')
     GIB=1024**3
-    MAX_GPU=6_000_000_000
+    MAX_ADDED=6_000_000_000
+    MAX_BOARD=20_000_000_000
     class Startup(C.Structure):
         _fields_=[('size',W.DWORD),('reserved',W.LPWSTR),('desktop',W.LPWSTR),('title',W.LPWSTR),
                   ('n',W.DWORD*8),('show',W.WORD),('r2',W.WORD),('r3',P),('i',P),('o',P),('e',P)]
@@ -195,7 +196,7 @@ if os.name=='nt':
                    "(Level=1 or Level=2 or Level=3 or EventID=4101)]]")
             self.sub=H(ok(EV.EvtSubscribe(None,self.event,'System',query,None,None,None,1)))
 
-        def used(self):
+        def sample(self):
             code=K.WaitForSingleObject(self.event,0)
             if code==0:
                 item=H()
@@ -209,7 +210,11 @@ if os.name=='nt':
                 raise RuntimeError('Driver event monitor failed')
             data=(C.c_ulonglong*3)()
             self.check(self.nv.nvmlDeviceGetMemoryInfo(self.card,C.byref(data)))
-            return data[2]
+            rates=(C.c_uint*2)()
+            self.check(self.nv.nvmlDeviceGetUtilizationRates(self.card,C.byref(rates)))
+            if not (0<=data[2]<=data[0] and data[0] and max(rates)<=100):
+                raise RuntimeError('Invalid GPU sample')
+            return data[2],data[0],rates[0],rates[1]
 
         def close(self):
             EV.EvtClose(self.sub)
@@ -237,7 +242,7 @@ if os.name=='nt':
         out.mkdir()
         record=out/('guard-'+uuid.uuid4().hex[:8])
         record.mkdir()
-        state={'started':instant.isoformat(),'gpu_cap_bytes':MAX_GPU,'low_commit_bytes':30*GIB,
+        state={'started':instant.isoformat(),'gpu_added_limit':MAX_ADDED,'board_limit':MAX_BOARD,'low_commit_bytes':30*GIB,
                'gpu_peak':0,'available_min':2**64-1,'outcome':'incomplete'}
         before=snapshot()
         state['before']=before
@@ -264,11 +269,17 @@ if os.name=='nt':
                 state['available_min']=min(left,state['available_min'])
                 if left<(33 if preflight else 30)*GIB:
                     raise RuntimeError('Available commit below limit')
-                used=driver.used()
+                used,total,gpu_busy,memory_busy=driver.sample()
+                if 'gpu_cap_bytes' not in state:
+                    state.update(gpu_start=used,gpu_total=total,gpu_start_used_pct=100*used/total,
+                                 gpu_start_busy_pct=gpu_busy,gpu_start_memory_busy_pct=memory_busy,
+                                 gpu_cap_bytes=min(MAX_BOARD,used+MAX_ADDED))
+                    print('Adapter baseline (bytes, GPU %, memory %, cap):',
+                          used,gpu_busy,memory_busy,state['gpu_cap_bytes'],flush=True)
                 state['gpu_peak']=max(used,state['gpu_peak'])
                 with (record/'adapter.tsv').open('a', encoding='ascii') as usage:
-                    print(clock(), used, left, sep='\t', file=usage)
-                if used>MAX_GPU:
+                    print(clock(), used, left, gpu_busy, memory_busy, sep='\t', file=usage)
+                if used>state['gpu_cap_bytes']:
                     raise RuntimeError('Dedicated memory above limit')
                 apps(job if assigned else None)
                 if desktop:
