@@ -2030,3 +2030,32 @@ fn repack_embedded_child_uses_the_outer_archive_without_borrowing_a_namesake() {
         );
     }
 }
+
+#[test]
+fn find_files_fills_only_an_unambiguous_gap_without_editing_the_sequence() {
+    let (fx, _) = Fixture::new();
+    let frame = "shot_0002.png";
+    let original = fx.root.join("renders/seq").join(frame);
+    let search = fx.root.join("recovered");
+    fs::create_dir(&search).unwrap();
+    fs::rename(&original, search.join(frame)).unwrap();
+    let mut options = PackOptions {
+        roots: vec![p("/comps/main")],
+        include_unused: false,
+        search_dirs: vec![search],
+        ..Default::default()
+    };
+    let output = fx.root.join("fixed.baez");
+    pack(&fx.source(), &output, &options, Default::default()).unwrap();
+    let package = PackageReader::open(output).unwrap();
+    assert_eq!(
+        package.read_entry("assets/shot/shot_0002.png").unwrap(),
+        bytes(11, 2001)
+    );
+    assert!(!original.exists());
+    let other = fx.root.join("different");
+    write(&other.join(frame), b"different");
+    options.search_dirs.push(other);
+    let report = scan(&fx.source(), &options).unwrap();
+    assert_eq!(report.stats.missing, 1);
+}
