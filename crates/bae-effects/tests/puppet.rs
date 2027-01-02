@@ -122,13 +122,109 @@ fn the_layer_alpha_is_traced_in_the_background() {
         bae_effects::effects::puppet::take_trace(&effect).is_none(),
         "taken once"
     );
+}
 
-    // A reset can happen before a frame renders with the traced value.
-    // The effect path and layer size stay the same, but the input changes.
+#[test]
+fn a_rejected_mesh_store_does_not_read_back_each_frame() {
+    use bae_effects::effects::puppet::{refresh_traces, take_trace_in};
+    use bae_model::{AuthorId, CommandError, CommandRegistry, ModelError, Stage, Value};
+    use serde_json::json;
+
+    let Some(ctx) = bae_gpu::testing::shared_context() else {
+        return;
+    };
+    let mut renderer = Renderer::new(ctx.clone());
+    bae_effects::register(
+        &mut bae_model::EffectRegistry::new(),
+        renderer.effects_mut(),
+    );
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    let mut app = app.build();
+    let mut commands = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut commands);
+    bae_motion::effect::register_effect_commands(
+        &mut commands,
+        app.registry::<bae_model::EffectDef>(),
+    );
+    let author = AuthorId::new("user:test").unwrap();
+    let mut stage = Stage::new();
+    let run = |stage: &mut Stage, id: &str, params| {
+        commands.execute(stage, &author, id, params).unwrap().output
+    };
+    let c = run(&mut stage, "comp.create", json!({"width":64,"height":32}))["path"].clone();
+    let l = run(&mut stage, "layer.create", json!({"comp":c,"kind":"solid"}))["path"].clone();
+    let pin_data = run(
+        &mut stage,
+        "puppet.add_pin",
+        json!({"layer":l,"at":[16.,16.]}),
+    );
+    let effect = path(pin_data["effect"].as_str().unwrap());
+    let lock = |stage: &mut Stage, on| {
+        run(
+            stage,
+            "attr.set",
+            json!({"path":l,"attr":"locked","value":Value::Bool(on)}),
+        );
+    };
+    lock(&mut stage, true);
+    let mut comp = RenderComp::new(path(c.as_str().unwrap()), 64, 32);
+    let mut layer = RenderLayer::new(
+        path(l.as_str().unwrap()),
+        LayerContent::Solid {
+            color: [1., 0., 0., 1.],
+            width: 32,
+            height: 32,
+        },
+    );
+    layer.effects.push(RenderEffect {
+        path: effect.clone(),
+        enabled: true,
+        effect: MATCH_NAME.into(),
+        params: vec![(PINS_PARAM, pack(&[pin([16., 16.], [20., 16.])]))],
+    });
+    comp.layers.push(layer);
+    let draw = |renderer: &mut Renderer, stage: &Stage, comp: &RenderComp| {
+        refresh_traces(stage);
+        let frame = renderer
+            .render_frame(comp, &RenderRequest::default())
+            .unwrap();
+        renderer
+            .read_rgba8(&frame, OutputAlpha::Premultiplied)
+            .unwrap()
+    };
+    let wait = |stage: &Stage, path: &PrimPath| {
+        (0..100)
+            .find_map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                take_trace_in(path, stage)
+            })
+            .expect("fresh trace")
+    };
+    draw(&mut renderer, &stage, &comp);
+    let first = wait(&stage, &effect);
+    let mut params = json!({"effect":effect,"outlines":first});
+    params[bae_model::BY_ITSELF] = true.into();
+    assert!(matches!(
+        commands.execute(&mut stage, &author, "puppet.set_mesh", params),
+        Err(CommandError::Model(ModelError::LayerLocked { .. }))
+    ));
+    for _ in 0..3 {
+        draw(&mut renderer, &stage, &comp);
+        std::thread::sleep(std::time::Duration::from_millis(70));
+        assert!(take_trace_in(&effect, &stage).is_none());
+        ctx.device()
+            .poll(bae_gpu::wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        assert!(take_trace_in(&effect, &stage).is_none());
+    }
+    // A reset may precede the next render. The path and bounds stay the same.
+    lock(&mut stage, false);
+    run(&mut stage, "effect.reset", json!({"effects":[effect]}));
     comp.layers[0].effects.insert(
         0,
         RenderEffect {
-            path: path("/comps/trace/layers/solid/effects/Wipe"),
+            path: effect.parent().unwrap().child("Wipe").unwrap(),
             enabled: true,
             effect: "ADBE Linear Wipe".into(),
             params: vec![
@@ -137,24 +233,29 @@ fn the_layer_alpha_is_traced_in_the_background() {
             ],
         },
     );
-    let second = renderer
-        .render_frame(&comp, &RenderRequest::default())
-        .unwrap();
-    let input = renderer
-        .read_rgba8(&second, OutputAlpha::Premultiplied)
-        .unwrap();
-    let renewed = (0..100).find_map(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        bae_effects::effects::puppet::take_trace(&effect)
-    });
-    let trace =
-        bae_effects::effects::puppet::Mask::from_value(&renewed.expect("fresh trace")).unwrap();
+    let input = draw(&mut renderer, &stage, &comp);
+    let trace = bae_effects::effects::puppet::Mask::from_value(&wait(&stage, &effect)).unwrap();
     assert!(trace.on.contains(&false) && trace.on.contains(&true));
     // The pin translated the solid by four pixels after the wipe.
     for x in [4usize, 27] {
         let visible = input.data[4 * (16 * 64 + x + 4) + 3] > 8;
         assert_eq!(trace.at(DVec2::new(x as f64 + 0.5, 16.5)), visible);
     }
+    stage.undo(&author).unwrap();
+    comp.layers[0].effects.remove(0);
+    draw(&mut renderer, &stage, &comp);
+    assert_eq!(wait(&stage, &effect), first);
+    comp.layers[0].content = LayerContent::Solid {
+        color: [1., 0., 0., 1.],
+        width: 48,
+        height: 32,
+    };
+    draw(&mut renderer, &stage, &comp);
+    assert_ne!(wait(&stage, &effect), first);
+    let other = effect.parent().unwrap().child("Other").unwrap();
+    comp.layers[0].effects[0].path = other.clone();
+    draw(&mut renderer, &stage, &comp);
+    wait(&stage, &other);
 }
 
 /// What meshes of After Effects cost a frame on the processor: five characters' worth of layers
