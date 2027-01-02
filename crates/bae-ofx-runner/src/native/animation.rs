@@ -11,6 +11,7 @@ pub(super) struct Track {
     scale: f64,
     kind: ParamKind,
     curve: Option<Curve>,
+    held: Vec<ParamValue>,
     expression: Option<Vec<(f64, ParamValue)>>,
     pub(super) asked: Mutex<Vec<f64>>,
 }
@@ -39,12 +40,18 @@ impl Track {
             }
             Some(curve)
         });
+        let held = if curve.is_none() && q.expression.is_none() {
+            q.keys.iter().map(|k| k.value.clone()).collect()
+        } else {
+            vec![]
+        };
         Self {
             times: q.keys.iter().map(|k| k.time * rate).collect(),
             rate,
             scale: q.curve.as_ref().map_or(1., |c| c.s),
             kind,
             curve,
+            held,
             expression: q.expression.as_ref().map(|_| q.samples.clone()),
             asked: Mutex::default(),
         }
@@ -62,10 +69,15 @@ impl Track {
             }
             return None;
         }
-        let value = self
-            .curve
-            .as_ref()?
-            .sample(bae_model::Time::from_seconds(seconds));
+        let Some(curve) = &self.curve else {
+            // Discrete controls can have keys without a numeric interpolation curve.
+            let index = self
+                .times
+                .partition_point(|t| *t <= frame)
+                .saturating_sub(1);
+            return self.held.get(index).cloned();
+        };
+        let value = curve.sample(bae_model::Time::from_seconds(seconds));
         ParamValue::of(&self.kind, &value, self.scale)
     }
 }
@@ -96,4 +108,42 @@ unsafe extern "C" fn ofx_track_value(
         _ => return 0,
     }
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bae_aex_host::ipc::ParamKey;
+
+    #[test]
+    fn held_controls_and_subframe_expression_requests_use_layer_seconds() {
+        let kind = ParamKind::Checkbox {
+            default: false,
+            label: String::new(),
+        };
+        let mut keys = ParamKeys {
+            param: 0,
+            keys: [(0., false), (0.25, true)]
+                .map(|(time, value)| ParamKey {
+                    time,
+                    value: ParamValue::Bool(value),
+                    hold: true,
+                })
+                .to_vec(),
+            expression: None,
+            samples: vec![],
+            curve: None,
+        };
+        let track = Track::new(&keys, 24., kind.clone());
+        assert_eq!(track.at(-1.), Some(ParamValue::Bool(false)));
+        assert_eq!(track.at(5.75), Some(ParamValue::Bool(false)));
+        assert_eq!(track.at(6.), Some(ParamValue::Bool(true)));
+        keys.expression = Some("time > 0.1".into());
+        keys.samples.push((0.125, ParamValue::Bool(true)));
+        let track = Track::new(&keys, 24., kind);
+        assert_eq!(track.at(3.), Some(ParamValue::Bool(true)));
+        assert_eq!(track.at(1.5), None);
+        assert_eq!(track.at(1.5), None);
+        assert_eq!(*track.asked.lock().unwrap(), [0.0625]);
+    }
 }

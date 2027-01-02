@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <string>
 #include <initializer_list>
 #include <cstring>
 #include <thread>
@@ -103,6 +105,39 @@ static int entry(const char *action, const void *handle, P in, P out) {
     case 3:
         std::this_thread::sleep_for(std::chrono::seconds(30));
         return kOfxStatFailed;
+    case 5:
+    case 6: {
+        double before = 0, after = 0;
+        param->paramGetValue(level, &before);
+        if (task == 5) {
+            OfxParamHandle opaque;
+            OfxBytes path{};
+            param->paramGetHandle(set, "opaque", &opaque, nullptr);
+            param->paramGetValue(opaque, &path);
+            const std::string prefix(reinterpret_cast<const char *>(path.data), path.length);
+            std::ofstream(prefix + ".ready") << before;
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+            while (!std::ifstream(prefix + ".edited")) {
+                if (std::chrono::steady_clock::now() > deadline || image->abort(fx))
+                    return kOfxStatFailed;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        param->paramGetValue(level, &after);
+        if (before != after)
+            return kOfxStatErrValue;
+        OfxImageClipHandle outClip;
+        P frame = nullptr;
+        image->clipGetHandle(fx, "Output", &outClip, nullptr);
+        if (image->clipGetImage(outClip, 4., nullptr, &frame))
+            return kOfxStatErrBadHandle;
+        void *base = nullptr;
+        prop->propGetPointer(frame, kOfxImagePropData, 0, &base);
+        auto pixel = static_cast<unsigned short *>(base);
+        pixel[0] = static_cast<unsigned short>(after * 65535);
+        pixel[3] = 65535;
+        return image->clipReleaseImage(frame);
+    }
     }
     unsigned count = 0;
     int index = -1;

@@ -227,9 +227,58 @@ fn remaining_examples_and_negotiated_formats() {
 fn instance_changes_return_edits_and_enabled_state() {
     use bae_aex_host::ipc::{Dialog, DialogAction};
     use bae_model::Value;
+    use std::time::{Duration, Instant};
     let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join("Probe.ofx");
     let mut runner =
         Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let marker = temp.path().join("frame");
+    let draw = {
+        let path = path.clone();
+        let prefix = marker.to_str().unwrap().as_bytes().to_vec();
+        move |mode, value| {
+            let mut worker =
+                Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
+            worker.load(&path, 0).unwrap();
+            let mut frame = fixture();
+            frame.output = Rect::sized(1, 1);
+            let at = FrameTime {
+                time: 4,
+                step: 1,
+                scale: 24,
+            };
+            let values = [
+                ParamValue::Int(mode),
+                ParamValue::Float(value),
+                ParamValue::Arbitrary(prefix.clone()),
+                ParamValue::Layer(0),
+            ];
+            let input = vec![0; frame.input_len()];
+            let out = worker
+                .render(
+                    5,
+                    at,
+                    &values,
+                    frame,
+                    &input,
+                    &[],
+                    &Default::default(),
+                    &Default::default(),
+                )
+                .unwrap();
+            out[..4].to_vec()
+        }
+    };
+    let in_flight = std::thread::spawn({
+        let draw = draw.clone();
+        move || draw(5, 0.25)
+    });
+    let start = Instant::now();
+    while !marker.with_extension("ready").exists() {
+        assert!(start.elapsed() < Duration::from_secs(8));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut next = None;
     let mut controls = Default::default();
     for mode in [4, 0] {
         let dialog = Dialog {
@@ -266,6 +315,10 @@ fn instance_changes_return_edits_and_enabled_state() {
         assert_eq!(result.controls[&2].disabled, mode == 4);
         if mode == 4 {
             assert_eq!(result.controls[&2].name, "Automatic");
+            if let Value::Float(value) = &result.values[0].1 {
+                next = Some(*value);
+            }
+            std::fs::write(marker.with_extension("edited"), b"done").unwrap();
             assert_eq!(
                 result.values,
                 [
@@ -278,6 +331,8 @@ fn instance_changes_return_edits_and_enabled_state() {
         }
         controls = result.controls;
     }
+    assert_eq!(in_flight.join().unwrap(), [255, 64, 0, 0]);
+    assert_eq!(draw(6, next.unwrap()), [255, 191, 0, 0]);
 }
 
 #[test]

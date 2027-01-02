@@ -109,7 +109,7 @@ unsafe extern "C" {
     ) -> i32;
     fn ofx_output_alpha(module: Handle, id: u64) -> i32;
     fn ofx_channels(module: Handle, id: u64, port: u32, depth: *mut i32) -> i32;
-    fn ofx_render(module: Handle, id: u64, planes: *const Plane, n: u32) -> i32;
+    fn ofx_render(module: Handle, id: u64, planes: *const Plane, n: u32, cancel: *const u8) -> i32;
 }
 
 #[unsafe(no_mangle)]
@@ -459,9 +459,17 @@ impl Module {
         let channels = unsafe { ofx_channels(self.handle, id, port, &mut depth) };
         (depth, channels as usize)
     }
-    pub fn render(&mut self, id: u64, planes: &[Plane]) -> Result<(), String> {
-        // SAFETY: all planes and their pixel storage are live until the synchronous render ends.
-        check(unsafe { ofx_render(self.handle, id, planes.as_ptr(), planes.len() as u32) })
+    pub fn render(&mut self, id: u64, planes: &[Plane], sample: &Sample) -> Result<(), String> {
+        // SAFETY: the planes, pixel storage and optional flag live through this call.
+        check(unsafe {
+            ofx_render(
+                self.handle,
+                id,
+                planes.as_ptr(),
+                planes.len() as u32,
+                sample.cancel,
+            )
+        })
     }
 }
 fn check(status: i32) -> Result<(), String> {

@@ -287,12 +287,20 @@ static void setRect(int *dst, const Props &p, const char *key, Sample s) {
     dst[2] = int(std::ceil(pixel(2)));
     dst[3] = int(std::ceil(pixel(1)));
 }
+// The mapping belongs to one synchronous request. A later Unmap or Forget may
+// run after an error in any action, so never leave its flag in the instance.
+struct ResetCancel {
+    Fx &fx;
+    ~ResetCancel() { fx.sample.cancel = nullptr; }
+};
+
 extern "C" int ofx_prepare(Module *m, uint64_t id, const Sample *sample, const Value *values,
                            Plan *plan) {
     auto &f = m->instances.try_emplace(id, m->descriptor).first->second;
     auto s = *sample;
     const bool changedTime = !s.edited && f.sample.time != s.time;
     configure(f, s, values);
+    ResetCancel reset{f};
     Props in, out;
     in.set(kOfxPropTime, s.time);
     in.put(kOfxImageEffectPropRenderScale, {s.scale, s.scale});
@@ -509,8 +517,11 @@ static bool copyIdentity(Fx &f, const Plane *planes, unsigned n, const Props &id
     }
     return false;
 }
-extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned n) {
+extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned n,
+                          const unsigned char *cancel) {
     auto &f = m->instances.at(id);
+    f.sample.cancel = cancel;
+    ResetCancel reset{f};
     auto s = f.sample;
     Props in, seq, identity;
     const int height = int(std::round(s.height * s.scale));
@@ -566,7 +577,6 @@ extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned 
     }
     for (auto &c : f.clips)
         c.images.clear();
-    f.sample.cancel = nullptr;
     return status;
 }
 

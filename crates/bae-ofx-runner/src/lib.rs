@@ -137,7 +137,7 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
         [r.width(), r.height()],
     )?);
     let planes: Vec<_> = frames.iter().map(|f| f.plane).collect();
-    let status = module.render(id, &planes);
+    let status = module.render(id, &planes, &s);
     if flag.is_some_and(|f| f.load(Ordering::Relaxed) != 0) {
         return Ok(Reply::Cancelled);
     }
