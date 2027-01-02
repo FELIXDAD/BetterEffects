@@ -120,6 +120,9 @@ impl Process {
         cancel: &impl Fn() -> bool,
         receive: &mut impl FnMut(Image),
     ) -> io::Result<()> {
+        let mut ipc = Some(crate::view_timing::span(
+            crate::view_timing::Phase::CyclesIpc,
+        ));
         self.serial = self.serial.wrapping_add(1).max(1);
         let packet = scene.packet(self.last.as_deref(), self.serial, s, self.capabilities);
         if packet.len() > (512 << 20) + 4 {
@@ -182,6 +185,7 @@ impl Process {
                 )
             };
             self.command(ACK)?;
+            drop(ipc.take());
             receive(Image {
                 size: [s.width, s.height],
                 samples,

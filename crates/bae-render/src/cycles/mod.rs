@@ -160,12 +160,43 @@ pub struct PreviewFrame {
 #[derive(Default)]
 struct Mailbox {
     generation: u64,
+    stream: u64,
     reply: Option<Result<PreviewFrame, String>>,
+}
+
+impl Mailbox {
+    // The generation selects the newest queued request. A stream groups
+    // consecutive interactive updates at one playhead and project revision.
+    // Once rendering starts it can finish while the pointer keeps moving.
+    fn advance(&mut self, continuing: bool) -> (u64, u64) {
+        self.generation = self.generation.wrapping_add(1);
+        if continuing && let Some(Ok(frame)) = self.reply.as_mut() {
+            frame.done = false;
+        } else {
+            self.reply = None;
+        }
+        if !continuing {
+            self.stream = self.stream.wrapping_add(1);
+        }
+        (self.generation, self.stream)
+    }
+
+    fn publish(&mut self, generation: u64, stream: u64, mut reply: Result<PreviewFrame, String>) {
+        if self.stream != stream {
+            return;
+        }
+        if self.generation != generation {
+            let Ok(frame) = &mut reply else { return };
+            frame.done = false;
+        }
+        self.reply = Some(reply);
+    }
 }
 
 struct ViewportJob {
     mailbox: Arc<Mutex<Mailbox>>,
     generation: u64,
+    stream: u64,
     scene: Arc<Scene>,
     settings: Settings,
 }
@@ -175,19 +206,21 @@ impl ViewportJob {
     }
     fn run(&self, client: &mut Client, device: &str) {
         let publish = |reply| {
-            let mut m = self.mailbox.lock();
-            if m.generation == self.generation {
-                m.reply = Some(reply);
-            }
+            self.mailbox
+                .lock()
+                .publish(self.generation, self.stream, reply);
         };
         let result = client.render(
             device,
             &self.scene,
             self.settings,
-            || self.stale(),
+            || self.mailbox.lock().stream != self.stream,
             |f| {
+                let convert = crate::view_timing::span(crate::view_timing::Phase::CyclesConvert);
+                let rgba = f.display();
+                drop(convert);
                 publish(Ok(PreviewFrame {
-                    rgba: f.display(),
+                    rgba,
                     size: f.size.map(|v| v as usize),
                     samples: f.samples,
                     done: f.done,
@@ -205,44 +238,49 @@ impl ViewportJob {
 #[derive(Default)]
 pub struct Preview {
     mailbox: Arc<Mutex<Mailbox>>,
-    last: Option<(u64, Settings, &'static str)>,
+    last: Option<(u64, Settings, &'static str, u64)>,
 }
 
 impl Preview {
     pub fn spawn() -> std::io::Result<Self> {
         Ok(Self::default())
     }
+    /// Returns true when the viewport needs to start a new display stream.
+    /// During a gesture retain the previous texture until a replacement is ready.
     pub fn request(&mut self, scene: Arc<Scene>, dragging: bool) -> bool {
         let settings = Settings::preview(&scene, dragging);
-        let key = (scene.key, settings, device(&scene));
+        let key = (scene.key, settings, device(&scene), scene.viewport_scope);
         if self.last == Some(key) {
             return false;
         }
+        let continuing = dragging
+            && self.last.is_some_and(|(_, prev, device, scope)| {
+                prev == settings && device == key.2 && scope == key.3
+            });
         self.last = Some(key);
-        let generation = {
-            let mut m = self.mailbox.lock();
-            m.generation = m.generation.wrapping_add(1);
-            m.reply = None;
-            m.generation
-        };
+        let (generation, stream) = self.mailbox.lock().advance(continuing);
         if let Err(e) = cache::viewport(ViewportJob {
             mailbox: self.mailbox.clone(),
             generation,
+            stream,
             scene,
             settings,
         }) {
             self.mailbox.lock().reply = Some(Err(e.to_string()));
         }
-        true
+        !continuing
     }
     pub fn take(&self) -> Option<Result<PreviewFrame, String>> {
-        self.mailbox.lock().reply.take()
+        let reply = self.mailbox.lock().reply.take();
+        if let Some(Ok(_)) = reply {
+            crate::view_timing::count(crate::view_timing::Phase::CyclesShown, 1);
+        }
+        reply
     }
 }
 impl Drop for Preview {
     fn drop(&mut self) {
-        let mut m = self.mailbox.lock();
-        m.generation = m.generation.wrapping_add(1);
+        self.mailbox.lock().advance(false);
     }
 }
 

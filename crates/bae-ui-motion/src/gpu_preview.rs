@@ -271,6 +271,7 @@ impl RenderEngine {
         shown: Option<u64>,
         prepared: Option<PlaybackGraph>,
     ) -> Result<(OutputTarget, Option<bae_render::GpuImage>, bool), bae_render::RenderError> {
+        let _render_time = bae_render::view_timing::span(bae_render::view_timing::Phase::Render);
         let started = std::time::Instant::now();
         // Display colour management (View ▸ Use Display Color Management,
         // Simulate Output): the viewers' current transform, into the

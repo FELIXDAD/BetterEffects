@@ -74,6 +74,7 @@ pub struct Scene {
     pub(crate) frame: i64,
     pub(crate) samples: u32,
     pub(crate) key: u64,
+    pub(super) viewport_scope: u64,
     layout: u64,
     camera: Fields,
     external: Option<(PathBuf, Fields)>,
@@ -284,6 +285,7 @@ impl Scene {
         assets: &AssetFiles,
         wait: bool,
     ) -> Option<Arc<Self>> {
+        let _time = crate::view_timing::span(crate::view_timing::Phase::CyclesScene);
         let root = stage.prim(&comp.path)?;
         let mut sky = color(root.value("cycles:world"), [0.19, 0.21, 0.25]);
         let mut transparent = root
@@ -301,6 +303,7 @@ impl Scene {
             frame: comp.frame_rate.time_to_frame(comp.time),
             samples,
             key: 0,
+            viewport_scope: hash((&comp.path, comp.time, stage.revision())),
             layout: 0,
             camera: Fields::default(),
             external: None,

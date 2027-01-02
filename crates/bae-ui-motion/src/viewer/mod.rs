@@ -1992,6 +1992,7 @@ impl Panel for CompositionViewer {
         if edits.is_empty() {
             self.followers.clear();
         }
+        let eval_time = bae_render::view_timing::span(bae_render::view_timing::Phase::Evaluate);
         let live = session.lock().live_overrides(cx.stage);
         let with_edits = follow::merged(&live, &edits);
         let mut follow = self.followers.follow();
@@ -2061,6 +2062,7 @@ impl Panel for CompositionViewer {
         {
             self.last_comp = Some(comp.clone());
         }
+        drop(eval_time);
         let isolated = blend_controls && crate::blend::isolate(ui.ctx(), cx, &mut comp);
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));

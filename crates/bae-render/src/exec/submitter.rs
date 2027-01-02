@@ -200,6 +200,7 @@ fn run(gpu: &GpuContext, parts: &Mutex<mpsc::Receiver<Part>>, shared: &Shared) {
         });
         FINISHED.fetch_add(passes, Ordering::Relaxed);
         let finished = catch(&mut || {
+            let _finish = crate::view_timing::span(crate::view_timing::Phase::Finish);
             commands = encoder.take().map(wgpu::CommandEncoder::finish);
             Ok(())
         });
@@ -218,6 +219,7 @@ fn run(gpu: &GpuContext, parts: &Mutex<mpsc::Receiver<Part>>, shared: &Shared) {
                 } else {
                     Ok(())
                 };
+                let _submit = crate::view_timing::span(crate::view_timing::Phase::Submit);
                 std::mem::take(&mut writes).put(gpu.queue());
                 gpu.queue().submit(commands.take());
                 if part.paced {

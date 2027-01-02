@@ -4181,6 +4181,8 @@ impl Shell {
         let resources = self.app.resources();
         let mut invocations = Vec::new();
         let opening = self.reading.as_ref().map(|job| job.path.as_path());
+        use bae_render::view_timing::{Phase, span};
+        let ui_time = span(Phase::Ui);
         let output = view.egui_ctx.run_ui(input, |ui| {
             invocations = workspace.ui(ui, status, document, resources);
             #[cfg(feature = "preview-tour")]
@@ -4214,6 +4216,7 @@ impl Shell {
                 project_read::progress(ui.ctx(), path);
             }
         });
+        drop(ui_time);
         #[cfg(feature = "preview-tour")]
         if tour::active() {
             tour::inspect(
@@ -4410,6 +4413,7 @@ impl Shell {
         let waited = before.elapsed();
         match frame {
             Ok(Some(frame)) => {
+                let window_time = span(Phase::Window);
                 view.renderer.render(
                     &view.gpu,
                     &view.egui_ctx,
@@ -4420,7 +4424,10 @@ impl Shell {
                 );
                 view.window.pre_present_notify();
                 let suboptimal = frame.is_suboptimal();
+                drop(window_time);
+                let present_time = span(Phase::Present);
                 frame.present();
+                drop(present_time);
                 self.frame_shown = true;
                 if let Some(craft) = craft {
                     craft.frame_presented(Instant::now());
@@ -4526,6 +4533,7 @@ impl Shell {
         if presented {
             self.last_present = Some(Instant::now());
             let took = frame_start.elapsed();
+            bae_render::view_timing::presented(took, waited);
             self.drawing = took.saturating_sub(waited);
             if let Some((_, busy)) = self.to_show {
                 self.document.took_to_show(

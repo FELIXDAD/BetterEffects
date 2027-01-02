@@ -79,6 +79,7 @@ pub mod source;
 mod source_sound;
 pub mod testing;
 pub mod three_d;
+pub mod view_timing;
 
 pub use anim::{AnimEvaluator, LayerSwitchUse, ProxyUse, SwitchUse};
 pub use assets::{AssetFiles, FileStamps};

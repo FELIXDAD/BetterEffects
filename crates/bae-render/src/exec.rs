@@ -369,6 +369,8 @@ pub(crate) fn execute(
     output: Option<crate::renderer::DisplayOutput>,
     probe: Option<(usize, &crate::probe::Pipeline)>,
 ) -> Result<Executed, RenderError> {
+    use crate::view_timing::{self, Phase, span};
+    let _execute = span(Phase::Execute);
     let timed = timing.cpu;
     let mut gpu_timer = timing.gpu;
     let paced = timing.paced;
@@ -991,7 +993,8 @@ pub(crate) fn execute(
                     })
                     .collect();
                 let pipelines = ctx.pipelines.mesh();
-                ctx.draw_calls += mesh::encode(
+                let mesh_time = span(Phase::Mesh);
+                let draws = mesh::encode(
                     &mut pipelines.lock(),
                     device,
                     gpu.queue(),
@@ -1004,6 +1007,9 @@ pub(crate) fn execute(
                     &target,
                     depth_out.as_ref(),
                 );
+                drop(mesh_time);
+                view_timing::count(Phase::Draws, draws);
+                ctx.draw_calls += draws;
                 // Made ready to be read right away. Left to the pass that reads it, that
                 // pass now and then found nothing in a tile of it on an NVIDIA card
                 // (D3D12, single samples), and the plane behind covered the model there.
@@ -1399,12 +1405,17 @@ pub(crate) fn execute(
     ctx.flush_writes();
     if in_parts {
         submitter.send(gpu, encoder, recorded, paced);
+        let _wait = span(Phase::Wait);
         submitter.wait()?;
     } else {
         // Parts of a frame that failed.
         submitter.wait()?;
         gpu.flush_writes();
-        gpu.queue().submit([encoder.finish()]);
+        let finish = span(Phase::Finish);
+        let commands = encoder.finish();
+        drop(finish);
+        let _submit = span(Phase::Submit);
+        gpu.queue().submit([commands]);
     }
     ctx.pipelines.forget_views(&mut once);
     ctx.pipelines.end_frame();

@@ -106,3 +106,38 @@ fn transparent_preview_uses_straight_alpha() {
     };
     assert_eq!(frame.display(), [0, 0, 0, 0, 137, 0, 0, 128]);
 }
+
+#[test]
+fn interactive_mailbox_presents_finished_frames_and_cancels_only_queued_motion() {
+    let mut m = Mailbox::default();
+    let frame = || {
+        Ok(PreviewFrame {
+            size: [1, 1],
+            rgba: vec![1, 2, 3, 255],
+            samples: 1,
+            done: true,
+            device: "test".into(),
+        })
+    };
+    let (a, stream) = m.advance(false);
+    m.publish(a, stream, frame());
+    // Request B arrived between completion of A and polling the view.
+    let (b, next) = m.advance(true);
+    assert_eq!(stream, next);
+    assert!(!m.reply.take().unwrap().unwrap().done);
+    // B was running when C came in. C has not started yet and will be coalesced.
+    let (c, _) = m.advance(true);
+    m.publish(b, stream, frame());
+    assert!(!m.reply.take().unwrap().unwrap().done);
+    let (d, _) = m.advance(true);
+    assert_ne!(m.generation, c);
+    m.publish(d, stream, frame());
+    assert!(m.reply.take().unwrap().unwrap().done);
+    // A seek, an undo or a final-quality request must cut off that stream.
+    let (e, final_stream) = m.advance(false);
+    assert_ne!(stream, final_stream);
+    m.publish(d, stream, frame());
+    assert!(m.reply.is_none());
+    m.publish(e, final_stream, frame());
+    assert!(m.reply.unwrap().unwrap().done);
+}
