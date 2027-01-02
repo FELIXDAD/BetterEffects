@@ -1654,18 +1654,29 @@ pub fn pack(
         });
     }
     source.check()?;
-    source.report(assets.len(), assets.len(), "");
     let pending = staging.path()?.join("verify.baez");
+    let progress = source.progress;
+    let at = std::sync::atomic::AtomicUsize::new(0);
+    let advance = |_: u64, _: u64, name: &str| {
+        let i = at.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(report) = progress
+            && assets.get(i).is_some_and(|a| a.name == name)
+        {
+            report(i, assets.len(), name);
+            at.store(i + 1, std::sync::atomic::Ordering::Relaxed);
+        }
+    };
     let start = std::time::Instant::now();
     project.write_package(
         &pending,
         &assets,
         bae_model::WriteJob {
-            progress: None,
+            progress: progress.map(|_| &advance as bae_model::project::CopyProgress<'_>),
             cancel: source.cancel,
         },
     )?;
     let copied = start.elapsed();
+    source.report(assets.len(), assets.len(), "");
     let elapsed = plan.verify(source, &pending, &assets, None)?;
     source.check()?;
     if write.overwrite {

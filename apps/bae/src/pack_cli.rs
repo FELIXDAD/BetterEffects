@@ -51,7 +51,7 @@ impl bae_package::EffectFiles for PlugInFiles {
         &self,
         name: &str,
         data: &[u8],
-        place: &mut dyn FnMut(&str, bool, Option<&str>) -> Option<String>,
+        place: &mut bae_package::PlaceFile<'_>,
     ) -> Result<Option<Vec<u8>>, String> {
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".aep") {

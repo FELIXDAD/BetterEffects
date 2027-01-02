@@ -5,6 +5,9 @@ use std::sync::{Arc, RwLock};
 
 use bae_model::{PrimPath, PrimType, Stage, Value};
 
+/// File name, whether required and optional sequence pattern to package path.
+pub type PlaceFile<'a> = dyn FnMut(&str, bool, Option<&str>) -> Option<String> + 'a;
+
 /// Knows what effects read.
 pub trait EffectFiles: Send + Sync + std::fmt::Debug {
     /// What the effect at `effect` says it needs; `None`: nothing.
@@ -21,7 +24,7 @@ pub trait EffectFiles: Send + Sync + std::fmt::Debug {
         &self,
         _name: &str,
         _data: &[u8],
-        _place: &mut dyn FnMut(&str, bool, Option<&str>) -> Option<String>,
+        _place: &mut PlaceFile<'_>,
     ) -> Result<Option<Vec<u8>>, String> {
         Err("No reader for linked files".into())
     }
