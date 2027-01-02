@@ -856,7 +856,7 @@ impl SlotProps {
                 ]
                 .into_iter()
                 .filter_map(|attr| {
-                    let p = Prop::from_spec(&spec_of(&v, attr)?, &v, attr)?;
+                    let p = Prop::from_spec(spec_of(&v, attr)?.as_ref(), &v, attr)?;
                     Some((attr, p))
                 })
                 .collect();

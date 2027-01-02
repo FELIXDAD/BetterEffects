@@ -60,7 +60,7 @@ def verify(folder):
     assert keys("F22")["imported"]["nodes"] == nodes
     hidden = keys("H")["imported"]
     assert hidden["nodes"][1][2] and not hidden["nodes"][0][2], hidden
-    assert keys("Alt+H")["imported"]["nodes"] == nodes
+    assert keys("alt-H")["imported"]["nodes"] == nodes
     print("PASS local view, hide and unhide", flush=True)
     click(tuple(nodes[0][1]))
     send("shift-click %d %d" % tuple(nodes[1][1]))
