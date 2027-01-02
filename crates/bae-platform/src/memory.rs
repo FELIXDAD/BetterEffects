@@ -10,6 +10,14 @@ pub fn total_bytes() -> Option<u64> {
 
 pub use platform::{available_bytes, resident_bytes, under_pressure};
 
+/// Keep this much commit for in-flight work, decoders and the system
+/// before starting another plug-in runner or caching more frames.
+#[cfg(windows)]
+pub const COMMIT_ROOM: u64 = 3 << 30;
+
+#[cfg(windows)]
+pub use platform::available_with_commit;
+
 /// Private bytes can be committed without ever becoming resident. Sample
 /// system and process commit together, only when writing a memory record.
 #[cfg(windows)]
@@ -274,13 +282,20 @@ mod platform {
     /// physical memory and what is left of the commit limit (another
     /// program's commitments use it up even while RAM looks free).
     pub fn available_bytes() -> Option<u64> {
+        available_with_commit().map(|(free, _)| free)
+    }
+
+    /// The same sample, with the remaining commit separately.
+    pub fn available_with_commit() -> Option<(u64, u64)> {
         let mut status = MEMORYSTATUSEX {
             dwLength: size_of::<MEMORYSTATUSEX>() as u32,
             ..Default::default()
         };
         // SAFETY: status is writable and carries its own size as the API requires.
-        (unsafe { GlobalMemoryStatusEx(&mut status) } != 0)
-            .then(|| status.ullAvailPhys.min(status.ullAvailPageFile))
+        (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then(|| {
+            let commit = status.ullAvailPageFile;
+            (status.ullAvailPhys.min(commit), commit)
+        })
     }
 
     /// Whether the system says memory is short. Windows: not asked; the
