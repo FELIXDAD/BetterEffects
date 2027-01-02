@@ -535,7 +535,15 @@ fn beside_project(alias: &serde_json::Value, path: &str) -> Option<String> {
     let count = |name| usize::try_from(alias.get(name)?.as_u64()?).ok();
     let up = count("ascendcount_base")?.checked_sub(1)?;
     let parts: Vec<&str> = path.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
-    let down = count("ascendcount_target").filter(|n| (1..=parts.len()).contains(n))?;
+    // A folder alias omits the frame name but AE counts it in the descent.
+    let folder = alias.get("target_is_folder").and_then(|v| v.as_bool()) == Some(true);
+    let down = count("ascendcount_target")?.checked_sub(usize::from(folder))?;
+    if down > parts.len() || (down == 0 && !folder) {
+        return None;
+    }
+    if up == 0 && down == 0 {
+        return Some(".".into());
+    }
     let steps = std::iter::repeat_n("..", up).chain(parts[parts.len() - down..].iter().copied());
     Some(steps.collect::<Vec<_>>().join("/"))
 }
@@ -5036,6 +5044,24 @@ fn doubles(data: &[u8], n: usize) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ae_counts_the_frame_even_when_the_alias_only_names_the_folder() {
+        let path = r"D:\film\Fills\Take";
+        let relative = |up, down, folder| {
+            let alias = serde_json::json!({
+                "ascendcount_base": up, "ascendcount_target": down, "target_is_folder": folder
+            });
+            beside_project(&alias, path)
+        };
+        // AE 26.2.1: a sequence below the project, then saved one folder deeper.
+        assert_eq!(relative(1, 3, true).as_deref(), Some("Fills/Take"));
+        assert_eq!(relative(2, 4, true).as_deref(), Some("../film/Fills/Take"));
+        assert_eq!(relative(1, 1, true).as_deref(), Some("."));
+        assert_eq!(relative(1, 1, false).as_deref(), Some("Take"));
+        assert!(relative(1, 0, true).is_none());
+        assert!(relative(0, 0, true).is_none());
+    }
 
     #[test]
     fn parameter_streams_of_any_number_key_like_plugin_ids() {

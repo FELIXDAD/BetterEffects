@@ -2044,17 +2044,16 @@ fn write_timing(t: &PrimTree, fields: &mut [u8]) -> u32 {
 }
 
 fn sequence_folder(output_dir: Option<&Path>, target: &str) -> (usize, usize) {
-    // One up from the project file, then the path below its directory.
+    // One up from the project file, then down to the first frame, inclusive.
     // AE does not try the absolute folder when given an incorrect relative
     // path. Leave both counts at zero for sequences elsewhere.
     if let Some(dir) = output_dir
         && let Ok(relative) = Path::new(target).strip_prefix(dir)
-        && !relative.as_os_str().is_empty()
         && relative
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)))
     {
-        return (1, relative.components().count());
+        return (1, relative.components().count() + 1);
     }
     (0, 0)
 }
@@ -2912,8 +2911,9 @@ mod tests {
     fn only_a_sequence_below_the_export_folder_has_a_relative_alias() {
         use super::{Path, sequence_folder};
         let dir = Some(Path::new("Film"));
-        assert_eq!(sequence_folder(dir, "Film/Fills/Take"), (1, 2));
-        for other in ["Film", "Elsewhere/Take", "Film/../Take", "Film2/Fills/Take"] {
+        assert_eq!(sequence_folder(dir, "Film/Fills/Take"), (1, 3));
+        assert_eq!(sequence_folder(dir, "Film"), (1, 1));
+        for other in ["Elsewhere/Take", "Film/../Take", "Film2/Fills/Take"] {
             assert_eq!(sequence_folder(dir, other), (0, 0));
         }
         assert_eq!(sequence_folder(None, "Film/Fills/Take"), (0, 0));
