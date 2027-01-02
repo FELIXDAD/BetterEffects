@@ -181,11 +181,11 @@ pub fn read_manifest(location: &Path) -> Option<ProjectManifest> {
 pub enum FontPolicy {
     /// Record font names only; the receiver needs them installed (or gets a
     /// fallback font).
-    #[default]
     Record,
     /// Also pack the font files, into `fonts/`, when their license allows it
     /// (`OS/2.fsType` installable or editable) and they are not the operating
     /// system's (see [`crate::fonts`]).
+    #[default]
     Embed,
 }
 
@@ -272,7 +272,7 @@ impl Default for PackOptions {
             fail_on_missing: true,
             search_dirs: Vec::new(),
             path_mappings: Vec::new(),
-            fonts: FontPolicy::Record,
+            fonts: FontPolicy::Embed,
             trim: None,
         }
     }
@@ -1482,6 +1482,12 @@ impl Names {
             }
         });
         self.placed.insert(key, folder.clone());
+        for (frame, name) in frames.iter().zip(&names) {
+            let key = self.key(frame);
+            self.placed
+                .entry(key)
+                .or_insert_with(|| format!("{folder}/{name}"));
+        }
         names
             .iter()
             .map(|n| (format!("{folder}/{n}"), true))

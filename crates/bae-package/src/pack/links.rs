@@ -58,15 +58,23 @@ pub(super) fn members(
         .as_deref()
         .filter(|_| !is_absolute(&file.original))
         .unwrap_or(&file.original);
-    let mut files = locator.files(asset, at)?;
+    let mut files = match (&asset.sequence, &*at) {
+        (None, AssetLocation::File { path: p, .. }) => {
+            let mut absent = Vec::new();
+            let others = crate::companions::walk(p, asset.pictures.as_deref(), &mut absent);
+            for name in absent {
+                issues.push(problem(stage, asset, &format!("{path} → {name}")));
+            }
+            std::iter::once(p.clone())
+                .chain(others)
+                .map(FileSource::Disk)
+                .collect()
+        }
+        _ => locator.files(asset, at)?,
+    };
     let Some(seq) = &asset.sequence else {
         if files.is_empty() {
             issues.push(problem(stage, asset, path));
-        }
-        if let Some(p) = at.path() {
-            for name in crate::companions::missing(p, asset.pictures.as_deref()) {
-                issues.push(problem(stage, asset, &format!("{path} → {name}")));
-            }
         }
         return Ok(files);
     };
