@@ -152,10 +152,19 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         }
         return;
     }
-    let Some(key) = Key::from_name(word) else {
+    let mut modifiers = egui::Modifiers::NONE;
+    let key = if let Some(key) = Key::from_name(word) {
+        key
+    } else if let Ok(chord) = bae_ui::keymap::Chord::parse(word) {
+        modifiers.alt = chord.alt;
+        modifiers.command = chord.command;
+        modifiers.ctrl = chord.command && !cfg!(target_os = "macos");
+        modifiers.mac_cmd = chord.command && cfg!(target_os = "macos");
+        modifiers.shift = chord.shift;
+        chord.key
+    } else {
         return;
     };
-    let mut modifiers = egui::Modifiers::NONE;
     if word.len() == 1 && word.as_bytes()[0].is_ascii_digit() {
         modifiers = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
         modifiers.mac_cmd = cfg!(target_os = "macos");

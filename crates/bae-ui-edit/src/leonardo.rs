@@ -203,6 +203,23 @@ fn nodes_ui(
     nodes: &[PrimPath],
     chosen: Option<&PrimPath>,
 ) {
+    let pending = ui.id().with(("added.grade", &clip.path));
+    if let Some((index, len)) = ui.data_mut(|d| d.remove_temp::<(usize, usize)>(pending))
+        && nodes.len() == len + 1
+        && let Some(path) = nodes.get(index)
+    {
+        s.effects = vec![path.clone()];
+    }
+    let chosen = s
+        .effects
+        .iter()
+        .find(|p| nodes.contains(p))
+        .cloned()
+        .or_else(|| chosen.cloned());
+    let chosen = chosen.as_ref();
+    let input = bae_ui::suite::input::profile(4);
+    let insert = input.pressed(ui.ctx(), "node.after");
+    let toggle = input.pressed(ui.ctx(), "node.toggle");
     let rect = ui.max_rect();
     let body = skin::title(ui, rect, "Nodes");
     let row = Rect::from_min_max(
@@ -211,8 +228,15 @@ fn nodes_ui(
     );
     let mut bar = skin::child(ui, row, "nodes.actions");
     bar.horizontal(|ui| {
-        if ui.button(format!("+ {}", tr("Add node"))).clicked() {
-            add(cx, &clip.path);
+        if ui.button(format!("+ {}", tr("Add node"))).clicked() || insert {
+            let index = chosen
+                .and_then(|selected| nodes.iter().position(|p| p == selected))
+                .map_or(nodes.len(), |i| i + 1);
+            ui.data_mut(|d| d.insert_temp(pending, (index, nodes.len())));
+            cx.invoke_with(
+                "effect.apply",
+                json!({"layers":[clip.path],"match_name":LUMETRI,"index":index}),
+            );
         }
         if let Some(node) = chosen
             && let Some(index) = nodes.iter().position(|p| p == node)
@@ -221,6 +245,7 @@ fn nodes_ui(
             if ui
                 .button(tr(if on { "Bypass" } else { "Enable node" }))
                 .clicked()
+                || toggle
             {
                 cx.invoke_with(
                     "effect.set_enabled",
@@ -285,7 +310,7 @@ fn nodes_ui(
             let hit = ui
                 .interact(rect, ui.id().with(node), Sense::click())
                 .on_hover_text(crate::name_of(cx.stage, node));
-            if hit.clicked() {
+            if input.gesture("node_select", "click") && hit.clicked() {
                 s.effects = vec![node.clone()];
             }
             let selected = chosen == Some(node);

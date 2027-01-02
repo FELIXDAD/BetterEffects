@@ -108,7 +108,7 @@ fn field(
         .get(id)
         .and_then(|v| v.as_f64())
         .unwrap_or(if id == 20 { 100. } else { 0. });
-    let mut value = neutral + val * scale;
+    let value = neutral + val * scale;
     ui.painter().rect_filled(cell, 2., skin::BAR);
     if !name.is_empty() {
         skin::label(
@@ -130,30 +130,88 @@ fn field(
         }
         return;
     }
-    let mut sub = skin::child(ui, cell, name);
-    sub.style_mut().spacing.interact_size = vec2(1., cell.height());
-    sub.style_mut().visuals.widgets.inactive.bg_fill = skin::BAR;
-    sub.style_mut().visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-    sub.style_mut().visuals.widgets.inactive.fg_stroke.color = skin::TEXT;
     let (lo, hi) = match id {
         7 | 8 => (-300., 300.),
         20 => (0., 200.),
         30 => (-100., 100.),
         _ => (-150., 150.),
     };
-    let response = sub.add_sized(
-        cell.size(),
-        egui::DragValue::new(&mut value)
-            .range(neutral + lo * scale..=neutral + hi * scale)
-            .fixed_decimals(decimals),
-    );
-    if response.changed() || response.drag_stopped() {
+    let label_hit = ui.interact(label, ui.id().with(("reset_name", id)), Sense::click());
+    if label_hit.double_clicked()
+        && bae_ui::suite::input::profile(4).gesture("reset_label", "double_click")
+    {
+        e.put(id, Value::Float(if id == 20 { 100. } else { 0. }), true);
+    }
+    if let Some((next, commit)) = number(
+        ui,
+        cell,
+        ui.id().with((&e.path, "grade.value", id)),
+        value,
+        decimals,
+        skin::TEXT,
+    ) {
         e.put(
             id,
-            Value::Float((value - neutral) / scale),
-            !response.dragged(),
+            Value::Float(((next - neutral) / scale).clamp(lo, hi)),
+            commit,
         );
     }
+}
+
+// A field and its drag share a single scrub in the editing session. A
+// released drag or an accepted text edit commits one model command.
+fn number(
+    ui: &Ui,
+    cell: Rect,
+    id: egui::Id,
+    value: f64,
+    precision: usize,
+    ink: C,
+) -> Option<(f64, bool)> {
+    let profile = bae_ui::suite::input::profile(4);
+    let shown = format!("{value:.precision$}");
+    if let Some((mut text, fresh)) = ui.data(|d| d.get_temp::<(String, bool)>(id)) {
+        let mut input = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(cell));
+        let widget = egui::TextEdit::singleline(&mut text)
+            .id(id.with("entry"))
+            .desired_width(cell.width())
+            .margin(egui::Margin::ZERO)
+            .font(egui::FontId::proportional(11.))
+            .horizontal_align(egui::Align::Center);
+        let edit = input.put(cell, widget);
+        if fresh {
+            edit.request_focus();
+        }
+        if !fresh && (edit.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+            ui.data_mut(|d| d.remove::<(String, bool)>(id));
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                return None;
+            }
+            return text
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .map(|v| (v, true));
+        }
+        ui.data_mut(|d| d.insert_temp(id, (text, false)));
+        return None;
+    }
+    let hit = ui
+        .interact(cell, id, Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    skin::center(ui, cell, &shown, 10.5, ink);
+    if hit.double_clicked() && profile.gesture("number_input", "double_click") {
+        ui.data_mut(|d| d.insert_temp(id, (shown, true)));
+        ui.ctx().request_repaint();
+    } else if (hit.dragged() || hit.drag_stopped()) && profile.gesture("number", "horizontal") {
+        // No measured gain yet. Reuse the current field precision for the normal step.
+        let step = profile
+            .measured("number_gain")
+            .unwrap_or_else(|| 10f64.powi(-(precision as i32)));
+        return Some((value + step * hit.drag_delta().x as f64, hit.drag_stopped()));
+    }
+    None
 }
 
 pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
@@ -246,6 +304,7 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
     if panel.height() <= 59. {
         return;
     }
+    let profile = bae_ui::suite::input::profile(4);
     let w = panel.width() / 4.;
     let diameter = (panel.height() - 65.).min(w - 18.).max(20.);
     let y = panel.top() + 21. + (panel.height() - 65.) * 0.5;
@@ -333,12 +392,16 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
             id.with("caption"),
             Sense::click(),
         );
-        if clear.clicked() || hit.double_clicked() || caption_hit.double_clicked() {
-            adjust(e, n, NEUTRAL, true);
-        } else if (hit.dragged() || hit.drag_stopped() || hit.clicked())
-            && let Some(pt) = hit.interact_pointer_pos()
+        if clear.clicked()
+            || hit.double_clicked()
+            || (caption_hit.double_clicked() && profile.gesture("reset_label", "double_click"))
         {
-            let d = (pt - center) / radius;
+            adjust(e, n, NEUTRAL, true);
+        } else if (hit.dragged() || hit.drag_stopped()) && profile.gesture("wheel", "drag_point") {
+            let gain = profile
+                .measured("wheel_gain")
+                .map_or(1. / inner, |v| v as f32);
+            let d = offset + hit.drag_delta() * gain;
             let [a, b, c] =
                 rgb(d.y.atan2(d.x)).map(|v| f64::from(0.5 + (v - 0.5) * d.length().min(1.)));
             adjust(e, n, [a, b, c, 1.], !hit.dragged());
@@ -365,12 +428,30 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
             );
             let box_r = Rect::from_center_size(at, vec2(size - 2., 17.));
             p.rect_filled(box_r, 2., skin::BAR);
-            skin::center(ui, box_r, format!("{display:.2}"), 10., COLORS[col]);
-            if ui
-                .interact(box_r, id.with(("rgb", i)), Sense::click())
-                .clicked()
-            {
-                e.cx.notice(tr("Not implemented yet."));
+            if let Some((next, commit)) = number(
+                ui,
+                box_r,
+                id.with((&e.path, "rgb", i)),
+                display,
+                2,
+                COLORS[col],
+            ) {
+                let delta = if n == 3 {
+                    (next - 25.) / 50.
+                } else {
+                    next - if n == 2 { 1. } else { 0. }
+                };
+                if col == 0 {
+                    e.put(
+                        light,
+                        Value::Float((delta * 100.).clamp(-100., 100.)),
+                        commit,
+                    );
+                } else {
+                    let mut rgb = v;
+                    rgb[col - 1] = (delta + 0.5).clamp(0., 1.);
+                    adjust(e, n, rgb, commit);
+                }
             }
         }
         let band = Rect::from_center_size(pos2(x, panel.bottom() - 12.), vec2(w - 20., 17.));
@@ -392,8 +473,13 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
         p.vline(x, band.y_range(), Stroke::new(1.3, skin::TEXT));
         if response.double_clicked() {
             e.put(light, Value::Float(0.), true);
-        } else if response.dragged() || response.drag_stopped() {
-            let delta = 2. * response.drag_delta().x as f64 / band.width() as f64 * range;
+        } else if (response.dragged() || response.drag_stopped())
+            && profile.gesture("roller", "horizontal")
+        {
+            let gain = profile
+                .measured("roller_gain")
+                .unwrap_or(2. * range / band.width() as f64);
+            let delta = gain * response.drag_delta().x as f64;
             e.put(
                 light,
                 Value::Float((lum + delta).clamp(-range, range)),

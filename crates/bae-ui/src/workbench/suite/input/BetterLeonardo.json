@@ -1,0 +1,30 @@
+{
+  "switch_to": "Cmd+Alt+5",
+  "base": "pr",
+  "bindings": {
+    "leonardo_color": {
+      "node.after": "Alt+S",
+      "node.toggle": "Cmd+D"
+    }
+  },
+  "pointer": {
+    "wheel": "drag_point",
+    "roller": "horizontal",
+    "number": "horizontal",
+    "number_input": "double_click",
+    "reset_label": "double_click",
+    "node_select": "click"
+  },
+  "measurements": {
+    "threshold": null,
+    "wheel": null,
+    "middle": null,
+    "modifiers": null,
+    "cursor": null,
+    "cancel": null,
+    "number_select_all": null,
+    "wheel_gain": null,
+    "roller_gain": null,
+    "number_gain": null
+  }
+}

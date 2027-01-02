@@ -1,5 +1,6 @@
 //! The preview keeps the document, history and every craft alive for the lifetime of the window.
 mod animation;
+pub mod input;
 pub mod leonardo;
 use super::*;
 use crate::Node;
@@ -364,24 +365,9 @@ impl Workbench {
         if self.suite.is_none() || ctx.text_edit_focused() {
             return;
         }
-        let mods = ctx.input(|i| i.modifiers);
-        if mods.command && mods.alt && !mods.shift {
-            for (index, key) in [
-                Key::Num1,
-                Key::Num2,
-                Key::Num3,
-                Key::Num4,
-                Key::Num5,
-                Key::Num6,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if ctx.input_mut(|i| i.consume_key(mods, key)) {
-                    self.choose(index);
-                    return;
-                }
-            }
+        if let Some(index) = input::destination(ctx) {
+            self.choose(index);
+            return;
         }
         let depth = self.suite.as_ref().unwrap().trail.len();
         if depth == 0

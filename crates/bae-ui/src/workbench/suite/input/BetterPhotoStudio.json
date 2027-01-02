@@ -1,0 +1,14 @@
+{
+  "switch_to": "Cmd+Alt+4",
+  "base": "ps",
+  "bindings": {},
+  "pointer": {},
+  "measurements": {
+    "threshold": null,
+    "wheel": null,
+    "middle": null,
+    "modifiers": null,
+    "cursor": null,
+    "cancel": null
+  }
+}
