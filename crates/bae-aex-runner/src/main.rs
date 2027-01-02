@@ -930,9 +930,9 @@ impl State {
                 }
                 match files.begin_movie(*spec) {
                     Ok(movie) => {
-                        let accepted = movie.layout();
+                        let accepted = FileOpened::Writer(movie.layout(), movie.clock());
                         self.movie = Some(movie);
-                        Reply::OpenedFile(FileOpened::Writer(accepted))
+                        Reply::OpenedFile(accepted)
                     }
                     Err(e) => Reply::Failed(e),
                 }

@@ -405,7 +405,7 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         );
         assert!(log.contains(&expected), "{log}");
     }
-    assert!(log.contains("start=0/1 count=2002 "), "{log}");
+    assert!(log.contains("start=0/2997 count=2002 "), "{log}");
     assert!(
         log.lines()
             .any(|line| line.contains("\tOutRevisions\t") && line.ends_with("\tmatch")),
@@ -668,4 +668,74 @@ fn check_movie_stop(set: &MediaEncoders, settings: &EncodeSettings, folder: &Pat
             .any(|l| l.contains("Interrupted") && l.ends_with("\t517"))
     );
     assert!(!cancel.path.exists());
+}
+
+/// The unmodified three-frame render on AE 26.2.1, separate from the
+/// setter test, which deliberately changes the duration and profile.
+#[test]
+#[ignore = "uses the isolated B3ow comparison kit"]
+fn cells_three_frames_match_the_observed_writer_clock_and_first_sound_block() {
+    let (folder, set, mut s) = measured_writer();
+    fs::write(folder.join("audio-test-mode"), "timing").unwrap();
+    s.color = bae_media::ColorInfo::from_cicp(1, 1, 0, true);
+    s.start_number = 37;
+    s.frame_rate = FrameRate::FPS_23_976;
+    s.frames = Some(3);
+    s.audio = Some(bae_media::export::AudioEncodeSettings {
+        sample_rate: 48000,
+        channels: 2,
+        codec: "pcm_s16le".into(),
+    });
+    let mut writer = set.create(&s).unwrap();
+    assert_eq!(writer.settings().frame_rate, FrameRate::new(23976, 1000));
+    writer
+        .push_audio(&bae_media::AudioBuffer {
+            sample_rate: 48000,
+            channels: 2,
+            samples: [0.25, 0.125].repeat(6007),
+        })
+        .unwrap();
+    writer.end_audio().unwrap();
+    let (_, alpha) = writer.input_format().unwrap();
+    let pixels = [0, 0, 255, 255].repeat(64 * 34);
+    for _ in 0..3 {
+        assert!(
+            writer
+                .push_mapped_rows(PixelFormat::Rgba8, alpha, [64, 34], 256, &pixels)
+                .unwrap()
+        );
+    }
+    writer.finish().unwrap();
+    let log = fs::read_to_string(folder.join("answers.tsv")).unwrap();
+    for stage in ["start", "first", "end", "flush"] {
+        assert!(
+            log.contains(&format!("AEGP_GetOutSpecDuration\t{stage}\t0\t3000/23976")),
+            "{log}"
+        );
+    }
+    for version in [7, 8, 9] {
+        assert!(
+            log.lines()
+                .any(|l| l.contains(&format!("v{version} path=true/1 option="))
+                    && l.contains("64x34 fps=1571293 depth=24")
+                    && l.contains("duration=3000/23976 still=0 first=38 audio=48000/2/2/2")),
+            "{log}"
+        );
+    }
+    assert!(
+        log.contains("icc=0 rgb=0 cicp=1/1/0/1 valid=1 errors=0,0,0,-1,-1"),
+        "{log}"
+    );
+    assert!(
+        log.contains("v8 start=37000/23976 step=0/0 errors=[0, 0]"),
+        "{log}"
+    );
+    let mut entries = log.lines();
+    assert!(entries.any(|l| l.contains("start=0/2997 count=6007 layout=Some((2, 2)) first=[0, 32, 0, 16,")), "{log}");
+    for i in 0..3 {
+        assert!(
+            entries.any(|l| l.contains("\tAddFrame\t") && l.contains(&format!("{i}/1 64x34"))),
+            "{log}"
+        );
+    }
 }

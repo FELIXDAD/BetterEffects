@@ -84,9 +84,12 @@ impl ExportAudio {
             if index == 0
                 && let Some(a) = encoder.settings().audio.as_ref()
             {
-                self.movie_audio(a.sample_rate, a.channels, |block| {
-                    encoder.push_audio(block).map_err(media_error)
-                })?;
+                self.movie_audio(
+                    encoder.settings().frame_rate,
+                    a.sample_rate,
+                    a.channels,
+                    |block| encoder.push_audio(block).map_err(media_error),
+                )?;
                 encoder.end_audio().map_err(media_error)?;
             }
             return Ok(());
@@ -126,11 +129,16 @@ impl ExportAudio {
     // stereo buffer doubles as interleaved output, including mono in place.
     fn movie_audio(
         &mut self,
+        clock: bae_model::FrameRate,
         rate: u32,
         channels: u16,
         mut emit: impl FnMut(&bae_media::AudioBuffer) -> Result<(), RenderError>,
     ) -> Result<(), RenderError> {
-        if !(8000..=192000).contains(&rate) || !matches!(channels, 1 | 2) {
+        if clock.num == 0
+            || clock.den == 0
+            || !(8000..=192000).contains(&rate)
+            || !matches!(channels, 1 | 2)
+        {
             return Err(RenderError::Other("unsupported movie audio".into()));
         }
         let writing = Writing(self.writing.as_deref());
@@ -158,13 +166,13 @@ impl ExportAudio {
                 remaining = rest;
                 end += self.frame_duration;
             }
-            // Round cumulative boundaries. 27 frames at 24 fps and 44.1 kHz
-            // yield 49613 samples in AE, not 49612 or 27 individually rounded blocks.
-            let ticks = i128::from(Time::FLICKS_PER_SECOND);
-            let stop =
-                ((frames as i128 * i128::from(self.frame_duration.flicks()) * i128::from(rate)
-                    + ticks / 2)
-                    / ticks) as i64;
+            // Include every sample whose start lies in the output interval.
+            // Use one cumulative boundary even across cuts. For example,
+            // 3000/23976 s at 48 kHz includes sample 6006.
+            let count = (frames as u128 * u128::from(clock.den) * u128::from(rate))
+                .div_ceil(u128::from(clock.num));
+            let stop = i64::try_from(count)
+                .map_err(|_| RenderError::Other("movie audio duration overflow".into()))?;
             let mut from = time_to_sample(start, rate);
             while done < stop {
                 let n = ((stop - done) as usize).min(rate as usize - used);
@@ -276,7 +284,7 @@ mod tests {
         for (rate, channels, last) in [(48000, 2, 6000), (48000, 1, 6000), (44100, 1, 5513)] {
             let mut counts = vec![];
             audio
-                .movie_audio(rate, channels, |block| {
+                .movie_audio(FrameRate::FPS_24, rate, channels, |block| {
                     assert_eq!((block.sample_rate, block.channels), (rate, channels));
                     counts.push(block.frames());
                     Ok(())
@@ -287,7 +295,21 @@ mod tests {
         let writing = audio.writing.clone().unwrap();
         let cancel = audio.cancel.clone().unwrap();
         assert!(!writing.load(Ordering::Relaxed));
-        let result = audio.movie_audio(RATE, 2, |_| {
+        let times = std::mem::take(&mut audio.times);
+        let d = FrameRate::FPS_23_976.frame_duration();
+        audio.frame_duration = d;
+        audio.times = vec![Time::ZERO, d, d + d];
+        let mut counts = Vec::new();
+        audio
+            .movie_audio(FrameRate::new(23_976, 1_000), RATE, 2, |block| {
+                counts.push(block.frames());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(counts, [6007]);
+        audio.times = times;
+        audio.frame_duration = FrameRate::FPS_24.frame_duration();
+        let result = audio.movie_audio(FrameRate::FPS_24, RATE, 2, |_| {
             assert!(writing.load(Ordering::Relaxed));
             assert!(!cancel.swap(true, Ordering::Relaxed));
             Ok(())

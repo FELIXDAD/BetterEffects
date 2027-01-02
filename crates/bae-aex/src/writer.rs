@@ -206,6 +206,7 @@ impl EncoderFormat for Writer {
         };
         let movie = start().map_err(|e| failed(self.name(), e))?;
         let mut settings = s.clone();
+        settings.frame_rate = movie.clock;
         if let (Some(a), Some(sound)) = (&mut settings.audio, movie.layout()) {
             a.sample_rate = sound.rate;
             a.channels = sound.channels;

@@ -141,12 +141,16 @@ impl Runner {
             .and_then(|m| m.argb_bytes(size))
             .filter(|_| fps > 0)
             .ok_or_else(|| RunnerError::Failed("invalid AEIO movie dimensions or rate".into()))?;
+        let declared = spec.timing.rate.as_f64();
         let ask = Request::OpenFile(FileOpen::Write(Box::new(spec)));
-        let sound = match self.loads(&ask)? {
-            Reply::OpenedFile(FileOpened::Writer(actual))
-                if actual.is_some() == sound.is_some() =>
+        let (sound, clock) = match self.loads(&ask)? {
+            Reply::OpenedFile(FileOpened::Writer(actual, clock))
+                if actual.is_some() == sound.is_some()
+                    && clock.num != 0
+                    && clock.den != 0
+                    && (clock.as_f64() - declared).abs() < 0.001 =>
             {
-                actual
+                (actual, clock)
             }
             other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
         };
@@ -165,6 +169,7 @@ impl Runner {
         Ok(MovieEncoder {
             runner: self,
             size,
+            clock,
             sound,
             cancel: None,
         })
@@ -173,6 +178,8 @@ impl Runner {
 
 /// One writer, with a fixed mapping owned until its last reply.
 pub struct MovieEncoder {
+    /// Time base accepted by the writer, including fractional frame rates.
+    pub clock: bae_model::FrameRate,
     sound: Option<MovieSound>,
     runner: Runner,
     size: [u32; 2],

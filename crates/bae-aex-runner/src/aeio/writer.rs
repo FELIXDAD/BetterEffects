@@ -18,7 +18,7 @@ pub struct Movie {
     alpha: MovieAlpha,
     sound: Option<MovieSound>,
     samples: u64,
-    fps: i32,
+    clock: bae_model::FrameRate,
 }
 
 const DEFAULT: i32 = ae::AEIO_Err_USE_DFLT_CALLBACK as _;
@@ -101,7 +101,7 @@ impl Formats {
             frame: 0,
             started: false,
             samples: 0,
-            fps: setup.fps,
+            clock: crate::aegp::output::movie_clock(setup.timing),
             alpha: setup.alpha,
             sound: setup.sound,
         };
@@ -251,6 +251,11 @@ impl Movie {
         Ok(())
     }
 
+    /// The output clock for scheduling the mix, before reducing its fraction.
+    pub fn clock(&self) -> bae_model::FrameRate {
+        self.clock
+    }
+
     pub fn layout(&self) -> Option<MovieSound> {
         self.sound
     }
@@ -283,8 +288,17 @@ impl Movie {
         self.sizes()?;
         self.check_sound()?;
         let rate = u64::from(s.rate);
-        let (value, scale) = if self.samples == 0 && self.fps & 65535 == 0 {
-            (0, (self.fps >> 16) as u32)
+        let (value, scale) = if self.samples == 0 {
+            // The first block starts at 0/24 or 0/2997 for the measured
+            // 24 and 23.976 fps exports. Subsequent whole seconds use n/1.
+            let (mut a, mut b) = (self.clock.num, self.clock.den);
+            if a == 0 || b == 0 {
+                return Err("invalid AEIO movie clock".into());
+            }
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            (0, self.clock.num / a)
         } else if self.samples.is_multiple_of(rate) {
             (self.samples / rate, 1)
         } else {

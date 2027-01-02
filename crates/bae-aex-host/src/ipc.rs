@@ -1775,8 +1775,8 @@ pub enum FileOpened {
     Read(usize, Box<(FileInfo, FileColor)>),
     /// Source selected by the importer.
     Source(PathBuf),
-    /// Negotiated PCM layout, absent for video only.
-    Writer(Option<MovieSound>),
+    /// Negotiated PCM layout (absent for video only) and output clock.
+    Writer(Option<MovieSound>, bae_model::FrameRate),
     /// Flattened output settings.
     Options(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
 }

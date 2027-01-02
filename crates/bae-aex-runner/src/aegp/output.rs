@@ -397,14 +397,20 @@ unsafe extern "C" fn output_module(
     1
 }
 
+/// The writer's clock also determines the last included audio sample.
+/// AE 26.2.1 gives 3000/23976 for three frames at 24000/1001 fps.
+pub(crate) fn movie_clock(timing: MovieTiming) -> bae_model::FrameRate {
+    if timing.rate == bae_model::FrameRate::FPS_23_976 {
+        bae_model::FrameRate::new(23_976, 1_000)
+    } else {
+        timing.rate
+    }
+}
+
 fn movie_time(timing: MovieTiming, frame: i64) -> Option<ae::A_Time> {
-    let rate = timing.rate;
+    let rate = movie_clock(timing);
     if rate.num == 0 || rate.den == 0 {
         return None;
-    }
-    // Cells (24000/1001 fps) exposes ticks of 1000/23976 to AEIO.
-    if rate == bae_model::FrameRate::FPS_23_976 {
-        return spec_time(i128::from(frame) * 1000, 23_976);
     }
     spec_time(i128::from(frame) * i128::from(rate.den), rate.num)
 }

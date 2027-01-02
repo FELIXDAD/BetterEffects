@@ -476,11 +476,10 @@ unsafe fn inspect_duration(data: Basic, spec: Out, stage: &str) {
                 &format!("{n}/{d}"),
             );
             if stage == "changed"
-                && (log::is_bae()
-                    || log::folder()
-                        .as_ref()
-                        .is_some_and(|p| p.join("measure-setters").exists())
-                        && log::first("measure-duration"))
+                && log::folder()
+                    .as_ref()
+                    .is_some_and(|p| p.join("measure-setters").exists())
+                && (log::is_bae() || log::first("measure-duration"))
             {
                 let one = ae::A_Time {
                     value: 1001,
