@@ -1882,6 +1882,10 @@ impl TimelinePanel {
             .and_then(|pos| {
                 egui::DragAndDrop::payload::<ItemDrag>(ui.ctx()).map(|item| (item, pos))
             });
+        let file_drop = ui
+            .ctx()
+            .pointer_latest_pos()
+            .filter(|p| body.contains(*p) && bae_ui::suite::file_target(ui.ctx()));
         let mut drop_slot = None;
         let mut last_row_bottom = body.top();
         let mut key_rects: Vec<(Rect, KeyRef)> = Vec::new();
@@ -1932,7 +1936,11 @@ impl TimelinePanel {
                 if outline.rect_contains_pointer(rect.with_max_x(graph_left)) {
                     hovered_layer = Some(layers.paths[row.layer_index].clone());
                 }
-                if let Some((_, pointer)) = &project_drop {
+                if let Some(pointer) = project_drop
+                    .as_ref()
+                    .map(|(_, pos)| pos)
+                    .or(file_drop.as_ref())
+                {
                     last_row_bottom = rect.bottom();
                     if drop_slot.is_none() && pointer.y <= rect.bottom() {
                         let number = row.layer_index + 1;
@@ -2054,6 +2062,14 @@ impl TimelinePanel {
                 let who: Vec<_> = people.iter().filter(|c| c.edits(path, attr)).collect();
                 crate::presence::mark_row(&p, *rect, &who);
             }
+        }
+
+        if let Some(pointer) = file_drop {
+            let (index, _) = drop_slot.unwrap_or((comp_layers.len(), last_row_bottom));
+            let start = graph_body
+                .contains(pointer)
+                .then(|| info.snap_visible_time(axis.t(pointer.x)));
+            bae_ui::suite::target_details(ui.ctx(), json!({"index":index,"start":start}));
         }
 
         // Project items dragged into the Timeline: the insertion line between
