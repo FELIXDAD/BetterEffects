@@ -1,0 +1,144 @@
+name: Linux acceptance cand-0.2.19-2
+'on': {push: {branches: ['tmp/train-linux-cand-0.2.19-2-054b08da6c']}}
+permissions: {}
+jobs:
+  start:
+    name: Linux / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    # Reading an unpublished draft requires push access. Expose the token
+    # only for the GET requests below, never to git, BAE or the installer.
+    permissions: {contents: write}
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    defaults: {run: {shell: bash}}
+    steps:
+      - name: Fetch the public source without credentials
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = FELIXDAD/BetterEffects
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/FELIXDAD/BetterEffects.git 054b08da6c847362c24e6e1b2479e83590171cf2
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = 054b08da6c847362c24e6e1b2479e83590171cf2
+      - name: Read the exact prerelease draft and verify against local delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir package
+          cd package
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -es --arg tag 'cand-0.2.19-2' '
+              add | map(select(.draft == true and .prerelease == true and .tag_name == $tag and .target_commitish == "054b08da6c847362c24e6e1b2479e83590171cf2"))
+              | if length == 1 then .[0].assets else error("Expected one matching draft") end
+            ' > assets.json
+          fetch() {
+            local name="$1" size="$2" digest="$3" id
+            id=$(jq -er --arg name "$name" --arg digest "sha256:$digest" --argjson size "$size" '
+              map(select(.name == $name))
+              | if length == 1 and .[0].size == $size and .[0].digest == $digest and .[0].state == "uploaded"
+                then .[0].id else error("Wrong draft asset " + $name) end' assets.json)
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -H 'Accept: application/octet-stream' > "$name"
+            test "$(stat -c %s "$name")" = "$size"
+            printf '%s  %s\n' "$digest" "$name" >> SHA256SUMS-linux.txt
+            echo "$name $size $digest"
+          }
+          fetch packages-mac-m6.json 1317 82a6b792456662b1d08f47a0d14b31cdfd484eeba679303ec1638183f46e93ab
+          fetch BAE-0.2.19-x86_64-linux.tar.gz 31515834 87239aa44d6a79086ece7ba4a0b8dfabb868adab2f99d2c921160744e9945885
+          fetch BAE-0.2.19-x86_64-linux.AppImage 30276088 8d86d9ac35acda58de8dad84c11e156a9214b66de087dcc57fd8bae751d7c572
+          sha256sum --check SHA256SUMS-linux.txt
+          jq -e '.commit=="054b08da6c847362c24e6e1b2479e83590171cf2" and .version=="0.2.19" and .machine=="mac-m6"' packages-mac-m6.json
+      - name: Check both payloads and the embedded build before starting BAE
+        run: |
+          set -euo pipefail
+          mkdir out unpacked
+          cp package/SHA256SUMS-linux.txt out/
+          tar -xzf package/BAE-0.2.19-x86_64-linux.tar.gz --strip-components=1 -C unpacked
+          chmod +x package/BAE-0.2.19-x86_64-linux.AppImage
+          package/BAE-0.2.19-x86_64-linux.AppImage --appimage-extract >/dev/null
+          python3 -B tools/linux/check_payload.py unpacked squashfs-root
+          cmp unpacked/bae squashfs-root/bae
+          test "$(stat -c %s unpacked/bae)" = 62072064
+          printf '%s  %s\n' 'e398d980ca9792ba16da90dd91358c061800d89941a2cd202c61b97d1708f5db' unpacked/bae | sha256sum -c
+          grep -aFq '054b08da6c847362c24e6e1b2479e83590171cf2' unpacked/bae
+          readelf --version-info unpacked/bae | grep -oE 'GLIBC_[0-9.]+' | sort -Vu > out/glibc.txt
+          test "$(echo -e "GLIBC_2.35\n$(tail -1 out/glibc.txt)" | sort -V | tail -1)" = GLIBC_2.35
+          printf 'commit=%s\napp_bytes=%s\napp_sha256=%s\n' 054b08da6c847362c24e6e1b2479e83590171cf2 62072064 e398d980ca9792ba16da90dd91358c061800d89941a2cd202c61b97d1708f5db | tee out/source.txt
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb xauth xdotool imagemagick mesa-vulkan-drivers libvulkan1 \
+            libxkbcommon-x11-0 fonts-noto-cjk desktop-file-utils shared-mime-info libglib2.0-bin ffmpeg xz-utils locales dbus-x11 python3-gi gir1.2-glib-2.0
+          sudo locale-gen zh_CN.UTF-8
+      - name: Exercise the installer and AppImage in isolated storage
+        env:
+          BAE_CHECK_DECODER_FIRST: ${{ matrix.os == 'ubuntu-24.04' && 'website' || 'github' }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/desktop.sh" <<'CHECK'
+          source tools/linux/start_check.sh package/BAE-0.2.19-x86_64-linux.tar.gz out
+          # Reuse the same display, project, font and offline decoder before cleanup.
+          name=io.github.felixdad.bae
+          entry="$PREFIX/share/applications/$name.desktop"
+          test -x "$PREFIX/bin/bae"
+          test -s "$PREFIX/share/mime/packages/$name.xml"
+          test -s "$PREFIX/share/icons/hicolor/scalable/apps/bae.svg"
+          desktop-file-validate "$entry"
+          /usr/bin/python3 - <<'PY' | tee "$out/desktop-registration.txt"
+          from gi.repository import Gio
+          apps = [a for a in Gio.AppInfo.get_all() if a.get_id() == "io.github.felixdad.bae.desktop"]
+          assert len(apps) == 1 and apps[0].should_show()
+          print(apps[0].get_id(), apps[0].get_name(), apps[0].get_commandline())
+          PY
+          gio mime application/x-bae-project | tee -a "$out/desktop-registration.txt"
+          grep -Fq "$name.desktop" "$out/desktop-registration.txt"
+          app="$work/Editor.AppImage"
+          if "$app" --version >"$out/direct-version.txt" 2>&1; then
+            echo "Direct AppImage" | tee "$out/appimage-mode.txt"
+          else
+            export APPIMAGE_EXTRACT_AND_RUN=1
+            echo "FUSE unavailable, AppImage extract-and-run" | tee "$out/appimage-mode.txt"
+          fi
+          "$app" render "$out/Movie.bae" --comp Movie --frame 12 --format png -o "$out/image.png"
+          compare -metric AE "$out/chinese.png" "$out/image.png" null:
+          BAE_PLAY_COMP=Movie BAE_PLAY_REPORT=8 timeout 100 "$app" "$out/Movie.bae" >"$out/image-play.txt" 2>&1 &
+          player=$!
+          movie_window
+          xdotool windowfocus "$window" sleep 3 key Return
+          shot 7-appimage 3
+          wait "$player"
+          grep -E 'play report: ([1-9][0-9]*[.][0-9]+|0[.][1-9][0-9]*) pictures/s' "$out/image-play.txt"
+          python3 -B plugins/examples/data/make.py "$work/examples"
+          id=org.example.data-palette
+          "$bae" plugin install "$work/examples/palette" --json > "$out/installed.json"
+          jq -e --arg id "$id" '.status=="installed" and .id==$id' "$out/installed.json"
+          "$bae" plugin info "$id" --json > "$out/info.json"
+          jq -e '.status=="installed"' "$out/info.json"
+          "$bae" plugin remove "$id" --json > "$out/removed.json"
+          jq -e '.status=="done"' "$out/removed.json"
+          test -z "$(find "$BAE_HOME" -type f -name bae-plugin.toml -exec grep -lF "$id" {} +)"
+          "$work"/package/*/install.sh --remove | tee "$out/uninstall.txt"
+          for target in "$PREFIX/bin/bae" "$entry" "$PREFIX/lib/bae" \
+              "$PREFIX/share/mime/packages/$name.xml" "$PREFIX/share/icons/hicolor/scalable/apps/bae.svg"; do
+            test ! -e "$target" && test ! -L "$target" || { echo "Left over: $target"; exit 1; }
+          done
+          /usr/bin/python3 - <<'PY' | tee -a "$out/uninstall.txt"
+          from gi.repository import Gio
+          assert all(a.get_id() != "io.github.felixdad.bae.desktop" for a in Gio.AppInfo.get_all())
+          print("No BAE application, desktop entry, file type, library or icon remains.")
+          PY
+          test -s "$out/Movie.bae"
+          CHECK
+          dbus-run-session -- bash "$RUNNER_TEMP/desktop.sh"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-start-${{ matrix.os }}
+          path: out
+          if-no-files-found: warn
+          retention-days: 7
