@@ -3697,6 +3697,15 @@ fn ram_budget_now(shared: &Shared, reserved_gb: i64, explicit: bool) -> u64 {
         pressure,
         Instant::now(),
     );
+    // A lack of commit can call for releasing even the usual RAM floor.
+    #[cfg(windows)]
+    let budget = match free {
+        Some(left) if bae_media::memory::low_commit() => {
+            let reserve = bae_platform::memory::COMMIT_ROOM + (512 << 20);
+            budget.min((sample.cached + left).saturating_sub(reserve))
+        }
+        _ => budget,
+    };
     // Resident pages of drivers and other processes are invisible to the
     // frame cache. Give back the missing headroom even on a discrete GPU.
     let budget = match free {
