@@ -98,8 +98,8 @@ pub(super) fn edit(ui: &mut Ui, value: Option<&Value>, cells: [usize; 2]) -> Edi
         bytes.extend(d.y.to_le_bytes());
     }
     if response.drag_stopped() {
-        Edit::Commit(Value::Bytes(bytes))
+        Edit::Commit(Value::Bytes(bytes.into()))
     } else {
-        Edit::Live(Value::Bytes(bytes))
+        Edit::Live(Value::Bytes(bytes.into()))
     }
 }

@@ -226,8 +226,7 @@ impl Input {
             if file.asked && file.file.is_none() && opened.take(&file.path).is_some() {
                 file.asked = false;
             }
-            file.file = None;
-            (file.joined, file.picked) = (Vec::new(), Vec::new());
+            file.close();
         } else if let Some(nested) = self.nested() {
             for track in &mut nested.mix.tracks {
                 track.input.close(opened);

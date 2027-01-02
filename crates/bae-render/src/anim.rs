@@ -1602,6 +1602,7 @@ impl AnimEvaluator {
                         data: Arc::new(crate::input::VectorFootageRef {
                             asset: asset.clone(),
                             file: None,
+                            layer: None,
                             color,
                             drawing: Some(drawing),
                         }),

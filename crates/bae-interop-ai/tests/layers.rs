@@ -333,6 +333,7 @@ fn content(file: PathBuf, size: [u32; 2], layer: Option<ArtLayer>, hash: u64) ->
             asset: PrimPath::new("/art").unwrap(),
             file: Some(file),
             layer,
+            drawing: None,
             color: Arc::default(),
         }),
     }
