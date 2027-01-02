@@ -280,7 +280,7 @@ fn intersect(model: &Model, origin: DVec3, dir: DVec3, limit: f64) -> Option<f64
         }
         let part = &model.parts[node.part];
         let vertex = |i: u32| DVec3::from_array(part.positions[i as usize].map(f64::from));
-        for tri in part.indices[node.start..node.end].chunks_exact(3) {
+        for tri in part.indices[node.start..node.end].as_chunks::<3>().0 {
             let a = vertex(tri[0]);
             let (e, f) = (vertex(tri[1]) - a, vertex(tri[2]) - a);
             let p = dir.cross(f);
