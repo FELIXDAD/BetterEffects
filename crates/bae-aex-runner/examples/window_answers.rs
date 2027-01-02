@@ -138,6 +138,17 @@ pub unsafe extern "C" fn EffectMain(
             windows(&*(*input).pica_basicP);
         } else if cmd as i64 == ae::PF_Cmd_PARAMS_SETUP as i64 {
             (*out).num_params = 1;
+        } else if cmd as i64 == ae::PF_Cmd_SEQUENCE_SETUP as i64 && (*input).width == 48 {
+            let mut err = 515;
+            with(
+                &*(*input).pica_basicP,
+                ae::kPFAdvItemSuite,
+                1,
+                |s: &ae::PF_AdvItemSuite1| {
+                    err = s.PF_TouchActiveItem.unwrap()();
+                },
+            );
+            return err;
         } else if cmd as i64 == ae::PF_Cmd_RENDER as i64 {
             let i = &*input;
             if ((i.width, i.height) == (16, 4) || std::env::var_os("BAE_TEST_PROGRESS").is_some())

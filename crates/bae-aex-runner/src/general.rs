@@ -157,10 +157,8 @@ fn render_ui() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_RENDER_UI").is_some())
 }
 
-pub(crate) fn request_refresh() {
-    if render_ui() {
-        let _ = ask(Question::Refresh);
-    }
+pub(crate) fn request_refresh() -> bool {
+    render_ui() && matches!(ask(Question::Refresh), Some(Answer::Noted))
 }
 
 /// Older hosts do not know about panel updates. Do not send an
