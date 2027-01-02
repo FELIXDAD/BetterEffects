@@ -129,6 +129,16 @@ pub(crate) fn show_floating(ui: &Ui, rect: Rect, title: &str) -> Rect {
 }
 
 /// The traffic lights in title bar `bar`, and what they and the bar do.
+pub(crate) fn page_controls(ui: &Ui, rect: Rect, dirty: bool) {
+    if cfg!(target_os = "macos") {
+        let bar = ui.interact(
+            rect.shrink2(vec2(0., 5.)),
+            ui.id().with("page.title"),
+            Sense::click_and_drag(),
+        );
+        window_actions(ui, &bar, dirty);
+    }
+}
 fn window_actions(ui: &Ui, bar: &Response, dirty: bool) {
     let rect = bar.rect;
     let (focused, fullscreen, maximized) = ui.input(|i| {

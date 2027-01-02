@@ -1,5 +1,6 @@
 //! The preview keeps the document, history and every craft alive for the lifetime of the window.
 mod animation;
+pub mod leonardo;
 use super::*;
 use crate::Node;
 pub(crate) use animation::{Painted, mark};
@@ -46,6 +47,7 @@ pub fn face_for(path: &Path) -> &'static str {
 
 pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
     app.insert_resource(suite);
+    leonardo::translations();
     crate::i18n::register(&[
         ("Untitled", "未命名"),
         ("Preview 2027-01-03", "预览版 2027-01-03"),
@@ -104,9 +106,10 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             (
                 55.,
                 row(vec![
-                    (23., tabs(&["edit_project", "edit_effects"])),
-                    (30., tabs(&["edit_source"])),
-                    (47., tabs(&["edit_program", "edit_effect_controls"])),
+                    (20., tabs(&["edit_project", "edit_effects"])),
+                    (29., tabs(&["edit_source"])),
+                    (29., tabs(&["edit_program"])),
+                    (22., tabs(&["edit_effect_controls"])),
                 ]),
             ),
             (
@@ -125,19 +128,19 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
         "pr",
         col(vec![
             (
-                51.,
+                393.,
                 row(vec![
-                    (20., tabs(&["grade.stills"])),
-                    (48., tabs(&["edit_program"])),
-                    (32., tabs(&["grade.nodes"])),
+                    (552., tabs(&["grade.stills", "edit_project"])),
+                    (622., tabs(&["edit_program"])),
+                    (552., tabs(&["grade.nodes", "edit_effects"])),
                 ]),
             ),
-            (14., tabs(&["grade.clips"])),
+            (232., tabs(&["grade.clips"])),
             (
-                35.,
+                295.,
                 row(vec![
-                    (42., tabs(&["grade.wheels"])),
-                    (28., tabs(&["grade.curves"])),
+                    (44., tabs(&["grade.wheels"])),
+                    (26., tabs(&["grade.curves"])),
                     (30., tabs(&["lumetri_scopes"])),
                 ]),
             ),

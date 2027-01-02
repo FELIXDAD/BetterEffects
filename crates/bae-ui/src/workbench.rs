@@ -858,8 +858,19 @@ impl Workbench {
         }
 
         let full = ui.max_rect();
-        ui.painter().rect_filled(full, 0.0, color::APP_BG);
-        titlebar::show(ui, cx.title, cx.dirty);
+        let leo = self.suite.is_some() && self.suite_index() == 4;
+        ui.painter().rect_filled(
+            full,
+            0.0,
+            if leo {
+                suite::leonardo::EDGE
+            } else {
+                color::APP_BG
+            },
+        );
+        if !leo {
+            titlebar::show(ui, cx.title, cx.dirty);
+        }
 
         // Toolbar strip: tools on the left, workspaces on the right.
         // AE 26: the toolbar right under the title bar's line, 40 pt, then a
@@ -869,8 +880,17 @@ impl Workbench {
             pos2(full.left(), top),
             pos2(full.right(), top + metrics::TOOLBAR_H),
         );
+        let toolbar = if leo {
+            Rect::from_min_size(full.min, vec2(full.width(), suite::leonardo::TOP_H))
+        } else {
+            toolbar
+        };
         ui.painter().rect_filled(toolbar, 0.0, color::PANEL);
-        if self.suite.is_some() {
+        if leo {
+            self.leo_bar(ui, toolbar, cx.title, cx.dirty);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
+        } else if self.suite.is_some() {
             let center = self.suite_bar(ui, cx.stage, toolbar);
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
@@ -946,11 +966,11 @@ impl Workbench {
         }
 
         let mut bottom = status_rect.top();
-        if self.suite.is_some() && self.suite_index() == 4 {
-            bottom -= 38.;
-            self.suite_pages(
+        if leo {
+            bottom -= suite::leonardo::BOTTOM_H;
+            self.leo_pages(
                 ui,
-                Rect::from_min_size(pos2(full.left(), bottom), vec2(full.width(), 38.)),
+                Rect::from_min_max(pos2(full.left(), bottom), status_rect.right_top()),
             );
         }
         // Dock.
@@ -960,6 +980,15 @@ impl Workbench {
             pos2(full.right() - 1.0, bottom - 1.0),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(dock_rect));
+        if leo {
+            let style = child.style_mut();
+            style.visuals.panel_fill = suite::leonardo::PANEL;
+            style.visuals.widgets.inactive.bg_fill = suite::leonardo::DARK;
+            style.visuals.widgets.inactive.weak_bg_fill = suite::leonardo::DARK;
+            style.visuals.selection.bg_fill = suite::leonardo::BAR;
+            style.visuals.selection.stroke.color = egui::Color32::WHITE;
+            style.spacing.item_spacing = vec2(4., 3.);
+        }
         let kinds = self.kinds.snapshot();
         let focused = self.dock.focused_panel().cloned();
         let show_coachmarks = cx

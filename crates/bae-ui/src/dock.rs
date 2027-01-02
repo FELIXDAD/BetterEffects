@@ -1630,6 +1630,13 @@ impl Dock {
         if frame.tabs.is_empty() {
             return;
         }
+        if crate::suite::leonardo::active(ui.ctx())
+            && let Some(panel) = frame.active_panel()
+        {
+            let content = crate::suite::leonardo::pane(ui, rect, panel.as_str());
+            panel_contents(ui, content, panel, host);
+            return;
+        }
         if frame.stacked {
             self.stack_ui(ui, rect, frame, host);
         } else {
