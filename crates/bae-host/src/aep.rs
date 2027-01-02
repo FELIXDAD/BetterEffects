@@ -2702,14 +2702,13 @@ mod tests {
             .stage
             .transact::<_, bae_model::ModelError>(&user, "edit", edit);
         done.unwrap();
-        let refused = write_aep(&project.stage, None, None, false, &aep)
-            .err()
-            .unwrap();
+        let what = Saving::of(&project, None);
+        let refused = write_aep(what, None, false, &aep).err().unwrap();
         let refused = refused.downcast_ref::<AeRefused>().unwrap();
         let what = refused.without.as_ref().unwrap();
         assert_eq!(what, &[("Poster".to_owned(), tr(DOCUMENT).to_owned())]);
         assert!(!aep.exists());
-        write_aep(&project.stage, None, None, true, &aep).unwrap();
+        write_aep(what, None, true, &aep).unwrap();
         let defs = |m: &str| bae_effects::get(m).map(|b| b.registered_def());
         let (opened, _) = load_ae(&aep, &defs).unwrap();
         let stage = opened.project.stage;
