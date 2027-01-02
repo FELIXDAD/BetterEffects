@@ -2,9 +2,10 @@
 import json
 from pathlib import Path
 import struct
+import sys
 import tempfile
 
-from blend_window import keys, open_scene, view
+from blend_window import gesture, keys, open_scene, view
 from transfer_window import click, inspect, send
 
 
@@ -71,6 +72,55 @@ def verify(folder):
     print("PASS shift-select and one undo for both parts", flush=True)
 
 
+def verify_details(folder):
+    """Use a separate fresh window for the narrower controls and frame check."""
+    x, y = open_scene()["origin"]
+    send(f"drop {x} {y} {fixture(folder)}", 1.8)
+    base = view()
+    a, b = base["imported"]["nodes"][0][1]
+    send("B")
+    chosen = gesture("", (a - 19, b - 19), (a + 19, b + 19))
+    assert [s["name"] for s in chosen["imported"]["selection"]] == ["LeftWheel"]
+    click((a, b))
+    frame = keys("F25")
+    u, v = frame["imported"]["nodes"][0][1]
+    assert abs(u - x) < 36 and abs(v - y) < 36, frame
+    print("PASS one-wheel box and keypad frame", flush=True)
+
+    def labels():
+        return [(name, x, y) for name, x, y in inspect()["labels"] if x > base["body"][2]]
+
+    # The eighth Properties tab in the default preview-tour layout.
+    header = next(y for t, _, y in labels() if t in ("Properties", "属性"))
+    click((base["body"][2] + 23, header + 240))
+    fields = labels()
+    title = next(y for t, _, y in fields if t.endswith("· Rim"))
+    n, m = next((x, y) for t, x, y in fields if y > title and t.startswith("1.0"))
+    for action, offset in [("move", 0), ("down", 0), ("move", -12), ("move", -32), ("up", -32)]:
+        send(f"{action} {int(n) + offset} {int(m)}", 0.15)
+    changed, = view()["imported"]["edits"]
+    assert changed["source"]["name"] == "LeftWheel"
+    slot, = changed["materials"]
+    assert slot["key"]["name"] == "Rim" and slot["metallic"] < 1
+    assert not keys("Cmd+Z")["imported"]["edits"]
+    print("PASS edit one instance's material and undo", flush=True)
+
+    def rows():
+        return {name: (x, y) for name, x, y in labels() if y < header - 16}
+
+    initial = rows()
+    click(initial["Chassis"])
+    closed = rows()
+    assert "LeftWheel" not in closed and "Rig" not in closed
+    click(initial.get("搜索") or initial["Search"])
+    send("text right", 0.35)
+    result = rows()
+    assert {"RightWheel", "Rig", "Chassis"} <= result.keys() and "LeftWheel" not in result
+    click(result["RightWheel"])
+    assert view()["imported"]["selection"][0]["name"] == "RightWheel"
+    print("PASS collapse, search with parent and outliner click", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
-        verify(work)
+        (verify_details if "--details" in sys.argv else verify)(work)
