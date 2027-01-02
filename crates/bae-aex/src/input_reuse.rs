@@ -13,7 +13,9 @@
 //! on rows spread over the input; one seen doing so gets its input written
 //! every frame from then on.
 
-use bae_aex_host::ipc::Depth;
+use std::ops::Range;
+
+use bae_aex_host::ipc::{Depth, FrameLayout};
 use bae_render::ImageAlpha;
 
 /// Everything that makes the input in the frame memory the one a frame asks
@@ -43,6 +45,18 @@ pub(crate) struct LastInput {
     held: Option<(InputKey, u64)>,
     // Other times of the same layer, in frame memory order. No pixels kept.
     times: Vec<(InputKey, u64)>,
+}
+
+/// One transfer per run of consecutive writes. The usual single run needs no allocation.
+pub(crate) struct InputWrites {
+    spans: Vec<Range<usize>>,
+    last: Option<Range<usize>>,
+}
+
+impl InputWrites {
+    pub fn ranges(&self) -> impl DoubleEndedIterator<Item = Range<usize>> + Clone {
+        self.spans.iter().chain(&self.last).cloned()
+    }
 }
 
 impl LastInput {
@@ -108,6 +122,35 @@ impl LastInput {
         }
     }
 
+    /// Convert only missing checkouts. `times` is in memory order and omits inputs
+    /// without a reusable key. Padding between worlds never needs a transfer of its own.
+    pub fn write_inputs(
+        &self,
+        layout: &FrameLayout,
+        kept: bool,
+        times: &[InputKey],
+        mut write: impl FnMut(usize),
+    ) -> InputWrites {
+        let mut times = times.iter().peekable();
+        let mut spans = Vec::new();
+        let mut last = (!kept).then(|| layout.input.clone());
+        for (i, r) in layout.others.iter().enumerate() {
+            let key = times.next_if(|k| k.at.0 == r.start);
+            if r.is_empty() || key.is_some_and(|k| self.holds(k)) {
+                if let Some(span) = last.take() {
+                    spans.push(span);
+                }
+                continue;
+            }
+            write(i);
+            match &mut last {
+                Some(span) => span.end = r.end,
+                None => last = Some(r.clone()),
+            }
+        }
+        InputWrites { spans, last }
+    }
+
     /// Check the other inputs before retaining them for the next render.
     pub fn times_unchanged(&self, mut sample: impl FnMut(&InputKey) -> u64) -> bool {
         self.times.iter().all(|(k, before)| sample(k) == *before)
@@ -157,6 +200,82 @@ pub(crate) unsafe fn sample(bytes: *const u8, row_bytes: usize, rows: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layout() -> FrameLayout {
+        let page = bae_aex_host::ipc::REGION_ALIGN;
+        FrameLayout {
+            input: 0..256,
+            others: vec![
+                page..page + 256,
+                2 * page..2 * page + 256,
+                3 * page..3 * page + 256,
+            ],
+            output: 4 * page..4 * page + 256,
+            len: 5 * page,
+        }
+    }
+
+    #[test]
+    fn reused_inputs_do_not_send_padding() {
+        let mut layout = layout();
+        let mut last = LastInput::default();
+        let times = layout
+            .others
+            .iter()
+            .map(|r| InputKey {
+                at: (r.start, r.end),
+                ..key()
+            })
+            .collect::<Vec<_>>();
+        for &k in &times {
+            last.hold(k, 1);
+        }
+        let unexpected = |_| panic!("converted a reused input");
+        assert_eq!(
+            last.write_inputs(&layout, true, &times, unexpected)
+                .ranges()
+                .next(),
+            None
+        );
+        layout.output = layout.others[0].clone();
+        layout.others.clear();
+        assert_eq!(
+            last.write_inputs(&layout, true, &[], unexpected)
+                .ranges()
+                .next(),
+            None
+        );
+    }
+
+    #[test]
+    fn reuse_survives_empty_and_uncacheable_neighbors() {
+        let mut layout = layout();
+        let mut last = LastInput::default();
+        let middle = layout.others[1].clone();
+        let kept = InputKey {
+            at: (middle.start, middle.end),
+            ..key()
+        };
+        last.hold(kept, 1);
+        layout.others[0].end = layout.others[0].start;
+        let mut converted = Vec::new();
+        let writes = last.write_inputs(&layout, false, &[kept], |i| converted.push(i));
+        assert_eq!(
+            writes.ranges().collect::<Vec<_>>(),
+            [layout.input.clone(), layout.others[2].clone()]
+        );
+        assert_eq!(converted, [2]);
+
+        let changed = InputKey { memory: 2, ..kept };
+        converted.clear();
+        let writes = last.write_inputs(&layout, true, &[changed], |i| converted.push(i));
+        assert!(
+            writes
+                .ranges()
+                .eq(std::iter::once(middle.start..layout.others[2].end))
+        );
+        assert_eq!(converted, [1, 2]);
+    }
 
     fn key() -> InputKey {
         InputKey {
