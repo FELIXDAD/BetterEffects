@@ -197,8 +197,10 @@ def editing():
     def bounds(state):
         def read(path):
             values = state["values"][path]
-            anchor = values["anchor"]["value"]
-            return tuple(round((anchor + values[edge]["value"]) / frame)
+            # Like bae_edit::query::clip, omitted times are zero.
+            def at(key):
+                return values.get(key, {}).get("value", 0)
+            return tuple(round((at("anchor") + at(edge)) / frame)
                          for edge in ("head", "tail"))
         return sorted(read(p) for p in clips(state) if "/video_2/" in p)
 
