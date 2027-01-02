@@ -43,6 +43,8 @@ pub struct Opened<'a> {
     /// Where it is saved: a project of BAE's, or an After Effects one saved as such. `None`: a
     /// new one, or one only read from another file.
     pub place: Option<&'a std::path::Path>,
+    /// An auto-save or crash copy is a real project, but has no save destination.
+    pub recovered: bool,
     /// What [`Craft::save_view`] wrote when it was saved, by this program or another.
     pub view: &'a Map<String, Value>,
     /// The Adobe file it was read from, when it is not one of BAE's.
@@ -195,6 +197,9 @@ pub trait Craft: Send + Sync + 'static {
     fn picture(&self) -> Option<u64> {
         None
     }
+
+    /// Request every full-resolution frame for the playback benchmark.
+    fn measure_full_resolution(&self) {}
 
     /// How often the screen shows a picture (millihertz) while
     /// [`Playback::every_picture`]; else `None`.

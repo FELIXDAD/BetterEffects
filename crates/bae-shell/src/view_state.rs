@@ -73,9 +73,8 @@ pub fn restore(app: &App, doc: &Document) {
     let project = bae_ui::Opened {
         resources: app.resources(),
         stage,
-        place: doc
-            .location()
-            .or_else(|| doc.recovered().and_then(|_| doc.kept_at())),
+        place: doc.location(),
+        recovered: doc.recovered().is_some(),
         view: &view,
         from: doc.origin(),
     };

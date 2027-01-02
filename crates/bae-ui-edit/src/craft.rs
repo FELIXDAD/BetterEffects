@@ -296,6 +296,7 @@ mod tests {
                 resources: &bae_app::Resources::new(),
                 stage: &stage,
                 place: None,
+                recovered: false,
                 view,
                 from: None,
             });

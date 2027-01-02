@@ -202,10 +202,15 @@ fn bake_fxc(program: Program, directory: &std::path::Path) -> ExitCode {
         bae_vector::render::VelloRenderer::prepare_distribution(&gpu)?;
         let effects = bae_effects::prepare_distribution(&gpu);
         bae_aex::gpu_frame::FramePasses::get(&gpu);
-        let app = assemble(program, AppBuilder::new()).build();
-        if let Some(own) = app.get_registry::<dyn WarmUp>() {
-            for entry in own.snapshot().iter() {
-                entry.item().for_distribution(&gpu);
+        if *program.product == bae_platform::BAE {
+            // The release packager needs no UI, project or installed plug-ins.
+            bae_ui_motion::prepare_distribution(&gpu);
+        } else {
+            let app = assemble(program, AppBuilder::new()).build();
+            if let Some(own) = app.get_registry::<dyn WarmUp>() {
+                for entry in own.snapshot().iter() {
+                    entry.item().for_distribution(&gpu);
+                }
             }
         }
         effects?;

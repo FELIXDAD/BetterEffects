@@ -2808,10 +2808,10 @@ fn gradient_editor_previews_and_commits_in_one_step() {
             .expect("a gradient");
         // White to black; a red stop in the middle, its first gap's
         // midpoint at 25 %; radial.
-        ed.ramp.add(true, 0.5);
-        ed.ramp.g.colors[1].1 = [1.0, 0.0, 0.0];
-        ed.ramp.sel = bae_ui_panels::gradient::Sel::ColorMid(0);
-        ed.ramp.set_location(0.25);
+        ed.add(true, 0.5);
+        ed.g.colors[1].1 = [1.0, 0.0, 0.0];
+        ed.sel = crate::dialogs::gradient_editor::Sel::ColorMid(0);
+        ed.set_location(0.25);
         ed.radial = true;
         h.dialogs().lock().open = Some(Dialog::GradientEditor(Box::new(ed)));
     };
@@ -8954,18 +8954,9 @@ fn levels_data_keys_interpolate_per_number() {
         .unwrap()
         .registered_def();
     let half = Time::from_flicks(Time::FLICKS_PER_SECOND / 2);
-    let shown = crate::effects::controls::stored_shown(
-        &mut crate::effects::controls::LayerControls {
-            session: &session,
-            eval: &mut eval,
-        },
-        &h.stage,
-        &path,
-        &def,
-        3,
-        half,
-    )
-    .expect("shown from the data");
+    let shown =
+        crate::effects::controls::stored_shown(&session, &mut eval, &h.stage, &path, &def, 3, half)
+            .expect("shown from the data");
     assert!((shown.3[0] * 255.0 - 50.0).abs() < 0.05);
     let edit = crate::common::Edit::Commit(Value::Float(0.25));
     let (attr, edit) = crate::effects::controls::stored_edit(&def, shown, &edit).unwrap();

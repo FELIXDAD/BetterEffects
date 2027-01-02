@@ -486,8 +486,9 @@ fn exit_leaves_only_the_optional_history_job_for_the_next_launch() {
     links.compact_after_close(place.clone());
     links
         .leaving
-        .push((place.clone(), HowToLeave::GiveUp(ClientId::random())));
-    links.take_put_away().wait();
+        .push((place.clone(), HowToLeave::GiveUp(ClientId::random()), None));
+    let document = super::Document::new(None);
+    links.take_put_away(document.blocks_to_close()).wait();
     let todo = note.read();
     assert_eq!(todo.len(), 1);
     assert_eq!(todo[0].place, place);
@@ -518,7 +519,7 @@ fn reopening_cancels_the_cleanup_without_cancelling_a_fold() {
     };
     let background = bae_sync::history::Cleanup::new(&place);
     links.compact.push(place.clone());
-    links.leaving.push((place.clone(), HowToLeave::Keep));
+    links.leaving.push((place.clone(), HowToLeave::Keep, None));
     let before = std::fs::read(&place).unwrap();
     let _opened = super::Document::load(&place).unwrap();
     assert!(background.cancelled());

@@ -1085,7 +1085,7 @@ mod tests {
             std::fs::write(&path, b"\x1a\x45\xdf\xa3 a movie of another kind").unwrap();
             let item = PrimPath::new(&format!("/m{i}")).unwrap();
             files.insert(item, path.clone());
-            found.stamps.insert(path, (1, None));
+            Arc::make_mut(&mut found.stamps).insert(path, (1, None));
         }
         found.files = Arc::new(files);
         let away = dir.path().join("3.mkv");

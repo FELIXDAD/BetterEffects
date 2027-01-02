@@ -197,14 +197,17 @@ impl Craft for MotionCraft {
                 .get::<std::sync::Arc<bae_prefs::PrefsStore>>();
             let quiet =
                 prefs.is_some_and(|prefs| prefs.current().bool("type.do_not_warn_missing_fonts"));
-            let read = project.place.is_some() || project.from.is_some();
+            let read = project.recovered || project.place.is_some() || project.from.is_some();
             dialogs.check_project_fonts(stage, read && !quiet);
             // (What an After Effects project misses is in its own report.)
             let ae = |place: &std::path::Path| {
                 let extension = place.extension();
                 extension.is_some_and(|e| e.eq_ignore_ascii_case(bae_interop_ae::AEP_EXTENSION))
+                    && !place.is_dir()
             };
-            dialogs.check_project_footage(project.place.is_some_and(|place| !ae(place)));
+            dialogs.check_project_footage(
+                project.recovered || project.place.is_some_and(|place| !ae(place)),
+            );
         }
         crate::tracker::project_opened(project.resources);
         let saved = serde_json::from_value::<View>(Value::Object(view)).unwrap_or_default();
@@ -253,6 +256,7 @@ impl Craft for MotionCraft {
 
     fn tick(&self, stage: &Stage, now: Instant) -> Option<Duration> {
         let session = self.session()?;
+        session.keep_sound();
         let mut s = session.lock();
         s.sync_playback(stage);
         s.tick(now);
@@ -282,6 +286,17 @@ impl Craft for MotionCraft {
         self.ask(crate::Session::preview_pictures)
     }
 
+    fn measure_full_resolution(&self) {
+        if let Some(session) = self.session() {
+            let mut session = session.lock();
+            session.fixed_resolution = true;
+            for profile in &mut session.preview.profiles {
+                profile.resolution = Some(1);
+                profile.skip = 0;
+            }
+        }
+    }
+
     fn name_of(&self, stage: &Stage, prim: &PrimPath, attr: &str) -> Option<(String, String)> {
         let owner = query::owning_layer(stage, prim).unwrap_or_else(|| prim.clone());
         Some((
@@ -297,6 +312,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn full_resolution_measurement_disables_skips_in_every_profile() {
+        let session = SharedSession::default();
+        {
+            let mut state = session.lock();
+            state.fixed_resolution = false;
+            for profile in &mut state.preview.profiles {
+                profile.resolution = Some(2);
+                profile.skip = 2;
+            }
+        }
+        session.craft().measure_full_resolution();
+        let state = session.lock();
+        assert!(state.fixed_resolution);
+        assert!(
+            state
+                .preview
+                .profiles
+                .iter()
+                .all(|profile| profile.resolution == Some(1) && profile.skip == 0)
+        );
+    }
 
     /// The playhead is that of the composition something is in, open in front or not, and in
     /// the time of its keyframes; what is in no composition has none.

@@ -1,0 +1,52 @@
+name: Suite desktop check
+
+on:
+  push:
+    branches: [suite/on-dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: suite-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: cargo check / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    env:
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+      - name: Install the pinned toolchain for the host
+        run: |
+          channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: suite-check-${{ matrix.os }}
+      - name: Check desktop packages
+        run: |
+          # The AE plug-in runner requires Win32 or Cocoa (docs/spec/ci.md).
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cargo check --locked -p better -p bae-aex-runner
+          else
+            cargo check --locked -p better
+          fi

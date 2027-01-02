@@ -77,6 +77,9 @@ impl PlayReport {
             };
             if let Some(comp) = comp {
                 craft.show(document.stage(), &comp, None);
+                if std::env::var_os("BAE_PLAY_FULL").is_some() {
+                    craft.measure_full_resolution();
+                }
                 self.comp = Some(comp);
                 self.opened = Instant::now();
             }

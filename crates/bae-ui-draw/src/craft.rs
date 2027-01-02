@@ -148,6 +148,7 @@ mod tests {
             craft.project_opened(&Opened {
                 resources: &bae_app::Resources::new(),
                 place: None,
+                recovered: false,
                 stage: &desk.stage,
                 view,
                 from: None,
