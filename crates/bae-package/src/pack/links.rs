@@ -299,15 +299,39 @@ pub(super) fn find(locator: &AssetLocator, text: &str, base: Option<&Path>) -> O
     candidates.next().is_none().then_some(FileSource::Disk(p))
 }
 
+/// An opaque descriptor still says the old path after extraction. Give
+/// its file a stable directory, so the next export can recover that exact
+/// copy without storing a machine's paths in the manifest or guessing by leaf.
+pub(super) fn restore(
+    value: &str,
+    package: Option<&PackageReader>,
+    root: Option<&Path>,
+) -> (String, Option<FileSource>) {
+    let digest = bae_model::asset::hash_reader(&mut value.as_bytes(), &|| false).expect("memory");
+    let group = format!("{}-link", &digest[..24]);
+    let key = format!("{ASSETS_DIR}{group}/{}", sanitize(name_of(value)));
+    let found = if package.is_some_and(|p| p.contains(&key)) {
+        Some(FileSource::Packaged(key))
+    } else {
+        root.map(|p| p.join(key))
+            .filter(|p| p.is_file())
+            .map(FileSource::Disk)
+    };
+    (group, found)
+}
+
 impl Plan {
     pub(super) fn extra(
         &mut self,
         src: FileSource,
         owner: &PrimPath,
         package: Option<&PackageReader>,
+        group_name: Option<&str>,
     ) -> String {
         let file = src.file_name();
-        if matches!(extension(&file).as_str(), "gltf" | "glb" | "obj" | "fbx") {
+        if group_name.is_some()
+            || matches!(extension(&file).as_str(), "gltf" | "glb" | "obj" | "fbx")
+        {
             if let Some(name) = self.names.placed.get(&self.names.key(&src)) {
                 return name.clone();
             }
@@ -328,7 +352,7 @@ impl Plan {
                     crate::resolve::packaged_group(package.or_else(|| self.locator.package()), key)
                 }
             };
-            let placed = self.names.place_folder(&file, &group);
+            let placed = self.names.place_folder(group_name.unwrap_or(&file), &group);
             let name = placed[0].0.clone();
             for (file, (dest, fresh)) in group.into_iter().zip(placed) {
                 if fresh {
@@ -370,7 +394,7 @@ impl Plan {
             return;
         }
         if let Some(src) = find(&self.locator, value, None) {
-            let name = self.extra(src, owner, None);
+            let name = self.extra(src, owner, None, None);
             self.links.insert(value.into(), name);
         } else if required
             || (is_absolute(value)
@@ -490,6 +514,17 @@ impl Plan {
         let comps = self.inventory.comps.clone();
         let mut manual = Vec::new();
         let names = crate::effect_files::said(stage, &comps, &mut |path, value| {
+            if !self.links.contains_key(value) && !banned(value) && is_absolute(value) {
+                let (group, stored) = restore(
+                    value,
+                    self.locator.package(),
+                    source.location.and_then(Path::parent),
+                );
+                if let Some(file) = stored.or_else(|| find(&self.locator, value, None)) {
+                    let name = self.extra(file, path, None, Some(&group));
+                    self.links.insert(value.to_owned(), name);
+                }
+            }
             self.link(stage, path, value, true);
             if let Some(entry) = self.links.get(value) {
                 let message = format!("{entry} → {value}");
