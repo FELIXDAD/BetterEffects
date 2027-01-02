@@ -348,12 +348,18 @@ impl TimelinePanel {
                     p.galley(rect.min, text, ink);
                 }
             }
-            let hit = Rect::from_center_size(
+            let mut hit = Rect::from_center_size(
                 pos2(x, strip.bottom() - 5.0),
                 vec2(2.0 * MARK_W + 2.0, 12.0),
             );
             #[cfg(test)]
             self.last_markers.push((m.path.clone(), hit.center()));
+            // The head moves the marker and the tail edits only its duration.
+            // Include the gap between them on a short duration.
+            let tail_left = xe - layer_bar::grip_inside(xe - x, 1.);
+            if long && xe - x < layer_bar::NARROW {
+                hit.max.x = tail_left;
+            }
             let sense = if locked {
                 Sense::hover()
             } else if pinned {
@@ -369,7 +375,7 @@ impl TimelinePanel {
             if m.end > m.time {
                 let bottom = strip.bottom();
                 let hit = Rect::from_min_max(
-                    pos2(xe - 1.0, bottom - 11.0),
+                    pos2(tail_left, bottom - 11.0),
                     pos2(xe + MARK_W + 2.0, bottom + 1.0),
                 );
                 #[cfg(test)]
@@ -384,6 +390,9 @@ impl TimelinePanel {
                     egui::WidgetType::Button,
                     &bae_ui::a11y::context(&[tr("Marker"), &m.comment, tr("Duration")]),
                 );
+                if resp.hovered() && !locked && !pinned && xe - x < layer_bar::NARROW {
+                    layer_bar::trim_cursor(ui, true);
+                }
                 if resp.drag_started_by(egui::PointerButton::Primary)
                     && let Some(pos) = ui
                         .input(|i| i.pointer.press_origin())
