@@ -311,11 +311,7 @@ fn store_traces(ui: &Ui, cx: &mut PanelContext<'_>, comp: &EvaluatedComp) {
         .filter(|e| e.match_name == bae_render::puppet::PUPPET_EFFECT)
     {
         // A project from AE brings its own.
-        let stored = match e.param(OUTLINES) {
-            Some(Value::FloatList(f)) => !f.is_empty(),
-            Some(Value::Bytes(b)) => !b.is_empty(),
-            _ => false,
-        };
+        let stored = bae_anim::puppet::has_geometry(e.param(OUTLINES));
         if !stored && let Some(outlines) = take_trace_in(&e.path, cx.stage) {
             // No step of its own: undoing the pin takes it along.
             let mut params = args!({ "effect": e.path, "outlines": outlines });

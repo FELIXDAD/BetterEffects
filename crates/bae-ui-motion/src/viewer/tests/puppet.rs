@@ -868,3 +868,26 @@ fn mask_curves_use_the_effects_coordinate_space() {
     assert!(mask.at(DVec2::new(370., 203.)));
     assert!(!mask.at(DVec2::new(386., 220.)));
 }
+
+#[test]
+fn the_first_pin_preserves_imported_mesh_data_without_an_outline() {
+    use bae_anim::puppet::{MESH_ATTR, OUTLINE_ATTR};
+    use bae_effects::effects::puppet::{MESHES, OUTLINES};
+    assert_eq!(bae_model::effect::param_attr(OUTLINES), OUTLINE_ATTR);
+    assert_eq!(bae_model::effect::param_attr(MESHES), MESH_ATTR);
+    let (mut h, solid, _) = masked_solid();
+    let applied = h.run(
+        "effect.apply",
+        json!({"layers":[solid],"match_name":bae_motion::puppet::PUPPET}),
+    );
+    let effect = path(&applied["effects"][0]);
+    let data = Value::Bytes(vec![12, 34].into());
+    h.run(
+        "attr.set",
+        json!({"path":effect,"attr":MESH_ATTR,"value":data}),
+    );
+    let before = h.value(&effect, OUTLINE_ATTR);
+    h.run("puppet.add_pin", json!({"layer":solid,"at":[160.,90.]}));
+    assert_eq!(h.value(&effect, MESH_ATTR), Some(data));
+    assert_eq!(h.value(&effect, OUTLINE_ATTR), before);
+}
