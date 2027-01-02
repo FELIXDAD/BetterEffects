@@ -1,0 +1,40 @@
+name: Compare the Puppet, viewer and budget additions
+on:
+  push:
+    branches: ['tmp/puppet-019-fits03']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      BAE_REQUIRE_GPU: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Compare release sizes on the same runner
+        run: |
+          set -eu
+          for pair in base:a10788ed2dadd4cc52c43984dc7b67add57b8876 puppet:7e87f8e21c6fce7fbccf914a2b547753efd3e980 ratio:243e332115133df35d1898579d2cc6aa01ac8fa2 budget:bf62892ca0e810d096d8722755ce75e42ce1937e; do
+            name=${pair%:*}
+            rev=${pair#*:}
+            git restore --source="$rev" -- apps crates
+            git diff --exit-code "$rev" -- apps crates
+            cargo xtask size --no-breakdown --json "$name.json" >"$name.log" 2>&1 || { tail -23 "$name.log"; test -f "$name.json"; }
+            tail -8 "$name.log"
+            python -c "import json; d=json.load(open('$name.json'));print('size bytes', '$name',d['bytes'], d['budget_bytes'], d['within_budget'])"
+          done
