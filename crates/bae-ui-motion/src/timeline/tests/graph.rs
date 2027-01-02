@@ -1348,3 +1348,31 @@ fn graph_filter_defaults_to_selected_and_pinned_properties() {
     assert_eq!(shown(&mut tl).len(), 2);
     assert!(!tl.graph_editor().settings.show_set);
 }
+
+#[test]
+fn speed_graph_rounds_the_destination_unless_between_frames_is_enabled() {
+    for subframes in [false, true] {
+        let mut h = H::new();
+        let start = 1. + 0.25 / 30.;
+        h.keys(
+            ROT,
+            &[(0., float(0.)), (start, float(45.)), (2., float(90.))],
+        );
+        let mut tl = h.graph();
+        let settings = &mut tl.graph_editor().settings;
+        settings.graph_type = crate::graph::GraphType::Speed;
+        settings.allow_between_frames = subframes;
+        settings.snap = false;
+        h.frame(&mut tl, vec![], Modifiers::NONE);
+        let from = key_pos(&mut tl, &h.key(ROT, start), 0);
+        let to = from + vec2(x_of(&tl, 0.5) - x_of(&tl, 0.), 0.);
+        let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+        h.apply(&r);
+        let t = h.times(ROT)[1];
+        if subframes {
+            assert!((t - (SEC * 3 / 2 + SEC / 120)).abs() < SEC / 1000, "{t}");
+        } else {
+            assert_eq!(t, SEC * 3 / 2);
+        }
+    }
+}

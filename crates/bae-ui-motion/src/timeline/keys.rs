@@ -231,7 +231,7 @@ impl KeySelection {
 #[derive(Clone, Debug)]
 pub(super) struct KeyPlan {
     keys: Arc<KeySelection>,
-    /// Comp-time offset of the grabbed keyframe: whole frames, or onto the snap target.
+    /// Comp-time offset to the frame boundary or snap target under the grabbed key.
     pub(super) delta: Time,
     /// Alt-drag: every keyframe goes to `anchor + (t - anchor) * factor` (comp time).
     pub(super) scale: Option<(Time, f64)>,
@@ -642,9 +642,15 @@ impl TimelinePanel {
         let g0 = query::to_comp_time(stage, &grabbed.path, grabbed.time);
         let x = pointer_x.unwrap_or(*origin);
         let raw = Time((f64::from(x - origin) * axis.per_point()) as i64);
-        let mut delta = Time((raw.0 as f64 / frame.0 as f64).round() as i64 * frame.0);
+        // A preset can leave a key between frames. Snap its destination, not
+        // the distance travelled. Leave clicks and vertical drags untouched.
+        let mut delta = if raw == Time::ZERO {
+            Time::ZERO
+        } else {
+            crate::graph::round_frame(info, g0 + raw) - g0
+        };
         let mut snap_x = None;
-        if shift {
+        if shift && raw != Time::ZERO {
             let dragged: HashSet<&KeyRef> = keys.all.iter().collect();
             let mut targets = vec![
                 now,
@@ -667,7 +673,7 @@ impl TimelinePanel {
             }
         }
         let mut factor = None;
-        if *scale {
+        if *scale && raw != Time::ZERO {
             let times: Vec<Time> = keys
                 .all
                 .iter()
@@ -696,8 +702,8 @@ impl TimelinePanel {
         })
     }
 
-    /// Release of a keyframe drag: one `key.move` (or one `key.edit` for Alt
-    /// scaling), and the selection follows the keyframes.
+    /// Use one move for a shared offset, or one edit for scaling and mixed
+    /// stretches. The selection follows the keys in either case.
     pub(super) fn commit_key_drag(
         &self,
         cx: &mut PanelContext<'_>,
@@ -708,7 +714,16 @@ impl TimelinePanel {
         let Some(first) = plan.keys.all.first() else {
             return;
         };
-        let moved: Vec<KeyRef> = if plan.scale.is_some() {
+        if plan.delta == Time::ZERO {
+            return;
+        }
+        let kd = plan.key_time(stage, first) - first.time;
+        // A shared comp offset need not be a shared layer-time offset.
+        let moved: Vec<KeyRef> = if plan.scale.is_some()
+            || plan.keys.groups.iter().skip(1).any(|g| {
+                let k = &plan.keys.all[g[0]];
+                plan.key_time(stage, k) - k.time != kd
+            }) {
             let edits: Vec<KeyEdit> = plan
                 .keys
                 .all
@@ -732,11 +747,6 @@ impl TimelinePanel {
                 .map(|k| KeyRef::new(k.path.clone(), k.attr.clone(), plan.key_time(stage, k)))
                 .collect()
         } else {
-            if plan.delta == Time::ZERO {
-                return;
-            }
-            // Keyframe time offset (stretch-aware) from the first key.
-            let kd = plan.key_time(stage, first) - first.time;
             if kd == Time::ZERO {
                 return;
             }
