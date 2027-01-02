@@ -1,0 +1,37 @@
+name: Check project handoff linux4
+on:
+  push:
+    branches: ['tmp/baez-no-loss-linux4']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 24
+      - run: rustup toolchain install || rustup show
+      - name: Handoff
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/bae-test"
+          old_paths="crates/bae-package/src/pack/links.rs crates/bae-package/src/pack/related.rs crates/bae-package/src/resolve.rs"
+          git restore --source=84a4d253e96 -- $old_paths
+          if cargo test --locked -p bae-package --test pack -- combined_cyclic_handoff opaque_link_targets; then
+            echo 'regression did not reproduce'
+            exit 1
+          fi
+          git restore --source=HEAD -- $old_paths
+          result=0
+          cargo test --locked -p bae-package --test pack -- combined_cyclic_handoff opaque_link_targets related_files_are_recursive || result=1
+          cargo clippy --locked -p bae-package --all-targets --message-format short -- -D warnings || result=1
+          exit $result
