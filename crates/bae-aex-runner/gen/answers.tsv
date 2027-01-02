@@ -57,8 +57,8 @@ PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁�
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	unused	Premiere 的源设置效果将参数交给导入器，见 aex-compat 3.16。
-command	PF_Cmd_ARBITRARY_CALLBACK	part	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本输出。
-command	PF_Cmd_COMPLETELY_GENERAL	part	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。
+command	PF_Cmd_ARBITRARY_CALLBACK		自制插件已核压平和单列关键帧文本输出。复制、比较、新建与扫描各自列项。
+command	PF_Cmd_COMPLETELY_GENERAL		同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。
 command	PF_Cmd_SMART_RENDER_GPU	part	助手支持 Metal、CUDA、DirectX 12 和 OpenCL。DirectX 需插件声明，设备未接受或本帧不支持时用 CPU。跨平台对照待测。
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理
@@ -73,9 +73,9 @@ out_flags2	PF_OutFlag2_I_USE_COLORSPACE_ENUMERATION	nothing	停用的，或者�
 out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用的，或者只给 Premiere
 arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑
 arbitrary data function	PF_Arbitrary_COPY_FUNC	part	取流值和编辑默认值时让插件复制，不支持时压平再还原。工程内复制保留原始字节
-arbitrary data function	PF_Arbitrary_NEW_FUNC	part	缺少默认句柄时询问插件新建，已有非空数据沿用原来的还原路径
-arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	part	复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。
-arbitrary data function	PF_Arbitrary_PRINT_FUNC	part	按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。
+arbitrary data function	PF_Arbitrary_NEW_FUNC	part	空默认值按原样压平，未见新建。仅编辑时缺少可用值才请求新建，AE 未观察到该回调。
+arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC		复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。
+arbitrary data function	PF_Arbitrary_PRINT_FUNC		按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。
 arbitrary data function	PF_Arbitrary_SCAN_FUNC	part	助手可按名称扫描整列。AE 原生与纯文本粘贴均未观察到扫描，时间轴保留原始键或忽略外部纯文本。
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。保留原始位，按普通图层取样
 parameter flag	PF_ParamFlag_unused1	nothing	
@@ -84,14 +84,14 @@ parameter UI flag	PF_PUI_RADIO_BUTTON	unused	PF_ParamDef 文档明确仅适用 P
 change flag	PF_ChangeFlag_SET_TO_VARY	nothing	手册写明没做
 change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
 get_callback_addr	PF_Callback_OBSOLETE0	nothing	
-get_platform_data	PF_PlatData_RES_REFNUM	part	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。
-get_platform_data	PF_PlatData_SP_PLUG_REF	part	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。
+get_platform_data	PF_PlatData_RES_REFNUM		Mac 版 AE 26.2.1 返回 516，前八字节仍为零。BAE 两端同此，未独立测 Windows 版 AE。
+get_platform_data	PF_PlatData_SP_PLUG_REF		Mac 版 AE 26.2.1 返回 516，前八字节仍为零。BAE 两端同此，未独立测 Windows 版 AE。
 callback	abort	part	渲染只查本帧的取消信号，命令只查询本线程当前进度条。无可取消操作时继续
 callback	progress	nothing	BAE 没有单帧的进度条
 callback	app	none	AE 26.2.1 在 8 位和 16 位渲染均给地址，未调用可变参数函数。助手仍报错并记日志。
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
-callback	info_draw_color	part	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。
-callback	info_draw_text	part	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。
+callback	info_draw_color		点击时先交两行文本，再交 ARGB (255, 32, 128, 200)，均返回 0。助手将两者交给信息面板。
+callback	info_draw_text		点击时先交两行文本，再交 ARGB (255, 32, 128, 200)，均返回 0。助手将两者交给信息面板。
 callback	begin_sampling	unused	AE 26.2.1 的 8 位和 16 位渲染均给空地址，普通像素采样仍可用。
 callback	end_sampling	unused	AE 26.2.1 的 8 位和 16 位渲染均给空地址，普通像素采样仍可用。
 callback	checkin_layer_pixels	nothing	
@@ -116,7 +116,7 @@ out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也�
 AEGP Camera Suite	AEGP_SetCameraFilmSize	part	插件自己记得住，BAE 的摄像机没有这一项（日志说一次）
 AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
-PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	视图无变换时返回 0，不复制源像素。AE 26.2.1 已核单像素、独立且初始为零的目标。开启变换待测。
+PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace		视图无变换时返回 0，不复制源像素。AE 26.2.1 已核单像素、独立且初始为零的目标。开启变换待测。
 AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
 AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
@@ -137,7 +137,7 @@ field	comp_ui_width	part	按窗口保留登记尺寸。未给端口时用登记�
 field	comp_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	layer_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
-field	evt_in_flags	part	合成内首个拖动标志为 0，移动后直至松开为 1，图层内原地点击保持 0。助手根据控件裁剪设置，视口拖动节奏待核。
+field	evt_in_flags	part	合成内首个拖动标志为 0，移动后直至松开为 1，图层内原地点击保持 0。仅绘制事件允许绘制。
 field	horiz_offset	part	新建上下文为零，布局后给出控件相对标题区左侧的偏移，待核对 AE
 out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘首次请求独立帧时启动后台绘制，回调结束后取图、重绘并缓存，当前编辑器输入不递归画
 Premiere Memory Manager Suite	ReserveMemory		AE 也返回未实现，不预留内存
@@ -148,21 +148,21 @@ Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回
 Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现
 AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
-AEGP Tracker Suite	AEGP_GetNumFeatures	part	只统计启用的跟踪点，按图层顺序连续编号。
-AEGP Tracker Suite	AEGP_GetFeatureRegionByIndex	part	按上一帧返回的位置读取特征框，保留小数边界。
-AEGP Tracker Suite	AEGP_GetSearchRegionByIndex	part	按当前位置和搜索偏移读取搜索框。
-AEGP Tracker Suite	AEGP_GetFeatureWorldByIndex	part	提供参考帧的局部特征像素。越界裁剪规则待核。
-AEGP Tracker Suite	AEGP_GetFrameWorld	part	提供本次分析帧的预乘 ARGB 像素，当前只支持 8 位。
-AEGP Tracker Suite	AEGP_GetTrackerSourceDimensions	part	返回当前分析画面的宽高。
-AEGP Tracker Suite	AEGP_SetFeatureRegionByIndex	part	保存新特征框的中心并传给下一步分析。暂不写回特征尺寸。
-AEGP Tracker Suite	AEGP_SetAccuracyByIndex	part	按插件给出的数值记录置信度，0.875 不乘 100。
-AEGP Tracker Suite	AEGP_ShouldTrackFeature	part	按启用点的连续编号查询，停用点不参与分析。
-AEGP Tracker Utility Suite	AEGP_HasUserCancelled	part	分析时查询共享取消标记。AE 仅测过未取消状态。
-AEGP Tracker Utility Suite	AEGP_GetTrackerFromTrackerInstance	part	仅在当前实例有效时返回其跟踪器。
-AEGP Tracker Utility Suite	AEGP_GetTrackerInstanceFromTrackingContext	part	仅在本次分析期间返回所属实例。
-AEGP Tracker Utility Suite	AEGP_GetGlobalData	part	读取当前跟踪器的全局数据句柄。
-AEGP Tracker Utility Suite	AEGP_GetInstanceData	part	读取当前跟踪器实例的数据句柄。
-AEGP Tracker Utility Suite	AEGP_GetTrackData	part	读取 prepare 后本轮分析的数据句柄。
+AEGP Tracker Suite	AEGP_GetNumFeatures		只统计启用的跟踪点，按图层顺序连续编号。
+AEGP Tracker Suite	AEGP_GetFeatureRegionByIndex		按上一帧返回的位置读取特征框，保留小数边界。
+AEGP Tracker Suite	AEGP_GetSearchRegionByIndex		按当前位置和搜索偏移读取搜索框。
+AEGP Tracker Suite	AEGP_GetFeatureWorldByIndex		提供参考帧的局部特征像素。越界裁剪规则待核。
+AEGP Tracker Suite	AEGP_GetFrameWorld		提供本次分析帧的预乘 ARGB 像素，当前只支持 8 位。
+AEGP Tracker Suite	AEGP_GetTrackerSourceDimensions		返回当前分析画面的宽高。
+AEGP Tracker Suite	AEGP_SetFeatureRegionByIndex		保存新特征框的中心并传给下一步分析。暂不写回特征尺寸。
+AEGP Tracker Suite	AEGP_SetAccuracyByIndex		按插件给出的数值记录置信度，0.875 不乘 100。
+AEGP Tracker Suite	AEGP_ShouldTrackFeature		按启用点的连续编号查询，停用点不参与分析。
+AEGP Tracker Utility Suite	AEGP_HasUserCancelled		分析时查询共享取消标记。AE 仅测过未取消状态。
+AEGP Tracker Utility Suite	AEGP_GetTrackerFromTrackerInstance		仅在当前实例有效时返回其跟踪器。
+AEGP Tracker Utility Suite	AEGP_GetTrackerInstanceFromTrackingContext		仅在本次分析期间返回所属实例。
+AEGP Tracker Utility Suite	AEGP_GetGlobalData		读取当前跟踪器的全局数据句柄。
+AEGP Tracker Utility Suite	AEGP_GetInstanceData		读取当前跟踪器实例的数据句柄。
+AEGP Tracker Utility Suite	AEGP_GetTrackData		读取 prepare 后本轮分析的数据句柄。
 PF AE Channel Suite	PF_CheckinLayerChannel	part	归还匹配的通道引用和数据句柄，拒绝错配或二次归还。
 PF_ChannelDesc	channel_type	part	填写平面 EXR 的通道描述，未找到时清空。
 PF_ChannelDesc	name	part	填写平面 EXR 的通道描述，未找到时清空。

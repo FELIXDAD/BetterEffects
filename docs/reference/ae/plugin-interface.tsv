@@ -670,21 +670,21 @@
 接口函数	AEGP Text Layer Suite	1 2	AEGP_DisposeTextOutlines	做了		aegp/text.rs:188	有	
 接口函数	AEGP Text Layer Suite	1 2	AEGP_GetNumTextOutlines	做了		aegp/text.rs:198	有	
 接口函数	AEGP Text Layer Suite	1 2	AEGP_GetIndexedTextOutline	做了		aegp/text.rs:211	有	
-接口函数	AEGP Tracker Suite	1	AEGP_GetNumFeatures	一半	只统计启用的跟踪点，按图层顺序连续编号。	aegp/tracker.rs:351	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureRegionByIndex	一半	按上一帧返回的位置读取特征框，保留小数边界。	aegp/tracker.rs:352	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_GetSearchRegionByIndex	一半	按当前位置和搜索偏移读取搜索框。	aegp/tracker.rs:353	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureWorldByIndex	一半	提供参考帧的局部特征像素。越界裁剪规则待核。	aegp/tracker.rs:354	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_GetFrameWorld	一半	提供本次分析帧的预乘 ARGB 像素，当前只支持 8 位。	aegp/tracker.rs:355	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_GetTrackerSourceDimensions	一半	返回当前分析画面的宽高。	aegp/tracker.rs:356	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_SetFeatureRegionByIndex	一半	保存新特征框的中心并传给下一步分析。暂不写回特征尺寸。	aegp/tracker.rs:357	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_SetAccuracyByIndex	一半	按插件给出的数值记录置信度，0.875 不乘 100。	aegp/tracker.rs:358	有	量过
-接口函数	AEGP Tracker Suite	1	AEGP_ShouldTrackFeature	一半	按启用点的连续编号查询，停用点不参与分析。	aegp/tracker.rs:359	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_HasUserCancelled	一半	分析时查询共享取消标记。AE 仅测过未取消状态。	aegp/tracker.rs:250	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerFromTrackerInstance	一半	仅在当前实例有效时返回其跟踪器。	aegp/tracker.rs:251	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerInstanceFromTrackingContext	一半	仅在本次分析期间返回所属实例。	aegp/tracker.rs:252	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetGlobalData	一半	读取当前跟踪器的全局数据句柄。	aegp/tracker.rs:253	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetInstanceData	一半	读取当前跟踪器实例的数据句柄。	aegp/tracker.rs:254	有	量过
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackData	一半	读取 prepare 后本轮分析的数据句柄。	aegp/tracker.rs:255	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetNumFeatures	做了	只统计启用的跟踪点，按图层顺序连续编号。	aegp/tracker.rs:351	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureRegionByIndex	做了	按上一帧返回的位置读取特征框，保留小数边界。	aegp/tracker.rs:352	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetSearchRegionByIndex	做了	按当前位置和搜索偏移读取搜索框。	aegp/tracker.rs:353	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureWorldByIndex	做了	提供参考帧的局部特征像素。越界裁剪规则待核。	aegp/tracker.rs:354	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetFrameWorld	做了	提供本次分析帧的预乘 ARGB 像素，当前只支持 8 位。	aegp/tracker.rs:355	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetTrackerSourceDimensions	做了	返回当前分析画面的宽高。	aegp/tracker.rs:356	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_SetFeatureRegionByIndex	做了	保存新特征框的中心并传给下一步分析。暂不写回特征尺寸。	aegp/tracker.rs:357	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_SetAccuracyByIndex	做了	按插件给出的数值记录置信度，0.875 不乘 100。	aegp/tracker.rs:358	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_ShouldTrackFeature	做了	按启用点的连续编号查询，停用点不参与分析。	aegp/tracker.rs:359	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_HasUserCancelled	做了	分析时查询共享取消标记。AE 仅测过未取消状态。	aegp/tracker.rs:250	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerFromTrackerInstance	做了	仅在当前实例有效时返回其跟踪器。	aegp/tracker.rs:251	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerInstanceFromTrackingContext	做了	仅在本次分析期间返回所属实例。	aegp/tracker.rs:252	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetGlobalData	做了	读取当前跟踪器的全局数据句柄。	aegp/tracker.rs:253	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetInstanceData	做了	读取当前跟踪器实例的数据句柄。	aegp/tracker.rs:254	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackData	做了	读取 prepare 后本轮分析的数据句柄。	aegp/tracker.rs:255	有	量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_ReportInfo	做了		aegp/application.rs:35	有	
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverPluginInitFuncVersion	做了		aegp.rs:3303		量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverImplementationVersion	做了		aegp.rs:3303		量过
@@ -777,7 +777,7 @@
 接口函数	PF Cache On Load Suite		PF_SetNoCacheOnLoad	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
 接口函数	PF Color Settings Suite	1 3 4 5 6 7	AEGP_GetBlendingTables	做了	不用做事：只有三维渲染器问得着，别人问 AE 也拒绝	aegp/pictures.rs:514		
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DoesViewHaveColorSpaceXform	做了		aegp/pictures.rs:526		
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_XformWorkingToViewColorSpace	一半	视图无变换时返回 0，不复制源像素。AE 26.2.1 已核单像素、独立且初始为零的目标。开启变换待测。	aegp/pictures.rs:749	有	量过
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_XformWorkingToViewColorSpace	做了	视图无变换时返回 0，不复制源像素。AE 26.2.1 已核单像素、独立且初始为零的目标。开启变换待测。	aegp/pictures.rs:749	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	做了		aegp/profiles.rs:79	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileFromICCProfile	做了		aegp/profiles.rs:216	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewICCProfileFromColorProfile	做了		aegp/profiles.rs:197	有	量过
@@ -1098,12 +1098,12 @@
 命令	PF_Cmd		PF_Cmd_UPDATE_PARAMS_UI	做了			有	
 命令	PF_Cmd		PF_Cmd_EVENT	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_EXTERNAL_DEPENDENCIES	做了			有	
-命令	PF_Cmd		PF_Cmd_COMPLETELY_GENERAL	一半	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。	host/beside.rs	有	量过
+命令	PF_Cmd		PF_Cmd_COMPLETELY_GENERAL	做了	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。	host/beside.rs	有	量过
 命令	PF_Cmd		PF_Cmd_QUERY_DYNAMIC_FLAGS	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETUP	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETDOWN	做了			有	
-命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本输出。	host/arbitrary.rs:124	有	量过
+命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	做了	自制插件已核压平和单列关键帧文本输出。复制、比较、新建与扫描各自列项。	host.rs:6022	有	量过
 命令	PF_Cmd		PF_Cmd_SMART_PRE_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
@@ -1223,7 +1223,7 @@
 事件	PF_EO		PF_EO_ALWAYS_UPDATE	做了	拖的时候 BAE 每次都重画			
 事件	PF_EO		PF_EO_NEVER_UPDATE	做了			有	
 事件	PF_EO		PF_EO_UPDATE_NOW	做了			有	
-自定义数据	PF_Arbitrary		PF_Arbitrary_NEW_FUNC	一半	缺少默认句柄时询问插件新建，已有非空数据沿用原来的还原路径		有	
+自定义数据	PF_Arbitrary		PF_Arbitrary_NEW_FUNC	一半	空默认值按原样压平，未见新建。仅编辑时缺少可用值才请求新建，AE 未观察到该回调。	host/arbitrary.rs:208	有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_DISPOSE_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_COPY_FUNC	一半	取流值和编辑默认值时让插件复制，不支持时压平再还原。工程内复制保留原始字节		有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_FLAT_SIZE_FUNC	做了			有	
@@ -1231,8 +1231,8 @@
 自定义数据	PF_Arbitrary		PF_Arbitrary_UNFLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_INTERP_FUNC	做了			有	量过
 自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑		有	
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	一半	复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。	host/arbitrary.rs:152	有	量过
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	一半	按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。	host/arbitrary.rs:165	有	量过
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	做了	复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。	host/arbitrary.rs:152	有	量过
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	做了	按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。	host/arbitrary.rs:165	有	量过
 自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	一半	助手可按名称扫描整列。AE 原生与纯文本粘贴均未观察到扫描，时间轴保留原始键或忽略外部纯文本。	host/arbitrary.rs:185	有	未实测
 回调	PF_Callback		PF_Callback_BEGIN_SAMPLING	做了				
 回调	PF_Callback		PF_Callback_SUBPIXEL_SAMPLE	做了			有	
@@ -1281,9 +1281,9 @@
 平台数据	PF_PlatData		PF_PlatData_MAIN_WND	做了			有	
 平台数据	PF_PlatData		PF_PlatData_EXE_FILE_PATH_DEPRECATED	做了			有	
 平台数据	PF_PlatData		PF_PlatData_RES_FILE_PATH_DEPRECATED	做了			有	
-平台数据	PF_PlatData		PF_PlatData_RES_REFNUM	一半	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。	host.rs:5316	有	量过
+平台数据	PF_PlatData		PF_PlatData_RES_REFNUM	做了	Mac 版 AE 26.2.1 返回 516，前八字节仍为零。BAE 两端同此，未独立测 Windows 版 AE。	host.rs:5326	有	量过
 平台数据	PF_PlatData		PF_PlatData_RES_DLLINSTANCE	做了			有	
-平台数据	PF_PlatData		PF_PlatData_SP_PLUG_REF	一半	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。	host.rs:5316	有	量过
+平台数据	PF_PlatData		PF_PlatData_SP_PLUG_REF	做了	Mac 版 AE 26.2.1 返回 516，前八字节仍为零。BAE 两端同此，未独立测 Windows 版 AE。	host.rs:5327	有	量过
 平台数据	PF_PlatData		PF_PlatData_BUNDLE_REF	做了				
 平台数据	PF_PlatData		PF_PlatData_EXE_FILE_PATH_W	做了			有	
 平台数据	PF_PlatData		PF_PlatData_RES_FILE_PATH_W	做了				
@@ -1382,8 +1382,8 @@
 回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:583	有	
 回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:540	有	
 回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:548	有	
-回调	PF_EventExtra->cbs		info_draw_color	一半	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。	host/events.rs:841	有	量过
-回调	PF_EventExtra->cbs		info_draw_text	一半	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。	host/events.rs:845	有	量过
+回调	PF_EventExtra->cbs		info_draw_color	做了	点击时先交两行文本，再交 ARGB (255, 32, 128, 200)，均返回 0。助手将两者交给信息面板。	host/events.rs:862	有	量过
+回调	PF_EventExtra->cbs		info_draw_text	做了	点击时先交两行文本，再交 ARGB (255, 32, 128, 200)，均返回 0。助手将两者交给信息面板。	host/events.rs:866	有	量过
 回调	AEGP Compute Cache		generate_key	做了			有	
 回调	AEGP Compute Cache		compute	做了			有	
 回调	AEGP Compute Cache		approx_size_value	做了			有	
@@ -1561,7 +1561,7 @@
 结构字段	PF_EventExtra		u	做了			有	
 结构字段	PF_EventExtra		effect_win	做了			有	
 结构字段	PF_EventExtra		cbs	做了			有	
-结构字段	PF_EventExtra		evt_in_flags	一半	合成内首个拖动标志为 0，移动后直至松开为 1，图层内原地点击保持 0。助手根据控件裁剪设置，视口拖动节奏待核。		有	量过
+结构字段	PF_EventExtra		evt_in_flags	一半	合成内首个拖动标志为 0，移动后直至松开为 1，图层内原地点击保持 0。仅绘制事件允许绘制。	host/events.rs:555	有	量过
 结构字段	PF_EventExtra		evt_out_flags	做了			有	
 结构字段	PF_DoClickEventInfo		when	做了			有	量过
 结构字段	PF_DoClickEventInfo		screen_point	做了			有	量过
