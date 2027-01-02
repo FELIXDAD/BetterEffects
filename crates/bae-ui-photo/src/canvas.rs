@@ -133,6 +133,7 @@ impl Canvas {
         let [x0, y0, x1, y1] = bounds(info);
         let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
         let on_screen = corners.map(|[x, y]| screen.place_of(Point::new(x, y)));
+        let picture_start = bae_ui::suite::mark(ui);
         p.add(egui::Shape::convex_polygon(
             on_screen.to_vec(),
             color::PANEL,
@@ -179,6 +180,7 @@ impl Canvas {
         } else {
             self.pictures.rest();
         }
+        let ready = !all.is_empty();
         for ((level, at), texture, uv) in all {
             let inside = |x: f64, y: f64, _| uv.lerp_inside(vec2(x as f32, y as f32));
             p.extend(quad(checks, level, at, &squares).map(egui::Shape::mesh));
@@ -186,6 +188,12 @@ impl Canvas {
         }
         let edge = Stroke::new(1.0, Color32::from_rgb(0x0a, 0x0a, 0x0a));
         p.add(egui::Shape::closed_line(on_screen.to_vec(), edge));
+        bae_ui::suite::canvas(
+            ui,
+            picture_start,
+            Rect::from_points(&on_screen).intersect(self.area),
+            ready,
+        );
     }
 
     /// `false`: it did not, the processor has to.

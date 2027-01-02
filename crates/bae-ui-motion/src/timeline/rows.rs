@@ -369,9 +369,17 @@ impl TimelinePanel {
                     if resp.clicked() {
                         select_layer(session, stage, layer, ui.input(|i| i.modifiers));
                     }
+                    if layer_selected {
+                        bae_ui::suite::Source::Name.locate(ui.ctx(), layer, resp.rect);
+                    }
                     if bae_ui::clicks::double_clicked(&resp)
                         && (ui.input(|i| i.modifiers.alt)
-                            || !crate::layer_panel::expand(cx, layer, resp.rect))
+                            || !crate::layer_panel::expand(
+                                cx,
+                                layer,
+                                resp.rect,
+                                bae_ui::suite::Source::Name,
+                            ))
                     {
                         crate::layer_panel::open_clicked(
                             cx,

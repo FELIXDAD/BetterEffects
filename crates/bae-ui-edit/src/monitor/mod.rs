@@ -282,6 +282,7 @@ impl MonitorPanel {
         }
         let frame = Rect::from_center_size(room.center(), size * zoom);
         let p = ui.painter_at(room);
+        let picture_start = bae_ui::suite::mark(ui);
         p.rect_filled(frame, 0.0, Color32::BLACK);
         if session.deck == Deck::Source {
             // Pulled out of the monitor it goes where it is dropped.
@@ -315,7 +316,8 @@ impl MonitorPanel {
             end: t.duration(),
         };
         screen.want(&wanted, ui.ctx());
-        if let Some(picture) = screen.picture() {
+        let image = screen.picture();
+        if let Some(picture) = image {
             if bae_ui::suite::leonardo::active(ui.ctx()) {
                 let key = egui::Id::new(("pool.frame", &s.path));
                 ui.ctx()
@@ -338,6 +340,9 @@ impl MonitorPanel {
             }
             let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(picture, frame, all, Color32::WHITE);
+        }
+        if session.deck == Deck::Program {
+            bae_ui::suite::canvas(ui, picture_start, frame.intersect(room), image.is_some());
         }
         if self.below.is("monitor.show", below::SAFE) {
             // Of actions 10 %, of titles 20 % (PR-PROGRAM-MONITOR-OVERLAYS-101): half on each side.

@@ -666,6 +666,16 @@ pub(super) fn frame(
         )
     });
     let selected = session.lock().selected_layers.clone();
+    let bounds = |path: &PrimPath| {
+        let q = render::bounds_quad(comp.layer(path)?, view, &Affine::new(DMat4::IDENTITY))?;
+        let r = Rect::from_points(&q).intersect(resp.rect);
+        r.is_positive().then_some(r)
+    };
+    if let Some(path) = bae_ui::suite::Source::Viewer.wanted(ui.ctx())
+        && let Some(rect) = bounds(&path)
+    {
+        bae_ui::suite::Source::Viewer.locate(ui.ctx(), &path, rect);
+    }
     let prefs = super::prefs::ViewerPrefs::current(cx.resources);
     // The bar's Toggle Mask and Shape Path Visibility off: no paths to edit.
     let show_paths = session.lock().view_options.paths;
@@ -819,6 +829,16 @@ pub(super) fn frame(
             .or(under.first())
         {
             match comp.layer(layer).map(|l| l.kind) {
+                Some(_)
+                    if !alt
+                        && bounds(layer).is_some_and(|rect| {
+                            crate::layer_panel::expand(
+                                cx,
+                                layer,
+                                rect,
+                                bae_ui::suite::Source::Viewer,
+                            )
+                        }) => {}
                 Some(bae_model::LayerKind::Text) => {
                     crate::layer_panel::edit_text(cx, layer);
                 }
