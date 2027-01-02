@@ -1,0 +1,52 @@
+name: Value replacement through real dialog events
+on: { push: { branches: ['tmp/green019-focus-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
+jobs:
+  focus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends libfontconfig1-dev libfreetype-dev fonts-noto-cjk fonts-dejavu-core libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-dev libwayland-dev pkg-config
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Last digit and Tab on the old number editor
+        run: |
+          set -o pipefail
+          git restore --source HEAD~3 -- crates/bae-ui/src/{clicks,widgets}.rs
+          cat tools/ci/numbers.rs >> crates/bae-ui/src/widgets.rs
+          cargo test --locked -p bae-ui --lib time_idle_numbers -- --nocapture
+          if cargo test --locked -p bae-ui-motion --lib leaving_number_commits -- --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/old.log"; then exit 1; fi
+          grep -F 'unfinished mask edit' "$RUNNER_TEMP/old.log"
+      - name: Leave, Undo and Escape in the four panels
+        if: "!cancelled()"
+        run: |
+          set -o pipefail
+          git restore --source HEAD -- crates/bae-ui/src/{clicks,widgets}.rs
+          cat tools/ci/numbers.rs >> crates/bae-ui/src/widgets.rs
+          cargo test --locked -p bae-ui --lib time_idle_numbers -- --nocapture
+          git restore --source HEAD -- crates/bae-ui/src/widgets.rs
+          cargo test --locked -p bae-ui-motion --lib -- leaving_number_commits the_feathers_sides_go_together_until_the_chain_is_off a_number_under_an_expression_is_dragged_and_typed text_stroke_in_properties_keeps_color_and_edits_width_and_order dragging_moves_by_the_slider_step --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/new.log"
+          grep -F 'test result: ok. 7 passed' "$RUNNER_TEMP/new.log"
+      - name: Clicks and navigation
+        if: "!cancelled()"
+        run: |
+          git restore --source HEAD -- crates/bae-ui/src/{clicks,widgets}.rs
+          cargo test --locked -p bae-ui --lib -- clicks::tests click_selects_all_tab_moves_arrows_step --test-threads=1
+      - name: Check both packages
+        if: "!cancelled()"
+        run: |
+          cargo fmt -p bae-ui -p bae-ui-motion --check
+          cargo clippy --locked --keep-going -p bae-ui -p bae-ui-motion --all-targets -- -D warnings
+      - name: Click and Tab field sweep
+        if: "!cancelled()"
+        run: |
+          set -o pipefail
+          python3 tools/ci/focus-proof.py
+          cargo test --locked -p bae-shell --lib sweep_replacement_fields -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sweep.log"
+          grep -F '89 fields, 89 clicks, 89 tab' "$RUNNER_TEMP/sweep.log"
