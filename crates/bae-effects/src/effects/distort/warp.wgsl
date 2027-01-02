@@ -181,10 +181,13 @@ fn evolving_point(i: vec2<i32>, z: f32) -> f32 {
     return mix(lattice(vec3(i, a + seed)), lattice(vec3(i, b + seed)), w) * norm;
 }
 
+fn turbulence_weights(t: vec2<f32>, smoother: bool) -> vec2<f32> {
+    return select(t * t * (3. - 2. * t), t * t * t * (t * (6. * t - 15.) + 10.), smoother);
+}
+
 fn evolving_noise(p: vec3<f32>, smoother: bool) -> f32 {
     let i = vec2<i32>(floor(p.xy));
-    let t = fract(p.xy);
-    let s = select(t * t * (3. - 2. * t), t * t * t * (t * (6. * t - 15.) + 10.), smoother);
+    let s = turbulence_weights(fract(p.xy), smoother);
     return mix(mix(evolving_point(i, p.z), evolving_point(i + vec2(1, 0), p.z), s.x),
                mix(evolving_point(i + vec2(0, 1), p.z), evolving_point(i + vec2(1, 1), p.z), s.x), s.y);
 }
@@ -233,6 +236,10 @@ fn turbulent(p: vec2<f32>) -> vec2<f32> {
         xy = xy * 1.5 + 3.7;
         z = z * 1.5 + 0.9;
     }
+    return pin_turbulence(p, d, size);
+}
+
+fn pin_turbulence(p: vec2<f32>, d: vec2<f32>, size: f32) -> vec2<f32> {
     let pin = i32(val(12));
     let locked = pin >= 11;
     let edges = select(pin, pin - 8, locked);
@@ -689,4 +696,58 @@ fn warp(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let p = vec2<f32>(t + u.dst.xy) + 0.5;
     textureStore(dst, t, fx_stored(SAMPLE_COLOR(p), u.store));
+}
+
+// For one octave, a tile spanning at most one cell needs at most nine
+// lattice values per axis. Keep the original f32 weights and mix order.
+var<workgroup> field: array<f32, 18>;
+
+fn field_value(q: vec3<f32>, first: vec2<i32>, base: u32, smoother: bool) -> f32 {
+    let cell = vec2<i32>(floor(q.xy)) - first;
+    // At very large offsets a single float step can span several cells.
+    if any(cell < vec2(0)) || any(cell > vec2(1)) {
+        return evolving_noise(q, smoother);
+    }
+    let k = base + u32(cell.x + 3 * cell.y);
+    let s = turbulence_weights(fract(q.xy), smoother);
+    return mix(mix(field[k], field[k + 1u], s.x), mix(field[k + 3u], field[k + 4u], s.x), s.y);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn warp_turbulent(@builtin(global_invocation_id) id: vec3<u32>,
+                  @builtin(local_invocation_index) lane: u32) {
+    let mode = i32(val(1));
+    let size = val(3) * u.scale;
+    let a = vec3(14.31, 5.19, 2.07);
+    let b = vec3(3.79, 41.83, 7.17);
+    let corner = vec2<f32>(vec2<i32>(id.xy / 8u * 8u) + u.dst.xy) + 0.5;
+    let origin = (corner - pt(4)) / (1.9 * size);
+    let first = vec2<i32>(floor(origin + a.xy));
+    let second = vec2<i32>(floor(origin + b.xy));
+    let z = val(6) / 112.;
+    if lane < 18u {
+        let cell = select(first, second, lane >= 9u) + vec2<i32>(i32(lane % 3u), i32(lane / 3u % 3u));
+        field[lane] = evolving_point(cell, z + select(a.z, b.z, lane >= 9u));
+    }
+    workgroupBarrier();
+    let t = vec2<i32>(id.xy);
+    if any(t >= u.dst.zw - u.dst.xy) { return; }
+    let p = vec2<f32>(t + u.dst.xy) + 0.5;
+    // Keep the octave loop and its coordinate update even for one octave.
+    // Folding the coordinates into the first offset changes Metal rounding.
+    var xy = (p - pt(4)) / (1.9 * size);
+    var phase = z;
+    let smoother = mode == 5;
+    var d = vec2(0.);
+    var amp = 1.;
+    for (var i = 0; i < i32(ceil(val(5))); i++) {
+        let q = vec3(xy, phase);
+        let sample = select(0.98, 0.9, smoother) * vec2(field_value(q + a, first, 0u, smoother),
+                                                        field_value(q + b, second, 9u, smoother));
+        d += amp * min(1., val(5) - f32(i)) * sample;
+        amp = select(amp * 0.69, 0.93, i == 0);
+        xy = xy * 1.5 + 3.7;
+        phase = phase * 1.5 + 0.9;
+    }
+    textureStore(dst, t, fx_stored(linear(pin_turbulence(p, d, size), false), u.store));
 }

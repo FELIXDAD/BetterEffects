@@ -496,6 +496,8 @@ const COLORS: [&str; 13] = [
     "optics_color",
     "corner_color",
 ];
+const TILE: &str = "warp_turbulent";
+
 fn pipeline(
     rt: &gpu::Runtime,
     format: wgpu::TextureFormat,
@@ -507,13 +509,18 @@ fn pipeline(
         variant: gpu::format_key(format),
     };
     rt.kernel(&key, || {
+        let (entry, sample) = if color == TILE {
+            (TILE, "turbulent_color")
+        } else {
+            ("warp", color)
+        };
         Ok(KernelSource {
             label: color,
             wgsl: [crate::common::STORED, crate::wgsl!("warp.wgsl")]
                 .concat()
                 .replace("WORKING_FORMAT", crate::blur::format_name(format)?)
-                .replace("SAMPLE_COLOR", color),
-            entry: "warp",
+                .replace("SAMPLE_COLOR", sample),
+            entry,
             bindings: vec![
                 (0, Binding::Uniform(UNIFORM_SIZE as u32)),
                 (1, Binding::Texture),
@@ -525,7 +532,7 @@ fn pipeline(
     })
 }
 pub(crate) fn prewarm(rt: &gpu::Runtime, format: wgpu::TextureFormat) -> Result<(), RenderError> {
-    for color in COLORS {
+    for color in COLORS.into_iter().chain([TILE]) {
         pipeline(rt, format, color)?;
     }
     Ok(())
@@ -558,7 +565,20 @@ impl Distortion {
         let (origin, size) = layer(p, input.rect);
         // A collapsed transform has zero coverage, including in standalone renders.
         let rt = gpu::runtime(target.gpu());
-        let kernel = pipeline(&rt, target.format(), COLORS[self.kind as usize])?;
+        // Keep the barrier out of the general warp shader. Combining both
+        // paths in one dispatch crashes the D3D12 software adapter.
+        let color = if self.kind == Kind::TurbulentDisplace
+            && p.f(5) == 1.
+            && matches!(p.f(1) as f32 as i32, 1 | 5)
+            && p.f(8) <= 0.
+            && p.f(14) as f32 != 2.
+            && p.f(3) as f32 * params.scale as f32 >= 4.
+        {
+            TILE
+        } else {
+            COLORS[self.kind as usize]
+        };
+        let kernel = pipeline(&rt, target.format(), color)?;
         let out = drawn::output(target, &kernel, roi, input.pixel_scale)?;
         let input = common::premultiplied(target, input)?;
         let mut w = UniformWriter::with_size(UNIFORM_SIZE);

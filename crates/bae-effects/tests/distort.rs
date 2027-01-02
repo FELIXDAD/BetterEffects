@@ -175,6 +175,41 @@ fn warps_sample_the_same_source_for_tiles() {
 }
 
 #[test]
+fn shared_turbulence_lattice_matches_per_pixel_noise() {
+    let Some(gpu) = context() else { return };
+    let fx = builtin("ADBE Turbulent Displace");
+    let r = IRect::new(-26, -11, 85, 68);
+    let input = test_image(r);
+    // At zero evolution a long cycle wraps no lattice phase. It takes the
+    // per-pixel path, so the two renders must agree even at partial tiles.
+    for (mode, size, seed) in [(1, 100., 0), (1, 4., 7), (5, 6.25, 171)] {
+        for format in [F16, F32] {
+            let render = |cycle| {
+                run(
+                    &gpu,
+                    format,
+                    fx,
+                    vec![
+                        (1, Value::Int(mode)),
+                        (3, Value::Float(size)),
+                        (8, Value::Bool(cycle)),
+                        (9, Value::Int(30)),
+                        (10, Value::Int(seed)),
+                    ],
+                    &input,
+                    r,
+                    1.,
+                )
+            };
+            let a = render(false);
+            let b = render(true);
+            assert!(a.data != input.data);
+            assert_close(&a, &b, r, 0., "shared turbulence");
+        }
+    }
+}
+
+#[test]
 fn turbulence_locks_motion_to_the_selected_axis_and_cycles() {
     let Some(gpu) = context() else { return };
     let fx = builtin("ADBE Turbulent Displace");
