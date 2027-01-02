@@ -467,7 +467,6 @@ mod tests {
 
     use super::*;
     use crate::document::Outcome;
-    use bae_model::Time;
 
     fn app_and_doc() -> (App, Document) {
         let mut builder = bae_app::AppBuilder::new();
