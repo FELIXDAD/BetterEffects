@@ -1,0 +1,173 @@
+name: Check ofx-020-linux5
+on:
+  push:
+    branches: ['tmp/ofx-020-linux5']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Official Basic and the last released editor
+        run: |
+          set -euo pipefail
+          curl --retry 2 -fsSL https://codeload.github.com/AcademySoftwareFoundation/openfx/tar.gz/refs/tags/OFX_Release_1.5.1 -o "$RUNNER_TEMP/ofx.tar.gz"
+          echo "8c5766e2e0896b79fab226a07c9effb52793f6bb14d0d30cf4631fddb5f87e84  $RUNNER_TEMP/ofx.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/ofx.tar.gz" -C "$RUNNER_TEMP"
+          src="$RUNNER_TEMP/openfx-OFX_Release_1.5.1"
+          folder="$RUNNER_TEMP/ofx/Examples/Gain.ofx.bundle/Contents/Linux-x86-64"
+          mkdir -p "$folder"
+          c++ -std=c++17 -O1 -fPIC -shared -I"$src/include" "$src/Examples/Basic/basic.cpp" -o "$folder/Gain.ofx"
+          asset=BAE-0.2.18-x86_64-linux.tar.gz
+          curl --retry 2 -fsSL "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.18/$asset" -o "$RUNNER_TEMP/$asset"
+          echo "1cebadbf6fb8faa72dd6fd4dd2a9c27d8572aa60ce362f0cd348c19e4b85f221  $RUNNER_TEMP/$asset" |sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
+          echo "OFX_PLUGIN_PATH=$RUNNER_TEMP/ofx" >> "$GITHUB_ENV"
+          echo "BAE_OFX_RUNNER=$PWD/target/debug/bae-ofx-runner" >> "$GITHUB_ENV"
+          echo "OFX_PREVIOUS_EDITOR=$RUNNER_TEMP/BAE-0.2.18-x86_64-linux/bae" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/.bae" >> "$GITHUB_ENV"
+          echo "OFX_RESAVE=$PWD/crates/bae-ofx-runner/tests/frames.py" >> "$GITHUB_ENV"
+          echo "OFX_PROOFS=$PWD/results" >> "$GITHUB_ENV"
+          echo "OFX_EXAMPLES=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          cargo build --locked -p bae-ofx-runner 2>&1 | tee results/helper.log
+      - name: Resave Gain without a plug-in, reopen and render
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex --lib installed_gain_survives_save_as_and_renders_in_the_graph -- --ignored --nocapture 2>&1 |tee results/graph.log
+          grep -F 'Save As in the previous release completed' results/graph.log
+      - name: Declined host, separate licence and GPU-only diagnostics
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export OFX_PLUGIN_PATH="$RUNNER_TEMP/declines"
+          export OFX_SCAN_MARKER="$RUNNER_TEMP/calls"
+          bin="$OFX_PLUGIN_PATH/Declined.ofx.bundle/Contents/Linux-x86-64"
+          mkdir -p "$bin"
+          c++ -std=c++17 -O1 -fPIC -shared -Icrates/bae-ofx-runner/include crates/bae-ofx-runner/tests/declined.cpp -o "$bin/Declined.ofx"
+          cargo test --locked -p bae-aex --lib declined_modules_keep_real_diagnostics -- --ignored --nocapture 2>&1 |tee results/declines.log
+      - name: Edit callback, opaque bytes, temporal sampling and cancellation
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export OFX_EXAMPLES="$RUNNER_TEMP"
+          c++ -std=c++17 -O1 -fPIC -shared -pthread -Icrates/bae-ofx-runner/include crates/bae-ofx-runner/tests/probe.cpp -o "$OFX_EXAMPLES/Probe.ofx"
+          cargo test --locked -p bae-ofx-runner --test official -- --ignored instance_changes_return other_times_two_inputs --nocapture 2>&1 |tee results/probe.log
+      - name: Start the desktop under X11
+        if: always() && !cancelled() && hashFiles('results/ofx.bae') != ''
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick libxkbcommon-x11-0 dbus-x11 tesseract-ocr tesseract-ocr-eng
+          cargo build --locked -p bae --bin bae 2>&1 | tee results/desktop.log
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1080x24' python3 tools/ci/ofx-screen.py 2>&1 |tee results/screen.log
+
+      - name: Compare keyframed preview and export from the previous editor
+        if: always() && !cancelled() && hashFiles('results/ofx-018.bae') != ''
+        run: |
+          set -euo pipefail
+          python3 crates/bae-ofx-runner/tests/frames.py target/debug/bae 2>&1 |tee results/compare.log
+      - name: Regress the shared catalog, startup and dialog
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex --lib -- catalog::tests startup::tests effect::dialog::tests 2>&1 |tee results/ae-regression.log
+      - name: AEP prompt and CPU formats
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-ofx-host -p bae-ofx-runner -p bae-shell --lib --no-fail-fast -- openfx_offers_a_movie bundles_have_platform every_depth_and_layout held_controls_and_subframe 2>&1 |tee results/controls.log
+      - if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: results
+          retention-days: 3
+          if-no-files-found: error
+      - name: Remaining official 1.5.1 examples
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends libgl-dev libspdlog-dev
+          (cd "$RUNNER_TEMP" && apt-get download cimg-dev && dpkg-deb -x cimg-dev*.deb cimg)
+          src="$RUNNER_TEMP/openfx-OFX_Release_1.5.1"
+          for name in ChoiceParams ColourSpace Custom DepthConverter DrawSuite Rectangle Overlay OpenGL Test; do
+             c++ -std=c++17 -O1 -fPIC -shared -pthread -Dcimg_display=0 -I"$RUNNER_TEMP/cimg/usr/include" -I"$src/include" "$src/Examples/$name/"*.cpp -o "$OFX_EXAMPLES/$name.ofx" -lGL -lspdlog -lfmt 2>&1 |tee "results/$name.log" || echo "example build failed: $name" |tee -a results/build-errors.log
+          done
+          cargo test --locked -p bae-ofx-runner --test official remaining_examples -- --ignored --nocapture 2>&1 |tee results/examples.log
+      - name: Check edit callback, registration and tests
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-ofx-host -p bae-ofx-runner -p bae-aex -p bae-shell -p bae-ui-motion -p bae-aex-host --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+      - if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: examples
+          path: results
+          retention-days: 3
+          if-no-files-found: error
+      - name: Estimate only - compare dual-mode helper on the same simulated Linux desktop loop
+        if: always() && !cancelled() && hashFiles('results/probe.log') != ''
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD^)
+          for rev in e58a5a9b1c4 "$head"; do
+            git restore --source="$rev" --worktree -- crates Cargo.toml Cargo.lock
+            bash tools/ci/ofx-platform.sh
+            cargo build --locked --release -p bae-aex-runner --bin bae-aex-runner 2>&1 |tee "results/helper-$rev.log"
+            stat -c "$rev %n %s" target/release/bae-aex-runner |tee -a results/sizes.tsv
+            file target/release/bae-aex-runner |tee -a results/sizes.tsv
+          done
+          if [[ -f results/ofx-018.bae && -f results/export-15.png ]]; then
+            comp=$(jq -r '.path' results/comp.json)
+            BAE_OFX_RUNNER="$PWD/target/release/bae-aex-runner" target/debug/bae render results/ofx-018.bae --comp "$comp" --frame 15 --json -o results/combined.png
+            compare -metric AE results/combined.png results/export-15.png null: 2>results/helper-pixel-diff.txt
+          fi
+      - if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: helper-sizes
+          path: results
+          retention-days: 3
+          if-no-files-found: error
+      - name: Compare release on the exact shared branch with native-only discovery
+        if: always() && !cancelled() && hashFiles('results/editor.png') != ''
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD^)
+          for rev in e58a5a9b1c4 "$head"; do
+            git restore --source="$rev" --worktree -- crates apps xtask assets/linux Cargo.toml Cargo.lock
+            cargo build --locked --release -p bae --bin bae 2>&1 |tee "results/release-$rev.log"
+            stat -c "$rev %n %s" target/release/bae |tee -a results/sizes.tsv
+            file target/release/bae |tee -a results/sizes.tsv
+            cargo xtask size --no-build --json "results/size-$rev.json" 2>&1 |tee "results/size-$rev.log" || test -s "results/size-$rev.json"
+          done
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
