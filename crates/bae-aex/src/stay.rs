@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+pub use bae_aex_host::activity::Activity;
 use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
 pub use bae_aex_host::stay::{Keys, MenuCommand};
 use bae_aex_host::stay::{Now, Resident, Serves, Stays};
