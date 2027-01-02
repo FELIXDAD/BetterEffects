@@ -72,6 +72,7 @@
 
 mod answers;
 pub mod binary;
+pub mod canvas;
 pub mod caps;
 pub mod definitions;
 pub mod error;

@@ -1005,6 +1005,7 @@ mod tests {
                 idle,
                 commands: Vec::new(),
                 formats: Some(Vec::new()),
+                artisans: Some(Vec::new()),
             })
         };
         assert!(is_started(None, bae));
