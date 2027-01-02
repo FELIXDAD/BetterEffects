@@ -10,7 +10,7 @@ use bae_model::{AuthorId, CommandError, CommandRegistry, Stage, StageEvent};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::Error;
 
 /// One command of a batch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

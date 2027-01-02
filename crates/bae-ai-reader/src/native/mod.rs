@@ -12,7 +12,8 @@
 mod image;
 mod look;
 pub(crate) mod mesh;
-pub(crate) mod pattern;
+mod pattern;
+pub use pattern::repeated;
 mod style;
 mod text;
 
@@ -35,7 +36,7 @@ use text::Texts;
 
 /// Coordinates here are y down, as everywhere in this crate.
 #[derive(Debug, Default)]
-pub(crate) struct Native {
+pub struct Native {
     pub boards: Vec<Board>,
     /// The layers, lowest first.
     layers: Vec<Node>,
@@ -56,7 +57,7 @@ pub struct Board {
 }
 
 impl Board {
-    pub(crate) fn unnamed(rect: Rect) -> Self {
+    pub fn unnamed(rect: Rect) -> Self {
         Board {
             name: String::new(),
             rect,
@@ -361,7 +362,7 @@ impl Node {
 }
 
 /// Reads the native data; `None` when it is another format.
-pub(crate) fn read(data: &[u8]) -> Option<Native> {
+pub fn read(data: &[u8]) -> Option<Native> {
     let data = unpack(data)?;
     let (text, pixels) = image::split(&data);
     // How many of its lines draw something, and how many of these are read below.
@@ -1464,7 +1465,7 @@ fn unwrapped(item: AiItem) -> AiItem {
     match group.items.as_mut_slice() {
         [AiItem::Group(inside)]
             if plain
-                && (inside.is_picture() || crate::paste::has_layers(&inside.items))
+                && (inside.is_picture() || crate::doc::has_layers(&inside.items))
                 && !(isolated && inside.blend != BlendMode::Normal) =>
         {
             inside.name = group.name.take().or(inside.name.take());
@@ -1472,7 +1473,7 @@ fn unwrapped(item: AiItem) -> AiItem {
             group.items.remove(0)
         }
         [AiItem::Group(inside)]
-            if nothing(inside) && !inside.hidden && crate::paste::has_layers(&inside.items) =>
+            if nothing(inside) && !inside.hidden && crate::doc::has_layers(&inside.items) =>
         {
             group.name = group.name.take().or(inside.name.take());
             group.items = std::mem::take(&mut inside.items);
@@ -1527,7 +1528,7 @@ fn dictionary<'t>(lines: &mut impl Iterator<Item = &'t str>, out: &mut Native) -
 }
 
 /// What `item` covers, strokes included; `exact`: with the corners and ends of them.
-pub(crate) fn extent(item: &AiItem, exact: bool) -> Option<Rect> {
+pub fn extent(item: &AiItem, exact: bool) -> Option<Rect> {
     match item {
         AiItem::Group(g) if g.hidden => None,
         AiItem::Group(g) => {
@@ -1639,7 +1640,7 @@ fn curve_bounds(path: &BezierPath) -> Option<Rect> {
     (!path.vertices.is_empty()).then(|| bae_vector::path::to_bez_path(path).bounding_box())
 }
 
-pub(crate) fn shifted(item: &mut AiItem, by: Vec2) {
+pub fn shifted(item: &mut AiItem, by: Vec2) {
     let path = |p: &mut BezierPath| {
         for v in &mut p.vertices {
             *v = [v[0] + by.x, v[1] + by.y];
@@ -1780,7 +1781,7 @@ fn near(a: Rect, b: Rect) -> bool {
 /// Gives what the PDF `doc` draws the tree of objects and the names it has in Illustrator.
 /// Returns the artboards on `doc`'s page. `None`, and nothing changes, where the two do not
 /// go together.
-pub(crate) fn arrange(native: &Native, doc: &mut AiDocument) -> Option<Vec<Board>> {
+pub fn arrange(native: &Native, doc: &mut AiDocument) -> Option<Vec<Board>> {
     let [page] = doc.artboards.as_mut_slice() else {
         return None;
     };

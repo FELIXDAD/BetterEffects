@@ -33,12 +33,13 @@ use bae_vector::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::Error;
 use crate::batch::CommandBatch;
-use crate::doc::{
+use bae_ai_reader::doc::{
     AiDocument, AiEffect, AiGroup, AiImage, AiItem, AiLayer, AiLight, AiPath, AiText, Artboard,
+    moved_path,
 };
-use crate::error::Error;
-use crate::unlike::{Difference, Unlike};
+use bae_ai_reader::unlike::{Difference, Unlike};
 
 /// Folder new comps go to by default (the motion workspace's comps folder).
 pub const COMPS_FOLDER: &str = "/comps";
@@ -352,8 +353,8 @@ pub fn write_vector_contents(
     Ok(report.warnings)
 }
 
-fn source_token(s: crate::doc::SourceFormat) -> &'static str {
-    use crate::doc::SourceFormat as S;
+fn source_token(s: bae_ai_reader::doc::SourceFormat) -> &'static str {
+    use bae_ai_reader::doc::SourceFormat as S;
     match s {
         S::AiPdf => "ai",
         S::Pdf => "pdf",
@@ -1209,7 +1210,7 @@ impl<'s, 'o> Planner<'s, 'o> {
         let mut count = 0;
         // Masks count one after the other: only the first clip can have parts beside each other.
         let clips = clips.into_iter().filter(|c| !c.is_empty());
-        let mut clips: Vec<_> = clips.map(crate::clip::steps).collect();
+        let mut clips: Vec<_> = clips.map(bae_ai_reader::clip::steps).collect();
         let parts = |steps: &[(_, bool)]| steps.iter().filter(|step| step.1).count() > 1;
         clips.cold_sort_by_key(|steps| !parts(steps));
         if clips.iter().skip(1).any(|steps| parts(steps)) {
@@ -1494,7 +1495,7 @@ impl<'s, 'o> Planner<'s, 'o> {
         group: &AiGroup,
         layer: &AiLayer,
     ) -> Result<(), Error> {
-        let Some(area) = crate::native::extent(&AiItem::Group(group.clone()), true) else {
+        let Some(area) = bae_ai_reader::native::extent(&AiItem::Group(group.clone()), true) else {
             return Ok(());
         };
         let display = group.name.clone().unwrap_or_else(|| "Group".to_owned());
@@ -1807,18 +1808,6 @@ fn pct(v: f64) -> f64 {
 /// f32 paint colour → project colour, without f32 noise (0.2f32 → 0.2).
 fn color64(c: [f32; 4]) -> [f64; 4] {
     c.map(|v| (f64::from(v) * 1e6).round() / 1e6)
-}
-
-pub(crate) fn moved_path(p: &BezierPath, by: kurbo::Affine) -> BezierPath {
-    let [a, b, c, d, x, y] = by.as_coeffs();
-    let point = |v: &[f64; 2]| [a * v[0] + c * v[1] + x, b * v[0] + d * v[1] + y];
-    let vector = |v: &[f64; 2]| [a * v[0] + c * v[1], b * v[0] + d * v[1]];
-    BezierPath {
-        vertices: p.vertices.iter().map(point).collect(),
-        in_tangents: p.in_tangents.iter().map(vector).collect(),
-        out_tangents: p.out_tangents.iter().map(vector).collect(),
-        ..p.clone()
-    }
 }
 
 /// A line from a point to the same point is a dot where its ends are round (Illustrator and PDFs

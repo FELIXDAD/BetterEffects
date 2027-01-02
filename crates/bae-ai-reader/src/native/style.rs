@@ -459,7 +459,7 @@ fn transform(part: &Filter, path: &mut AiPath) -> Option<()> {
     if copies < 1.0 {
         let all = Affine::translate(around + by) * turned * Affine::translate(-around);
         for p in &mut path.subpaths {
-            *p = crate::import::moved_path(p, all);
+            *p = crate::doc::moved_path(p, all);
         }
         return Some(());
     }

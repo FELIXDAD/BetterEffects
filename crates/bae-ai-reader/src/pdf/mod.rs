@@ -90,7 +90,7 @@ pub(crate) fn read_layer(
 }
 
 /// Reads a PDF or a PDF-compatible .ai file.
-pub(crate) fn read_pdf(name: &str, bytes: &[u8]) -> Result<AiDocument, Error> {
+pub fn read_pdf(name: &str, bytes: &[u8]) -> Result<AiDocument, Error> {
     let pdf = PdfFile::open(bytes)?;
     let root = pdf
         .root()

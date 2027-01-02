@@ -1,0 +1,32 @@
+[package]
+name = "bae-ai-reader"
+description = "Read Illustrator artwork, PDF pages and bridge JSON into the shared file model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Illustrator keeps its texts as After Effects does.
+bae-interop-ae.workspace = true
+bae-model.workspace = true
+bae-vector.workspace = true
+# PDF stream decompression; the same zlib-rs build bae-model's zip already links.
+flate2.workspace = true
+kurbo.workspace = true
+# The key of PDF files with permissions; what bae-cep uses.
+md5 = "0.7.0"
+# Illustrator's own data (`native.rs`).
+ruzstd.workspace = true
+# The letters of the fonts in a PDF; what bae-text and vello link.
+skrifa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The photographs in a PDF; what bae-media reads JPEG with.
+zune-jpeg.workspace = true
+
+[lints]
+workspace = true
