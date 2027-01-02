@@ -695,6 +695,9 @@ pub struct GeometryState {
 /// pixels around the layer's origin; the y axis is the shapes' axis.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MeshState {
+    /// Local offsets from generated vertices, in the same topology order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vertex_offsets: Vec<f64>,
     /// `cube`, `sphere`, `plane`, `torus`, `cone` or `cylinder`.
     pub shape: String,
     pub width: f64,

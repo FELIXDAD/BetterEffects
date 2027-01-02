@@ -4,6 +4,10 @@ use bae_ui::{PanelContext, suite::leonardo as skin, tr};
 use egui::{Align2, Color32 as C, Rect, Sense, Stroke, Ui, pos2, vec2};
 impl MonitorPanel {
     pub(super) fn page(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, s: &mut EditSession) {
+        let id = egui::Id::new(("viewer.zoom", s.deck == Deck::Source));
+        if let Some(to) = ui.ctx().data_mut(|d| d.remove_temp::<u32>(id)) {
+            self.below.set("monitor.zoom", to);
+        }
         let r = ui.max_rect();
         let p = ui.painter();
         p.rect_filled(r, 0., skin::PANEL);
@@ -19,11 +23,17 @@ impl MonitorPanel {
             .map(|t| crate::timecode::timecode(t.sequence.frame_rate, s.playhead()))
             .unwrap_or_default();
         p.rect_filled(header, 0., skin::TOOL);
+        let scale = self.below.zoom();
+        let label = if scale == 0 {
+            tr("Fit").to_owned()
+        } else {
+            format!("{scale}%")
+        };
         skin::label(
             ui,
             header.left_center() + vec2(12., 0.),
             Align2::LEFT_CENTER,
-            tr("Fit"),
+            &label,
             11.,
             skin::TEXT,
         );
@@ -65,7 +75,13 @@ impl MonitorPanel {
         let back = ui.interact(area, ui.id().with("monitor.context"), Sense::click());
         self.menu(cx, s, &back);
         if let Some(t) = shown.as_ref() {
-            self.picture(ui, cx, s, t, area);
+            if s.deck == Deck::Program && s.trims.is_some() && s.points.is_some() {
+                if let Some(action) = self.beside.ui(ui, cx, &self.kit, s, (t, area)) {
+                    cx.invoke_with(&action.id, action.params);
+                }
+            } else {
+                self.picture(ui, cx, s, t, area);
+            }
         } else {
             self.screen = None;
         }

@@ -80,6 +80,15 @@ pub(crate) fn run(session: &mut EditSession, what: &str, cx: &mut PanelContext<'
         all.iter().filter(near).cloned().collect()
     };
     match what {
+        "edit" => {
+            if let Some(path) = session.marked.iter().min().cloned().or_else(|| {
+                own.iter()
+                    .find_map(|owner| at(cx.stage, owner).first().map(|m| m.path.clone()))
+            }) {
+                session.marked = HashSet::from([path]);
+                cx.invoke(dialogs::MARKER);
+            }
+        }
         "add" => {
             for one in own {
                 // A second time at the same place it is the one there that is meant.

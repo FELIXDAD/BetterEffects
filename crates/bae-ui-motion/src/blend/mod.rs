@@ -4,18 +4,31 @@
 mod chrome;
 mod cycles;
 pub(crate) use cycles::Viewport;
+mod input;
 mod keys;
+mod navigation;
+mod selection;
+pub(crate) use navigation::navigate;
+pub(crate) use selection::select;
+pub(crate) fn selects(ctx: &egui::Context) -> bool {
+    scene::shelf(ctx) == 0
+        || ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::new("blend.mesh"))
+                .unwrap_or_default()
+        })
+}
 mod outliner;
 mod properties;
 mod scene;
 mod theme;
 mod timeline;
+mod units;
 mod viewport_ui;
 mod widgets;
 
 use crate::{Tool, common, tools, viewer::view3d::View3d};
 use bae_app::AppBuilder;
-use bae_model::{PrimPath, Time, Value};
+use bae_model::{PrimPath, Time};
 use bae_motion::query;
 use bae_ui::{PanelContext, tr};
 use egui::{Context, Id, Key};
@@ -40,6 +53,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Pan view", "平移"),
     ("Dolly view", "推拉"),
     ("Scene view", "场景视图"),
+    ("Edit Mode", "编辑模式"),
+    ("Local", "局部"),
+    ("Edit Mode requires a mesh.", "编辑模式需要选中网格。"),
     ("Object mode", "物体模式"),
     ("Object Mode", "物体模式"),
     ("Mesh parameters", "网格参数"),
@@ -69,6 +85,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Outliner", "大纲视图"),
     ("Properties", "属性"),
     ("User Perspective", "用户透视"),
+    ("Camera Perspective", "摄像机透视"),
+    ("User Orthographic", "用户正交"),
+    ("Front Orthographic", "前视正交"),
+    ("Back Orthographic", "后视正交"),
+    ("Top Orthographic", "顶视正交"),
+    ("Bottom Orthographic", "底视正交"),
+    ("Right Orthographic", "右视正交"),
+    ("Left Orthographic", "左视正交"),
     ("Scene Collection", "场景集合"),
     ("View Layer", "视图层"),
     ("Transform", "变换"),
@@ -211,21 +235,12 @@ pub(crate) fn grid(p: &egui::Painter, view: &crate::render::View, blender: bool)
     }
 }
 
-#[derive(Clone)]
-struct Drag {
-    layer: PrimPath,
-    attr: &'static str,
-    base: [f64; 3],
-    axis: Option<usize>,
-    from: egui::Pos2,
-    time: Time,
-    typed: String,
-}
 #[derive(Clone, Default)]
 struct View {
     saved: Option<(PrimPath, View3d, Tool)>,
-    drag: Option<Drag>,
-    mesh: bool,
+    drag: Option<keys::Drag>,
+    mesh: Option<PrimPath>,
+    cancelling: bool,
 }
 
 /// Before the AE keymap sees letters used for modal transforms.
@@ -235,8 +250,6 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
     ctx.data_mut(|d| d.insert_temp(Id::new("blend.nav"), blender));
     if blender {
         scene::seed(ctx, cx);
-        chrome::show(ctx, cx);
-        timeline::show(ctx, cx);
     }
     let id = Id::new("blend.view");
     let mut view = ctx
@@ -261,6 +274,8 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
             current.switch(*was);
             tools.lock().set(*tool);
             view.saved = None;
+            view.mesh = None;
+            navigation::reset(ctx);
         }
         if active
             && view.saved.is_none()
@@ -273,156 +288,98 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
         }
         (comp, s.selected_layers.first().cloned(), s.active_time())
     };
-    let keys = workspace == "blender" && !modal && !ctx.text_edit_focused();
-    if !keys && let Some(drag) = view.drag.take() {
-        common::apply_edit(
-            cx,
-            &session,
-            &drag.layer,
-            drag.attr,
-            drag.time,
-            common::Edit::Cancel,
-        );
+    let toggle = ctx
+        .data_mut(|d| d.remove_temp::<bool>(Id::new("blend.mode_toggle")))
+        .unwrap_or_default();
+    let keys = active
+        && !modal
+        && !ctx.text_edit_focused()
+        && (input::hovered(ctx) || view.drag.is_some() || toggle);
+    if (!active
+        || modal
+        || ctx.text_edit_focused()
+        || view
+            .drag
+            .as_ref()
+            .is_some_and(|d| Some(&d.layer) != layer.as_ref()))
+        && let Some(drag) = view.drag.take()
+    {
+        drag.cancel(cx, &session);
     }
+    if view.mesh.is_some() && view.mesh.as_ref() != layer.as_ref() {
+        view.mesh = None;
+    }
+    let mut consumed = view.drag.is_some();
     if keys && let Some(comp) = comp {
-        let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
-        if view.drag.is_none() {
-            for (key, name) in [
-                (Key::F26, "active_camera"),
-                (Key::F27, "front"),
-                (Key::F29, "right"),
-                (Key::F33, "top"),
-                (Key::F35, "back"),
-            ] {
-                if hit(key)
-                    && let Some(v) = View3d::parse(name)
-                {
-                    session
-                        .lock()
-                        .views3d
-                        .entry(comp.clone())
-                        .or_default()
-                        .switch(v);
+        use input::Action;
+        let mut finish = false;
+        let mut cancel = false;
+        let mut actions = input::actions(ctx, view.drag.is_some());
+        if toggle {
+            actions.push(Action::Edit);
+        }
+        for action in actions {
+            match action {
+                Action::Grab | Action::Rotate | Action::Scale => {
+                    if let Some(old) = view.drag.take() {
+                        old.cancel(cx, &session);
+                    }
+                    view.drag = layer
+                        .as_ref()
+                        .and_then(|path| keys::Drag::begin(ctx, cx.stage, &comp, path, t, action));
+                    if view.drag.is_none() {
+                        widgets::notice(cx, "Select an object");
+                    }
+                    consumed = true;
                 }
-            }
-            // Numpad 5 toggles the orthographic front view and the user view.
-            if hit(Key::F31) {
-                let mut s = session.lock();
-                let views = s.views3d.entry(comp.clone()).or_default();
-                let next = if matches!(views.current, View3d::Ortho(_)) {
-                    View3d::Custom(1)
-                } else {
-                    View3d::Ortho(bae_render::camera::OrthoView::Front)
-                };
-                views.switch(next);
+                Action::Cancel => cancel = true,
+                Action::Confirm => finish = true,
+                Action::Edit => {
+                    if view.mesh.is_some() {
+                        view.mesh = None;
+                    } else if let Some(path) = &layer
+                        && query::layer_kind(cx.stage, path).as_deref() == Some("mesh")
+                        && !query::is_locked(cx.stage, path)
+                    {
+                        view.mesh = Some(path.clone());
+                        selection::enqueue(ctx, Action::SelectAll);
+                    } else {
+                        widgets::notice(cx, "Edit Mode requires a mesh.");
+                    }
+                }
+                Action::SelectAll | Action::Deselect | Action::Invert | Action::Box => {
+                    selection::enqueue(ctx, action)
+                }
+                action if view.drag.is_some() => view.drag.as_mut().unwrap().input(action),
+                action => navigation::enqueue(ctx, action),
             }
         }
-        if hit(Key::Tab) {
-            if layer
-                .as_ref()
-                .and_then(|l| query::layer_kind(cx.stage, l))
-                .as_deref()
-                == Some("mesh")
-            {
-                view.mesh = !view.mesh;
+        if let Some(drag) = &view.drag {
+            let mouse = ctx
+                .pointer_hover_pos()
+                .unwrap_or_else(|| ctx.content_rect().center());
+            let mods = ctx.input(|i| i.modifiers);
+            let value = drag.value(mouse, mods.shift, mods.ctrl || mods.command);
+            if cancel {
+                drag.cancel(cx, &session);
             } else {
-                widgets::notice(cx, "Not implemented yet.");
+                drag.apply(cx, &session, value, finish);
             }
-        }
-        let mouse = ctx
-            .pointer_hover_pos()
-            .unwrap_or_else(|| ctx.content_rect().center());
-        if view.drag.is_none() {
-            for (key, attr) in [
-                (Key::G, "transform:position"),
-                (Key::R, "transform:orientation"),
-                (Key::S, "transform:scale"),
-            ] {
-                if !hit(key) {
-                    continue;
-                }
-                if let Some(p) = &layer
-                    && let Some(Value::Vec3(base)) = common::current_value(
-                        common::EvalCache::default().get(cx.stage),
-                        cx.stage,
-                        p,
-                        attr,
-                        t,
-                    )
-                {
-                    view.drag = Some(Drag {
-                        layer: p.clone(),
-                        attr,
-                        base,
-                        axis: None,
-                        from: mouse,
-                        time: t,
-                        typed: String::new(),
-                    });
-                } else {
-                    widgets::notice(cx, "Select an object");
-                }
-            }
-        }
-        if let Some(d) = &mut view.drag {
-            for (axis, key) in [Key::X, Key::Y, Key::Z].into_iter().enumerate() {
-                if hit(key) {
-                    d.axis = Some(axis);
-                }
-            }
-            for (ch, key) in [
-                ('0', Key::Num0),
-                ('1', Key::Num1),
-                ('2', Key::Num2),
-                ('3', Key::Num3),
-                ('4', Key::Num4),
-                ('5', Key::Num5),
-                ('6', Key::Num6),
-                ('7', Key::Num7),
-                ('8', Key::Num8),
-                ('9', Key::Num9),
-                ('.', Key::Period),
-                ('-', Key::Minus),
-            ] {
-                if hit(key) {
-                    d.typed.push(ch);
-                }
-            }
-            if hit(Key::Backspace) {
-                d.typed.pop();
-            }
-            let delta = mouse - d.from;
-            let value = keys::apply_typed(d.attr, d.base, d.axis, &d.typed).unwrap_or_else(|| {
-                keys::apply_delta(
-                    d.attr,
-                    d.base,
-                    f64::from(delta.x),
-                    f64::from(delta.y),
-                    d.axis,
-                )
-            });
-            let cancel = hit(Key::Escape) || ctx.input(|i| i.pointer.secondary_clicked());
-            let finish = hit(Key::Enter) || ctx.input(|i| i.pointer.primary_clicked());
-            let edit = if cancel {
-                common::Edit::Cancel
-            } else if finish {
-                common::Edit::Commit(Value::Vec3(value))
-            } else {
-                common::Edit::Live(Value::Vec3(value))
-            };
-            common::apply_edit(cx, &session, &d.layer, d.attr, d.time, edit);
             if cancel || finish {
                 view.drag = None;
             } else {
-                let axis = d.axis.map_or("XYZ", |n| ["X", "Y", "Z"][n]);
+                let value = drag.display(value);
+                ctx.set_cursor_icon(egui::CursorIcon::Move);
                 egui::Area::new(Id::new("blend.hint"))
                     .fixed_pos(mouse + egui::vec2(12., 16.))
                     .interactable(false)
                     .show(ctx, |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.label(format!(
-                                "{}  {axis}   {:.1}   {:.1}   {:.1}",
-                                tr("Lock axis"),
+                                "{} {}  {}    {:.2}   {:.2}   {:.2}",
+                                text("Lock axis"),
+                                drag.hint(),
+                                drag.typed,
                                 value[0],
                                 value[1],
                                 value[2]
@@ -430,13 +387,23 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
                         });
                     });
             }
-        } else {
+        } else if !consumed && view.mesh.is_none() {
             shortcuts(ctx, cx, &session, &comp, layer.as_ref(), t);
         }
     }
+    if blender {
+        // Consume viewport keys before a toolbar button can handle Enter.
+        chrome::show(ctx, cx);
+        timeline::show(ctx, cx);
+    }
+    let secondary = ctx.input(|i| (i.pointer.secondary_pressed(), i.pointer.secondary_down()));
+    let suppress_menu = view.cancelling || (consumed && secondary.0);
+    view.cancelling = suppress_menu && secondary.1;
     ctx.data_mut(|data| {
+        data.insert_temp(Id::new("blend.cancel_menu"), active && suppress_menu);
         data.insert_temp(Id::new("blend.transform"), view.drag.is_some());
-        data.insert_temp(Id::new("blend.mesh"), keys && view.mesh);
+        data.insert_temp(Id::new("blend.block_click"), consumed);
+        data.insert_temp(Id::new("blend.mesh"), active && view.mesh.is_some());
         data.insert_temp(id, view);
     });
 }
@@ -512,26 +479,11 @@ fn shortcuts(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn exported_colors_and_axis_lock() {
+    fn exported_colors_and_units() {
         assert_eq!(super::theme::PROPS, egui::Color32::from_rgb(61, 61, 61));
         assert_eq!(super::theme::NUM, egui::Color32::from_rgb(84, 84, 84));
         assert_eq!(super::theme::ORANGE, egui::Color32::from_rgb(237, 87, 0));
-        let locked =
-            super::keys::apply_delta("transform:position", [0.0, 10.0, 0.0], 4.0, 1.0, Some(0));
-        assert_eq!(locked, [3.0, 10.0, 0.0]);
-        let free = super::keys::apply_delta("transform:position", [0.0, 0.0, 0.0], 4.0, 1.0, None);
-        assert_eq!(free, [4.0, 1.0, 0.0]);
-        let scale =
-            super::keys::apply_delta("transform:scale", [100.0, 100.0, 100.0], 18.0, 0.0, Some(1));
-        assert!((scale[1] - 110.0).abs() < 1e-6);
-        assert_eq!(scale[0], 100.0);
-        assert_eq!(scale[2], 100.0);
-        let typed =
-            super::keys::apply_typed("transform:position", [0.0, 10.0, 0.0], Some(0), "4").unwrap();
-        assert_eq!(typed, [4.0, 10.0, 0.0]);
-        assert!(
-            super::keys::apply_typed("transform:position", [0.0, 0.0, 0.0], None, "-").is_none()
-        );
+        assert_eq!(super::units::DEFAULT_PPM, 100.);
         assert!(
             super::ZH
                 .iter()

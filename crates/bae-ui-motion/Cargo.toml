@@ -11,6 +11,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+preview-tour = []
+
 [dependencies]
 bae-vision.workspace = true
 half.workspace = true

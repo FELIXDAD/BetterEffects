@@ -23,14 +23,24 @@ struct CommandKey {
     page: Option<String>,
     key: Option<Chord>,
     action: Option<String>,
+    /// Dispatched by a concrete control that owns the input (for example a node graph).
+    #[serde(default)]
+    local: bool,
+    /// An assigned key without an implementation must not fall through to the base editor.
+    #[serde(default)]
+    reserved: bool,
     #[serde(default)]
     params: serde_json::Value,
     when: Option<String>,
 }
 
 impl CommandKey {
+    fn applies(&self, page: &str) -> bool {
+        self.page.as_deref().is_none_or(|p| p == page)
+    }
+
     fn binding(&self, page: &str) -> Option<Binding> {
-        if self.page.as_deref().is_some_and(|p| p != page) {
+        if self.local || !self.applies(page) {
             return None;
         }
         let action = self.action.as_ref()?;
@@ -92,7 +102,13 @@ pub(super) fn destination(ctx: &Context) -> Option<usize> {
 }
 impl Profile {
     pub(in crate::workbench) fn filter(&self, page: &str, base: &str, keys: &mut Keymap) {
-        let own = self.bindings.get(page).filter(|_| base == self.base);
+        // A viewport shortcut is also reserved outside its panel. Otherwise
+        // hovering Properties and pressing G would activate the AE pen tool.
+        let own = self
+            .bindings
+            .get(page)
+            .or_else(|| self.bindings.get("viewport"))
+            .filter(|_| base == self.base);
         if base == self.base && !self.commands.is_empty() {
             let mapped: Vec<_> = self
                 .commands
@@ -102,7 +118,12 @@ impl Profile {
             // The base and this workspace may share an editor, but the base key
             // for a remapped action must not survive alongside the new chord.
             keys.bindings.retain(|old| {
-                !mapped.iter().any(|b| {
+                !self.commands.iter().any(|row| {
+                    (row.local || row.reserved)
+                        && row.applies(page)
+                        && row.key == Some(old.chord)
+                        && (row.when.is_none() || old.when.is_none() || row.when == old.when)
+                }) && !mapped.iter().any(|b| {
                     (b.when.is_none() || b.when == old.when)
                         && (b.chord == old.chord
                             || (b.action == old.action && b.params == old.params))
@@ -122,7 +143,7 @@ impl Profile {
         }) || self.commands.iter().any(|row| {
             row.key
                 .is_some_and(|c| c.matches(key, None, egui::Modifiers::ALT))
-                && row.action.is_some()
+                && (row.action.is_some() || row.reserved)
                 && row.page.as_deref().is_none_or(|p| p == page)
         })
     }
@@ -140,11 +161,45 @@ impl Profile {
         {
             return false;
         }
-        super::workspace(ctx)
-            .and_then(|page| self.bindings.get(&page))
+        let Some(page) = super::workspace(ctx) else {
+            return false;
+        };
+        let chord = self
+            .bindings
+            .get(&page)
             .and_then(|b| b.get(action))
-            .is_some_and(|c| take(ctx, c))
+            .copied()
+            .or_else(|| {
+                self.commands
+                    .iter()
+                    .find(|row| {
+                        row.local && row.applies(&page) && row.action.as_deref() == Some(action)
+                    })
+                    .and_then(|row| row.key)
+            });
+        chord.is_some_and(|c| take(ctx, &c))
     }
+    /// A modal tool consumes events in their original order, before global
+    /// bindings. Its own context can be narrower than a workspace or page.
+    pub fn tool_binding(
+        &self,
+        context: &str,
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    ) -> Option<&str> {
+        self.bindings
+            .get(context)?
+            .iter()
+            .find_map(|(name, chord)| {
+                (chord.key == key
+                    && chord.shift == modifiers.shift
+                    && chord.alt == modifiers.alt
+                    && (chord.command || chord.mac_ctrl)
+                        == (modifiers.command || modifiers.ctrl || modifiers.mac_cmd))
+                    .then_some(name.as_str())
+            })
+    }
+
     /// Resolve a shortcut without consuming the event. Standard keymaps
     /// retain focus rules, command parameters and user overrides.
     pub fn binding(&self, page: &str, action: &str) -> Option<Chord> {

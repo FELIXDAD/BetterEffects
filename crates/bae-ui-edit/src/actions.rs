@@ -172,7 +172,16 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
         .map(|t| t.sequence.frame_rate.frame_duration());
     match action.id.as_str() {
         TOOL => {
-            if let Some(tool) = word("tool").and_then(Tool::of) {
+            if let Some(cycle) = params.get("cycle").and_then(Value::as_array) {
+                let tools: Vec<_> = cycle.iter().filter_map(|t| Tool::of(t.as_str()?)).collect();
+                let next = tools
+                    .iter()
+                    .position(|t| *t == session.tool)
+                    .map_or(0, |i| i + 1);
+                if let Some(&next) = tools.get(next).or_else(|| tools.first()) {
+                    session.tool = next;
+                }
+            } else if let Some(tool) = word("tool").and_then(Tool::of) {
                 session.tool = tool;
             }
         }
@@ -239,6 +248,21 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
         },
         // (A key that is held comes again and again: only the first time counts.)
         SHUTTLE if session.shuttle_repeat(number("by")) => {}
+        SHUTTLE if word("rate") == Some("slow") => session.play(habits.creep),
+        SHUTTLE if word("rate") == Some("fast") => {
+            let forward = number("by") > 0;
+            let (f, b) = habits.shuttle;
+            let speeds = if forward { f } else { b };
+            let current = session.plays().unwrap_or_default();
+            let sign = if forward { 1. } else { -1. };
+            if let Some(speed) = speeds
+                .iter()
+                .copied()
+                .find(|rate| *rate > (sign * current).max(1.))
+            {
+                session.play(speed * sign);
+            }
+        }
         SHUTTLE if session.held[1] && number("by") != 0 => session.creep(number("by") > 0),
         SHUTTLE => {
             // Each press one step further that way; back through once against it.
@@ -397,7 +421,10 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 true => "insert",
                 false => "overwrite",
             };
-            place(&mut session, mode, cx);
+            let append = params.get("append").and_then(Value::as_bool) == Some(true);
+            let fit = (params.get("fit").and_then(Value::as_bool) == Some(true))
+                .then_some(Fit::ChangeSpeed);
+            place(&mut session, mode, append, fit, cx);
         }
         TRANSITION => {
             for (sound, of) in [(false, "video"), (true, "audio")] {
@@ -451,7 +478,8 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             let kept = t.map(|t| bae_edit::copied(cx.stage, t, &chosen));
             session.copied = kept.unwrap_or_default();
             if action.id == CUT {
-                let params = json!({"clips": chosen, "linked": false});
+                let ripple = params.get("ripple").and_then(Value::as_bool) == Some(true);
+                let params = json!({"clips": chosen, "linked": false, "ripple":ripple});
                 cx.invoke_with("clip.delete", params);
             }
         }
@@ -949,6 +977,16 @@ pub(crate) fn placing(
     fit: Option<Fit>,
     stage: &Stage,
 ) -> Result<(Value, Time), No> {
+    placing_at(session, mode, fit, stage, false)
+}
+
+fn placing_at(
+    session: &EditSession,
+    mode: &str,
+    fit: Option<Fit>,
+    stage: &Stage,
+    append: bool,
+) -> Result<(Value, Time), No> {
     let says = |why: &str| No::Says(why.to_owned());
     let source = session.source.clone();
     let source = source.ok_or_else(|| says("Nothing is open in the source monitor."))?;
@@ -958,11 +996,20 @@ pub(crate) fn placing(
     let item = item.filter(|_| session.timeline().is_some());
     let item = item.ok_or_else(|| says("Nothing is open in the source monitor."))?;
     let long = source.timeline().map(|t| t.duration());
-    let (own, there) = (source.marks(), session.marks());
+    let own = source.marks();
+    // Append uses the current source marks, never the active sequence range.
+    let (there, playhead) = if append {
+        (
+            (None, None),
+            session.timeline().map(|t| t.duration()).unwrap_or_default(),
+        )
+    } else {
+        (session.marks(), session.playhead())
+    };
     if fit.is_none() && wants_fit(own, there) {
         return Err(No::Fits);
     }
-    let points = three_points(own, long, there, session.playhead(), fit);
+    let points = three_points(own, long, there, playhead, fit);
     let points = points.map_err(|why| No::Says(why.0))?;
     let [video, audio] = session.patched();
     if video.is_none() && audio.is_none() {
@@ -979,8 +1026,14 @@ pub(crate) fn placing(
     Ok((params, points.end))
 }
 
-fn place(session: &mut EditSession, mode: &'static str, cx: &mut PanelContext<'_>) {
-    match placing(session, mode, None, cx.stage) {
+fn place(
+    session: &mut EditSession,
+    mode: &'static str,
+    append: bool,
+    fit: Option<Fit>,
+    cx: &mut PanelContext<'_>,
+) {
+    match placing_at(session, mode, fit, cx.stage, append) {
         Ok((params, end)) => {
             cx.invoke_with("clip.place", params);
             // On to where it ends, for the next one.

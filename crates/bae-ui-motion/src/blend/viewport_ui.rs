@@ -41,8 +41,19 @@ fn header_row(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
     if widgets::header_button(&mut row, &text("3D Viewport")).clicked() {
         widgets::unfinished(cx);
     }
-    if widgets::header_button(&mut row, &text("Object mode")).clicked() {
-        widgets::unfinished(cx);
+    let edit = ui.ctx().data(|d| {
+        d.get_temp::<bool>(egui::Id::new("blend.mesh"))
+            .unwrap_or_default()
+    });
+    if widgets::header_button(
+        &mut row,
+        &text(if edit { "Edit Mode" } else { "Object mode" }),
+    )
+    .clicked()
+    {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("blend.mode_toggle"), true));
+        ui.ctx().request_repaint();
     }
     for name in ["View", "Select"] {
         if widgets::header_button(&mut row, &text(name)).clicked() {
@@ -422,13 +433,13 @@ fn caption(ui: &Ui, cx: &PanelContext<'_>, body: Rect) {
     let text = if name.is_empty() {
         format!(
             "{}    {}",
-            text("User Perspective"),
+            text(super::navigation::caption(ui.ctx())),
             text("Scene Collection")
         )
     } else {
         format!(
             "{}    {} | {name}",
-            text("User Perspective"),
+            text(super::navigation::caption(ui.ctx())),
             text("Scene Collection")
         )
     };

@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-preview-tour = []
+preview-tour = ["bae-ui-motion/preview-tour"]
 profile-sync = ["bae-sync/test-nas", "bae-ui/profile-panels"]
 
 [dependencies]

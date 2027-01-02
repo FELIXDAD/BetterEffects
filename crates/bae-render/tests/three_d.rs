@@ -1232,6 +1232,7 @@ fn parametric_mesh_layers_draw() {
     let mut layer = RenderLayer::new(
         p("/comps/main/layers/cube"),
         LayerContent::Mesh(Box::new(bae_anim::MeshState {
+            vertex_offsets: Vec::new(),
             shape: "cube".into(),
             width: 200.0,
             height: 200.0,
