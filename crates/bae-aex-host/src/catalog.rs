@@ -363,7 +363,10 @@ pub type Effects = Vec<Result<EffectInfo, String>>;
 pub enum Query {
     Open(PathBuf, bool),
     Get(PathBuf, Option<String>),
-    Results(Effects),
+    /// Forward the existing Described reply unchanged. Only the index
+    /// decodes the probe, validates it and builds the file record.
+    Results(String),
+    Failed(String),
     Crash(String),
     CudaCrash,
     Close,
@@ -386,6 +389,11 @@ impl Cache {
 #[derive(Deserialize)]
 pub enum IndexRequest {
     Catalog(Query),
+}
+#[derive(Deserialize)]
+pub enum ProbeReply {
+    Described(Effects),
+    Failed(String),
 }
 #[derive(Serialize)]
 pub enum IndexReply {

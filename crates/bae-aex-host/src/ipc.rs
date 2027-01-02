@@ -3206,6 +3206,11 @@ impl Runner {
         }
     }
 
+    fn answered_request(&mut self) {
+        (self.restores, self.starting) = (None, None);
+        #[cfg(windows)]
+        self.windows.answered();
+    }
     /// A message read from the runner as its reply.
     fn reply(&mut self, message: io::Result<Vec<u8>>) -> Result<Reply, RunnerError> {
         let reply = match message {
@@ -3213,9 +3218,7 @@ impl Runner {
                 .map_err(|e| self.stop(format!("bad reply from the plug-in runner: {e}")))?,
             Err(_) => return Err(self.crashed()),
         };
-        (self.restores, self.starting) = (None, None);
-        #[cfg(windows)]
-        self.windows.answered();
+        self.answered_request();
         match reply {
             Reply::Failed(m) => Err(RunnerError::Failed(m)),
             Reply::Cancelled => Err(RunnerError::Cancelled),
@@ -3250,6 +3253,24 @@ impl Runner {
     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
     /// does nothing meanwhile is among [`doing_nothing`].
     fn loads(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+        let message = self.load_message(request)?;
+        self.reply(message)
+    }
+
+    /// Keep a discovery reply in its original encoding until it reaches the
+    /// trusted index. This avoids another EffectInfo writer in the editor.
+    pub fn probe_json(&mut self, plugin: &Path) -> Result<String, RunnerError> {
+        let message = self.load_message(&Request::Describe {
+            plugin: plugin.to_owned(),
+        })?;
+        let bytes = message.map_err(|_| self.crashed())?;
+        let text = String::from_utf8(bytes)
+            .map_err(|e| self.stop(format!("invalid plug-in response: {e}")))?;
+        self.answered_request();
+        Ok(text)
+    }
+
+    fn load_message(&mut self, request: &Request) -> Result<io::Result<Vec<u8>>, RunnerError> {
         self.send(request)?;
         let timeout = self.load_timeout;
         let mut until = std::time::Instant::now() + timeout;
@@ -3258,7 +3279,7 @@ impl Runner {
         loop {
             let look = std::time::Instant::now() + Idle::EVERY;
             if let Some(message) = self.message(until.min(look), &mut watch)? {
-                return self.reply(message);
+                return Ok(message);
             }
             let waits = self.windows.any();
             if let Some(at) = self.progress_at {

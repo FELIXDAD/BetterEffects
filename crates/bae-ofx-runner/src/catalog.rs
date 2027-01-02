@@ -1,6 +1,6 @@
 //! Trusted bundle index. No dynamic loading and no shared images in this process.
 use bae_aex_host::catalog::{
-    Answer, Cache, Effects, IndexReply, IndexRequest, Query, read_cached, stamp,
+    Answer, Cache, Effects, IndexReply, IndexRequest, ProbeReply, Query, read_cached, stamp,
 };
 use bae_aex_host::ipc::RunnerError;
 use bae_ipc::{protocol_output, read_message, write_message};
@@ -25,7 +25,14 @@ impl Channel {
     fn inspect(&mut self) -> io::Result<Result<Effects, RunnerError>> {
         self.send(Answer::Inspect)?;
         Ok(match self.next()? {
-            Query::Results(items) => Ok(items),
+            Query::Results(message) => match bae_model::read_json(message.as_bytes()) {
+                Ok(ProbeReply::Described(items)) => Ok(items),
+                Ok(ProbeReply::Failed(error)) => Err(RunnerError::Failed(error)),
+                Err(error) => Err(RunnerError::Crashed(format!(
+                    "invalid OpenFX response: {error}"
+                ))),
+            },
+            Query::Failed(error) => Ok(vec![Err(error)]),
             Query::Crash(why) => Err(RunnerError::Crashed(why)),
             Query::CudaCrash => Err(RunnerError::CudaCrashed),
             _ => return Err(io::ErrorKind::InvalidData.into()),

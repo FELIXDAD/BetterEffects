@@ -56,13 +56,13 @@ pub(super) fn register(
                 let read = Runner::start_for(&runner, &path).and_then(|mut r| {
                     r.watch_cpu(bae_platform::process::cpu_time);
                     r.stay_in_background(bae_platform::process::lower_priority);
-                    r.describe(&path)
+                    r.probe_json(&path)
                 });
                 answer = catalog.catalog(match read {
                     Ok(entries) => Query::Results(entries),
                     Err(RunnerError::Crashed(why)) => Query::Crash(why),
                     Err(RunnerError::CudaCrashed) => Query::CudaCrash,
-                    Err(e) => Query::Results(vec![Err(e.to_string())]),
+                    Err(e) => Query::Failed(e.to_string()),
                 })?;
             }
             let Answer::File(effects, detail) = answer else {

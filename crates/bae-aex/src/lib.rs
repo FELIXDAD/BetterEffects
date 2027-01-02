@@ -298,7 +298,9 @@ impl Again {
         let turn = self.turn.lock();
         bae_gpu::warm_up::request_redraw();
         let result = scan();
-        self.known.publish();
+        if !cfg!(target_os = "linux") {
+            self.known.publish();
+        }
         drop(turn);
         bae_gpu::warm_up::request_redraw();
         result
@@ -330,7 +332,9 @@ impl Again {
         if let Some(startup) = &self.known.startup {
             startup.finish();
         }
-        self.schedule_check();
+        if !cfg!(target_os = "linux") {
+            self.schedule_check();
+        }
         catalog::Changes {
             found: found + changes.found,
             gone: gone + changes.gone,
@@ -377,24 +381,28 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     };
     let registries = runtime.registries().clone();
     effect::scene::knows(&registries);
-    effect::hear();
+    if !native_only {
+        effect::hear();
+    }
     let notices = runtime.with_host(|h| h.notices().clone());
     if native_only && !cfg!(target_os = "linux") {
         notices.post(no_runner().notice());
     }
-    let Some(runner) = runner_exe().or_else(catalog::ofx::helper) else {
+    let Some(runner) = catalog::ofx::helper() else {
         return;
     };
-    bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
-    let to = notices.clone();
-    bae_aex_host::ipc::on_message(move |plugin, message| {
-        let name = plugin.file_stem().unwrap_or_default().to_string_lossy();
-        to.post(bae_plugin::Notice {
-            kind: bae_plugin::NoticeKind::Says,
-            plugin: name.into_owned(),
-            detail: message.to_owned(),
+    if !native_only {
+        bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
+        let to = notices.clone();
+        bae_aex_host::ipc::on_message(move |plugin, message| {
+            let name = plugin.file_stem().unwrap_or_default().to_string_lossy();
+            to.post(bae_plugin::Notice {
+                kind: bae_plugin::NoticeKind::Says,
+                plugin: name.into_owned(),
+                detail: message.to_owned(),
+            });
         });
-    });
+    }
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
     let stays = dirs.cache.join("aex-stays.json");
     let dirs = dirs.clone();
@@ -418,7 +426,9 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     let installed = again.installed.clone();
     app.insert_resource(startup.clone());
     app.insert_resource(again.clone());
-    app.insert_resource(catalog::SaveOnExit(cache.clone()));
+    if !native_only {
+        app.insert_resource(catalog::SaveOnExit(cache.clone()));
+    }
     let in_window = reading == Reading::InBackground;
     let (pending, mut registering) = bae_app::PendingRegistrations::start();
     if reading == Reading::AsAsked {
