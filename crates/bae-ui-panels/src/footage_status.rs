@@ -659,7 +659,7 @@ mod tests {
         );
         // Relinked or reloaded: tried again.
         library.invalidate(&bad);
-        assert_eq!(library.open_error(&bad), None);
+        assert_eq!(library.open_error(&bad, None), None);
     }
 
     /// Footage a package names only is found beside it, in one look for all of
