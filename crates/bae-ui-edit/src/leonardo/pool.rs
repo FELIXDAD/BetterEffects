@@ -64,6 +64,13 @@ impl Panel for Pool {
         if self.bin.as_ref().is_some_and(|p| !folders.contains(p)) {
             self.bin = None;
         }
+        if bae_ui::suite::input::profile(4).pressed(ui.ctx(), "pool.new_bin") {
+            let mut params = serde_json::json!({"name":tr("Bin"), "label":s.habits.colors.folder});
+            if let Some(parent) = &self.bin {
+                params["parent"] = serde_json::json!(parent);
+            }
+            cx.invoke_with("folder.create", params);
+        }
         let mut bins = skin::child(ui, tree.shrink(3.), "media.bins");
         ScrollArea::both()
             .id_salt("bin-tree")

@@ -464,6 +464,30 @@ impl Workbench {
         if self.chooser_key(ctx) {
             return;
         }
+        if face == 4 {
+            let input = input::profile(face);
+            let source = self
+                .dock
+                .focused_panel()
+                .is_some_and(|p| p.kind() == "edit_source");
+            if input.pressed(ctx, "viewer.switch") {
+                self.dock.focus_panel(&PanelId::new(if source {
+                    "edit_program"
+                } else {
+                    "edit_source"
+                }));
+            }
+            let zoom = if input.pressed(ctx, "viewer.fit") {
+                Some(0_u32)
+            } else if input.pressed(ctx, "viewer.actual") {
+                Some(100_u32)
+            } else {
+                None
+            };
+            if let Some(zoom) = zoom {
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(("viewer.zoom", source)), zoom));
+            }
+        }
         let nav = self.suite.as_ref().unwrap();
         let depth = nav.trail.len();
         if ctx.egui_is_using_pointer()

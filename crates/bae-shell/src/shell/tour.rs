@@ -244,6 +244,8 @@ pub(super) fn inspect(
         PrimType::ARTBOARD,
         PrimType::PHOTO_LAYER,
         PrimType::ART_GROUP,
+        PrimType::FOLDER,
+        PrimType::MARKER,
     ] {
         for path in stage.prims_of(&kind).iter() {
             if let Some(v) = stage.prim(path) {
