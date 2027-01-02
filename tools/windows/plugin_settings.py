@@ -39,7 +39,7 @@ id = "{ID}"
 name = "Pip"
 version = "1.0.0"
 api = "1.1"
-host = ">=0.2.14"
+host = ">=0.2.18"
 [[skin]]
 id = "pip"
 name = "Pip"
@@ -75,7 +75,9 @@ idle = {file="actors/pip.png"}
 def setup(desk, package, scale, width):
     """The viewer absorbs resize, so the adjacent dock keeps its width in points."""
     env = {**os.environ, "BAE_HOME": str(desk.home)}
-    subprocess.run([desk.exe, "plugin", "install", package], env=env, check=True, timeout=60)
+    installed = subprocess.run([desk.exe, "plugin", "install", package, "--json"], env=env,
+                               capture_output=True, timeout=60)
+    check(installed.returncode == 0, (installed.stdout, installed.stderr))
     values = {"appearance.language": "zh-CN" if desk.zh else "en",
               "appearance.interface_size": str(scale), "appearance.motion_skin": f"market:{ID}/pip",
               "updates.check_automatically": False, "updates.install_automatically": False,
