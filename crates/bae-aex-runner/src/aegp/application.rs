@@ -78,7 +78,17 @@ unsafe extern "C" fn color<const WHICH: usize>(out: *mut ae::AEGP_ColorVal) -> a
     let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
     };
-    let [alpha, red, green, blue] = COLORS.lock().unwrap_or_else(PoisonError::into_inner)[WHICH];
+    // Never round-trip from a frame or hold a palette lock across IPC.
+    let live = if super::draws() {
+        None
+    } else {
+        crate::general::swatch(WHICH)
+    };
+    let mut colors = COLORS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some([r, g, b, a]) = live {
+        colors[WHICH] = [a, r, g, b];
+    }
+    let [alpha, red, green, blue] = colors[WHICH];
     *out = ae::AEGP_ColorVal {
         alphaF: alpha,
         redF: red,

@@ -256,6 +256,11 @@ pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
         .is_some()
 }
 
+pub(crate) fn swatch(index: usize) -> Option<[f64; 4]> {
+    let value = app(Op::Read, "app/palette", Value::from(index))?;
+    serde_json::from_value(value).ok()
+}
+
 pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
     let op = if id.is_some() { Op::Command } else { Op::Read };
     let value = app(op, "app/tool", Value::from(id))?;

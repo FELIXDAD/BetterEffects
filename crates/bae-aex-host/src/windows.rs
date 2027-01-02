@@ -281,6 +281,10 @@ pub(crate) fn apply(pid: u32, call: crate::service::Call) -> crate::service::Res
             request_refresh();
             Value::Null
         }
+        (Op::Read, "app/palette") => {
+            let slot = call.data.as_u64().filter(|n| *n < 4).ok_or(UNAVAILABLE)?;
+            serde_json::to_value(lock(&PALETTE)[slot as usize]).map_err(|_| UNAVAILABLE)?
+        }
         (Op::Command, "app/panel") => {
             let change = serde_json::from_value(call.data).map_err(|_| UNAVAILABLE)?;
             if matches!(change, Panel::Palette(4.., _)) {
@@ -318,6 +322,10 @@ fn application_services_reject_unsupported_operations_and_argument_types() {
         assert!(matches!(apply(7, call), Err(UNAVAILABLE)));
     }
 }
+
+// Keep the most recent writes after the UI consumes its notices. Different
+// plugs have different processes, even when they edit the same swatch.
+static PALETTE: Mutex<[Option<[f64; 4]>; 4]> = Mutex::new([None; 4]);
 
 /// Host UI changes. Runners send only the part that changed.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -369,7 +377,14 @@ static NOTICES: Mutex<Option<Notices>> = Mutex::new(None);
 static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn post(update: Panel) {
-    lock(&NOTICES).get_or_insert_default().record(update);
+    let mut pending = lock(&NOTICES);
+    if let Panel::Palette(slot, color) = &update
+        && let Some(swatch) = lock(&PALETTE).get_mut(usize::from(*slot))
+    {
+        *swatch = Some(*color);
+    }
+    pending.get_or_insert_default().record(update);
+    drop(pending);
     if !UNREAD.swap(true, std::sync::atomic::Ordering::Release) {
         changed();
     }
