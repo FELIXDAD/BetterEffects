@@ -11,7 +11,10 @@ use serde_json::json;
 
 const LUMETRI: &str = "ADBE Lumetri";
 const CYAN: Color32 = Color32::from_rgb(99, 191, 241);
-const LINE: Stroke = Stroke::new(1., Color32::from_gray(77));
+const LINE: Stroke = Stroke {
+    width: 1.,
+    color: Color32::from_gray(77),
+};
 const UV: Rect = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
 
 #[derive(Clone, Copy)]
