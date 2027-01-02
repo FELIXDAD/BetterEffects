@@ -1,0 +1,124 @@
+name: Check file plug-in calls and movie exports
+on:
+  push:
+    branches: ['tmp/aex-020-s3-linux-*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          bash tools/ci/aex_linux.sh
+      - name: Repeated checkouts, suite layout and comparison entries
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib -- --test-threads=1 what_was_compared_is_there suites_are_given_as_ae_gives_them a_versions_functions_take_what_they_take_in_ae the_first_checkout_starts_one_job_before_the_control_returns deferred_item_requests_keep_their_time_and_purpose output_v9_keeps_options_and_filenames_with_their_own_spec 2>&1 |tee results/requests.log
+          grep -F '6 passed' results/requests.log
+      - name: Real footage and audio effects
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example item_audio --example footage_fields --example queue_monitor --example aeio_reader 2>&1 |tee results/examples.log
+          cargo test --locked -p bae-aex-runner --test queue_state the_monitor_accepts_a_listener_again_after_removal 2>&1 |tee results/monitor.log
+          grep -F '1 passed' results/monitor.log
+          cargo test --locked -p bae-aex-runner --test suites -- --test-threads=1 the_footage_suite_reports_the_layers_own_depth_fields_and_quality legacy_and_render_item_suites_borrow_the_same_480_stereo_samples 2>&1 |tee results/fields.log
+          grep -F '2 passed' results/fields.log
+      - name: Check reserved path bytes for all three writer suite versions
+        if: always() && !cancelled() && hashFiles('results/examples.log') != ''
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_AEX_TEST_WRITER="$RUNNER_TEMP/writer/aeio_reader.plugin"
+          export BAE_AEX_TEST_IMPORT="$RUNNER_TEMP/import/aeio_reader.plugin"
+          export BAE_AEX_TEST_READER="$RUNNER_TEMP/reader/aeio_reader.plugin"
+          export BAE_AEX_TEST_STILL="$RUNNER_TEMP/still/aeio_reader.plugin"
+          mkdir -p "$RUNNER_TEMP"/{writer,reader,still,import}
+          cat > crates/bae-aex-runner/tests/aeio_fixture.rs <<'RUST'
+          mod install;
+          #[test]
+          fn provision() {
+              for (key, entry) in [("WRITER","WriterMain"),("IMPORT","ImportMain"),("READER","GeneralMain"),("STILL","StillMain")] {
+                  let path=std::path::PathBuf::from(std::env::var_os(format!("BAE_AEX_TEST_{key}")).unwrap());
+                  assert_eq!(install::install_entry(path.parent().unwrap(),"aeio_reader",Some(entry)),path);
+              }
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/aeio_fixture.rs' EXIT
+          timeout --kill-after=8s 10m cargo test --locked -p bae-aex-runner --test aeio_fixture
+          fail=0
+          export BAE_EXAMINER="$RUNNER_TEMP/kit4"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs -- --ignored --test-threads=1 2>&1 | tee results/aeio4.log || fail=1
+          grep -F "1 passed" results/aeio4.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit0"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib registered_import_runs_verify_then_selects_one_sibling_sequence -- --ignored --test-threads=1 2>&1 | tee results/aeio0.log || fail=1
+          grep -F "1 passed" results/aeio0.log || fail=1
+          export BAE_EXAMINER="$RUNNER_TEMP/kit8"
+          mkdir "$BAE_EXAMINER"
+          timeout --kill-after=8s 10m cargo test --locked --no-fail-fast -p bae-aex --lib cells_three_frames_match_the_observed_writer_clock_and_first_sound_block -- --ignored --test-threads=1 2>&1 | tee results/aeio8.log || fail=1
+          grep -F "1 passed" results/aeio8.log || fail=1
+          exit "$fail"
+      - name: Mix to the output clock
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-render --features media --lib movie_audio_matches_the_observed_one_second_blocks 2>&1 |tee results/blocks.log
+          grep -F '1 passed' results/blocks.log
+      - name: The shell owns the file chooser
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-shell --lib sidecars_are_excluded_without_matching_partial_names 2>&1 |tee results/filter.log
+          grep -F '1 passed' results/filter.log
+      - name: Lint updated probes and runner
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex -p bae-aex-host -p bae-render -p bae-media --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+      - name: Compare release sizes against the exact shared project fields parent
+        if: success()
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          set -euo pipefail
+          base=671e3daa7b7
+          git merge-base --is-ancestor "$base" HEAD
+          for revision in "$base" HEAD; do
+            git restore --source="$revision" --worktree -- crates apps Cargo.toml
+            bash tools/ci/aex_linux.sh
+            cargo build --release --locked -p bae-aex-runner --bin bae-aex-runner 2>&1 |tee "results/$revision-helper.log"
+            cargo build --release --locked -p bae --bin bae 2>&1 |tee "results/$revision-app.log"
+            cargo xtask size --no-build --json "results/$revision-size.json" 2>&1 |tee "results/$revision-size.log" || test -s "results/$revision-size.json"
+            stat -c "$revision %n %s" target/release/bae target/release/bae-aex-runner |tee -a results/sizes.tsv
+          done
+          awk '$1=="HEAD"{print $2,$3-a[$2]}{a[$2]=$3}' results/sizes.tsv | tee results/delta.txt
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
