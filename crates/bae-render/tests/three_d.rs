@@ -674,6 +674,7 @@ fn model_layers_draw_through_the_camera() {
     let mut layer = RenderLayer::new(
         p("/comps/main/layers/model"),
         LayerContent::Model(bae_render::ModelRef {
+            objects: Default::default(),
             asset: p("/assets/cube"),
             file: Some(bae_render::model::ModelFile::from(&*file)),
             playing: None,
@@ -746,6 +747,7 @@ fn environment_light_pictures_light_models_and_show_behind() {
     let mut model = RenderLayer::new(
         p("/comps/main/layers/model"),
         LayerContent::Model(bae_render::ModelRef {
+            objects: Default::default(),
             asset: p("/assets/cube"),
             file: Some(bae_render::model::ModelFile::from(&*file)),
             playing: None,
@@ -834,6 +836,7 @@ fn planes_intersect_models() {
     let mut model = RenderLayer::new(
         p("/comps/main/layers/model"),
         LayerContent::Model(bae_render::ModelRef {
+            objects: Default::default(),
             asset: p("/assets/cube"),
             file: Some(bae_render::model::ModelFile::from(&*file)),
             playing: None,
@@ -915,6 +918,7 @@ fn models_cast_shadows_on_layers() {
         let mut model = RenderLayer::new(
             p("/comps/main/layers/model"),
             LayerContent::Model(bae_render::ModelRef {
+                objects: Default::default(),
                 asset: p("/assets/cube"),
                 file: Some(bae_render::model::ModelFile::from(&*file)),
                 playing: None,
@@ -1059,6 +1063,7 @@ fn models_receive_model_shadows() {
         let mut l = RenderLayer::new(
             p(&format!("/comps/main/layers/{name}")),
             LayerContent::Model(bae_render::ModelRef {
+                objects: Default::default(),
                 asset: p(&format!("/assets/{name}")),
                 file: Some(bae_render::model::ModelFile::from(file)),
                 playing: None,

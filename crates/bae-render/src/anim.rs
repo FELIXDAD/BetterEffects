@@ -1649,6 +1649,7 @@ impl AnimEvaluator {
                     })
                 }
                 "model" => LayerContent::Model(crate::input::ModelRef {
+                    objects: l.objects.clone(),
                     asset: asset.clone(),
                     file: stage
                         .prim(asset)

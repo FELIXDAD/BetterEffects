@@ -935,7 +935,15 @@ pub(crate) struct CompiledLight {
 }
 
 #[derive(Clone, Debug)]
+struct ObjectProps {
+    path: PrimPath,
+    key: bae_model::asset::ObjectKey,
+    values: Vec<(&'static str, Prop)>,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct CompiledLayer {
+    objects: Vec<ObjectProps>,
     pub(crate) path: PrimPath,
     /// It names a parent, light source or matte that is no other layer of the
     /// comp: one that comes may be it.
@@ -1742,6 +1750,31 @@ fn compile_layer(
             options.push((a, p(a, d)));
         }
     }
+    let mut objects = Vec::new();
+    if matches!(&source, CompiledSource::Asset(_,info) if info.kind=="model") {
+        options.push((
+            "model:preview",
+            p("model:preview", Value::String(String::new())),
+        ));
+        for path in v.children() {
+            let Some(view) = stage.prim(&path) else {
+                continue;
+            };
+            let Some(key) = bae_model::asset::ObjectKey::read(&view) else {
+                continue;
+            };
+            let values = [
+                ("transform:position", Value::Vec3([0.; 3])),
+                ("transform:orientation", Value::Vec3([0.; 3])),
+                ("transform:scale", Value::Vec3([100.; 3])),
+                ("object:hidden", Value::Bool(false)),
+            ]
+            .into_iter()
+            .map(|(attr, default)| (attr, Prop::read(&view, view.prim_type(), attr, default)))
+            .collect();
+            objects.push(ObjectProps { path, key, values });
+        }
+    }
     if kind == LayerKind::Mesh {
         for (a, d) in [
             ("mesh:shape", Value::Enum("cube".into())),
@@ -2090,6 +2123,7 @@ fn compile_layer(
             .map(Into::into),
         camera,
         options,
+        objects,
         essential: v
             .attr_names()
             .into_iter()
@@ -2741,6 +2775,7 @@ impl CompiledComp {
                     material: None,
                     geometry: None,
                     mesh: None,
+                    objects: Default::default(),
                     depends_on: Vec::new(),
                     read_precomps: Vec::new(),
                 }
@@ -2807,6 +2842,36 @@ impl CompiledComp {
                         .find(|(n, _)| *n == attr)
                         .map(|(_, p)| p.sample(&cx))
                 };
+                if let Some(Value::String(live)) = opt("model:preview") {
+                    let mut objects = layer
+                        .objects
+                        .iter()
+                        .map(|o| crate::model_objects::ObjectState {
+                            source: o.key.clone(),
+                            node: Some(o.path.clone()),
+                            position: o.values[0].1.vec3(&cx).to_array(),
+                            orientation: o.values[1].1.vec3(&cx).to_array(),
+                            scale: o.values[2].1.vec3(&cx).to_array(),
+                            hidden: o.values[3].1.sample(&cx).as_bool().unwrap_or(false),
+                        })
+                        .collect::<Vec<_>>();
+                    if !live.is_empty()
+                        && let Ok(edits) =
+                            serde_json::from_str::<Vec<crate::model_objects::ObjectState>>(&live)
+                    {
+                        for edit in edits {
+                            if let Some(old) = objects.iter_mut().find(|old| {
+                                old.source.path == edit.source.path
+                                    || (edit.node.is_some() && edit.node == old.node)
+                            }) {
+                                *old = edit;
+                            } else {
+                                objects.push(edit);
+                            }
+                        }
+                    }
+                    out[i].objects = objects.into();
+                }
                 let percent = |attr: &str, default: f64| {
                     opt(attr).and_then(|v| v.as_f64()).unwrap_or(default)
                 };
@@ -4966,6 +5031,13 @@ impl CompiledLayer {
                     }),
             };
         }
+        if let Some(object) = self.objects.iter().find(|o| o.path.as_str() == prim) {
+            return object
+                .values
+                .iter()
+                .find(|(name, _)| *name == attr)
+                .map(|(_, p)| p);
+        }
         if let Some(m) = self.masks.iter().find(|m| m.path.as_str() == prim) {
             return match attr {
                 mk::PATH => Some(&m.shape),
@@ -5130,6 +5202,9 @@ impl CompiledLayer {
             c.props().into_iter().for_each(&mut *visit);
         }
         self.options.iter().for_each(|(_, p)| visit(p));
+        for object in &self.objects {
+            object.values.iter().for_each(|(_, p)| visit(p));
+        }
         if let Some(l) = &self.light {
             for p in [
                 &l.intensity,

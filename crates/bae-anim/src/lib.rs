@@ -30,6 +30,7 @@ mod eval;
 mod evaluated;
 mod expr;
 mod kept_camera;
+pub mod model_objects;
 pub mod puppet;
 mod reads;
 mod rename;

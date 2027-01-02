@@ -1887,7 +1887,15 @@ impl Panel for CompositionViewer {
         // keeps its live preview until OK or Cancel, #2838).
         // In the pass in which the button is let go it is still there: a panel drawn after
         // this one commits it then, and has to know that it was a drag.
-        if !ui.input(|i| i.pointer.any_down())
+        // Keyboard-initiated Blender transforms remain live with the mouse
+        // button released until the modal tool confirms or cancels them.
+        let transforming = blend_controls
+            && ui.ctx().data(|d| {
+                d.get_temp::<bool>(egui::Id::new("blend.transform"))
+                    .unwrap_or_default()
+            });
+        if !transforming
+            && !ui.input(|i| i.pointer.any_down())
             && ui.memory(|m| m.focused().is_none())
             && !bae_ui::color_picker::open_last_pass(ui.ctx())
         {
@@ -2330,6 +2338,7 @@ impl Panel for CompositionViewer {
         {
             self.last_comp = Some(comp.clone());
         }
+        let isolated = blend_controls && crate::blend::isolate(ui.ctx(), cx, &mut comp);
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
         let dragged = if (!blend_controls && camera_tool.is_camera())
@@ -2453,6 +2462,7 @@ impl Panel for CompositionViewer {
         };
         let histogram_now = histogram_wanted.map(|effect| (effect, comp.time, cx.stage.revision()));
         let direct = editing
+            || isolated
             || view_camera.is_some()
             || measure
             || self.display.render() != bae_render::Display::default()

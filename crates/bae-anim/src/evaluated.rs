@@ -232,6 +232,9 @@ pub struct EvaluatedLayer {
     pub geometry: Option<GeometryState>,
     /// Parametric mesh layers' Mesh Options (AE 26's 3D shapes).
     pub mesh: Option<MeshState>,
+    /// Imported model node edits in source coordinates, evaluated at layer time.
+    #[serde(default, skip_serializing_if = "crate::model_objects::empty")]
+    pub objects: std::sync::Arc<[crate::model_objects::ObjectState]>,
     /// Other layers this layer's expressions read at this time (`thisComp.layer(…)`,
     /// `parent`, `comp(…)`), so caches can invalidate it when they change.
     pub depends_on: Vec<PrimPath>,
