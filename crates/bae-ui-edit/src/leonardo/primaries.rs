@@ -449,7 +449,7 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
             ((v[1] - v[2]) / 0.8660254) as f32,
         );
         let calibrated = response(n);
-        let point = match calibrated {
+        let point = match &calibrated {
             Some(m) => m.point(v, inner),
             None => offset * inner,
         };
