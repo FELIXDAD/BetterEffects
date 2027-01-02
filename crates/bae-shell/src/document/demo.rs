@@ -99,6 +99,6 @@ pub(crate) fn show(doc: &Document, work: &mut Workspace, file: Option<&Path>) ->
             craft.show(stage, path, t);
         }
     }
-    work.walkthrough(target, v.intro, v.cube);
+    work.walkthrough(target, v.intro.clone(), v.cube.clone());
     true
 }
