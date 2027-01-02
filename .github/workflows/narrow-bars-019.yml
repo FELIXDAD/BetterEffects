@@ -1,0 +1,63 @@
+name: Check duration bars across their full width
+on:
+  push:
+    branches: [tmp/narrow-bars-019-1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Replay new gestures before the changes
+        run: |
+          set -euo pipefail
+          git restore --source HEAD~1 --worktree -- crates/bae-ui-motion/src/timeline/layer_bar.rs crates/bae-ui-motion/src/timeline/markers.rs crates/bae-ui-motion/src/timeline/stroke_row.rs crates/bae-ui-motion/src/timeline/work_area.rs
+          function red() {
+            local log="$1"
+            shift
+            if cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log"; then exit 1;fi
+            grep -q '^test result: FAILED' "$log.log"
+          }
+          red old-bars -p bae-ui-motion --lib -- narrow_duration_bars_move_or_trim_at_every_pixel narrow_duration_markers_move_between narrow_work_area_moves_inside --test-threads=1
+      - name: Check corrected gestures and neighboring operations
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-ui-motion/src/timeline/layer_bar.rs crates/bae-ui-motion/src/timeline/markers.rs crates/bae-ui-motion/src/timeline/stroke_row.rs crates/bae-ui-motion/src/timeline/work_area.rs
+          git diff --exit-code HEAD
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-bars -p bae-ui-motion --lib -- narrow_duration_bars_move_or_trim_at_every_pixel narrow_duration_markers_move_between narrow_work_area_moves_inside short_bars_trim_both_ways_even_at_the_ends_of_the_comp a_paint_strokes_row_switches_mixes_and_drags layer_bar_drags_move_snap_and_trim an_end_of_one_selected_layer_trims_them_all feedback019_a_long_movie_can_be_moved dragging_the_pale_source_bar sound_bar_ the_work_area_ends_drag_one_at_a_time shift_snaps_the_ends_of_the_work_area the_middle_of_a_whole_work_area the_end_of_a_marker_is_dragged_by_itself marker_head_caption_and_tail_follow_the_drag dragging_a_marker_moves_it the_end_of_the_work_area_is_not_under_the_marker_bin gaps_pan_behind_slips_the_trimmed_body --test-threads=1
+          exit "$failed"
+      - name: Lint the timeline
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: narrow-bars-checks
+          path: '*.log'
+          retention-days: 5
