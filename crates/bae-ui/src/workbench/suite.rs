@@ -547,7 +547,8 @@ impl Workbench {
         let index = self.suite_index();
         let depth = self.suite.as_ref().unwrap().trail.len();
         if index == 3 && depth == 0 {
-            ui.painter().rect_filled(rect, 0., photo::PANEL);
+            ui.painter()
+                .rect_filled(rect, 0., egui::Color32::from_gray(83));
             let home = Rect::from_center_size(rect.left_center() + vec2(23., 0.), vec2(28., 28.));
             icons::paint(ui.painter(), home.shrink(5.), Icon::Home, color::ICON);
             if ui

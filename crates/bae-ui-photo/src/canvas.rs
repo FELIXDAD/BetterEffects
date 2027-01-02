@@ -590,6 +590,17 @@ impl Panel for Canvas {
         };
         let whole = ui.available_rect_before_wrap();
         let (whole, foot) = whole.split_top_bottom_at_y(whole.bottom() - status::HIGH);
+        let suite = bae_ui::suite::enabled(ui.ctx());
+        let (whole, vertical) = whole.split_left_right_at_x(if suite {
+            (whole.right() - 16.).max(whole.left())
+        } else {
+            whole.right()
+        });
+        let (foot, horizontal) = foot.split_left_right_at_x(if suite {
+            (foot.left() + 418.).min(foot.right())
+        } else {
+            foot.right()
+        });
         let fine = f64::from(ui.pixels_per_point());
         let (rulers, tool) = {
             let mut state = self.state.lock();
@@ -598,7 +609,15 @@ impl Panel for Canvas {
         };
         let ruler = if rulers { rulers::WIDTH } else { 0.0 };
         self.area = Rect::from_min_max(whole.min + vec2(ruler, ruler), whole.max);
-        ui.painter().rect_filled(whole, 0.0, OUTSIDE);
+        ui.painter().rect_filled(
+            whole,
+            0.0,
+            if suite {
+                Color32::from_gray(41)
+            } else {
+                OUTSIDE
+            },
+        );
         let response = ui.interact(self.area, ui.id().with("canvas"), Sense::click_and_drag());
         let response = response.labeled(egui::WidgetType::Other, tr("Canvas"));
         let asked = self.state.lock().asked();
@@ -678,6 +697,9 @@ impl Panel for Canvas {
             && let Some(look) = self.state.lock().looks.get_mut(&info.path)
         {
             look.zoom_to(area, zoom / fine, area.center(), steps);
+        }
+        if suite && let Some(look) = self.state.lock().looks.get_mut(&info.path) {
+            view::canvas_rails(ui, look, bounds(&info), area, vertical, horizontal);
         }
     }
 

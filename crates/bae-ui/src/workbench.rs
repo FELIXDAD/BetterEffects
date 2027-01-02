@@ -904,7 +904,7 @@ impl Workbench {
             suite::photo::prepare(ui.ctx(), &mut self.dock.layout.root);
         }
         let toolbar_h = if photo_face {
-            36.
+            35.
         } else if blender_face {
             (32.0 - titlebar::height()).max(0.)
         } else {
