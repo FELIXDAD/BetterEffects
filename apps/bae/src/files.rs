@@ -142,6 +142,9 @@ pub trait FileDialogs {
     }
     /// An AE project cannot have all of the project: save it without what
     /// `refused` lists?
+    fn openfx_movie(&mut self, _comp: bae_model::PrimPath, message: String) {
+        self.error(&message);
+    }
     fn confirm_without(&mut self, _refused: &AeRefused) -> bool {
         false
     }
@@ -228,6 +231,8 @@ pub enum Question {
     Rendering(String),
     /// Save the AE project without what this lists?
     Without(String),
+    /// Offer a movie of the affected composition instead of losing its effects.
+    OpenFx(bae_model::PrimPath, String),
 }
 
 /// The parameter that carries a command's [`Answer`]s.
@@ -363,6 +368,21 @@ impl<'a> Asking<'a> {
                 vec![AlertButton::new(tr(STOP_RENDERING)), cancel().default()],
                 vec![Some(Answer::StopRendering), None],
             ),
+            Question::OpenFx(comp, message) => {
+                let action = Invocation::with_params(
+                    bae_ui_motion::actions::ids::PRE_RENDER,
+                    serde_json::json!({"openfx_movie":comp}),
+                );
+                let buttons = vec![
+                    AlertButton::new(tr("Render Movie First...")),
+                    cancel().default(),
+                ];
+                out.push(crate::ui::PendingAlert {
+                    alert: Alert::new(AlertKind::Warning, message.clone(), buttons),
+                    then: vec![Some(action), None],
+                });
+                return out;
+            }
             Question::Without(what) => (
                 what.clone(),
                 vec![
@@ -477,6 +497,9 @@ impl FileDialogs for Asking<'_> {
         true
     }
 
+    fn openfx_movie(&mut self, comp: bae_model::PrimPath, message: String) {
+        self.asked = Some(Question::OpenFx(comp, message));
+    }
     fn confirm_without(&mut self, refused: &AeRefused) -> bool {
         let question = Question::Without(refused.question());
         self.answer(question, |a| *a == Answer::SaveAnyway)
@@ -1208,6 +1231,12 @@ fn saved_to(
     path: &Path,
     save: impl Fn(&mut Document) -> anyhow::Result<()>,
 ) -> FileOutcome {
+    if is_ae_project(path)
+        && let Some((comp, message)) = bae_host::aep::openfx_before_save(doc.stage())
+    {
+        dialogs.openfx_movie(comp, message);
+        return FileOutcome::Cancelled;
+    }
     let wait = dialogs.wait_for_ae() && is_ae_project(path);
     let save = |doc: &mut Document| {
         save(doc)?;

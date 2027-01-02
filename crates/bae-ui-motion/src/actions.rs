@@ -4047,6 +4047,17 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
         }
         _ => {}
     }
+    if id == ids::PRE_RENDER
+        && let Some(path) = inv.params.get("openfx_movie").and_then(|v| v.as_str())
+    {
+        if let Ok(path) = bae_model::PrimPath::new(path)
+            && let Some(info) = query::comp_info(stage, &path)
+            && crate::render_queue::pre_render(cx, &info, false)
+        {
+            cx.open_panel("render_queue");
+        }
+        return true;
+    }
     let Some(info) = common::active_comp(stage, session) else {
         return true;
     };
@@ -4506,7 +4517,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             cx.open_panel("render_queue");
         }
         ids::PRE_RENDER => {
-            if crate::render_queue::pre_render(cx, &info) {
+            if crate::render_queue::pre_render(cx, &info, true) {
                 cx.open_panel("render_queue");
             }
         }

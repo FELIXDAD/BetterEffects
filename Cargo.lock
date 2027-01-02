@@ -1098,6 +1098,7 @@ name = "bae-ofx-runner"
 version = "0.2.19"
 dependencies = [
  "bae-aex-host",
+ "bae-anim",
  "bae-ipc",
  "bae-model",
  "bae-ofx-host",

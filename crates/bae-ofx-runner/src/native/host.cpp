@@ -205,6 +205,9 @@ struct Value {
     double numbers[4];
     const char *text;
     int present;
+    const void *track;
+    const double *times;
+    unsigned nkeys;
 };
 struct Plan {
     int rect[4];
@@ -266,6 +269,14 @@ extern "C" int ofx_prepare(Module *m, uint64_t id, const Sample *sample, const V
     vector<Param *> changes;
     for (auto &p : f.controls.params) {
         const auto &v = *values++;
+        p.current = s.time;
+        p.height = s.height;
+        p.par = s.par;
+        p.scale = s.scale;
+        p.track = v.track;
+        p.times = v.times;
+        p.nkeys = v.nkeys;
+        p.set(kOfxParamPropIsAnimating, int(v.track != nullptr));
         p.set(kOfxPropType, kOfxTypeParameterInstance);
         if (!p.count)
             continue;
@@ -278,15 +289,8 @@ extern "C" int ofx_prepare(Module *m, uint64_t id, const Sample *sample, const V
             for (int j = 0; j < p.count; ++j) {
                 auto d = p.get(kOfxParamPropDefault, j);
                 double a = v.present ? v.numbers[j] : !d ? 0 : p.integral ? d->integer : d->real;
-                if (p.kind == "Choice" && v.present)
-                    a -= 1;
-                if ((p.kind == "Double2D" || p.kind == "Integer2D") && v.present) {
-                    a /= s.scale;
-                    if (p.has(kOfxParamPropDoubleType, kOfxParamDoubleTypeXYAbsolute))
-                        a = j == 1 ? s.height - a : a * s.par;
-                }
-                if (p.integral)
-                    a = std::clamp(std::round(a), -2147483648., 2147483647.);
+                if (v.present)
+                    a = p.convert(j, a);
                 changed |= p.values[j] != a;
                 p.values[j] = a;
             }

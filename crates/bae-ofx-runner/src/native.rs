@@ -1,4 +1,6 @@
 //! Bindings private to the helper. No OFX handle ever crosses IPC.
+mod animation;
+use animation::Track;
 use bae_aex_host::caps::EffectCaps;
 use bae_aex_host::ipc::EffectInfo;
 use bae_aex_host::params::{
@@ -72,6 +74,9 @@ struct Input {
     numbers: [f64; 4],
     text: Text,
     present: i32,
+    track: *const Track,
+    times: *const f64,
+    nkeys: u32,
 }
 #[repr(C)]
 pub struct Plan {
@@ -164,6 +169,7 @@ impl Bundle {
         let m = Module {
             handle,
             _bundle: self.clone(),
+            tracks: Default::default(),
             d,
         };
         if m.d.count > 8192 {
@@ -176,6 +182,7 @@ pub struct Module {
     handle: Handle,
     _bundle: std::rc::Rc<Bundle>,
     d: Description,
+    tracks: std::collections::BTreeMap<u64, Vec<Track>>,
 }
 impl Drop for Module {
     fn drop(&mut self) {
@@ -188,6 +195,7 @@ impl Module {
     pub fn forget(&mut self, id: u64) {
         // SAFETY: lookup is by ID in this module.
         unsafe { ofx_forget(self.handle, id) }
+        self.tracks.remove(&id);
     }
     pub fn depth(&self) -> i32 {
         self.d.depth
@@ -350,11 +358,25 @@ impl Module {
         })
     }
 
+    pub fn asked(&self, id: u64) -> Vec<f64> {
+        let mut asked = vec![];
+        if let Some(tracks) = self.tracks.get(&id) {
+            for track in tracks {
+                if let Ok(mut times) = track.asked.lock() {
+                    asked.append(&mut times);
+                }
+            }
+        }
+        asked.sort_by(f64::total_cmp);
+        asked.dedup();
+        asked
+    }
     pub fn prepare(
         &mut self,
         id: u64,
         sample: &Sample,
         values: &[ParamValue],
+        animation: &bae_aex_host::ipc::Animation,
         plan: Option<&mut Plan>,
     ) -> Result<(), String> {
         if values.len() != self.d.count as usize {
@@ -367,6 +389,9 @@ impl Module {
                 numbers: [0.; 4],
                 text: ptr::null(),
                 present: 1,
+                track: ptr::null(),
+                times: ptr::null(),
+                nkeys: 0,
             };
             match v {
                 ParamValue::Int(i) => item.numbers[0] = f64::from(*i),
@@ -386,6 +411,20 @@ impl Module {
             }
             args.push(item);
         }
+        // Pointers are published only after constructing the immutable per-instance vector.
+        let mut tracks = Vec::with_capacity(animation.params.len());
+        for q in &animation.params {
+            let Some(item) = args.get_mut(q.param as usize) else {
+                continue;
+            };
+            let (desc, _) = self.parameter(q.param)?;
+            let track = Track::new(q, sample.rate, desc.kind);
+            item.nkeys = track.times.len() as u32;
+            item.times = track.times.as_ptr();
+            tracks.push(track);
+            item.track = ptr::from_ref(tracks.last().unwrap());
+        }
+        self.tracks.insert(id, tracks);
         // SAFETY: corresponding C structs, one input per parameter, owned strings pinned through call.
         let result = unsafe {
             ofx_prepare(

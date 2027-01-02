@@ -108,7 +108,14 @@ pub enum Request {
     Unmap,
 }
 #[derive(Deserialize)]
+pub struct Context {
+    #[serde(default)]
+    pub animation: bae_aex_host::ipc::Animation,
+}
+
+#[derive(Deserialize)]
 pub struct Sample {
+    pub context: Context,
     pub instance: u64,
     pub at: FrameTime,
     pub values: Vec<ParamValue>,
@@ -125,6 +132,7 @@ pub enum Reply {
     Loaded(Box<EffectInfo>),
     Bounds(PreRendered),
     Rendered,
+    RenderedAsking(Vec<f64>, Vec<bae_aex_host::ipc::SoundAsk>, Vec<f64>),
     Cancelled,
     Failed(String),
     Done,

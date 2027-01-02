@@ -117,3 +117,128 @@ fn official_effects_over_the_shared_frame_protocol() {
         runner.forget(1).unwrap();
     }
 }
+
+#[test]
+#[ignore = "requires tests/probe.cpp built as Probe.ofx"]
+fn other_times_two_inputs_cancel_crash_and_timeout() {
+    use bae_aex_host::ipc::{
+        FrameContext, LayerTime, OtherFrame, ParamCurve, ParamKey, ParamKeys, Patience, RunnerError,
+    };
+    use bae_model::{Keyframe, Time};
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join("Probe.ofx");
+    let start = || {
+        let mut runner =
+            Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
+        let info = runner.load(&path, 0).unwrap();
+        assert_eq!(info.params.len(), 3);
+        runner.set_patience(Patience {
+            min: Duration::from_secs(2),
+            limit: Duration::from_secs(3),
+            unwatched: Duration::from_secs(3),
+            every: Duration::from_millis(25),
+            ..Patience::FRAME
+        });
+        runner
+    };
+    let mut runner = start();
+    let mut f = fixture();
+    f.output = Rect {
+        left: 2,
+        top: 3,
+        right: 7,
+        bottom: 7,
+    };
+    let at = FrameTime {
+        time: 4,
+        step: 1,
+        scale: 24,
+    };
+    let mut ctx = FrameContext::default();
+    let keys = vec![
+        ParamKey {
+            time: 0.,
+            value: ParamValue::Float(0.),
+            hold: false,
+        },
+        ParamKey {
+            time: 8. / 24.,
+            value: ParamValue::Float(1.),
+            hold: false,
+        },
+    ];
+    ctx.animation.params.push(ParamKeys {
+        param: 1,
+        keys,
+        expression: None,
+        samples: vec![],
+        curve: Some(ParamCurve {
+            keys: vec![
+                (Time::ZERO, Keyframe::linear(0.)),
+                (Time::from_seconds(8. / 24.), Keyframe::linear(1.)),
+            ],
+            spatial: false,
+            s: 1.,
+        }),
+    });
+    let args = |mode| {
+        [
+            ParamValue::Int(mode),
+            ParamValue::Float(0.5),
+            ParamValue::Layer(2),
+        ]
+    };
+    let comp = Default::default();
+    let plan = runner.bounds(1, at, &args(0), f, &comp, &ctx).unwrap();
+    let previous = LayerTime { time: 3, scale: 24 };
+    assert_eq!(plan.times, [(0, previous)]);
+    let other = |param, at| OtherFrame {
+        param,
+        at,
+        origin: f.origin,
+        width: W,
+        height: H,
+        render: None,
+    };
+    let input = vec![0; f.input_len()];
+    let a = [255, 17, 0, 0].repeat(f.input_len() / 4);
+    let b = [255, 0, 91, 0].repeat(f.input_len() / 4);
+    let others = [
+        (other(0, previous), &a[..]),
+        (other(3, LayerTime { time: 4, scale: 24 }), &b[..]),
+    ];
+    let render = |runner: &mut Runner, mode| {
+        runner
+            .render(1, at, &args(mode), f, &input, &others, &comp, &ctx)
+            .map(|p| p.to_vec())
+    };
+    let check = |runner: &mut Runner| {
+        let out = render(runner, 0).unwrap();
+        for row in out.chunks_exact(f.depth.row_bytes(5)) {
+            for p in &row.as_chunks::<4>().0[..5] {
+                assert_eq!(*p, [255, 17, 91, 64]);
+            }
+        }
+    };
+    check(&mut runner);
+    runner.set_wanted(Some(Arc::new(|| false)));
+    assert!(matches!(
+        render(&mut runner, 1),
+        Err(RunnerError::Superseded)
+    ));
+    runner.set_wanted(None);
+    check(&mut runner);
+    assert!(matches!(
+        render(&mut runner, 2),
+        Err(RunnerError::Crashed(_))
+    ));
+    let mut hanging = start();
+    let clock = Instant::now();
+    let err = render(&mut hanging, 3).unwrap_err();
+    assert!(err.timed_out(), "{err}");
+    assert!(clock.elapsed() < Duration::from_secs(10));
+    check(&mut start());
+}
