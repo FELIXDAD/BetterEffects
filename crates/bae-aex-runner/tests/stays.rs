@@ -86,6 +86,22 @@ fn a_menu_only_plugin_can_enable_a_command_before_the_first_click() {
     }
 }
 
+#[test]
+fn preset_names_survive_the_registration_process() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install::install_entry(folder.path(), "stays", Some("PresetMain"));
+    let startup = Runner::start(Path::new(RUNNER))
+        .unwrap()
+        .stay(&plugin, 0)
+        .unwrap();
+    assert!(!startup.idle && startup.commands.is_empty());
+    assert_eq!(
+        startup.preset_names,
+        [("BAE Fade".into(), "BAE Translated".into())]
+    );
+}
+
 /// The plug-in, started, and what it writes down.
 struct Trial {
     resident: Resident,
@@ -108,10 +124,6 @@ impl Trial {
         let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
         let stays = runner.stay(&plugin, owner).unwrap();
         assert!(stays.idle);
-        assert_eq!(
-            stays.preset_names,
-            [("BAE Fade".into(), "BAE Translated".into())]
-        );
         let [command] = &stays.commands[..] else {
             panic!("{stays:?}");
         };
