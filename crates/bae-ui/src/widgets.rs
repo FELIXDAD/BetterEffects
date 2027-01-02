@@ -387,15 +387,8 @@ impl Widget for HotNumber<'_> {
                 resp.flags.remove(egui::response::Flags::CHANGED);
                 if entering {
                     resp.request_focus();
-                    // Opened by a click or Tab: the whole value shows selected (AE).
-                    if let Some(mut st) = TextEdit::load_state(ui.ctx(), edit_id) {
-                        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(buf.chars().count()),
-                        )));
-                        st.store(ui.ctx(), edit_id);
-                    }
                 }
+                crate::dialog::select_on_entry(&resp, &buf);
                 if stepped.is_some() {
                     state.fresh = true;
                 }
@@ -500,8 +493,11 @@ impl Widget for HotNumber<'_> {
             if resp.drag_stopped_by(egui::PointerButton::Primary) {
                 state.carry = 0.0;
             }
-            // A click or an accessibility focus opens it for typing.
-            if resp.clicked() || crate::a11y::focus_requested(&resp) {
+            // Tab can arrive from an ordinary field as well as a hot number.
+            if resp.clicked()
+                || crate::a11y::focus_requested(&resp)
+                || (resp.gained_focus() && !resp.is_pointer_button_down_on())
+            {
                 state.editing = Some(typed.clone());
                 state.focus = true;
                 ui.ctx().request_repaint();
