@@ -1876,7 +1876,7 @@ impl GraphEditor {
         edits
     }
 
-    fn hit(&self, f: &Frame, pos: Pos2, mods: egui::Modifiers) -> Hit {
+    fn hit(&self, f: &Frame, pos: Pos2, _mods: egui::Modifiers) -> Hit {
         if let Some(h) = f
             .handles
             .iter()
