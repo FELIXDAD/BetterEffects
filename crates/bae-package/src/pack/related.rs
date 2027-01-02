@@ -67,11 +67,24 @@ impl Plan {
                 return None;
             }
             let key = to_slash(&join_relative(&base, value));
-            let src = if let Some(pkg) = &package {
-                pkg.contains(&key).then_some(FileSource::Packaged(key))
-            } else {
-                find(&self.locator, value, Some(&base))
-            };
+            let (group, stored) =
+                if matches!(kind.as_str(), "ai" | "psd" | "psb" | "ffx") && is_absolute(value) {
+                    let (group, stored) = links::restore(
+                        value,
+                        package.as_ref(),
+                        source.location.and_then(Path::parent),
+                    );
+                    (Some(group), stored)
+                } else {
+                    (None, None)
+                };
+            let src = stored.or_else(|| {
+                if let Some(pkg) = &package {
+                    pkg.contains(&key).then_some(FileSource::Packaged(key))
+                } else {
+                    find(&self.locator, value, Some(&base))
+                }
+            });
             let Some(src) = src else {
                 if required {
                     self.issues
@@ -128,7 +141,7 @@ impl Plan {
                 }
                 target?
             } else {
-                self.extra(src, &owner, package.as_ref())
+                self.extra(src, &owner, package.as_ref(), group.as_deref())
             };
 
             if n < self.files.len()
