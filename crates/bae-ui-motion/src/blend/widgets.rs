@@ -25,7 +25,7 @@ pub fn unfinished(cx: &mut PanelContext<'_>) {
 /// A menu-bar label with no button chrome.
 pub fn bar_label(ui: &mut Ui, text: &str, on: bool) -> Response {
     let color = if on { theme::TEXT } else { theme::TEXT_DIM };
-    let font = FontId::proportional(11.0);
+    let font = FontId::proportional(theme::FONT);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
     let (rect, resp) = ui.allocate_exact_size(
         vec2(
@@ -51,7 +51,7 @@ pub fn bar_label(ui: &mut Ui, text: &str, on: bool) -> Response {
 }
 
 pub fn header_button(ui: &mut Ui, text: &str) -> Response {
-    let font = FontId::proportional(11.0);
+    let font = FontId::proportional(theme::FONT);
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font, theme::TEXT);
@@ -72,7 +72,7 @@ pub fn fill(ui: &Ui, rect: Rect, color: Color32) {
 
 pub fn text_at(ui: &Ui, pos: Pos2, align: Align2, text: &str, color: Color32) {
     ui.painter()
-        .text(pos, align, text, FontId::proportional(11.0), color);
+        .text(pos, align, text, FontId::proportional(theme::FONT), color);
 }
 
 pub fn triangle(ui: &Ui, center: Pos2, open: bool, color: Color32) {
@@ -153,6 +153,7 @@ pub fn num_cell(
     width: f32,
     speed: f64,
     decimals: usize,
+    unit: &str,
 ) -> Option<bool> {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, theme::NUM_H), Sense::click_and_drag());
     let p = ui.painter();
@@ -163,26 +164,35 @@ pub fn num_cell(
         Stroke::new(1.0, theme::NUM_EDGE),
         egui::StrokeKind::Inside,
     );
-    let arrow = 10.0;
+    let arrow = 8.0;
     let left = Rect::from_min_size(rect.min, vec2(arrow, rect.height()));
     let right = Rect::from_min_size(
         pos2(rect.right() - arrow, rect.top()),
         vec2(arrow, rect.height()),
     );
-    chevron(p, left.center(), true, theme::TEXT_DIM);
-    chevron(p, right.center(), false, theme::TEXT_DIM);
-    let font = FontId::proportional(10.0);
+    let arrow_ink = Color32::from_rgb(186, 186, 186);
+    chevron(p, left.center(), true, arrow_ink);
+    chevron(p, right.center(), false, arrow_ink);
+    let font = FontId::proportional(theme::FONT);
+    let letter_w = if letter.is_empty() { 0.0 } else { 11.0 };
+    if !letter.is_empty() {
+        p.text(
+            pos2(rect.left() + arrow + 1.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            letter,
+            font.clone(),
+            color,
+        );
+    }
     p.text(
-        pos2(rect.left() + arrow + 1.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        letter,
-        font.clone(),
-        color,
-    );
-    p.text(
-        pos2(rect.right() - arrow - 2.0, rect.center().y),
-        Align2::RIGHT_CENTER,
-        fit_decimals(*value, decimals, rect.width() - arrow * 2.0 - 14.0),
+        rect.center(),
+        Align2::CENTER_CENTER,
+        fit_decimals(
+            *value,
+            decimals,
+            unit,
+            rect.width() - arrow * 2.0 - letter_w - 6.0,
+        ),
         font,
         theme::TEXT,
     );
@@ -214,15 +224,48 @@ pub fn num_cell(
 }
 
 /// Drop decimals until the text fits the cell. The stored value is unchanged.
-fn fit_decimals(value: f64, decimals: usize, room: f32) -> String {
+fn fit_decimals(value: f64, decimals: usize, unit: &str, room: f32) -> String {
+    if unit == " m" && value.abs() < 5e-4 {
+        return "0 m".to_owned();
+    }
+    if unit == "°" && value.abs() < 0.05 {
+        return "0°".to_owned();
+    }
     let mut d = decimals;
     loop {
-        let shown = format!("{value:.d$}");
-        if d == 0 || shown.len() as f32 * 5.6 <= room.max(18.0) {
+        let shown = format!("{value:.d$}{unit}");
+        if d == 0 || shown.len() as f32 * 6.2 <= room.max(24.0) {
             return shown;
         }
         d -= 1;
     }
+}
+
+/// Rounded menu with a label and a downward arrow.
+pub fn dropdown(ui: &mut Ui, label: &str) -> Response {
+    let font = FontId::proportional(theme::FONT);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, theme::TEXT);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 22.0, 20.0), Sense::click());
+    let bg = if resp.hovered() {
+        Color32::from_rgb(70, 70, 70)
+    } else {
+        Color32::from_rgb(54, 54, 54)
+    };
+    ui.painter().rect_filled(rect, 4.0, bg);
+    ui.painter().galley(
+        pos2(rect.left() + 7.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        theme::TEXT,
+    );
+    chevron(
+        ui.painter(),
+        pos2(rect.right() - 8.0, rect.center().y),
+        false,
+        theme::TEXT_DIM,
+    );
+    resp
 }
 
 /// Small editor-type mark at the left of an area header. Clicking it is unfinished.

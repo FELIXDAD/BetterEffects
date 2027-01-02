@@ -162,7 +162,8 @@ fn transport(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
     fields_ui.spacing_mut().item_spacing.x = 4.0;
-    let commit_frame = widgets::num_cell(&mut fields_ui, &mut frame, "", theme::TEXT, 64.0, 1.0, 0);
+    let commit_frame =
+        widgets::num_cell(&mut fields_ui, &mut frame, "", theme::TEXT, 64.0, 1.0, 0, "");
     let commit_start = widgets::num_cell(
         &mut fields_ui,
         &mut start,
@@ -171,8 +172,10 @@ fn transport(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
         64.0,
         1.0,
         0,
+        "",
     );
-    let commit_end = widgets::num_cell(&mut fields_ui, &mut end, "", theme::TEXT_DIM, 64.0, 1.0, 0);
+    let commit_end =
+        widgets::num_cell(&mut fields_ui, &mut end, "", theme::TEXT_DIM, 64.0, 1.0, 0, "");
     if commit_frame.is_some() {
         let session = common::session(cx.resources);
         session
