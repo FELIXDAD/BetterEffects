@@ -81,6 +81,7 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             "切换到其他软件 Ctrl+Alt+1–6",
         ),
         ("Untitled", "未命名"),
+        ("Demo", "演示"),
         ("Maximize", "最大化"),
         ("Restore", "还原"),
         ("Essentials", "基本功能"),
