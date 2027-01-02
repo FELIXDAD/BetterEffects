@@ -278,7 +278,8 @@ impl RamFrame {
             .transpose()
             .map_err(|e| e.to_string())?;
         gpu.queue().submit([]);
-        if faults.any() {
+        if faults.count() != 0 {
+            tracing::warn!("discarding a failed RAM preview upload");
             // Shown, it would be black. What is on screen stays.
             return Err(NO_MEMORY.to_owned());
         }

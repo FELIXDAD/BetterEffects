@@ -41,20 +41,18 @@ pub struct Reading {
 }
 
 thread_local! {
-    static READING: std::cell::Cell<Reading> = const {
-        std::cell::Cell::new(Reading { decoded_only: false, plays: false })
-    };
+    static READING: std::cell::Cell<Option<Reading>> = const { std::cell::Cell::new(None) };
 }
 
 /// Renders with the footage read as `reading` says.
 pub fn with_reading<T>(reading: Reading, render: impl FnOnce() -> T) -> T {
-    struct Restore(Reading);
+    struct Restore(Option<Reading>);
     impl Drop for Restore {
         fn drop(&mut self) {
             READING.set(self.0);
         }
     }
-    let _restore = Restore(READING.replace(reading));
+    let _restore = Restore(READING.replace(Some(reading)));
     render()
 }
 
@@ -593,10 +591,11 @@ mod imp {
             request: &SourceRequest,
         ) -> Result<GpuImage, RenderError> {
             let wanted = self.frame_request(request);
+            let reading = super::READING.get();
             let super::Reading {
                 decoded_only,
                 plays,
-            } = super::READING.get();
+            } = reading.unwrap_or_default();
             if decoded_only
                 && !self
                     .library
@@ -611,6 +610,14 @@ mod imp {
             };
             let frame = match frame {
                 Ok(frame) => frame,
+                // The shared and private decoders both gave up this picture.
+                // Leave the viewer's last complete target alone. Exports must
+                // still account for every failed frame.
+                Err(MediaError::Canceled)
+                    if reading.is_some() || super::PLAYBACK.with_borrow(Option::is_some) =>
+                {
+                    return Err(crate::warming_up("an incomplete footage frame"));
+                }
                 // Not a failed frame: colour bars (the library remembers why,
                 // and the Project panel shows the item as unreadable).
                 Err(error) => {

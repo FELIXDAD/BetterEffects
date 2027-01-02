@@ -954,21 +954,22 @@ impl QueueState {
     }
 }
 
-/// What `make` puts on the graphics card. Where that has no memory for all it takes, what
-/// comes of it is black, or no picture at all: it is given up and nobody keeps it, which says
-/// nothing about the file.
+/// A texture handle can outlive a rejected copy or conversion. Even a single
+/// missing plane invalidates the picture, independently of memory pressure.
 fn whole<T>(make: impl FnOnce() -> Result<T, MediaError>) -> Result<T, MediaError> {
     let faults = bae_gpu::Faults::begin();
-    let made = make()?;
-    if faults.any() {
+    let made = make();
+    if faults.count() != 0 {
+        tracing::warn!("discarding incomplete footage after a GPU error");
         REFUSED.refused(Instant::now());
         return Err(MediaError::Canceled);
     }
+    let made = made?;
     REFUSED.made();
     Ok(made)
 }
 
-/// Pictures the graphics card had no memory for ([`whole`]). They are asked for again with
+/// Pictures the graphics card could not upload ([`whole`]). They are asked for again with
 /// every frame that is drawn: the queue does not decode them each time, only to throw them
 /// away, but tries one a second until one finds room, then all.
 static REFUSED: Refused = Refused(Mutex::new(None));
@@ -2713,7 +2714,7 @@ fn shown_at(
     gpu: &MediaGpu,
 ) -> Result<GpuFrame, MediaError> {
     let index = clamp_index(source.info(), frame_at(source.info(), time));
-    source.decode_gpu(&FrameRequest { index, ..*request }, gpu)
+    whole(|| source.decode_gpu(&FrameRequest { index, ..*request }, gpu))
 }
 
 fn clamp_index(info: &MediaInfo, index: i64) -> i64 {
