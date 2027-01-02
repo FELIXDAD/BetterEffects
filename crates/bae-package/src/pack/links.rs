@@ -352,7 +352,10 @@ impl Plan {
                     crate::resolve::packaged_group(package.or_else(|| self.locator.package()), key)
                 }
             };
-            let placed = self.names.place_folder(group_name.unwrap_or(&file), &group);
+            let placed = match group_name {
+                Some(key) => self.names.place_named_folder(key, &group),
+                None => self.names.place_folder(&file, &group),
+            };
             let name = placed[0].0.clone();
             for (file, (dest, fresh)) in group.into_iter().zip(placed) {
                 if fresh {
