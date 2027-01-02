@@ -289,9 +289,9 @@ pub(crate) fn copy_to(cx: &PanelContext<'_>, session: &SharedSession, layers: &[
         match sent {
             Ok((said, unlike)) => {
                 tell(&actions, id, &said.text());
-                if unlike.is_empty() {
+                if unlike.is_empty() && std::env::var_os("BAE_LAYER_WINDOW_TEST").is_none() {
                     link.0.show();
-                } else {
+                } else if !unlike.is_empty() {
                     dialogs.lock().enqueue_alert(tr(TO), unlike, false);
                 }
             }

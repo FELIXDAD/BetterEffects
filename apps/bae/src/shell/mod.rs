@@ -5278,6 +5278,36 @@ impl Shell {
             view.egui_ctx.request_repaint();
         }
         let mut input = view.egui_state.take_egui_input(&view.window);
+        // Disposable transfer build only. Feed the main window's own egui input,
+        // never the OS event queue. A launch-specific directory is required.
+        if let Some(dir) = std::env::var_os("BAE_LAYER_WINDOW_TEST") {
+            let file = std::path::PathBuf::from(dir).join(format!("{}.key", std::process::id()));
+            view.egui_ctx
+                .request_repaint_after(std::time::Duration::from_millis(100));
+            if let Ok(chord) = std::fs::read_to_string(&file)
+                && std::fs::remove_file(file).is_ok()
+            {
+                tracing::info!("Layer test input: {chord}");
+                match chord.as_str() {
+                    "Alt+Shift+E" => {
+                        let modifiers = egui::Modifiers::ALT | egui::Modifiers::SHIFT;
+                        input.modifiers = modifiers;
+                        for pressed in [true, false] {
+                            input.events.push(egui::Event::Key {
+                                key: egui::Key::E,
+                                physical_key: Some(egui::Key::E),
+                                pressed,
+                                repeat: false,
+                                modifiers,
+                            });
+                        }
+                    }
+                    #[cfg(windows)]
+                    "Ctrl+V" => input.events.push(egui::Event::Paste(String::new())),
+                    _ => {}
+                }
+            }
+        }
         if input.focused {
             view.status.user_is_there(&input.events);
         }

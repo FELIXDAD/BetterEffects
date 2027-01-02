@@ -91,6 +91,26 @@ pub trait Source: Send + Sync {
 /// The one of this computer.
 pub struct System;
 
+#[cfg(target_os = "macos")]
+impl Source for System {
+    fn sequence(&self) -> Option<u64> {
+        None
+    }
+    fn glance(&self) -> (Option<u64>, bool) {
+        (None, false)
+    }
+    fn native(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn pdf(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn text(&self) -> Option<String> {
+        None
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 impl Source for System {
     #[cfg(all(windows, not(test)))]
     fn has_picture(&self) -> bool {
