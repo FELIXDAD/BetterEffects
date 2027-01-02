@@ -790,10 +790,16 @@ impl TimelinePanel {
                     egui::pos2(scale.x(clip.place.end()), row.rect.bottom()),
                 )
                 .intersect(scale.area);
+                let subject = stage
+                    .prim(item)
+                    .and_then(|p| p.value("preview:subject"))
+                    .and_then(|v| v.as_prim_ref())
+                    .filter(|p| item.is_ancestor_of(p) && stage.has_prim(p));
+                let (face, path) = subject.map_or(("motion", item), |p| ("blend", p));
                 crate::actions::later(
                     ui.ctx(),
                     "suite.enter",
-                    serde_json::json!({"face":"motion","path":item,"clip":clip.path,"rect":bae_ui::suite::bounds(rect),"time":clip.place.clip_time(session.playhead()).clamp(from,to)}),
+                    serde_json::json!({"face":face,"path":path,"clip":clip.path,"rect":bae_ui::suite::bounds(rect),"time":clip.place.clip_time(session.playhead()).clamp(from,to)}),
                 );
                 return;
             }

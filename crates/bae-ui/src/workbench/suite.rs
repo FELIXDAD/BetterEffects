@@ -228,6 +228,8 @@ pub(super) struct Navigator {
     trail: Vec<Parent>,
     last: [Option<String>; 6],
     origin: Option<(Rect, bool)>,
+    // Only the supplied walkthrough has first-visit bookmarks.
+    tutorial: [Option<PrimPath>; 2],
 }
 struct Parent {
     workspace: String,
@@ -272,10 +274,23 @@ impl Workbench {
     pub fn suite_open(&mut self, path: Option<&Path>) {
         if let Some(nav) = &mut self.suite {
             nav.trail.clear();
+            nav.tutorial = Default::default();
             nav.origin = None;
             if let Some(path) = path {
                 self.switch_workspace(face_for(path));
             }
+        }
+    }
+
+    pub fn walkthrough(&mut self, target: &str, intro: PrimPath, cube: PrimPath) {
+        if let Some(nav) = &mut self.suite {
+            nav.tutorial = if target == "blend" {
+                [Some(intro), None]
+            } else {
+                [None, Some(cube)]
+            };
+            nav.last[4] = Some("leonardo_color".into());
+            self.switch_workspace(target);
         }
     }
 
@@ -340,6 +355,9 @@ impl Workbench {
             return;
         }
         let nav = self.suite.as_mut().unwrap();
+        if e.face == "blend" || e.face == "motion" {
+            nav.tutorial = Default::default();
+        }
         nav.trail.push(parent);
         nav.origin = Some((rect, false));
         self.switch_workspace(&e.face);
@@ -373,6 +391,13 @@ impl Workbench {
         if self.suite.is_none() || ctx.text_edit_focused() {
             return;
         }
+        let face = self.suite_index();
+        if matches!(face, 0 | 5)
+            && let Some(path) = self.suite.as_mut().unwrap().tutorial[usize::from(face == 5)].take()
+            && let Some(craft) = self.craft()
+        {
+            craft.show(stage, &path, Some(Time::from_seconds(2.16)));
+        }
         if let Some(index) = input::destination(ctx) {
             self.suite.as_mut().unwrap().chooser = None;
             self.choose(index);
@@ -398,7 +423,8 @@ impl Workbench {
         if ctx.input_mut(|i| i.consume_key(up, Key::ArrowUp)) {
             self.back(stage, depth - 1);
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-            if let Some(c) = self.craft()
+            if self.suite.as_ref().unwrap().trail[depth - 1].clip.is_none()
+                && let Some(c) = self.craft()
                 && !c.selection().parts.is_empty()
             {
                 c.clear_selection();

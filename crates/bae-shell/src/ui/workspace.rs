@@ -1086,6 +1086,15 @@ impl Workspace {
 
     /// Lets the focused panel and the workbench handle `inv`; returns it back if the
     /// shell has to (undo/redo, application actions, model commands).
+    pub(crate) fn walkthrough(
+        &mut self,
+        target: &str,
+        intro: bae_model::PrimPath,
+        cube: bae_model::PrimPath,
+    ) {
+        self.workbench.walkthrough(target, intro, cube);
+    }
+
     pub fn suite_open(&mut self, path: Option<&std::path::Path>) {
         self.workbench.suite_open(path);
     }

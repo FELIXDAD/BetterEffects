@@ -685,13 +685,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         && global.smoke_test.is_none()
         && !global.safe_mode
     {
-        match document.orbit() {
-            Ok(views) => {
-                for (key, path) in views {
-                    if let Some(craft) = workspace.crafts().get(key) {
-                        craft.show(document.stage(), &path, None);
-                    }
-                }
+        match crate::document::demo::load(&mut document) {
+            Ok(()) => {
+                crate::document::demo::show(&document, &mut workspace, None);
                 #[cfg(feature = "preview-tour")]
                 if tour::active()
                     && let Some(target) = std::env::var_os("BETTER_SAMPLE")

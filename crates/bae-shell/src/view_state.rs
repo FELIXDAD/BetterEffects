@@ -256,11 +256,13 @@ pub fn open_read_project(
         location.set(doc.location().map(std::path::Path::to_owned));
     }
     project_opened(app, doc, workspace);
-    workspace.suite_open(Some(&bae_host::files::project_path(path)));
+    let project = bae_host::files::project_path(path);
+    workspace.suite_open(Some(&project));
+    let demo = crate::document::demo::show(doc, workspace, Some(&project));
     if let Some(requests) = app.resource::<bae_ui_motion::script_services::Requests>() {
         requests.read(Ok(()));
     }
-    if bae_host::files::leaves_alone(path) {
+    if !demo && bae_host::files::leaves_alone(path) {
         workspace.alert(crate::ui::PendingAlert::new(copied(path)));
     }
     tracing::info!("opened {}", path.display());
