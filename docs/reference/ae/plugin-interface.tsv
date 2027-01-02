@@ -180,9 +180,9 @@
 接口函数	AEGP Effect Suite	4 5	AEGP_RemoveEffectMask	做了		aegp/idle_effects.rs:367	有	量过
 接口函数	AEGP Effect Suite	4 5	AEGP_SetEffectMask	一半	按索引替换同层蒙版并交回可读写的引用流。删除后失效的旧流拒绝读写，仍可释放	aegp/idle_effects.rs:424	有	量过
 接口函数	AEGP Effect Suite	5	AEGP_GetIsInternalEffect	做了		aegp.rs:1821	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	没做	尚不支持这种导入登记，清零输出编号，返回 515 并记录函数名	aegp/register.rs:222	有	量过
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:233	有	
-接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:246	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavor	没做	尚不支持这种导入登记，清零输出编号，返回 515 并记录函数名	aegp/register.rs:224	有	量过
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorFileTypes	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:235	有	
+接口函数	AEGP File Import Manager Suite	3 4	AEGP_RegisterImportFlavorImportCallbacks	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:248	有	
 接口函数	AEGP File Import Manager Suite	3 4	AEGP_SetImportedItem	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP File Import Manager Suite	4	AEGP_FileSequenceImportOptionsFromFIMImportOptions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	AEGP Footage Suite	11	AEGP_GetMainFootageFromItem	做了		aegp/footage.rs:188	有	量过
@@ -557,15 +557,15 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterCommandHook	一半	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态	aegp/menus.rs:134	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterUpdateMenuHook	一半	通用插件和已选命令的效果插件均通过各自进程执行回调，未启动的效果菜单用登记时状态	aegp/menus.rs:163	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterDeathHook	做了		aegp/register.rs:37		
-接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:53		
-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:53		
-接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:53		
-接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:69	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterVersionHook	没做	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名	aegp/register.rs:53	有	量过
+接口函数	AEGP Register Suite	6	AEGP_RegisterAboutStringHook	没做	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名	aegp/register.rs:53	有	量过
+接口函数	AEGP Register Suite	6	AEGP_RegisterAboutHook	没做	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名	aegp/register.rs:53	有	量过
+接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:71	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:107	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:69	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:122	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:109	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:71	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:124	有	量过
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:116	有	
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_LayerFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:141	有	
 接口函数	AEGP Render Options Suite	1 2 3 4	AEGP_NewFromItem	做了		aegp/dynamic.rs:26	有	量过
@@ -744,7 +744,7 @@
 接口函数	PF AE Adv App Suite	2	PF_AppendInfoText	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	aegp/adv_app.rs:86	有	
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStep	做了		host.rs:683		
 接口函数	PF AE Adv Item Suite	1	PF_MoveTimeStepActiveItem	做了		host.rs:693		
-接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	一半	交互时请求刷新当前编辑面板。没有编辑上下文时返回 515 并记录函数名	host.rs:861	有	
+接口函数	PF AE Adv Item Suite	1	PF_TouchActiveItem	一半	编辑时请求刷新面板。序列设置时有活动图层且宿主确认刷新才答成功，缺少上下文时返回 515	host.rs:860	有	量过
 接口函数	PF AE Adv Item Suite	1	PF_ForceRerender	做了		host.rs:718		
 接口函数	PF AE Adv Item Suite	1	PF_EffectIsActiveOrEnabled	一半	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核	host.rs:862	有	量过
 接口函数	PF AE Adv Time Suite	1 2 3 4	PF_FormatTimeActiveItem	做了		aegp/times.rs:117	有	量过
@@ -975,9 +975,9 @@
 接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:951		
 接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:957		
 接口函数	SP Basic Suite	4	Undefined	做了		host.rs:1112	有	
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	一半	纯色层返回 0 个通道。EXR、RLA、RPF 或拿不到来源时清零并返回 9985	host.rs:4678	有	量过
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	一半	纯色层按索引读取返回 9985，found 为 0。EXR、RLA、RPF 的附加通道尚未接入	host.rs:4694	有	量过
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	一半	纯色层按类型查询答未找到。无法读取附加通道时返回 9985，found 为 0	host.rs:4694	有	量过
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	一半	纯色层返回 0 个通道。EXR、RLA、RPF 或拿不到来源时清零并返回 9985	host.rs:4682	有	量过
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	一半	纯色层按索引读取返回 9985，found 为 0。EXR、RLA、RPF 的附加通道尚未接入	host.rs:4698	有	量过
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	一半	纯色层按类型查询答未找到，清空引用和描述。无法读取附加通道时返回 9985，found 为 0	host.rs:4698	有	量过
 接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
 接口函数	PF ANSI Suite	1	atan	做了		host.rs:5306		
