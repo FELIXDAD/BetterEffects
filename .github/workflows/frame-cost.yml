@@ -1,0 +1,28 @@
+name: Compare the wide image with two fixed media caches
+on: { push: { branches: ['tmp/green019-cost-w*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', BAE_GPU_VALIDATION: '0' }
+jobs:
+  cost:
+    runs-on: windows-latest
+    timeout-minutes: 49
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Build paired timing probe
+        run: |
+          set -eo pipefail
+          python tools/ci/observe-frames.py
+          BAE_CHECK_ID=$(git rev-parse HEAD^) cargo build --release --locked -p bae-render --example frame_cost
+          mkdir -p "$RUNNER_TEMP/blank"
+          export BAE_HOME="$RUNNER_TEMP/blank"
+          ./target/release/examples/frame_cost.exe 2>&1 | tee cost-win.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frame-cost
+          path: cost-win.log
+          retention-days: 2
