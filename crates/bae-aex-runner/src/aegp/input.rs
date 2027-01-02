@@ -14,9 +14,16 @@ type Err = ae::A_Err;
 type Options = *mut c_void;
 const NAME: &[u8] = b"AEGP IO In Suite\0";
 
+#[derive(Default)]
 struct State {
     path: String,
-    info: FileInfo,
+    // Distinguish an omitted field from a reader writing zero.
+    size: Option<[i32; 2]>,
+    depth: Option<i16>,
+    fps: Option<i32>,
+    duration: Option<(i32, u32)>,
+    alpha: Option<FileAlpha>,
+    data_bytes: Option<ae::AEIO_FileSize>,
     options: usize,
     sound: Sound,
 }
@@ -54,9 +61,7 @@ impl Spec {
             id,
             State {
                 path: path.into(),
-                info: FileInfo::default(),
-                options: 0,
-                sound: Sound::default(),
+                ..State::default()
             },
         );
         Self(id)
@@ -71,7 +76,11 @@ impl Spec {
         let state = &all[&self.0];
         FileInfo {
             stereo_pcm: state.sound.stereo_pcm(),
-            ..state.info
+            size: state.size.unwrap_or_default(),
+            depth: state.depth.unwrap_or_default(),
+            fps: state.fps.unwrap_or_default(),
+            duration: state.duration.unwrap_or_default(),
+            alpha: state.alpha,
         }
     }
 }
@@ -92,29 +101,71 @@ fn update(h: Handle, f: impl FnOnce(&mut State)) -> Err {
 }
 
 unsafe extern "C" fn dimensions(h: Handle, w: i32, height: i32) -> Err {
-    update(h, |s| s.info.size = [w, height])
+    update(h, |s| s.size = Some([w, height]))
 }
 
-unsafe extern "C" fn depth(h: Handle, bits: i16) -> Err {
-    update(h, |s| s.info.depth = bits)
+fn scaled(n: i32, r: ae::A_Ratio) -> Option<i32> {
+    if n <= 0 || r.num <= 0 || r.den == 0 {
+        return None;
+    }
+    (n as u64 * r.num as u64)
+        .div_ceil(u64::from(r.den))
+        .try_into()
+        .ok()
 }
 
-unsafe extern "C" fn fps(h: Handle, rate: i32) -> Err {
-    update(h, |s| s.info.fps = rate)
+unsafe extern "C" fn get_dimensions(h: Handle, width: *mut i32, height: *mut i32) -> Err {
+    // SAFETY: the two output slots have the same contract with no scaling.
+    unsafe { rational(h, std::ptr::null(), width, height, std::ptr::null_mut()) }
 }
 
-macro_rules! sound_field {
-    ($set:ident, $get:ident, $field:ident, $ty:ty) => {
-        unsafe extern "C" fn $set(h: Handle, value: $ty) -> Err {
-            update(h, |s| s.sound.$field = Some(value))
+unsafe extern "C" fn rational(
+    h: Handle,
+    ratio: *const ae::AEIO_RationalScale,
+    width: *mut i32,
+    height: *mut i32,
+    bounds: *mut ae::A_Rect,
+) -> Err {
+    if width.is_null() && height.is_null() && bounds.is_null() {
+        return bad();
+    }
+    // SAFETY: the reader lends an optional scale until the call returns.
+    let scale = unsafe { ratio.as_ref() };
+    let size = live().get(&(h as usize)).and_then(|s| s.size);
+    let result = size.and_then(|[w, h]| match scale {
+        None => Some([w, h]),
+        Some(r) => Some([scaled(w, r.x)?, scaled(h, r.y)?]),
+    });
+    let [right, bottom] = result.unwrap_or_default();
+    // SAFETY: each output is optional. Write the supplied slots separately,
+    // clearing all of them on a bad scale or an expired spec.
+    unsafe {
+        if !width.is_null() {
+            width.write(right);
         }
+        if !height.is_null() {
+            height.write(bottom);
+        }
+        if !bounds.is_null() {
+            bounds.write(ae::A_Rect {
+                left: 0,
+                top: 0,
+                right,
+                bottom,
+            });
+        }
+    }
+    if result.is_some() { ok() } else { bad() }
+}
 
+macro_rules! getter {
+    ($get:ident, $ty:ty, |$s:ident| $field:expr) => {
         unsafe extern "C" fn $get(h: Handle, out: *mut $ty) -> Err {
-            // SAFETY: the caller supplies a writable slot for the scalar.
+            // SAFETY: the caller supplies a writable slot for the suite type.
             let Some(out) = (unsafe { fresh(out) }) else {
                 return bad();
             };
-            let Some(value) = live().get(&(h as usize)).and_then(|s| s.sound.$field) else {
+            let Some(value) = live().get(&(h as usize)).and_then(|$s| $field) else {
                 return bad();
             };
             *out = value;
@@ -122,18 +173,37 @@ macro_rules! sound_field {
         }
     };
 }
-sound_field!(set_rate, get_rate, rate, f64);
-sound_field!(set_encoding, get_encoding, encoding, i16);
-sound_field!(set_bytes, get_bytes, bytes, i16);
-sound_field!(set_input_channels, get_channels, channels, i16);
+macro_rules! scalar {
+    ($set:ident, $get:ident, $($field:ident).+, $ty:ty) => {
+        unsafe extern "C" fn $set(h: Handle, value: $ty) -> Err {
+            update(h, |s| s.$($field).+ = Some(value))
+        }
+        getter!($get, $ty, |s| s.$($field).+);
+    };
+}
+scalar!(depth, get_depth, depth, i16);
+scalar!(fps, get_fps, fps, i32);
+scalar!(
+    set_input_bytes,
+    get_input_bytes,
+    data_bytes,
+    ae::AEIO_FileSize
+);
+scalar!(set_rate, get_rate, sound.rate, f64);
+scalar!(set_encoding, get_encoding, sound.encoding, i16);
+scalar!(set_bytes, get_bytes, sound.bytes, i16);
+scalar!(set_input_channels, get_channels, sound.channels, i16);
 
 unsafe extern "C" fn duration(h: Handle, time: *const ae::A_Time) -> Err {
     // SAFETY: the plug-in lends the time for this call.
     let Some(t) = (unsafe { time.as_ref() }) else {
         return bad();
     };
-    update(h, |s| s.info.duration = (t.value, t.scale))
+    update(h, |s| s.duration = Some((t.value, t.scale)))
 }
+getter!(get_duration, ae::A_Time, |s| s
+    .duration
+    .map(|(value, scale)| ae::A_Time { value, scale }));
 
 unsafe extern "C" fn alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> Err {
     // SAFETY: copy the packed label before returning to the plug-in.
@@ -141,7 +211,7 @@ unsafe extern "C" fn alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> Err 
         return bad();
     };
     update(h, |s| {
-        s.info.alpha = Some(FileAlpha {
+        s.alpha = Some(FileAlpha {
             version: a.version,
             flags: a.flags,
             color: [a.red, a.green, a.blue],
@@ -149,6 +219,16 @@ unsafe extern "C" fn alpha(h: Handle, label: *const ae::AEIO_AlphaLabel) -> Err 
         })
     })
 }
+getter!(get_alpha, ae::AEIO_AlphaLabel, |s| s.alpha.map(|a| {
+    ae::AEIO_AlphaLabel {
+        version: a.version,
+        flags: a.flags,
+        red: a.color[0],
+        green: a.color[1],
+        blue: a.color[2],
+        alpha: a.kind,
+    }
+}));
 
 unsafe extern "C" fn file(h: Handle, out: *mut ae::AEGP_MemHandle) -> Err {
     // SAFETY: the plug-in supplies a handle slot and will free the returned block.
@@ -188,11 +268,19 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetInSpecOptionsHandle", input_options, *mut Options),
         f!("AEGP_SetInSpecOptionsHandle", set, Options, *mut Options),
         f!("AEGP_GetInSpecFilePath", file, *mut ae::AEGP_MemHandle),
+        f!("AEGP_InSpecGetRationalDimensions", rational,
+           *const ae::AEIO_RationalScale, *mut i32, *mut i32, *mut ae::A_Rect),
+        f!("AEGP_GetInSpecNativeFPS", get_fps, *mut i32),
         f!("AEGP_SetInSpecNativeFPS", fps, i32),
+        f!("AEGP_GetInSpecDepth", get_depth, *mut i16),
         f!("AEGP_SetInSpecDepth", depth, i16),
+        f!("AEGP_GetInSpecSize", get_input_bytes, *mut ae::AEIO_FileSize),
+        f!("AEGP_SetInSpecSize", set_input_bytes, ae::AEIO_FileSize),
+        f!("AEGP_GetInSpecAlphaLabel", get_alpha, *mut ae::AEIO_AlphaLabel),
         f!("AEGP_SetInSpecAlphaLabel", alpha, *const ae::AEIO_AlphaLabel),
+        f!("AEGP_GetInSpecDuration", get_duration, *mut ae::A_Time),
         f!("AEGP_SetInSpecDuration", duration, *const ae::A_Time),
-        f!("AEGP_SetInSpecDimensions", dimensions, i32, i32),
+        f!("AEGP_GetInSpecDimensions", get_dimensions, *mut i32, *mut i32),
         f!("AEGP_GetInSpecSoundRate", get_rate, *mut f64),
         f!("AEGP_SetInSpecSoundRate", set_rate, f64),
         f!("AEGP_GetInSpecSoundEncoding", get_encoding, *mut i16),
