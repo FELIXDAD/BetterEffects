@@ -170,9 +170,17 @@ impl Panel for Pool {
                         if hit.clicked() || hit.drag_started() {
                             s.items = vec![path.clone()];
                         }
+                        let source = bae_ui::suite::Source::Project;
+                        let thumbnail = pic.intersect(ui.clip_rect());
+                        if s.items.contains(path) {
+                            source.locate(ui.ctx(), path, thumbnail);
+                        }
                         if hit.double_clicked() {
                             if let Some(face) = bae_ui::suite::document_face(stage, path) {
-                                cx.invoke_with("suite.enter", serde_json::json!({"face":face,"path":path,"rect":bae_ui::suite::bounds(card)}));
+                                cx.invoke_with(
+                                    "suite.enter",
+                                    serde_json::json!({"face":face,"path":path,"source":source,"rect":bae_ui::suite::bounds(thumbnail)}),
+                                );
                             } else if kind == PrimType::SEQUENCE {
                                 s.show(path);
                                 cx.open_panel("edit_timeline");
