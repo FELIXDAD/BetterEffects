@@ -192,6 +192,40 @@ def numeric():
     check("frame step", abs(s["time"] // frame - 151) <= 1, s)
 
 
+def project():
+    # PR-PROJECT-144..153, 157..164. Hovering the timeline must
+    # not redirect subsequent shortcuts away from the focused bin.
+    initial = inspect("V", "click 740 605", "click 79 612")
+    s = inspect("move 751 657", "Home")
+    check("home stays in project", len(s["parts"]) == 1 and
+          s["time"] == initial["time"] and s["parts"] != initial["parts"], s)
+    first = s["parts"]
+    s = inspect("Left")
+    check("no wrap", s["parts"] == first, s)
+    s = inspect("Right")
+    check("project right", len(s["parts"]) == 1 and s["parts"] != first and
+          s["time"] == initial["time"], s)
+    second = s["parts"]
+    s = inspect("Shift+Down")
+    check("project extend", len(s["parts"]) == 2 and second[0] in s["parts"], s)
+    s = inspect("Shift+Up")
+    check("project shrink", s["parts"] == second, s)
+    s = inspect("Shift+Up", "Shift+Down")
+    check("reverse project range", s["parts"] == second, s)
+    s = inspect("End", "PageUp")
+    check("project page", s["parts"] == first and s["time"] == initial["time"], s)
+    s = inspect("Cmd+PageDown")
+    check("project icons", s["parts"] == first and
+          not any(t == "名称" and x < 380 for t, x, _ in s["labels"]), s)
+    s = inspect("=")
+    check("project zoom leaves timeline alone", abs(ruler(s)[0] - ruler(initial)[0]) < 1, s)
+    s = inspect("-", "Cmd+PageUp")
+    check("project list", s["parts"] == first and
+          any(t == "名称" and x < 380 for t, x, _ in s["labels"]), s)
+    s = inspect("click 740 605", "move 90 602", "Home")
+    check("timeline home", s["time"] == 0, s)
+
+
 def navigation():
     # PR-TIMELINE-270..275. Reconstruct the ruler from its painted labels.
     initial = inspect("click 942 578")
@@ -224,7 +258,7 @@ send("3", 0.8)
 start = inspect()
 if (start["workspace"], start["width"], start["height"], len(clips(start))) != ("edit", 1440, 900, 6):
     raise RuntimeError("The test expects the unmodified trial timeline at 1440x900")
-for scenario in (selection, drag, numeric, navigation):
+for scenario in (selection, drag, numeric, navigation, project):
     if len(sys.argv) == 2 or scenario.__name__ in sys.argv[2:]:
         scenario()
 print(f"{len(passed)} passed, {len(failures)} failed", failures)

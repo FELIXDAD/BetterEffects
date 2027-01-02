@@ -302,6 +302,7 @@ impl Habits {
                     when: match scope {
                         "edit.application" => None,
                         "edit.timeline" => Some("edit_timeline".into()),
+                        "edit.project" => Some("edit_project".into()),
                         _ => unreachable!("unknown scope {scope}"),
                     },
                 }

@@ -176,6 +176,17 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 session.tool = tool;
             }
         }
+        GO if matches!(word("to"), Some("previous_page" | "next_page")) => {
+            if let Some(view) = session.view() {
+                let width = Time::from_seconds(f64::from(view.wide) / view.scale);
+                let delta = if word("to") == Some("next_page") {
+                    width
+                } else {
+                    -width
+                };
+                view.from = (view.from + delta).max(Time::ZERO);
+            }
+        }
         GO => {
             let end = session.timeline().map(|t| t.duration());
             let every = params.get("all").and_then(Value::as_bool) == Some(true);
@@ -523,6 +534,20 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             cx.open_panel("edit_project");
         }
         NUDGE if chosen.is_empty() => cx.notice("No clip is selected."),
+        NUDGE if word("mode") == Some("slip") => {
+            let by = Time(-frame.map_or(0, |f| f.0) * number("frames"));
+            cx.invoke_with(
+                "clip.slip",
+                json!({"clips": chosen, "by": by, "linked":session.linked}),
+            );
+        }
+        NUDGE if word("mode") == Some("slide") => {
+            let by = Time(frame.map_or(0, |f| f.0) * number("frames"));
+            cx.invoke_with(
+                "clip.slide",
+                json!({"clip": chosen[0], "by": by, "linked":session.linked}),
+            );
+        }
         NUDGE if number("up") == 0 => {
             // (Only what is selected: PR-TIMELINE-185.)
             let by = Time(frame.map_or(0, |f| f.0) * number("frames"));

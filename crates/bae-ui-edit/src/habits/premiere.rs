@@ -129,6 +129,7 @@ pub static PREMIERE: Habits = Habits {
         ("edit.clip_set", "Clip Settings"),
         ("edit.reveal", "Reveal in Project"),
         ("edit.nudge", "Nudge Clip Selection"),
+        ("edit.project", "Project"),
         ("edit.nest", "Nest..."),
         ("edit.hold_frame", "Add Frame Hold"),
         ("edit.go_to_gap", "Go to Gap"),
@@ -579,6 +580,152 @@ pub static PREMIERE: Habits = Habits {
         (("edit.nudge", r#"{"up":-1}"#), "Nudge Clip Selection Down"),
     ],
     keys: &[
+        (
+            "edit.timeline",
+            "cmd.timeline.slide.left.one",
+            ("edit.nudge", r#"{"mode":"slide","frames":-1}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.slip.left.one",
+            ("edit.nudge", r#"{"mode":"slip","frames":-1}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.slide.left.several",
+            ("edit.nudge", r#"{"mode":"slide","frames":-5}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.slip.left.several",
+            ("edit.nudge", r#"{"mode":"slip","frames":-5}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.slide.right.one",
+            ("edit.nudge", r#"{"mode":"slide","frames":1}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.slip.right.one",
+            ("edit.nudge", r#"{"mode":"slip","frames":1}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.slide.right.several",
+            ("edit.nudge", r#"{"mode":"slide","frames":5}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.slip.right.several",
+            ("edit.nudge", r#"{"mode":"slip","frames":5}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.show.previous.screen",
+            ("edit.go", r#"{"to":"previous_page"}"#),
+        ),
+        (
+            "edit.timeline",
+            "cmd.timeline.show.next.screen",
+            ("edit.go", r#"{"to":"next_page"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.move.up",
+            ("edit.project", r#"{"to":"previous"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.move.down",
+            ("edit.project", r#"{"to":"next"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.movel.eft",
+            ("edit.project", r#"{"to":"previous"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.move.right",
+            ("edit.project", r#"{"to":"next"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.moveextend.up",
+            ("edit.project", r#"{"to":"previous","extend":true}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.moveextend.left",
+            ("edit.project", r#"{"to":"previous","extend":true}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.moveextend.down",
+            ("edit.project", r#"{"to":"next","extend":true}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.moveextend.right",
+            ("edit.project", r#"{"to":"next","extend":true}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.move.home",
+            ("edit.project", r#"{"to":"start"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.move.end",
+            ("edit.project", r#"{"to":"end"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.move.pageup",
+            ("edit.project", r#"{"to":"start"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.move.pagedown",
+            ("edit.project", r#"{"to":"end"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.openinsource",
+            ("edit.project", r#"{"to":"source"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.file.new.bin",
+            ("edit.project", r#"{"to":"bin"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.wingtip.view.list",
+            ("edit.project", r#"{"to":"list"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.wingtip.view.icon",
+            ("edit.project", r#"{"to":"icon"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.toggle.view",
+            ("edit.project", r#"{"to":"toggle"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.zoom.in",
+            ("edit.project", r#"{"to":"larger"}"#),
+        ),
+        (
+            "edit.project",
+            "cmd.project.zoom.out",
+            ("edit.project", r#"{"to":"smaller"}"#),
+        ),
+        ("edit.project", "cmd.edit.clear", ("edit.clear", "")),
         (
             "edit.application",
             "cmd.file.openproject",

@@ -52,6 +52,7 @@ pub struct ProjectPanel {
     /// in the project.
     sorted: Option<(String, bool)>,
     view: View,
+    icon_scale: f32,
     /// Only what is in this folder is shown.
     inside: Option<PrimPath>,
     /// Settings of the craft's.
@@ -182,6 +183,7 @@ impl ProjectPanel {
         let (columns, sorted, view) = (kept("columns"), kept("sorted"), kept("view"));
         let view = serde_json::from_value(view).unwrap_or_default();
         ProjectPanel {
+            icon_scale: 1.0,
             view: match side.views().contains(&view) {
                 true => view,
                 false => side.views().first().copied().unwrap_or_default(),
@@ -204,6 +206,25 @@ impl ProjectPanel {
     }
 
     // ---------------------------------------------------------------- for the side
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        if self.side.views().contains(&view) {
+            self.view = view;
+        }
+    }
+
+    /// Keep the label height and padding unchanged as the thumbnail scales.
+    pub fn zoom_icons(&mut self, factor: f32) {
+        self.icon_scale = (self.icon_scale * factor).clamp(0.5, 3.0);
+    }
+
+    pub fn scroll_to_item(&mut self, item: PrimPath) {
+        self.scroll_to = Some(item);
+    }
 
     /// The search field gets the keys.
     pub fn find(&mut self) {
@@ -960,12 +981,13 @@ impl ProjectPanel {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let width = ui.available_width();
-                let across = ((width / CELL.x).floor() as usize).max(1);
+                let cell = CELL + PICTURE * (self.icon_scale - 1.0);
+                let across = ((width / cell.x).floor() as usize).max(1);
                 for line in list.rows.chunks(across) {
-                    let (_, band) = ui.allocate_space(vec2(width, CELL.y));
+                    let (_, band) = ui.allocate_space(vec2(width, cell.y));
                     for (i, row) in line.iter().enumerate() {
-                        let at = band.min + vec2(CELL.x * i as f32, 0.0);
-                        let at = Rect::from_min_size(at, CELL);
+                        let at = band.min + vec2(cell.x * i as f32, 0.0);
+                        let at = Rect::from_min_size(at, cell);
                         self.cell(ui, cx, list, row, at, selected, done);
                     }
                 }
@@ -1002,7 +1024,7 @@ impl ProjectPanel {
         let name = name_of(stage, &row.path);
         let is_selected = selected.contains(&row.path);
         let resp = resp.labeled_toggle(egui::WidgetType::SelectableLabel, &name, is_selected);
-        let picture = Rect::from_min_size(rect.min + vec2(5.0, 5.0), PICTURE);
+        let picture = Rect::from_min_size(rect.min + vec2(5.0, 5.0), PICTURE * self.icon_scale);
         if is_selected {
             ui.painter()
                 .rect_filled(rect.shrink(1.0), 2.0, color::ROW_SELECTED);

@@ -409,6 +409,12 @@
     "timeline.timecode.pixelsPerFrame": 1,
     "timeline.timecode.threshold": null,
     "timeline.undo.drag": 1,
-    "timeline.undo.selection": 0
+    "timeline.undo.selection": 0,
+    "project.zoomFactor": null,
+    "project.page.rows": null,
+    "timeline.wheel.pointsPerNotch": null,
+    "timeline.autoscroll.speed": null,
+    "timeline.click.triple": null,
+    "timeline.timecode.ime": null
   }
 }
