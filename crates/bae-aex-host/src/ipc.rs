@@ -2222,6 +2222,7 @@ fn runner_line_level(line: &str) -> tracing::Level {
         "stack:",
         "suite not provided",
         "callback not provided",
+        "resident ",
         "refused",
     ];
     if warns.iter().any(|w| said.starts_with(w)) {
