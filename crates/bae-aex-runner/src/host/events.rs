@@ -168,7 +168,7 @@ unsafe extern "C" fn extended_tool(out: *mut ae::PF_ExtendedSuiteTool) -> ae::PF
 
 unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
     let id = id as i32;
-    if !matches!(id, 0..=15 | 17..=27 | 29..=44) {
+    if !matches!(id, 0..=15 | 17..=44) {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
     if CAPTURING.load(Ordering::Relaxed) {
@@ -1052,7 +1052,7 @@ pub(super) mod tests {
             assert_eq!(legacy_tool(long) as i32, short);
         }
         let mut answer = UiAnswer::default();
-        for (id, legacy) in [(13, 7), (0, 0)] {
+        for (id, legacy) in [(13, 7), (28, 0), (0, 0)] {
             let (mut current, mut old) = (99, 99);
             // SAFETY: the suite writes only to the two live locals.
             unsafe {

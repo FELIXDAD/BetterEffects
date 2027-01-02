@@ -1227,9 +1227,9 @@ pub struct FillRequest {
 pub struct ToolState {
     pub(crate) extensions: extensions::Extensions,
     current: Tool,
-    // NONE is a real suite value. Keep the last usable native tool until a
-    // user action or the next explicit plug-in choice replaces it.
-    plugin_none: bool,
+    // NONE and the unified camera have no separate toolbar button. Report
+    // their suite IDs until the next actual tool selection.
+    plugin_id_override: Option<u8>,
     /// Last used member of each group (the button shows it; shortcuts return to it).
     last: HashMap<Group, Tool>,
     last_camera: Option<Tool>,
@@ -1261,7 +1261,7 @@ impl Default for ToolState {
         ToolState {
             extensions: Default::default(),
             current: Tool::Selection,
-            plugin_none: false,
+            plugin_id_override: None,
             last: HashMap::new(),
             last_camera: None,
             momentary: None,
@@ -1307,7 +1307,7 @@ impl ToolState {
 
     /// Make `tool` the active tool (toolbar click, flyout, shortcut).
     pub fn set(&mut self, tool: Tool) {
-        self.plugin_none = false;
+        self.plugin_id_override = None;
         self.current = tool;
         self.last.insert(tool.group(), tool);
         if tool.is_camera() {
@@ -1464,16 +1464,18 @@ impl SharedTools {
 
 impl ToolState {
     pub(crate) fn plugin_id(&self) -> u8 {
-        if self.plugin_none {
-            0
-        } else {
-            crate::effects::plugin_ui::tool_id(self.current())
-        }
+        self.plugin_id_override
+            .unwrap_or_else(|| crate::effects::plugin_ui::tool_id(self.current()))
     }
 
     pub(crate) fn plugin_tool(&mut self, id: Option<u8>) -> Option<u8> {
         match id {
-            Some(0) => self.plugin_none = true,
+            Some(0) => self.plugin_id_override = id,
+            Some(28) => {
+                // CameraDrag maps the three mouse buttons to orbit, pan and dolly.
+                self.set(Tool::OrbitCursor);
+                self.plugin_id_override = id;
+            }
             Some(i) => self.set(crate::effects::plugin_ui::toolbar_tool(i)?),
             None => (),
         }
@@ -1488,6 +1490,11 @@ fn commands_query_and_change_the_same_tool_as_the_user() {
     assert_eq!(tools.plugin_tool(None), Some(14));
     assert_eq!(tools.plugin_tool(Some(13)), Some(13));
     assert_eq!(tools.current(), Tool::Hand);
+    assert_eq!(tools.plugin_tool(Some(28)), Some(28));
+    assert_eq!(tools.current(), Tool::OrbitCursor);
+    assert_eq!(tools.plugin_tool(None), Some(28));
+    tools.set(Tool::OrbitCursor);
+    assert_eq!(tools.plugin_tool(None), Some(33));
     assert_eq!(tools.plugin_tool(Some(0)), Some(0));
     assert_eq!(tools.plugin_id(), 0);
     assert_eq!(tools.plugin_tool(Some(255)), None);
