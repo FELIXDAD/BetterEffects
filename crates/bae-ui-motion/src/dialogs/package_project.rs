@@ -330,7 +330,9 @@ impl PackageProjectDialog {
         let shown = dialog::window(ctx, id, tr(TITLE), |ui| {
             let [source, format, handles] =
                 ["Collect Source Files:", "Save As:", "Include Handles:"].map(tr);
-            let column = dialog::widest(ui, &[source, format, handles]);
+            // The handles label sits inside the footage group's inset.
+            let column =
+                dialog::widest(ui, &[source, format]).max(dialog::widest(ui, &[handles]) + 10.0);
             let sources: Vec<_> = SOURCES.iter().map(|(_, l)| tr(l)).collect();
             let formats = FORMATS.map(tr);
             let width = bae_ui::widgets::dropdown_fit_width(ui, &formats)
