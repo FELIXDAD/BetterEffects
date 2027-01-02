@@ -41,6 +41,11 @@ pub fn commit_log() -> String {
     )
 }
 
+#[cfg(not(windows))]
+pub fn commit_log() -> &'static str {
+    ""
+}
+
 /// Memory the system can give to a program that needs it for a moment: on macOS programs'
 /// memory that has not been used for a while too, which it compresses then
 /// ([`available_bytes`] leaves that out: what is to be kept, as the preview's frames, goes by

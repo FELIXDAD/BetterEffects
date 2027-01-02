@@ -644,10 +644,11 @@ impl DisplayCache {
             let dropped = frames.saturating_sub(self.ram.stats().entries);
             if dropped > 0 {
                 tracing::info!(
-                    "preview RAM budget {} → {} MiB: {dropped} cached frames dropped{}",
+                    "preview RAM budget {} → {} MiB: {dropped} cached frames dropped{}{}",
                     old_budget >> 20,
                     ram_budget >> 20,
-                    if order.is_some() { " (playing)" } else { "" }
+                    if order.is_some() { " (playing)" } else { "" },
+                    bae_platform::memory::commit_log()
                 );
             }
             self.uncached.clear();
@@ -3525,16 +3526,7 @@ fn memory_sample(reserve: u64) -> (MemorySample, Option<u64>) {
             ram.budget() >> 20,
             mib(s.other_resident),
             mib(s.available),
-            {
-                #[cfg(windows)]
-                {
-                    bae_platform::memory::commit_log()
-                }
-                #[cfg(not(windows))]
-                {
-                    ""
-                }
-            },
+            bae_platform::memory::commit_log(),
         );
         *logged = s;
     }
