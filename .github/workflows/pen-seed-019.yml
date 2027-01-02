@@ -1,0 +1,87 @@
+name: Check pen clicks and text selector seed interpolation
+on:
+  push:
+    branches: [tmp/pen-seed-019-3]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Check physical pen threshold on original build
+        run: |
+          set -euo pipefail
+          git restore --source HEAD~2 --worktree -- crates/bae-ui-motion/src/viewer/pen_tool.rs
+          if cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked -p bae-ui-motion --lib -- pen_handle_length_in_physical_pixels_at_full_and_half_zoom 2>&1 | tee physical-red.log; then exit 1;fi
+          grep -q 'pen_handle_length_in_physical_pixels_at_full_and_half_zoom ... FAILED' physical-red.log
+      - name: Verify the two fixes and close neighbors
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-ui-motion/src/viewer/pen_tool.rs
+          git diff --exit-code HEAD
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-pen -p bae-ui-motion --lib -- pen_handle_length_in_physical_pixels_at_full_and_half_zoom pen_clicks_draw_an_open_path pen_closes_a_mask vertex_tools_and_the_pen --test-threads=1
+          exit "$failed"
+      - name: Lint the changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: pen-seed-checks
+          path: '*.log'
+          retention-days: 5
+  size:
+    runs-on: windows-latest
+    timeout-minutes: 132
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Compare release sizes on the same host
+        run: |
+          set -euo pipefail
+          cp tools/ci/pen_seed_size.py "$RUNNER_TEMP/"
+          current=$(git rev-parse HEAD~1)
+          previous=$(git rev-parse HEAD~3)
+          git switch --detach "$previous"
+          python -u "$RUNNER_TEMP/pen_seed_size.py" base "$previous"
+          git switch --detach "$current"
+          python -u "$RUNNER_TEMP/pen_seed_size.py" product "$current"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: pen-seed-bytes
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+          retention-days: 5
