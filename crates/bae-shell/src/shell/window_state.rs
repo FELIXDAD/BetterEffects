@@ -63,6 +63,12 @@ impl WindowState {
         event_loop: &ActiveEventLoop,
     ) -> WindowAttributes {
         let [w, h] = self.size;
+        #[cfg(feature = "preview-tour")]
+        let [w, h] = if super::tour::active() && std::env::var_os("BETTER_WIDE").is_some() {
+            [1728., 1003.]
+        } else {
+            [w, h]
+        };
         let size = if w.is_finite() && h.is_finite() {
             [w.max(Self::MIN_SIZE[0]), h.max(Self::MIN_SIZE[1])]
         } else {

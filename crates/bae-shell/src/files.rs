@@ -956,7 +956,14 @@ pub fn save_as(doc: &mut Document, dialogs: &mut dyn FileDialogs) -> FileOutcome
         .as_deref()
         .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{}.bae", tr("Untitled Project")));
+        .unwrap_or_else(|| {
+            if bae_platform::is_suite() {
+                let (_, name, extension) = bae_ui::suite::active_face();
+                format!("{} - {name}.{extension}", tr("Untitled"))
+            } else {
+                format!("{}.bae", tr("Untitled Project"))
+            }
+        });
     let dir = location.as_deref().and_then(Path::parent);
     let Some(picked) = dialogs.pick_save_path(&name, dir) else {
         return FileOutcome::Cancelled;

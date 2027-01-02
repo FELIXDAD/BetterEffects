@@ -607,6 +607,7 @@ impl Workbench {
 
     fn load_workspace(&mut self, id: &str) {
         self.active = id.to_owned();
+        self.publish_face();
         self.state.active = Some(id.to_owned());
         let layout = self
             .state
@@ -828,6 +829,7 @@ impl Workbench {
         status: impl FnOnce(&mut Ui),
     ) -> Vec<Invocation> {
         self.refresh_registries();
+        self.publish_face();
         crate::a11y::install(ui.ctx());
         crate::theme::sync_contrast(ui);
         crate::theme::sync_skin(ui);

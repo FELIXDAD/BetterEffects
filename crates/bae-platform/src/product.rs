@@ -58,9 +58,9 @@ pub static BPS: Product = Product {
 
 /// Isolated preview. Deliberately excluded from release packaging and associations.
 pub static SUITE: Product = Product {
-    name: "Better 六合一原型 2027-01-03",
+    name: "BetterEffects",
     binary: "better",
-    about: "Better 六合一原型 2027-01-03",
+    about: "BetterEffects",
     workspace: "motion",
     extension: "bae",
 };

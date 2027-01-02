@@ -1038,7 +1038,14 @@ impl Document {
         self.location()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| tr("Untitled Project").to_owned())
+            .unwrap_or_else(|| {
+                tr(if bae_platform::is_suite() {
+                    "Untitled"
+                } else {
+                    "Untitled Project"
+                })
+                .to_owned()
+            })
     }
 
     /// The active AE project, if any.

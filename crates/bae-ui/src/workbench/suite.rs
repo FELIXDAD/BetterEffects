@@ -21,6 +21,12 @@ pub const FACES: [(&str, &str, &str); 6] = [
     ("blend", "BetterBlend", "bblend"),
 ];
 
+// The native app menu and the document title are outside egui. The process
+// has one main project window; its identity changes, its data directory never does.
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn active_face() -> (&'static str, &'static str, &'static str) {
+    FACES[ACTIVE.load(std::sync::atomic::Ordering::Relaxed)]
+}
 pub fn face_for(path: &Path) -> &'static str {
     match path
         .extension()
@@ -41,6 +47,8 @@ pub fn face_for(path: &Path) -> &'static str {
 pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
     app.insert_resource(suite);
     crate::i18n::register(&[
+        ("Untitled", "未命名"),
+        ("Preview 2027-01-03", "预览版 2027-01-03"),
         ("BAI Document", "矢量文档"),
         ("BPS Document", "图像文档"),
         ("Not implemented yet.", "还没做。"),
@@ -263,6 +271,11 @@ impl Workbench {
         }
     }
 
+    pub(super) fn publish_face(&self) {
+        if self.suite.is_some() {
+            ACTIVE.store(self.suite_index(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     pub(super) fn remember_face(&mut self) {
         if self.suite.is_some() {
             let index = self.suite_index();

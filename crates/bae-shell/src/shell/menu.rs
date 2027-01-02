@@ -432,7 +432,7 @@ impl AppMenu {
             if title == APP_MENU {
                 // The macOS application menu, under the application's name.
                 if cfg!(target_os = "macos") {
-                    let app = Submenu::new(bae_platform::product().name, true);
+                    let app = Submenu::new(crate::ui::program_name(), true);
                     append_entries(&app, entries, &contributed, &mut items, &mut special)?;
                     menu.append(&app)?;
                 }
@@ -962,11 +962,21 @@ pub(crate) fn popup_accelerator(keymap: &Keymap, invocation: &Invocation) -> Opt
 }
 
 /// The system's own item for a macOS application-menu action, if it has one.
+fn app_label(spec: &MenuItemSpec) -> String {
+    let name = spec.display_title();
+    if bae_platform::is_suite()
+        && (spec.path.first().map(String::as_str) == Some(APP_MENU) || spec.action == ids::ABOUT)
+    {
+        return name.replace("BAE", &crate::ui::program_name());
+    }
+    name.into()
+}
+
 fn predefined(spec: &MenuItemSpec) -> Option<PredefinedMenuItem> {
     if !cfg!(target_os = "macos") || spec.path.first().map(String::as_str) != Some(APP_MENU) {
         return None;
     }
-    let owned = native_text(spec.display_title());
+    let owned = native_text(&app_label(spec));
     let text = Some(owned.as_str());
     Some(match spec.action.as_str() {
         ids::ABOUT => PredefinedMenuItem::about(text, Some(about_metadata())),
@@ -1063,7 +1073,7 @@ fn append_entries(
                 let item = if spec.is_checkable() {
                     let item = CheckMenuItem::with_id(
                         menu_id,
-                        menu_text(spec.display_title(), spec.mnemonic),
+                        menu_text(&app_label(spec), spec.mnemonic),
                         true,
                         false,
                         None,
@@ -1073,7 +1083,7 @@ fn append_entries(
                 } else {
                     let item = MenuItem::with_id(
                         menu_id,
-                        menu_text(spec.display_title(), spec.mnemonic),
+                        menu_text(&app_label(spec), spec.mnemonic),
                         true,
                         None,
                     );
@@ -1271,9 +1281,13 @@ fn mac_extended_key(key: egui::Key) -> Option<Code> {
 fn about_metadata() -> AboutMetadata {
     AboutMetadata {
         name: Some(crate::ui::program_name()),
-        version: Some(bae_platform::VERSION.to_owned()),
+        version: Some(if bae_platform::is_suite() {
+            tr("Preview 2027-01-03").into()
+        } else {
+            bae_platform::VERSION.to_owned()
+        }),
         license: Some("Apache-2.0".to_owned()),
-        comments: Some(crate::ui::about().to_owned()),
+        comments: (!bae_platform::is_suite()).then(|| crate::ui::about().to_owned()),
         ..Default::default()
     }
 }

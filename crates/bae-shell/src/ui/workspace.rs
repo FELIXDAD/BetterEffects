@@ -80,7 +80,7 @@ fn notice_hover_id() -> egui::Id {
 /// The program as its windows call it: a package to try says so, and of which day it is.
 pub fn program_name() -> String {
     if bae_platform::is_suite() {
-        return bae_platform::SUITE.name.into();
+        return bae_ui::suite::active_face().1.into();
     }
     let name = bae_platform::product().name;
     match bae_platform::trial() {
@@ -105,6 +105,9 @@ pub fn about() -> &'static str {
 }
 
 fn about_version() -> String {
+    if bae_platform::is_suite() {
+        return tr("Preview 2027-01-03").into();
+    }
     let build = if cfg!(debug_assertions) {
         tr("debug")
     } else {
@@ -1064,14 +1067,16 @@ impl Workspace {
         }
         if self.show_about {
             let mut open = true;
-            egui::Window::new(tr("About BAE"))
+            egui::Window::new(tr("About BAE").replace("BAE", &program_name()))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .show(ui.ctx(), |ui| {
                     ui.heading(program_name());
                     ui.label(about_version());
-                    ui.label(about());
+                    if !bae_platform::is_suite() {
+                        ui.label(about());
+                    }
                     ui.label(tr("License: {license}").replace("{license}", "Apache-2.0"));
                 });
             self.show_about = open;

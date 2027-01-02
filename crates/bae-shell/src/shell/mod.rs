@@ -2614,13 +2614,20 @@ impl Shell {
     }
 
     /// Follow both live language previews and changes to registered commands.
+    fn menu_identity(&self) -> &str {
+        if bae_platform::is_suite() {
+            bae_ui::suite::active_face().1
+        } else {
+            self.workspace.craft_id()
+        }
+    }
     fn sync_menus(&mut self) {
         let lang = bae_ui::i18n::lang();
         let generation = self
             .app
             .get_registry::<bae_ui::MenuItemSpec>()
             .map_or(0, |r| r.generation());
-        let other_craft = self.menu_craft != self.workspace.craft_id();
+        let other_craft = self.menu_craft != self.menu_identity();
         if lang == self.menu_lang && generation == self.menu_registry_generation && !other_craft {
             return;
         }
@@ -2669,7 +2676,7 @@ impl Shell {
             .app
             .get_registry::<bae_ui::MenuItemSpec>()
             .map_or(0, |r| r.generation());
-        self.menu_craft = self.workspace.craft_id().to_owned();
+        self.menu_craft = self.menu_identity().to_owned();
         let contributed = self.workspace.contributed_menus(&self.app);
         let actions = self.workspace.handled_actions(&self.app);
         #[cfg(windows)]
