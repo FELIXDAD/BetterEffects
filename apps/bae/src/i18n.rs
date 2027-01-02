@@ -385,7 +385,12 @@ const ZH: &[(&str, &str)] = &[
     ("{card}, {n} GB", "{card}，{n} GB"),
     ("{card}, {n} GB of memory", "{card}，{n} GB 内存"),
     ("Drawn layers", "画好的图层"),
-    ("Current budget at {n}%", "当前预算（设置为 {n}%）"),
+    ("Total reported by the system", "系统报告的总量"),
+    ("Left for the system and other uses", "留给系统和其他用途"),
+    (
+        "BAE budget now ({n}% setting)",
+        "BAE 当前预算（上限设为 {n}%）",
+    ),
     ("Decoded footage", "解码好的素材"),
     ("Most: {program}", "最多的是 {program}"),
     ("Other programs", "其他程序"),
