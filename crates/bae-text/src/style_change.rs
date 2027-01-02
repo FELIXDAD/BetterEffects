@@ -75,6 +75,8 @@ pub struct TextStyleChange {
     pub hanging_punctuation: Option<bool>,
     pub top_leading: Option<bool>,
     pub every_line: Option<bool>,
+    /// Base direction, independently per selected paragraph.
+    pub right_to_left: Option<bool>,
     pub left_indent: Option<f64>,
     pub right_indent: Option<f64>,
     pub first_line_indent: Option<f64>,
@@ -93,7 +95,8 @@ pub struct TextStyleChange {
 }
 
 impl TextStyleChange {
-    /// `doc` with the change applied.
+    /// `doc` with the change applied. (What is written of it is within AE's limits,
+    /// see `bae_model::limits`.)
     pub fn apply(&self, doc: &mut TextDocument, range: std::ops::Range<usize>) {
         let defaults = TextDocument::new("", FONT, SIZE);
         doc.edit_styles(range.clone(), |doc| {
@@ -115,10 +118,10 @@ impl TextStyleChange {
                 doc.font = stored_font(f.clone());
             }
             if let Some(v) = self.font_size {
-                doc.font_size = v.clamp(0.1, 1296.0);
+                doc.font_size = v;
             }
             if let Some(v) = self.leading {
-                doc.leading = Some(v.max(0.0));
+                doc.leading = Some(v);
             }
             if self.auto_leading == Some(true) {
                 doc.leading = None;
@@ -130,19 +133,19 @@ impl TextStyleChange {
                 (doc.auto_kern, doc.kerning) = (kern, 0.0);
             }
             if let Some(v) = self.kerning {
-                (doc.auto_kern, doc.kerning) = (bae_model::AutoKern::None, whole_kerning(v));
+                (doc.auto_kern, doc.kerning) = (bae_model::AutoKern::None, v);
             }
             if let Some(v) = self.baseline_shift {
                 doc.baseline_shift = v;
             }
             if let Some(v) = self.vertical_scale {
-                doc.vertical_scale = v.clamp(1.0, 10000.0);
+                doc.vertical_scale = v;
             }
             if let Some(v) = self.horizontal_scale {
-                doc.horizontal_scale = v.clamp(1.0, 10000.0);
+                doc.horizontal_scale = v;
             }
             if let Some(v) = self.tsume {
-                doc.tsume = v.clamp(0.0, 100.0);
+                doc.tsume = v;
             }
             if let Some(c) = self.fill_color {
                 doc.fill_color = c;
@@ -169,7 +172,7 @@ impl TextStyleChange {
                 doc.stroke_off_color = None;
             }
             if let Some(v) = self.stroke_width {
-                doc.stroke_width = v.max(0.0);
+                doc.stroke_width = v;
             }
             if let Some(v) = self.stroke_over_fill {
                 doc.stroke_over_fill = v;
@@ -206,7 +209,7 @@ impl TextStyleChange {
             }
         });
         if let Some(v) = self.first_kerning {
-            doc.first_kerning = whole_kerning(v);
+            doc.first_kerning = v;
         }
         if doc.box_size.is_some() {
             let settings = &mut doc.text_box;
@@ -236,8 +239,11 @@ impl TextStyleChange {
             if let Some(v) = self.every_line {
                 p.every_line = v;
             }
+            if let Some(rtl) = self.right_to_left {
+                p.right_to_left = rtl;
+            }
             if let Some(v) = &self.justification {
-                p.justification.clone_from(v);
+                p.justification = p.side(v).to_owned();
             }
             if let Some(v) = self.left_indent {
                 p.left_indent = v;
@@ -258,11 +264,6 @@ impl TextStyleChange {
     }
 }
 
-/// Kerning as AE keeps it: whole, −1000 to 1000.
-fn whole_kerning(v: f64) -> f64 {
-    v.round().clamp(-1000.0, 1000.0)
-}
-
 /// `name` as projects store fonts: its PostScript name, for a family's name
 /// that of its regular face; `name` where no such font is installed.
 pub fn stored_font(name: String) -> String {
@@ -281,7 +282,7 @@ mod style_tests {
         use bae_model::{AutoKern, BoxAlign, FirstBaseline};
         let change = |json| serde_json::from_value::<TextStyleChange>(json).unwrap();
         let mut doc = TextDocument::new("AVAV", "ArialMT", 72.0);
-        change(serde_json::json!({"kerning": 40.4})).apply(&mut doc, 1..2);
+        change(serde_json::json!({"kerning": 40.0})).apply(&mut doc, 1..2);
         let kern = |doc: &TextDocument| -> Vec<(f64, AutoKern)> {
             (0..4)
                 .map(|i| (doc.style_at(i).kerning, doc.style_at(i).auto_kern))
@@ -289,8 +290,8 @@ mod style_tests {
         };
         let own = (0.0, AutoKern::Metrics);
         assert_eq!(kern(&doc), [own, (40.0, AutoKern::None), own, own]);
-        change(serde_json::json!({"first_kerning": -5000.0})).apply(&mut doc, 0..1);
-        assert_eq!(doc.first_kerning, -1000.0);
+        change(serde_json::json!({"first_kerning": -500.0})).apply(&mut doc, 0..1);
+        assert_eq!(doc.first_kerning, -500.0);
         change(serde_json::json!({"auto_kern": "optical"})).apply(&mut doc, 0..usize::MAX);
         assert_eq!(kern(&doc), [(0.0, AutoKern::Optical); 4]);
         change(serde_json::json!({"kerning": 0.0})).apply(&mut doc, 0..usize::MAX);
@@ -321,13 +322,35 @@ mod style_tests {
     }
 
     #[test]
+    fn paragraph_direction_respects_carets_and_preserves_logical_alignment() {
+        let mut doc = TextDocument::new("One\rTwo", "ArialMT", 44.);
+        doc.paragraph.justification = "center".into();
+        doc.edit_paragraphs(4..7, |p| p.justification = "justify_last_left".into());
+        let change = |v| serde_json::from_value::<TextStyleChange>(v).unwrap();
+        let rtl = change(serde_json::json!({"right_to_left":true}));
+        rtl.apply(&mut doc, 5..5);
+        assert!(!doc.paragraph.right_to_left);
+        assert!(doc.paragraph_at(4).right_to_left);
+        assert_eq!(doc.paragraph_at(4).justification, "justify_last_left");
+        rtl.apply(&mut doc, 0..usize::MAX);
+        assert!(doc.paragraph.right_to_left);
+        assert_eq!(doc.paragraph.justification, "center");
+        let before = doc.clone();
+        rtl.apply(&mut doc, 0..usize::MAX);
+        assert_eq!(doc, before);
+        change(serde_json::json!({"justification":"left"})).apply(&mut doc, 4..5);
+        assert!(doc.paragraph_at(4).right_to_left);
+        assert_eq!(doc.paragraph_at(4).justification, "right");
+    }
+
+    #[test]
     fn style_changes_touch_only_what_they_name() {
         let mut doc = TextDocument::new("Hi", "ArialMT", 72.0);
         doc.style.leading = Some(80.0);
         let change: TextStyleChange = serde_json::from_value(serde_json::json!({
             "font_size": 120.0, "auto_leading": true, "stroke_color": [1.0, 0.0, 0.0, 1.0],
             "stroke_width": 3.0, "faux_bold": true, "justification": "center",
-            "tsume": 140.0
+            "tsume": 40.0
         }))
         .unwrap();
         change.apply(&mut doc, 0..usize::MAX);
@@ -335,7 +358,7 @@ mod style_tests {
         assert_eq!(doc.style.leading, None, "Auto leading");
         assert_eq!(doc.style.stroke_color, Some([1.0, 0.0, 0.0, 1.0]));
         assert!(doc.style.faux_bold && !doc.style.faux_italic);
-        assert_eq!(doc.style.tsume, 100.0, "at most all of it");
+        assert_eq!(doc.style.tsume, 40.0);
         assert_eq!(doc.paragraph.justification, "center");
         assert_eq!(
             (doc.style.font.as_str(), doc.text.as_str()),
