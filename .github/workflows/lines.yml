@@ -1,0 +1,61 @@
+name: Check the shared Puppet mask contour
+on:
+  push:
+    branches: ['tmp/puppet-019-*']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: "1"
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libasound2-dev libxkbcommon-dev libwayland-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+      - run: |
+          rustup toolchain install || rustup show
+          rustc -vV
+          cargo fmt -p bae-effects -p bae-anim -p bae-vector -p bae-motion -p bae-ui-motion -- --check
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Save and compare the actual viewer lines
+        run: |
+          set -eu
+          ui=crates/bae-ui-motion/src/viewer/tests/puppet.rs
+          cat .github/visual.rs >> "$ui"
+          PAIR=lean cargo test --locked -p bae-ui-motion --lib record_first_pin_overlay -- --test-threads=1 --nocapture
+          git restore --source=HEAD -- "$ui"
+          for file in pictures/lean-*.tsv; do sha256sum "$file"; done
+      - name: Save the viewer lines
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lean-lines
+          path: pictures/
+          if-no-files-found: warn
+          retention-days: 1
+      - name: Check the curve, expression and coordinate paths
+        run: |
+          cargo test --locked -p bae-ui-motion --lib mask_curves_use_the_effects_coordinate_space -- --nocapture
+          cargo clippy --locked -p bae-vector -p bae-motion -p bae-effects --all-targets -- -D warnings
