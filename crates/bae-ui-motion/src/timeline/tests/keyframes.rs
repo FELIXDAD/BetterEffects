@@ -2009,3 +2009,97 @@ fn skin_key_styles_preserve_mixed_interpolation_and_roving() {
         )));
     });
 }
+
+// AE 26.2.1: a five-frame offset from 24 fps applied at frame 4 of a
+// 25 fps comp lands at 9.208... . Clicking it leaves it there. Dragging
+// without Shift by one frame lands at 10, not 10.208... .
+#[test]
+fn a_drag_aligns_the_grabbed_key_from_a_different_frame_rate() {
+    let mut h = H::new();
+    h.run("comp.set_settings", json!({"comp":h.comp, "fps":25}));
+    let f = SEC / 25;
+    let preset = 4 * f + 5 * SEC / 24;
+    let secs = preset as f64 / SEC as f64;
+    h.keys(ROT, &[(4. / 25., float(20.)), (secs, float(90.))]);
+    let mut tl = h.bars();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    tl.zoom = super::super::zoom_showing(&info, Time(2 * SEC));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let from = bar_key(&tl, &h.key(ROT, secs));
+    let r = h.click(&mut tl, from, Modifiers::NONE);
+    h.apply(&r);
+    assert_eq!(h.times(ROT), [4 * f, preset]);
+    // Clear the click interval before the next press.
+    h.time += 1.;
+    let dx = x_of(&tl, 1. / 25.) - x_of(&tl, 0.);
+    let r = h.drag(&mut tl, from, from + vec2(dx, 0.), Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert_eq!(h.times(ROT), [4 * f, 10 * f]);
+    assert_eq!(h.session().lock().selected_keys, [h.key(ROT, 10. / 25.)]);
+    h.undo();
+    assert_eq!(h.times(ROT), [4 * f, preset]);
+}
+
+#[test]
+fn moving_several_fractional_keys_uses_the_grabbed_key_as_the_reference() {
+    let mut h = H::new();
+    h.run("comp.set_settings", json!({"comp":h.comp, "fps":25}));
+    let f = SEC / 25;
+    h.keys(ROT, &[(11. / 25., float(30.)), (21.25 / 25., float(87.))]);
+    let mut tl = h.bars();
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    tl.zoom = super::super::zoom_showing(&info, Time(2 * SEC));
+    h.frame(&mut tl, vec![], Modifiers::NONE);
+    let keys = [h.key(ROT, 11. / 25.), h.key(ROT, 21.25 / 25.)];
+    h.session().lock().selected_keys = keys.to_vec();
+    let from = bar_key(&tl, &keys[1]);
+    let to = pos2(x_of(&tl, 18.75 / 25.), from.y);
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert_eq!(h.times(ROT), [8 * f + 3 * f / 4, 19 * f]);
+    h.undo();
+    assert_eq!(h.times(ROT), [11 * f, 21 * f + f / 4]);
+}
+
+#[test]
+fn the_same_comp_move_can_need_different_key_offsets_on_stretched_layers() {
+    let mut h = H::new();
+    h.keys(ROT, &[(0.5, float(12.))]);
+    let first = h.key(ROT, 0.5);
+    let layer = h.layer.clone();
+    h.layer = path(&h.run("layer.create", json!({"comp":h.comp,"kind":"solid"}))["path"]);
+    h.keys(ROT, &[(0.5, float(24.))]);
+    h.run(
+        "layer.time_stretch",
+        json!({"layers":[h.layer],"stretch":200.}),
+    );
+    let second = h.key(ROT, 0.5);
+    h.layer = layer;
+    let at = |h: &H| {
+        query::to_comp_time(
+            &h.stage,
+            &second.path,
+            *query::attr_spec(&h.stage, &second.path, ROT)
+                .unwrap()
+                .keyframes
+                .keys()
+                .next()
+                .unwrap(),
+        )
+    };
+    let before = at(&h);
+    let mut tl = h.bars();
+    h.session().lock().selected_keys = vec![first.clone(), second.clone()];
+    let from = bar_key(&tl, &first);
+    let to = pos2(x_of(&tl, 1.), from.y);
+    let r = h.drag(&mut tl, from, to, Modifiers::NONE);
+    assert_eq!(r.invocations.len(), 1);
+    h.apply(&r);
+    assert_eq!(h.times(ROT), [SEC]);
+    assert_eq!(at(&h) - before, Time(SEC / 2));
+    h.undo();
+    assert_eq!(at(&h), before);
+    assert_eq!(h.times(ROT), [SEC / 2]);
+}
