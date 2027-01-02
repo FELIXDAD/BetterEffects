@@ -97,6 +97,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "不包含编辑历史，也不包含这台电脑上的文件夹路径。",
     ),
     (DETERMINING, "正在计算要打包的文件和大小..."),
+    ("Verifying files and frames...", "正在核对文件和画面…"),
     ("Package...", "打包..."),
     ("Packaging “{file}” ({n})...", "正在打包“{file}”({n})..."),
     ("Reveal in Finder when finished", "完成时在 Finder 中显示"),
@@ -561,7 +562,9 @@ fn progress(ctx: &egui::Context, worker: &Worker, done: usize, total: usize, fil
     let id = Id::new("bae-ui-motion.package-project.progress");
     let shown = dialog::window(ctx, id, tr(TITLE), |ui| {
         ui.set_min_width(360.0);
-        if file.is_empty() {
+        if file.is_empty() && total > 0 && done == total {
+            ui.label(tr("Verifying files and frames..."));
+        } else if file.is_empty() {
             ui.label(tr(DETERMINING));
         } else {
             ui.label(

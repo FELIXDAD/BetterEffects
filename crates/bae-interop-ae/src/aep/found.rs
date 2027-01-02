@@ -20,7 +20,7 @@ impl FoundFootage {
     pub fn collected(
         aep: &[u8],
         name: &str,
-        place: &mut dyn FnMut(&str, bool, Option<&str>) -> Option<String>,
+        place: &mut (impl FnMut(&str, bool, Option<&str>) -> Option<String> + ?Sized),
     ) -> Result<Option<Vec<u8>>, String> {
         let file = super::read_aep(aep, name).map_err(|e| e.to_string())?;
         let mut found = Self::default();
