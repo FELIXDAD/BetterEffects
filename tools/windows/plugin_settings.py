@@ -85,7 +85,7 @@ def setup(desk, package, scale, width):
         "kind": "bae-preferences", "version": 1, "data": values}))
     frames = [{"frame": {"id": i, "tabs": [panel], "active": 0}}
               for i, panel in enumerate(("composition", "plugin_market"), 1)]
-    layout = {"root": {"split": {"axis": "Row", "children": frames, "sizes": [560, width]}}}
+    layout = {"root": {"split": {"axis": "Row", "children": frames, "sizes": [780, width]}}}
     state = {"active": "motion", "current": {"motion": layout},
              "panels": {"plugin_market": {"installed": True}}}
     (desk.home / "state").mkdir(exist_ok=True)
@@ -131,10 +131,10 @@ def exercise(desk, out, scale, width, before, baseline):
 
     def open_editor():
         desk.tap(GEAR)
-        wait(lambda: desk.find(RESET) or desk.find(r"^100%$|^200%$"), "settings page")
-        sliders = desk.find(r"^(Size|大小)$")
-        check(sliders, "No Size control")
-        return max(sliders, key=lambda a: a[2] - a[0])
+        sliders = wait(lambda: desk.find(r"^(Size|大小)$"), "settings page")
+        slider = max(sliders, key=lambda a: a[2] - a[0])
+        check(abs(slider[2] - slider[0] - 144 * scale / 100) < 14, ("scale", scale, sliders))
+        return slider
 
     try:
         desk.open()
@@ -173,13 +173,24 @@ def exercise(desk, out, scale, width, before, baseline):
         desk.tap(r"^(Back|返回)$")
         desk.box(GEAR)
         desk.stop(graceful=True)
+        prefs = desk.home / "config/preferences.json"
+        current = json.loads(prefs.read_text(encoding="utf-8"))
+        desk.zh = not desk.zh
+        current["data"]["appearance.language"] = "zh-CN" if desk.zh else "en"
+        os.environ["BAE_LANG"] = "zh" if desk.zh else "en"
+        prefs.write_text(json.dumps(current), encoding="utf-8")
         desk.open()
         desk.js(SCENE)
         open_editor()
         check(saved().get(":size") == 200 and desk.find(r"^200%$"), "200% lost after reopening")
         shot("reopened")
+        toggle = wait(lambda: desk.find("^显示名字$" if desk.zh else "^Show Name$"), "localized name switch")
+        desk.click(mid(min(toggle, key=lambda a: a[2] - a[0])))
+        wait(lambda: saved().get(":show-name") is False, "hidden name")
+        touch()
+        shot("no-name")
         desk.tap(RESET)
-        wait(lambda: ":size" not in saved(), "reset")
+        wait(lambda: not saved(), "reset")
         time.sleep(.5)
         shot("defaults")
     except Exception:
@@ -208,6 +219,9 @@ def main():
             subprocess.run(["swiftc", Path(__file__).with_name("seal_mac.swift"), "-o", helper], check=True)
             subprocess.run([helper, "resolution", "normal"], check=True)
             os.environ["SEAL_AX"] = str(helper)
+        else:
+            from seal_014 import resolution
+            resolution(1920, 1080)
         os.environ["HOME"] = str(root / "user")
         (root / "user/Documents").mkdir(parents=True)
         package = fixture(root)
