@@ -194,6 +194,7 @@ pub(super) fn open(
         if left < 0 {
             return;
         } // Windows scrolls the original single column.
+        point("prepared");
         let background = MENUINFO {
             hbrBack: popup.brush,
             ..previous
@@ -212,6 +213,7 @@ pub(super) fn open(
                 break;
             }
         }
+        point("set");
         OPEN.with(|all| all.borrow_mut().push(popup));
     }
 }

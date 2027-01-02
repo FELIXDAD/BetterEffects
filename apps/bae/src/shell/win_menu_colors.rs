@@ -172,6 +172,40 @@ pub(super) fn detach(hwnd: HWND) {
     }
 }
 
+thread_local! {
+    static TRACE: std::cell::RefCell<(u32,std::time::Instant,Vec<(&'static str, u128)>)> =
+        std::cell::RefCell::new((0,std::time::Instant::now(),Vec::with_capacity(400)));
+}
+
+fn point(name: &'static str) -> u32 {
+    TRACE.with(|trace| {
+        let mut t = trace.borrow_mut();
+        if name == "down" {
+            t.0 += 1;
+            t.1 = std::time::Instant::now();
+            t.2.clear();
+        }
+        let micros = t.1.elapsed().as_micros();
+        if t.0 > 0 {
+            t.2.push((name, micros));
+        }
+        if name == "uninit" {
+            let mut rows = Vec::new();
+            for &key in &[
+                "down", "enter", "init", "popup", "def", "prepared", "set", "fit", "measure",
+                "select", "draw", "painted", "details", "done",
+            ] {
+                let mut it = t.2.iter().filter(|(k, _)| *k == key).map(|p| p.1);
+                if let Some(first) = it.next() {
+                    let count = it.clone().count() + 1;
+                    rows.push((key, count, first, it.next_back().unwrap_or(first)));
+                }
+            }
+            tracing::info!("Popup profile {} us {:?}", t.0, rows);
+        }
+        t.0
+    })
+}
 unsafe extern "system" fn paint_menu(
     hwnd: HWND,
     message: u32,
@@ -184,23 +218,48 @@ unsafe extern "system" fn paint_menu(
     // synchronous menu paint. Only registered menu rows are handled here.
     unsafe {
         match message {
+            WM_NCLBUTTONDOWN => {
+                point("down");
+            }
+            WM_ENTERMENULOOP => {
+                point("enter");
+            }
+            WM_INITMENU => {
+                point("init");
+            }
+            WM_MENUSELECT => {
+                point("select");
+            }
             WM_INITMENUPOPUP if l.0 >> 16 == 0 => {
+                let n = point("popup");
                 let result = DefSubclassProc(hwnd, message, w, l);
-                fit_menu(hwnd, HMENU(w.0 as _));
+                point("def");
+                if n % 2 == 1 {
+                    fit_menu(hwnd, HMENU(w.0 as _));
+                }
+                point("fit");
                 return result;
             }
             columns::DETAILS => {
+                point("details");
                 columns::details(hwnd, HMENU(w.0 as _));
+                point("done");
                 return LRESULT(0);
             }
-            WM_UNINITMENUPOPUP => columns::close(hwnd, Some(HMENU(w.0 as _))),
+            WM_UNINITMENUPOPUP => {
+                point("uninit");
+                columns::close(hwnd, Some(HMENU(w.0 as _)));
+            }
             WM_MEASUREITEM if w.0 == 0 && l.0 != 0 => {
+                point("measure");
                 if columns::measure(&mut *(l.0 as *mut _)) {
                     return LRESULT(1);
                 }
             }
             WM_DRAWITEM if w.0 == 0 && l.0 != 0 => {
+                point("draw");
                 if columns::draw(&*(l.0 as *const _)) {
+                    point("painted");
                     return LRESULT(1);
                 }
             }
