@@ -150,7 +150,7 @@ pub(crate) fn listen(
             use bae_render::effect::ItemAudio;
             let Some(mix) = params
                 .comp
-                .and_then(|comp| comp.mix.as_ref()?.get(&ask.item))
+                .and_then(|comp| comp.mix.as_ref()?.get(ask.item))
             else {
                 if again() {
                     return Err(RunnerError::NeedsSounds(Vec::new()));
@@ -319,10 +319,10 @@ mod tests {
         let mut comp = frames.comp_facts(&path).unwrap();
         let current = frames.item_audio(comp.ae_id);
         let gone = Some(0);
-        comp.mix = Some(std::sync::Arc::new(ItemMixes::from([
-            (None, current),
-            (gone, ItemAudio::Missing),
-        ])));
+        let mut mixes = ItemMixes::default();
+        mixes.insert(None, current);
+        mixes.insert(gone, ItemAudio::Missing);
+        comp.mix = Some(std::sync::Arc::new(mixes));
         let effect = bae_render::RenderEffect {
             path: PrimPath::new("/current/layers/a/effects/probe").unwrap(),
             effect: "probe".into(),
