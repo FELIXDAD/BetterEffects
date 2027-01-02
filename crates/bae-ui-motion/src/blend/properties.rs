@@ -235,24 +235,30 @@ impl Panel for Properties {
                     }
                 });
             } else if section(&mut col, &text("Transform"), &mut self.open) {
-                for (label, attr, current, speed) in [
-                    ("Location", "transform:position", object.position, 0.005),
+                for (label, attr, current, speed, decimals, unit) in [
+                    ("Location", "transform:position", object.position, 0.005, 3, " m"),
                     (
                         "Rotation",
                         "transform:orientation",
                         object.orientation,
                         0.25,
+                        0,
+                        "°",
                     ),
-                    ("Scale", "transform:scale", object.scale, 0.0025),
+                    ("Scale", "transform:scale", object.scale, 0.0025, 3, ""),
                 ] {
                     // File coordinates are glTF Y-up, shown as Blender Z-up.
+                    // The numbers stay in the prototype's axes; only the cell
+                    // draws the same metres and degrees as the object page.
                     let [x, y, z] = current;
                     let mut values = if attr == "transform:scale" {
                         [x / 100., z / 100., y / 100.]
                     } else {
                         [x, -z, y]
                     };
-                    if let Some(live) = vec3_row(&mut col, &text(label), &mut values, speed) {
+                    if let Some(live) =
+                        vec3_row(&mut col, &text(label), &mut values, speed, decimals, unit)
+                    {
                         let [x, y, z] = values;
                         let value = Value::Vec3(if attr == "transform:scale" {
                             [x * 100., z * 100., y * 100.]
