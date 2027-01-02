@@ -117,7 +117,7 @@ pub fn preview(ui: &mut egui::Ui, local: &Local, skin: &crate::skin::Skin) {
     };
     let side = f32::from(actor.size);
     let (area, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 2. * side + 16.),
+        vec2(ui.available_width(), (side + 10.) * display.zoom() + 12.),
         egui::Sense::hover(),
     );
     if !ui.is_rect_visible(area) {
@@ -133,7 +133,7 @@ pub fn preview(ui: &mut egui::Ui, local: &Local, skin: &crate::skin::Skin) {
         doing: None,
         pos: area.left_center()
             + vec2(
-                6.,
+                ((area.width() - (side + 64.) * display.zoom()) / 2.).max(6.),
                 (f32::from(actor.anchor[1]) - 5. - side * 1.5) * display.zoom(),
             ),
     };

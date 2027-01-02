@@ -124,8 +124,10 @@ def exercise(desk, out, scale, width, before, baseline):
         return json.loads(overrides.read_text()) if overrides.exists() else {}
 
     def touch():
-        desk.js('var l=app.project.activeItem.layer(1);l.position.setValue([319,240]);'
-                'l.position.setValue([320,240]);1;')
+        # An enlarged sidebar may leave under 220 pixels for the viewer.
+        x = 56 if edge < 350 else 320
+        desk.js(f'var l=app.project.activeItem.layer(1);l.position.setValue([{x - 1},240]);'
+                f'l.position.setValue([{x},240]);1;')
         time.sleep(1.05)
 
     def shot(name):
@@ -191,6 +193,8 @@ def exercise(desk, out, scale, width, before, baseline):
         wait(lambda: saved().get(":show-name") is False, "hidden name")
         touch()
         shot("no-name")
+        from seal_dialogs import wheel
+        wheel(desk, slider, True)
         desk.tap(RESET)
         wait(lambda: not saved(), "reset")
         time.sleep(.5)
@@ -229,7 +233,7 @@ def main():
         package = fixture(root)
         failed = []
         baseline = None
-        cases = [("en", 100, 320), ("zh", 150, 320), ("zh", 100, 540), ("en", 150, 540)]
+        cases = [("en", 100, 320), ("zh", 150, 320), ("zh", 100, 540), ("en", 150, 472)]
         if args.before:
             cases.insert(0, ("before", 100, 320))
         for lang, scale, width in cases:
