@@ -84,6 +84,7 @@ mod trace;
 #[cfg(debug_assertions)]
 pub mod using;
 
+pub use aegp::artisan;
 pub use aegp::{
     Script, commands, described_commands, discover, discovered, has_idle_hooks, idle, over, script,
     set_idle_stamp, wants_idle_time, with_scripts,

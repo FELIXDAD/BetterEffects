@@ -1370,15 +1370,23 @@ pub struct FrameLayout {
 impl FrameLayout {
     /// The layout of `frame` with `others`.
     pub fn new(frame: &Frame, others: &[OtherFrame]) -> FrameLayout {
+        Self::regions(
+            frame.input_len(),
+            others.iter().map(|o| o.len(frame.depth)),
+            frame.output_len(),
+        )
+    }
+
+    pub(crate) fn regions(first: usize, rest: impl Iterator<Item = usize>, last: usize) -> Self {
         let mut at = 0;
         let mut region = |len: usize| {
             let start = at;
             at = (start + len + WORLD_SLACK).next_multiple_of(REGION_ALIGN);
             start..start + len
         };
-        let input = region(frame.input_len());
-        let others = others.iter().map(|o| region(o.len(frame.depth))).collect();
-        let output = region(frame.output_len());
+        let input = region(first);
+        let others = rest.map(&mut region).collect();
+        let output = region(last);
         let len = (output.end + WORLD_SLACK + 1).next_multiple_of(REGION_ALIGN);
         FrameLayout {
             input,
@@ -1707,6 +1715,8 @@ pub enum FileRead {
     Sound(u32, u32),
 }
 
+mod jobs;
+
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
@@ -1809,6 +1819,10 @@ pub enum Request {
     /// The general plug-in `plugin` starts and stays: [`Reply::Stays`], then the runner
     /// goes on by itself ([`crate::stay`]).
     Stay {
+        /// A synchronous job in a dedicated general plug-in process.
+        /// Without one the plug-in enters the ordinary resident loop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<String>,
         /// Its file.
         plugin: PathBuf,
         /// A menu command of this effect in the file, or a general plug-in.
@@ -3675,6 +3689,7 @@ impl Runner {
         mut script: impl FnMut(&PluginScript) -> ScriptOutcome,
     ) -> Result<Stays, RunnerError> {
         let mut request = Request::Stay {
+            job: None,
             plugin: plugin.to_owned(),
             effect,
             owner,
