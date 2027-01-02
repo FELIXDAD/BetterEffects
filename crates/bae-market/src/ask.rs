@@ -87,6 +87,7 @@ fn content_only(m: &PluginManifest) -> bool {
         schema_version: _,
         plugin: _,
         permissions: _,
+        settings: _,
         dependencies: _,
         market: _,
         x: _,

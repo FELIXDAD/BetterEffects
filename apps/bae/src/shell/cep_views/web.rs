@@ -340,6 +340,10 @@ impl Bridge {
         match request["op"].as_str() {
             Some("listen") => self.events.listen(access, &request),
             Some("appearance") => Ok(self.events.appearance()),
+            Some("settings") => Ok(page
+                .settings
+                .as_ref()
+                .map_or_else(|| serde_json::json!({}), |s| s.values())),
             Some("store") => storage::store(page, doc, app, &request),
             _ if access == ProjectAccess::None => Err("project read permission required".into()),
             Some("play" | "pause" | "seek") => transport(app, doc.stage(), &request),
@@ -570,8 +574,13 @@ impl super::super::Shell {
                 );
             }
             if drawn || p.events.initial_pending() && visible {
-                p.events
-                    .observe(&view.webview, self.document.stage(), &self.app, visible);
+                p.events.observe(
+                    &view.webview,
+                    self.document.stage(),
+                    &self.app,
+                    visible,
+                    p.page.settings.as_deref(),
+                );
             }
         }
         if redraw {

@@ -1,5 +1,7 @@
 // Align position coordinates in each layer's parent space. Keep the
 // other axes intact. Animated positions get a key at their own layer time.
+let settings;
+bae.settings.on(next => { settings = next; });
 const buttons = [...document.querySelectorAll("button")];
 const message = document.querySelector("output");
 bae.on("appearanceChanged", ({language, colors}) => {
@@ -28,11 +30,13 @@ buttons.forEach((button, axis) => button.onclick = async () => {
             const items = layers.slice(i, i + 512).map(path => ({path, attr, time}));
             values.push(...await bae.query("properties.get", {items}));
         }
+        const {offset, round} = settings ?? await bae.settings.get();
+        const target = values[0].value.value[axis] + offset;
         const steps = [];
         for (let i = 1; i < layers.length; ++i) {
             const path = layers[i];
             const {key_time, value} = values[i];
-            value.value[axis] = values[0].value.value[axis];
+            value.value[axis] = round ? Math.round(target) : target;
             steps.push({id: "attr.set_at", params: {path, attr, time: key_time, value}});
         }
         await bae.run(steps);

@@ -348,6 +348,8 @@ pub struct RunChanges<'a> {
 
 /// An exported function of an installed ES module.
 pub struct ModuleEntry<'a> {
+    /// Validated user settings for this execution, encoded as JSON.
+    pub settings: Option<String>,
     pub module: &'a CompiledModule,
     pub export: &'a str,
     pub args: &'a serde_json::Value,
