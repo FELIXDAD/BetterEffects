@@ -443,13 +443,23 @@ impl Workbench {
         if self.chooser_key(ctx) {
             return;
         }
-        let depth = self.suite.as_ref().unwrap().trail.len();
-        if depth == 0
-            || ctx.egui_is_using_pointer()
+        let nav = self.suite.as_ref().unwrap();
+        let depth = nav.trail.len();
+        if ctx.egui_is_using_pointer()
             || ctx
                 .data(|d| d.get_temp::<bool>(egui::Id::new("blend.transform")))
                 .unwrap_or_default()
         {
+            return;
+        }
+        let escape = |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, Key::Escape);
+        if let Some(id) = nav.animation.previous_workspace()
+            && ctx.input_mut(escape)
+        {
+            self.switch_workspace(&id.to_owned());
+            return;
+        }
+        if depth == 0 {
             return;
         }
         let up = if cfg!(target_os = "macos") {
@@ -459,8 +469,9 @@ impl Workbench {
         };
         if ctx.input_mut(|i| i.consume_key(up, Key::ArrowUp)) {
             self.back(stage, depth - 1);
-        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-            if self.suite.as_ref().unwrap().trail[depth - 1].clip.is_none()
+        } else if ctx.input_mut(escape) {
+            if !nav.animation.opening()
+                && nav.trail[depth-1].clip.is_none()
                 && let Some(c) = self.craft()
                 // Photo always restores its one active layer after deselection.
                 && c.selection().parts.len() > usize::from(self.craft_id() == "photo")
