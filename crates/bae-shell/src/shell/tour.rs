@@ -128,6 +128,15 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         }
         return;
     }
+    let transition = match word {
+        "keydown" => Some(true),
+        "keyup" => Some(false),
+        _ => None,
+    };
+    if transition.is_some() {
+        let Some(name) = it.next() else { return };
+        word = name;
+    }
     let key = if let Some(key) = Key::from_name(word) {
         key
     } else if let Ok(chord) = bae_ui::keymap::Chord::parse(word) {
@@ -140,12 +149,15 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     } else {
         return;
     };
-    if word.len() == 1 && word.as_bytes()[0].is_ascii_digit() {
+    if transition.is_none() && word.len() == 1 && word.as_bytes()[0].is_ascii_digit() {
         modifiers = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
         modifiers.mac_cmd = cfg!(target_os = "macos");
     }
     input.events.push(Event::ModifiersChanged(modifiers));
     for pressed in [true, false] {
+        if transition.is_some_and(|down| down != pressed) {
+            continue;
+        }
         input.events.push(Event::Key {
             key,
             physical_key: Some(key),
