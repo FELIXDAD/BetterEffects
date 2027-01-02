@@ -118,7 +118,7 @@ fn offset(text: &str, index: usize, field: &str) -> Option<usize> {
         .iter()
         .find(|(k, _)| k.get_ref() == section)?;
     let entry = match root.get_ref() {
-        DeValue::Array(items) => items.iter().nth(index)?,
+        DeValue::Array(items) => items.get(index)?,
         _ => root,
     };
     if let DeValue::Table(t) = entry.get_ref()
