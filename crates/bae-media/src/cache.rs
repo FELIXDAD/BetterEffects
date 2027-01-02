@@ -99,8 +99,37 @@ pub(crate) const RESTED: Duration = Duration::from_secs(10);
 const AHEAD_SHARE: u64 = 2;
 
 #[derive(Default)]
+struct Rejections {
+    count: u8,
+    /// Starting more requests must not keep moving the retry deadline.
+    retry: Option<(Instant, u64)>,
+}
+
+impl Rejections {
+    fn failed(&self, now: Instant) -> bool {
+        self.retry.is_some_and(|(until, epoch)| {
+            now < until && (epoch == crate::memory::epoch() || crate::memory::under_pressure())
+        })
+    }
+
+    fn reject(&mut self, now: Instant) -> u8 {
+        if self.retry.is_some() && !self.failed(now) {
+            *self = Self::default();
+        }
+        self.count = self.count.saturating_add(1);
+        if self.count == 5 {
+            self.retry = Some((now + Duration::from_secs(30), crate::memory::epoch()));
+        }
+        self.count
+    }
+}
+
+#[derive(Default)]
 struct Inner {
     entries: HashMap<FrameKey, Entry>,
+    /// Failed deliveries, not evictions. Separate playheads must not use up
+    /// one another's retries, and a long scrub must not retain every miss.
+    rejected: Vec<(FrameKey, Rejections)>,
     /// Access tick → key, oldest first.
     order: BTreeMap<u64, FrameKey>,
     /// Those of an EXR: its other channels are uploaded when an effect asks for them, and stay
@@ -429,6 +458,50 @@ impl FrameCache {
         inner.is_needed(key) || bytes <= inner.spare()
     }
 
+    /// Count a failed request only after the uninterruptible reader also
+    /// rejected it. Never hold the cache lock while decoding the fallback.
+    #[cold]
+    pub(crate) fn rejected(&self, key: FrameKey) -> u8 {
+        let rejected = &mut self.inner.lock().rejected;
+        if let Some((_, state)) = rejected.iter_mut().find(|(k, _)| *k == key) {
+            return state.reject(Instant::now());
+        }
+        if rejected.len() == 64 {
+            rejected.remove(0);
+        }
+        rejected.push((
+            key,
+            Rejections {
+                count: 1,
+                retry: None,
+            },
+        ));
+        1
+    }
+
+    pub(crate) fn failed(&self, key: FrameKey) -> bool {
+        self.inner
+            .lock()
+            .rejected
+            .iter()
+            .any(|(k, state)| *k == key && state.failed(Instant::now()))
+    }
+
+    /// The software decoder got a picture but the card had no room for
+    /// it. Leave its attempt available when memory returns.
+    pub(crate) fn retry_upload(&self, key: FrameKey) {
+        if let Some((_, state)) = self
+            .inner
+            .lock()
+            .rejected
+            .iter_mut()
+            .find(|(k, _)| *k == key)
+        {
+            state.count = 4;
+            state.retry = None;
+        }
+    }
+
     /// Inserts (or replaces) a frame, dropping others over budget: none that are
     /// needed ([`Self::needs`]), and first those that were shown and pass
     /// (`passes`: a frame of a movie or a sequence, not a still picture). It is not
@@ -436,6 +509,10 @@ impl FrameCache {
     pub fn insert(&self, key: FrameKey, frame: GpuFrame, passes: bool) {
         let mut inner = self.counted();
         inner.remove(&key);
+        // Even a frame too large for this cache ends the run of rejections.
+        if let Some(i) = inner.rejected.iter().position(|(k, _)| *k == key) {
+            inner.rejected.swap_remove(i);
+        }
         if key.index == 0 {
             let texture = [frame.width(), frame.height()];
             let size = frame.part.map_or(texture, |part| part.picture);
@@ -483,6 +560,7 @@ impl FrameCache {
             inner.remove(&key);
         }
         inner.inks.retain(|key, _| key.source != source);
+        inner.rejected.retain(|(k, _)| k.source != source);
     }
 
     /// Drops all frames.
@@ -530,6 +608,54 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.variant, c.variant);
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn memory_pressure_and_the_retry_deadline_release_a_failed_frame() {
+        let start = Instant::now();
+        let mut state = Rejections::default();
+        for n in 1..=5 {
+            assert_eq!(state.reject(start), n);
+            assert_eq!(state.failed(start), n == 5);
+        }
+        assert_eq!(state.reject(start + Duration::from_secs(29)), 6);
+        let later = start + Duration::from_secs(30);
+        assert!(!state.failed(later));
+        assert_eq!(state.reject(later), 1);
+        let cache = FrameCache::new(0);
+        let key = FrameKey::new(1, &FrameRequest::new(1));
+        for n in 1..=5 {
+            assert_eq!(cache.rejected(key), n);
+        }
+        assert!(cache.failed(key));
+        cache.retry_upload(key);
+        assert!(!cache.failed(key));
+        assert_eq!(cache.rejected(key), 5);
+        cache.remove_source(1);
+        assert!(!cache.failed(key));
+        assert_eq!(cache.rejected(key), 1);
+    }
+
+    #[test]
+    fn rejection_counts_follow_the_delivery_and_reset_on_success() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let cache = FrameCache::new(0);
+        let a = FrameKey::new(1, &FrameRequest::new(5));
+        let b = FrameKey::new(1, &FrameRequest::new(5).straight());
+        let c = FrameKey::new(1, &FrameRequest::new(6));
+        for n in 1..=4 {
+            assert_eq!(cache.rejected(a), n);
+            assert_eq!(cache.rejected(b), n);
+            assert_eq!(cache.rejected(c), n);
+        }
+        cache.insert(a, picture(&gpu), true);
+        assert_eq!(cache.rejected(a), 1);
+        assert_eq!(cache.rejected(b), 5);
+        assert_eq!(cache.rejected(c), 5);
+        cache.remove_source(1);
+        assert_eq!(cache.rejected(b), 1);
     }
 
     #[test]

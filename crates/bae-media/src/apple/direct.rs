@@ -249,6 +249,7 @@ impl DirectDecoder {
         path: &Path,
         video: &VideoInfo,
         settings: &NSDictionary<NSString, objc2::runtime::AnyObject>,
+        software: bool,
     ) -> Result<Self, String> {
         let codec = video.codec.as_str();
         if !(codec == "h264" || codec == "hevc" || codec.starts_with("prores")) {
@@ -325,6 +326,15 @@ impl DirectDecoder {
             decompressionOutputCallback: Some(on_frame),
             decompressionOutputRefCon: ptr::null_mut(),
         };
+        let spec = software.then(|| {
+            use objc2_core_foundation::CFBoolean;
+            use objc2_video_toolbox::kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder;
+            // SAFETY: this VideoToolbox key lives for the process lifetime.
+            CFDictionary::from_slices(
+                &[unsafe { kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder }],
+                &[CFBoolean::new(false)],
+            )
+        });
         let mut out: *mut VTDecompressionSession = ptr::null_mut();
         // SAFETY: valid video format description; the attributes dictionary is
         // an NSDictionary (toll-free bridged); VideoToolbox copies the callback
@@ -334,7 +344,7 @@ impl DirectDecoder {
             VTDecompressionSession::create(
                 None,
                 &format,
-                None,
+                spec.as_ref().map(|s| s.as_opaque()),
                 Some(attributes),
                 &callback,
                 NonNull::from(&mut out),
