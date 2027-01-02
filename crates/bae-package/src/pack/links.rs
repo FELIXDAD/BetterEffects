@@ -107,6 +107,41 @@ pub(super) fn members(
     let Some(n) = sequence::parse(&files[0].file_name()) else {
         return Ok(files);
     };
+    // A user-selected search folder may hold only the missing frames.
+    // Keep the existing frames, and never pick one of two namesakes.
+    if !locator.resolver.search_dirs.is_empty() {
+        let mut have = std::collections::BTreeMap::new();
+        for f in files.drain(..) {
+            if let Some(frame) = sequence::parse(&f.file_name()) {
+                have.insert(frame.number, f);
+            }
+        }
+        let mut extra = HashMap::new();
+        let low = *have.keys().next().unwrap_or(&n.number);
+        let high = *have.keys().next_back().unwrap_or(&n.number);
+        for dir in &locator.resolver.search_dirs {
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for e in entries.flatten() {
+                let Some(frame) = sequence::parse(&e.file_name().to_string_lossy()) else {
+                    continue;
+                };
+                if (low..=high).contains(&frame.number)
+                    && !have.contains_key(&frame.number)
+                    && frame.same_sequence(&n)
+                    && e.path().is_file()
+                {
+                    extra
+                        .entry(frame.number)
+                        .and_modify(|candidate| *candidate = None)
+                        .or_insert(Some(FileSource::Disk(e.path())));
+                }
+            }
+        }
+        have.extend(extra.into_iter().filter_map(|(i, f)| Some((i, f?))));
+        files.extend(have.into_values());
+    }
     let mut expected = n.number;
     let mut end = None;
     if file.trim_start.is_none()
