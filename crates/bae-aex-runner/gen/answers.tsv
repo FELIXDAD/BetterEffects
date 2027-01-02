@@ -9,9 +9,9 @@ AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	none	尚不支持这种
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	none	未接入这种登记，返回 515 并记录函数名
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
-AEGP Register Suite	AEGP_RegisterVersionHook	none	未接入这种登记，返回 515 并记录函数名
-AEGP Register Suite	AEGP_RegisterAboutStringHook	none	未接入这种登记，返回 515 并记录函数名
-AEGP Register Suite	AEGP_RegisterAboutHook	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
+AEGP Register Suite	AEGP_RegisterAboutHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
 AEGP Register Suite	AEGP_RegisterPresetLocalizationString	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterIdleHook	part	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑
 AEGP Command Suite	AEGP_InsertMenuCommand	part	效果和通用插件均按指定菜单和位置插入，效果首次选择命令再启动常驻进程
@@ -37,7 +37,7 @@ PF AE Adv App Suite	PF_SaveBackgroundState	part	按线程配对保存嵌套窗�
 PF AE Adv App Suite	PF_ForceForeground	part	请求系统激活 BAE。系统拒绝或没有可见宿主时保留兼容答复并记名
 PF AE Adv App Suite	PF_RestoreBackgroundState	part	只在本次请求激活的宿主仍在前台时交还焦点，用户已切换或窗口已关闭时不动
 PF AE Adv App Suite	PF_SaveProject	part	交互与空闲命令通过现有工程保存服务写当前工程，渲染期拒绝。未命名工程的行为待实测
-PF AE Adv Item Suite	PF_TouchActiveItem	part	交互时请求刷新当前编辑面板。没有编辑上下文时返回 515 并记录函数名
+PF AE Adv Item Suite	PF_TouchActiveItem	part	编辑时请求刷新面板。序列设置时有活动图层且宿主确认刷新才答成功，缺少上下文时返回 515
 PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	part	按存活的自绘上下文返回开关，空上下文取当前对话框，陌生句柄仍答启用。非交互时待核
 PF AE App Suite	PF_CreateNewAppProgressDialog	part	在状态栏显示最近创建的进度及取消按钮。单独运行辅助进程时仍能创建和释放句柄
 PF AE App Suite	PF_AppProgressDialogUpdate	part	状态栏显示百分比或不定长进度，用户取消后在更新时通知插件。无界面时不取消
@@ -49,7 +49,7 @@ PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定
 PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
 PF AE Channel Suite	PF_GetLayerChannelCount	part	纯色层返回 0 个通道。EXR、RLA、RPF 或拿不到来源时清零并返回 9985
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	纯色层按索引读取返回 9985，found 为 0。EXR、RLA、RPF 的附加通道尚未接入
-PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	纯色层按类型查询答未找到。无法读取附加通道时返回 9985，found 为 0
+PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	纯色层按类型查询答未找到，清空引用和描述。无法读取附加通道时返回 9985，found 为 0
 PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的

@@ -137,7 +137,10 @@ fn during() -> String {
 /// the diagnostic even when several versions share the implementation.
 #[track_caller]
 pub(crate) fn unavailable(name: &'static str) -> i32 {
-    refused_for(after_effects_sys::PF_Err_INVALID_CALLBACK as i32, name)
+    // The generated constant is unsigned on macOS and signed on Windows.
+    #[cfg_attr(windows, allow(clippy::unnecessary_cast))]
+    let code = after_effects_sys::PF_Err_INVALID_CALLBACK as i32;
+    refused_for(code, name)
 }
 
 /// Returns `code` for a call the runner refuses, and says so once for
