@@ -33,6 +33,7 @@ enum Kept {
     File {
         path: String,
         sequence: Option<bool>,
+        range: Option<(i32, i32)>,
     },
     Solid {
         name: String,
@@ -557,11 +558,21 @@ unsafe extern "C" fn new_file(
 ) -> E {
     // SAFETY: the plug-in's NUL-terminated text and options, or null.
     let (path, options) = unsafe { (idle::name(path.cast(), true), options.as_ref()) };
+    if !super::fim::accepts(options) {
+        return bad();
+    }
     let there = path.filter(|p| Path::new(p).is_file()).ok_or_else(bad);
     let made = there.map(|path| {
         give(Kept::File {
             path,
-            sequence: options.map(|o| o.force_alphabeticalB != 0),
+            sequence: options
+                .filter(|o| o.all_in_folderB != 0)
+                .map(|o| o.force_alphabeticalB != 0),
+            range: options
+                .filter(|o| {
+                    o.all_in_folderB != 0 && o.start_frameL >= 0 && o.end_frameL >= o.start_frameL
+                })
+                .map(|o| (o.start_frameL, o.end_frameL)),
         })
     });
     // SAFETY: the plug-in's out value.
@@ -667,12 +678,37 @@ unsafe extern "C" fn add(h: Handle, into: Item, out: *mut Item) -> E {
     let (Some(kept), Some(folder)) = (of(h), folder(into)) else {
         return bad();
     };
+    let source = match &kept {
+        Kept::File { path, .. } if into.is_null() && !out.is_null() => Some(path.as_str()),
+        _ => None,
+    };
+    if let Some(result) = super::fim::stage(source) {
+        let item = match result {
+            Ok(item) => item,
+            Err(error) => return error,
+        };
+        // SAFETY: stage only accepts a live file handle with a non-null output.
+        unsafe {
+            dispose(h);
+            *out = item;
+        }
+        return ok();
+    }
     let make = match &kept {
-        Kept::File { path, sequence } => format!(
+        Kept::File {
+            path,
+            sequence,
+            range,
+        } => format!(
             "var o = new ImportOptions(new File({})); {} var i = app.project.importFile(o);",
             idle::quoted(path),
             match sequence {
-                Some(by_name) => format!("o.sequence = true; o.forceAlphabetical = {by_name};"),
+                Some(by_name) => {
+                    let trim = range
+                        .map(|(a, b)| format!("o.rangeStart = {a}; o.rangeEnd = {b};"))
+                        .unwrap_or_default();
+                    format!("o.sequence = true; o.forceAlphabetical = {by_name};{trim}")
+                }
                 None => String::new(),
             }
         ),
@@ -740,7 +776,7 @@ unsafe extern "C" fn set_proxy(h: Handle, item: Item) -> E {
 /// AEGP_ReplaceItemMainFootage.
 unsafe extern "C" fn replace(h: Handle, item: Item) -> E {
     let body = match of(h) {
-        Some(Kept::File { path, sequence }) => {
+        Some(Kept::File { path, sequence, .. }) => {
             let file = format!("new File({})", idle::quoted(&path));
             match sequence {
                 Some(by_name) => format!("i.replaceWithSequence({file}, {by_name});"),

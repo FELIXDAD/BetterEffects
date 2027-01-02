@@ -202,12 +202,18 @@ impl VideoCodec {
 }
 
 /// A persistent writer choice. A suffix can be shared by multiple modules.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriterSettings {
     /// The full [`EncoderFormat::id`], independent of the order of discovery.
     pub id: String,
     /// Private, flattened options. Empty for the writer's defaults.
     pub options: Vec<u8>,
+    /// Composition poster time, in flicks.
+    #[serde(default)]
+    pub poster: bae_model::Time,
+    /// Composition time display mode.
+    #[serde(default)]
+    pub drop_frame: bool,
 }
 
 /// Audio output format negotiated by the native movie encoder.
@@ -517,6 +523,18 @@ impl EncodeSettings {
             }
             return Ok(());
         }
+        if self.codec == VideoCodec::Installed {
+            if let Some(a) = &self.audio
+                && (!PCM_SAMPLE_RATES.contains(&a.sample_rate)
+                    || !matches!(a.channels, 1 | 2)
+                    || !matches!(a.codec.as_str(), "pcm_s8" | "pcm_s16le" | "pcm_f32le"))
+            {
+                return bad(
+                    "Installed movies require mono or stereo 8/16-bit PCM or 32-bit float".into(),
+                );
+            }
+            return Ok(());
+        }
         if self.codec == VideoCodec::Animation {
             if !mov {
                 return bad("Animation movies are QuickTime (.mov) files".into());
@@ -665,6 +683,9 @@ pub trait Encoder: Send {
     /// Flushes and closes the output.
     fn finish(self: Box<Self>) -> Result<EncodeOutput, MediaError>;
 
+    /// A queued render can stop a writer waiting on an external process.
+    fn set_cancel(&mut self, _cancel: Arc<std::sync::atomic::AtomicBool>) {}
+
     /// Stops and removes what was written (cancelled render).
     fn abort(self: Box<Self>);
 }
@@ -701,6 +722,18 @@ pub trait MovieWriter: EncoderFormat {
     fn name(&self) -> &str;
     /// Suggested file extension without a dot.
     fn extension(&self) -> &str;
+    /// True when the installed module has a native options dialog.
+    fn has_options(&self) -> bool {
+        false
+    }
+    /// Edit an independent copy. None preserves the current bytes on cancel.
+    fn edit_options(&self, _settings: &EncodeSettings) -> Result<Option<Vec<u8>>, MediaError> {
+        Ok(None)
+    }
+    /// True if this writer can receive uncompressed audio blocks.
+    fn carries_audio(&self) -> bool {
+        false
+    }
     /// True when the module accepts 8-bit RGB with an alpha channel.
     fn carries_alpha(&self) -> bool {
         false

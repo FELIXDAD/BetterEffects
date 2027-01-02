@@ -36,6 +36,7 @@ pub(crate) fn encoder(
                 // What the encoder took.
                 bit_rate: written.bit_rate,
                 constant_bit_rate: inner.settings().constant_bit_rate,
+                audio: inner.settings().audio.clone(),
                 ..settings.clone()
             },
             written: written.path,
@@ -220,7 +221,19 @@ impl Encoder for MovieFile {
             inner,
         } = *self;
         let path = settings.path.clone();
-        let mut output = match inner.finish() {
+        let result = inner.finish().and_then(|output| {
+            if settings.codec == VideoCodec::Installed {
+                // A plugin can return success even when it didn't produce
+                // a movie. Don't replace a good destination with a stub.
+                let metadata = std::fs::symlink_metadata(&written)
+                    .map_err(|error| MediaError::write(&written, error))?;
+                if output.frames == 0 || !metadata.is_file() || metadata.len() == 0 {
+                    return Err(MediaError::write(&written, ErrorKind::InvalidData.into()));
+                }
+            }
+            Ok(output)
+        });
+        let mut output = match result {
             Ok(output) => output,
             // Hours of rendering may be in it: it stays where it is.
             Err(error @ MediaError::Unanswered { .. }) => return Err(error),
@@ -262,6 +275,10 @@ impl Encoder for MovieFile {
             }
         }
         Ok(output)
+    }
+
+    fn set_cancel(&mut self, cancel: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.inner.set_cancel(cancel);
     }
 
     fn abort(self: Box<Self>) {
@@ -375,6 +392,7 @@ mod tests {
         settings.writer = Some(Box::new(WriterSettings {
             id: "test/second".into(),
             options: vec![255, 0, 1],
+            ..Default::default()
         }));
         assert!(set.create(&settings).is_err());
         MediaEncoders::install_writers(vec![
@@ -543,6 +561,36 @@ mod tests {
                 }
                 assert_eq!(names(dir.path()), ["shot.mov"]);
             }
+        }
+    }
+
+    #[test]
+    fn installed_movie_writer_cannot_publish_empty_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shot.mov");
+        std::fs::write(&path, b"old movie").unwrap();
+        let settings = EncodeSettings::new(&path, VideoCodec::Installed, 1, 1, FrameRate::FPS_24);
+        for (frames, data) in [(0, b"header".as_slice()), (1, b""), (1, b"missing")] {
+            let movie = encoder(&settings, |s| {
+                assert_ne!(s.path, path);
+                if data != b"missing" {
+                    std::fs::write(&s.path, data).unwrap();
+                }
+                Ok(Box::new(Fake {
+                    settings: s.clone(),
+                    frames,
+                    full: false,
+                }))
+            })
+            .unwrap();
+            let result = movie.finish();
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                b"old movie",
+                "bad movie replaced destination"
+            );
+            assert!(matches!(result, Err(MediaError::Write { path: p, .. }) if p == path));
+            assert_eq!(names(dir.path()), ["shot.mov"]);
         }
     }
 

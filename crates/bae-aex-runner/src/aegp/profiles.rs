@@ -240,6 +240,25 @@ pub(super) unsafe extern "C" fn from_icc(
     }
 }
 
+/// Copy an input profile while its owner is still live. The source module
+/// can dispose of the handle immediately after calling IO In.
+pub(super) fn copy_rgb(profile: ae::AEGP_ConstColorProfileP) -> Option<Vec<u8>> {
+    let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    if !live.as_ref()?.contains(&(profile as usize)) {
+        return None;
+    }
+    // SAFETY: disposal requires this same lock, and only give inserts entries.
+    let p = unsafe { &*profile.cast::<Profile>() };
+    if !p.rgb {
+        return None;
+    }
+    match &p.made {
+        Made::Colors(colors) => Some(written(colors)),
+        Made::Icc(bytes) if bytes.len() <= 16 * 1024 * 1024 => Some(bytes.clone()),
+        _ => None,
+    }
+}
+
 /// AEGP_SetWorkingColorSpace: the space of that name, where BAE has it.
 pub(super) unsafe extern "C" fn set_working(
     _: ae::AEGP_PluginID,
