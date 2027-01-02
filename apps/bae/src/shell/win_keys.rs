@@ -49,27 +49,26 @@ fn plain(message: u32, wparam: usize, lparam: isize) -> Option<u32> {
     }
 }
 
-/// The letters and digits that are shortcuts with Alt alone, a bit each.
-static WITH_ALT: AtomicU64 = AtomicU64::new(0);
+/// Letters and digits bound with Alt, separately without and with Shift.
+static WITH_ALT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 fn bit(c: char) -> u64 {
     c.to_digit(36).map_or(0, |i| 1 << i)
 }
 
-fn with_alt(keymap: &Keymap) -> u64 {
-    let of = |chord: &bae_ui::keymap::Chord| {
-        let alone = chord.alt && !(chord.command || chord.mac_ctrl || chord.shift);
-        let mut name = chord.key.symbol_or_name().chars();
-        match (alone, name.next(), name.next()) {
-            (true, Some(c), None) => bit(c),
-            _ => 0,
+fn with_alt(keymap: &Keymap) -> [u64; 2] {
+    let mut keys = [0; 2];
+    for binding in &keymap.bindings {
+        let chord = &binding.chord;
+        if !chord.alt || chord.command || chord.mac_ctrl {
+            continue;
         }
-    };
-    keymap
-        .bindings
-        .iter()
-        .map(|b| of(&b.chord))
-        .fold(0, |a, b| a | b)
+        let mut name = chord.key.symbol_or_name().chars();
+        if let (Some(c), None) = (name.next(), name.next()) {
+            keys[usize::from(chord.shift)] |= bit(c);
+        }
+    }
+    keys
 }
 
 /// The shortcuts are those of `keymap` now. Alt+W is the Roto Brush (AE), and Windows opened the
@@ -77,7 +76,22 @@ fn with_alt(keymap: &Keymap) -> u64 {
 /// counts. The first stroke went into closing it.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn follow(keymap: &Keymap) {
-    WITH_ALT.store(with_alt(keymap), Ordering::Relaxed);
+    for (mask, keys) in WITH_ALT.iter().zip(with_alt(keymap)) {
+        mask.store(keys, Ordering::Relaxed);
+    }
+}
+
+fn shift_down() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
+        // SAFETY: this reads the key state for the message on this thread's queue.
+        unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// The plain message for the character of a shortcut with Alt: `DefWindowProc` looks for a menu
@@ -111,8 +125,12 @@ impl AltWheel {
             }
             _ => {}
         }
+        if message == WM_SYSCHAR {
+            // Alt+E can open Edit even when Alt+Shift+E sends layers to After Effects.
+            let mask = WITH_ALT[usize::from(shift_down())].load(Ordering::Relaxed);
+            return shortcut(message, key, lparam, mask);
+        }
         plain(message, key, lparam)
-            .or_else(|| shortcut(message, key, lparam, WITH_ALT.load(Ordering::Relaxed)))
     }
 }
 
@@ -300,7 +318,7 @@ mod tests {
             ("Alt+W", "roto"),
             ("Alt+4", "alpha"),
             ("Ctrl+Alt+F", "fit"),
-            ("Alt+Shift+E", "other"),
+            ("Alt+Shift+E", "motion.edit.copy_to_after_effects"),
             ("E", "effects"),
             ("Alt+F10", "view"),
         ];
@@ -310,7 +328,7 @@ mod tests {
                 .map(|(chord, action)| Binding::new(chord, action))
                 .to_vec(),
         );
-        let keys = with_alt(&keymap);
+        let [keys, shifted] = with_alt(&keymap);
         let press = |c: char, lparam| shortcut(WM_SYSCHAR, c as usize, lparam, keys);
         for c in ['w', 'W', '4'] {
             assert_eq!(press(c, ALT_HELD), Some(WM_CHAR), "{c}");
@@ -320,6 +338,10 @@ mod tests {
         }
         assert_eq!(press('w', 0), None);
         assert_eq!(shortcut(WM_CHAR, 'w' as usize, ALT_HELD, keys), None);
+        let shift = |c: char| shortcut(WM_SYSCHAR, c as usize, ALT_HELD, shifted);
+        assert_eq!(shift('E'), Some(WM_CHAR));
+        assert_eq!(shift('e'), Some(WM_CHAR));
+        assert_eq!(shift('W'), None);
     }
 
     #[test]
