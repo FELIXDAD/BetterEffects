@@ -3356,7 +3356,7 @@ impl AexEffect {
             let Some((mut runner, mut memory)) = self.plugin.ahead_runner() else {
                 break;
             };
-            let layout = FrameLayout::new(&frame, &[]);
+            let layout = FrameLayout::new(&frame, &[]).for_transport(self.ofx_gpu());
             let (frames, frame_memory) = match available_slot(ctx, |allow_switch| {
                 Ok(runner.can_write_output(allow_switch).then_some(()))
             })
@@ -3824,7 +3824,7 @@ impl AexEffect {
             }
         }
         let mut meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
-        let layout = FrameLayout::new(&frame, &meta);
+        let layout = FrameLayout::new(&frame, &meta).for_transport(self.ofx_gpu());
         if let Some(why) = too_large(layout.len, free_for_runners()) {
             return Err(why);
         }

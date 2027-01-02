@@ -12,7 +12,9 @@ use std::time::UNIX_EPOCH;
 /// What a plug-in file's effects set up, as of the file's stamp.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CachedFile {
+    /// File size and modification time when these effects were read.
     pub stamp: (u64, u64),
+    /// Descriptions or individual failures in the plug-in’s declared order.
     pub effects: Vec<Result<EffectInfo, String>>,
 }
 
@@ -78,9 +80,12 @@ pub const DESCRIPTION_FORMAT: u32 = 2;
 #[derive(Serialize, Deserialize)]
 pub struct Cache {
     #[serde(skip)]
+    /// Whether a scan has changed any record since the last write.
     pub changed: bool,
     #[serde(default)]
+    /// Description schema version.
     pub format: u32,
+    /// File stamp of the helper that produced this cache.
     pub runner: (u64, u64),
     /// What each file's effects set up. A crash is not kept here: it is
     /// tried again ([`Cache::crashes`]).
@@ -110,14 +115,19 @@ pub struct Cache {
 /// A general plug-in's file.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct GeneralFile {
+    /// File identity when the suites were first enumerated.
     pub stamp: (u64, u64),
     /// The names of suites in it, once it was read ([`crate::general::General::names`]).
     pub names: Option<Vec<String>>,
 }
 
+/// Diagnostic marker for a macOS quarantine.
 pub const BLOCKED: &str = "macOS is blocking it";
+/// Diagnostic marker for an interrupted probe.
 pub const CRASHED: &str = "it crashed BAE's plug-in runner when its effects were read";
+/// Diagnostic marker for a file at its crash limit.
 pub const GAVE_UP: &str = "it crashed BAE's plug-in runner each of the last";
+/// Diagnostic marker for a probe timeout.
 pub const SILENT: &str = "it did not answer when its effects were read";
 
 /// Why a plug-in macOS keeps from running is not loaded, and what to do.
@@ -167,6 +177,7 @@ pub fn stamp(path: &Path) -> (u64, u64) {
 }
 
 impl Cache {
+    /// Load compatible records for this helper build.
     pub fn open(path: &Path, runner_exe: &Path) -> Self {
         let runner = stamp(runner_exe);
         match std::fs::read(path)
@@ -202,6 +213,7 @@ impl Cache {
             }
         }
     }
+    /// Replace an old cache atomically when a scan changed it.
     pub fn write(&mut self, path: &Path) {
         if !self.changed {
             return;
@@ -354,31 +366,45 @@ pub fn read_cached(
     (described, not_loaded)
 }
 
+/// An isolated probe, told whether the project needs the file now.
 pub type DescribeFn<'a> = dyn Fn(&Path, bool) -> Result<Effects, RunnerError> + 'a;
 
 /// The index process reads the cache but never loads foreign code. The editor
 /// still owns the per-file runner and its timeout, window and crash handling.
 pub type Effects = Vec<Result<EffectInfo, String>>;
+/// One step in a supervised index pass.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Query {
+    /// Cache path and whether the user requested a rescan.
     Open(PathBuf, bool),
+    /// Enabled file and any macOS quarantine value.
     Get(PathBuf, Option<String>),
     /// Forward the existing Described reply unchanged. Only the index
     /// decodes the probe, validates it and builds the file record.
     Results(String),
+    /// The editor could not start a helper for this file.
     Failed(String),
+    /// The helper did not return a valid result.
     Crash(String),
+    /// CUDA failed and the driver was disabled for the next attempt.
     CudaCrash,
+    /// Commit the records and finish the pass.
     Close,
 }
+/// One response from the trusted index.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Answer {
+    /// Candidates in cache and search priority order.
     Paths(Vec<PathBuf>),
+    /// A cache miss requires the editor to supervise one isolated probe.
     Inspect,
+    /// Ready-to-register effects and an optional diagnostic.
     File(Effects, Option<String>),
+    /// The pass has finished.
     Closed,
 }
 impl Cache {
+    /// Allow other requests to look up files while a probe is outstanding.
     pub fn shared(self) -> Mutex<Self> {
         Mutex::new(self)
     }
@@ -388,14 +414,20 @@ impl Cache {
 /// identical to that of the corresponding variants of Request and Reply.
 #[derive(Deserialize)]
 pub enum IndexRequest {
+    /// The same variant as in the full editor request.
     Catalog(Query),
 }
+/// Only these replies are valid when describing a file.
 #[derive(Deserialize)]
 pub enum ProbeReply {
+    /// The original list in plug-in order.
     Described(Effects),
+    /// A refusal or loading error for this bundle.
     Failed(String),
 }
+/// Wire-compatible subset of the full editor reply.
 #[derive(Serialize)]
 pub enum IndexReply {
+    /// The response to one index request.
     Catalog(Answer),
 }

@@ -4,6 +4,7 @@
 /// `[x' w, y' w, w]`.
 pub type Matrix = [[f64; 3]; 3];
 
+/// Expand a six-component affine transform to a homogeneous matrix.
 pub fn affine([a, b, c, d, e, f]: [f64; 6]) -> Matrix {
     [[a, b, 0.0], [c, d, 0.0], [e, f, 1.0]]
 }
@@ -13,6 +14,7 @@ pub fn then(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum::<f64>()))
 }
 
+/// Map viewport positions back to the source, using identity for singular transforms.
 pub fn inverse(m: &Matrix) -> Matrix {
     // The cofactors: rows and columns go round.
     let part = |i: usize, j: usize| {
@@ -26,6 +28,7 @@ pub fn inverse(m: &Matrix) -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| part(j, i) / det))
 }
 
+/// Transform a point before division by its homogeneous coordinate.
 pub fn times([x, y]: [f64; 2], m: &Matrix) -> [f64; 3] {
     [0, 1, 2].map(|i| x * m[0][i] + y * m[1][i] + m[2][i])
 }

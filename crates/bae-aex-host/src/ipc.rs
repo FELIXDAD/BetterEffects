@@ -1372,6 +1372,16 @@ pub struct FrameLayout {
 }
 
 impl FrameLayout {
+    /// Direct device bindings round the output up to whole pages. Keep
+    /// alpha and cancellation outside those pages without changing the
+    /// byte layout of any ordinary AE frame.
+    pub fn for_transport(mut self, native_rgba: bool) -> Self {
+        if native_rgba && self.output.end.next_multiple_of(REGION_ALIGN) == self.len {
+            self.len += REGION_ALIGN;
+        }
+        self
+    }
+
     /// The layout of `frame` with `others`.
     pub fn new(frame: &Frame, others: &[OtherFrame]) -> FrameLayout {
         let mut at = 0;
@@ -2442,6 +2452,7 @@ impl Runner {
     pub fn start_catalog(program: &Path) -> Result<Runner, RunnerError> {
         Self::started(program, None, false, true)
     }
+    /// Query the trusted index without loading any plug-in into its process.
     pub fn catalog(
         &mut self,
         query: crate::catalog::Query,
@@ -3666,7 +3677,7 @@ impl Runner {
         context: &FrameContext,
     ) -> Result<&[u8], RunnerError> {
         let meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
-        let layout = FrameLayout::new(&frame, &meta);
+        let layout = FrameLayout::new(&frame, &meta).for_transport(context.native_rgba);
         self.frame_memory(layout.len)?;
         let map = &mut self.shm.as_mut().unwrap().map;
         map[layout.input.clone()].copy_from_slice(input);
@@ -4071,6 +4082,17 @@ mod tests {
         let layout = FrameLayout::new(&exact, &[]);
         assert!(layout.len > layout.output.end + WORLD_SLACK);
         assert_eq!(layout.len % REGION_ALIGN, 0);
+        // A short final plane used to share its last page with the signal,
+        // so rounding a GPU binding to whole pages ran past the pixel slice.
+        for rows in [1, 47, 48, 49, 64, 65] {
+            exact.output = Rect::sized(64, rows);
+            let ordinary = FrameLayout::new(&exact, &[]);
+            assert_eq!(ordinary.clone().for_transport(false), ordinary);
+            let device = ordinary.clone().for_transport(true);
+            assert_eq!(device.output, ordinary.output);
+            assert!(device.len >= device.output.end.next_multiple_of(REGION_ALIGN) + 2);
+            assert_eq!(device.len % REGION_ALIGN, 0);
+        }
     }
 
     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,

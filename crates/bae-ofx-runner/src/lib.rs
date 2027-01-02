@@ -98,7 +98,7 @@ fn bounds(module: &mut Module, q: &Sample) -> Result<Reply, String> {
 
 fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, String> {
     let f = q.frame;
-    let layout = FrameLayout::new(&f, &q.others);
+    let layout = FrameLayout::new(&f, &q.others).for_transport(q.context.native_rgba);
     if map.len() < layout.len {
         return Err("Short frame mapping".into());
     }
