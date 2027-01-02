@@ -1,0 +1,72 @@
+name: Exercise the pen tools at both motion path endpoints
+on:
+  push:
+    branches: [tmp/pen-motion-019-1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Replay new gestures before the changes
+        run: |
+          set -euo pipefail
+          git show HEAD:crates/bae-ui-motion/src/viewer/motion_path.rs > "$RUNNER_TEMP/pen-fixed.rs"
+          git restore --source HEAD~1 --worktree -- crates/bae-ui-motion/src/viewer/motion_path.rs crates/bae-ui-motion/src/viewer/mod.rs crates/bae-anim/src/curve.rs
+          python - <<'PY'
+          import os, pathlib
+          dest=pathlib.Path("crates/bae-ui-motion/src/viewer/motion_path.rs")
+          fixed=(pathlib.Path(os.environ["RUNNER_TEMP"])/"pen-fixed.rs").read_text()
+          tests="#[cfg(test)]\nmod tests {"
+          dest.write_text(dest.read_text().split(tests)[0]+tests+fixed.split(tests)[1])
+          PY
+          function red() {
+            local log="$1"
+            shift
+            if cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log"; then exit 1;fi
+            grep -q '^test result: FAILED' "$log.log"
+          }
+          red old-pen -p bae-ui-motion --lib -- pen_edits_visible_pin_effect_and_three_d pen_split_keeps_the_sample pen_pulls_both_path_ends pen_click_toggles_selected pen_adds_a_point_and_pulls add_and_delete_vertex_apply --test-threads=1
+      - name: Check corrected gestures and neighboring operations
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-ui-motion/src/viewer/motion_path.rs crates/bae-ui-motion/src/viewer/mod.rs crates/bae-anim/src/curve.rs
+          git diff --exit-code HEAD
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-pen -p bae-ui-motion --lib -- viewer::motion_path::tests:: viewer::tests::pen:: --test-threads=1 --skip fifty_position_paths_with_two_hundred_keys --skip a_path_of_1000_keyframes_costs
+          check_test spatial -p bae-anim --lib -- spatial_straight_linear_is_constant_speed roving_keys_before_a_hold_wait
+          exit "$failed"
+      - name: Lint the motion paths and spatial sampling
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion -p bae-anim --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: pen-motion-checks
+          path: '*.log'
+          retention-days: 5
