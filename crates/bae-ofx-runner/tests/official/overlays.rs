@@ -146,7 +146,7 @@ fn check_handles(name: &str) {
                 .drawing
                 .iter()
                 .any(|d| matches!(d, DrawCmd::Image{rgba8,..}
-          if rgba8.chunks_exact(4).any(|p|p[3]!=0) && rgba8.chunks_exact(4).any(|p|p[3]==0)))
+          if rgba8.as_chunks::<4>().0.iter().any(|p|p[3]!=0) && rgba8.as_chunks::<4>().0.iter().any(|p|p[3]==0)))
         );
     }
     assert!(send(Click, [222, 112]).ui.unwrap().drag);
@@ -156,6 +156,10 @@ fn check_handles(name: &str) {
         "{:?}",
         moved.values
     );
+    assert!(send(Draw, [262, 132]).ui.unwrap().drag);
     assert!(!send(Drag { last: true }, [262, 132]).ui.unwrap().drag);
+    assert!(send(Hover, [288, 180]).values.is_empty());
+    assert!(send(Click, [222, 112]).ui.unwrap().drag);
+    assert!(send(Hover, [330, 200]).values.is_empty());
     assert!(!send(Key(35), [262, 132]).ui.unwrap().drag);
 }

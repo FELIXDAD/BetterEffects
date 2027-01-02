@@ -82,6 +82,7 @@ static OfxDrawSuiteV1 drawing = {
 struct OfxInteract : Props {
     OfxPluginEntryPoint *entry = nullptr;
     bool created = false, redraw = false, legacy = false;
+    bool captured = false;
     unsigned modifiers = 0;
     int curve = 0, selected = -1;
     int action(const char *action, Props *in = nullptr) {

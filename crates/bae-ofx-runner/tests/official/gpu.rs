@@ -41,15 +41,20 @@ fn verify_device(file: &str) {
     let comp = Default::default();
     runner.bounds(1, at, &[], f, &comp, &ctx).unwrap();
     let mut input = vec![0; f.input_len()];
-    for (i, p) in input.chunks_exact_mut(4).enumerate() {
+    for (i, p) in input.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         p.copy_from_slice(&(i as f32 * 0.125).to_ne_bytes());
     }
     let result = runner
         .render(1, at, &[], f, &input, &[], &comp, &ctx)
         .unwrap();
     assert_eq!(result.len(), input.len());
-    for (v, want) in result[..16].chunks_exact(4).zip([0.75f32, 0.5, 0.25, 1.]) {
-        assert_eq!(v, want.to_ne_bytes());
+    for (v, want) in result[..16]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip([0.75f32, 0.5, 0.25, 1.])
+    {
+        assert_eq!(*v, want.to_ne_bytes());
     }
     assert!(result[16..] == input[16..]);
 }
@@ -77,8 +82,13 @@ fn failed_gpu_frame_retries_on_cpu_after_the_queue_finishes() {
     let row = f.depth.row_bytes(f.width);
     let mut pixels = vec![0u8; f.input_len()];
     for (j, bytes) in pixels.chunks_exact_mut(row).enumerate() {
-        for p in bytes[..f.width as usize * 16].chunks_exact_mut(16) {
-            for (dst, v) in p.chunks_exact_mut(4).zip([j as f32, 0.25, 0.5, 0.75]) {
+        for p in bytes[..f.width as usize * 16].as_chunks_mut::<16>().0 {
+            for (dst, v) in p
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip([j as f32, 0.25, 0.5, 0.75])
+            {
                 dst.copy_from_slice(&v.to_ne_bytes());
             }
         }
@@ -88,7 +98,9 @@ fn failed_gpu_frame_retries_on_cpu_after_the_queue_finishes() {
         .unwrap();
     let y = (f.height as usize - 1) * row;
     for (p, v) in pixels[y..y + 16]
-        .chunks_exact_mut(4)
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
         .zip([0.625f32, 0.375, 0.125, 0.5])
     {
         p.copy_from_slice(&v.to_ne_bytes());

@@ -182,6 +182,15 @@ static int dispatch(OfxInteract &i, Fx &fx, const Event &e, unsigned &flags) {
         if ((i.modifiers ^ modifiers) & (1u << j))
             key(mods[j], "", (modifiers & (1u << j)) != 0);
     i.modifiers = modifiers;
+    // Hover is only sent when no button is held. An editor losing capture
+    // (e.g. to another window) must not leave the plug-in dragging forever.
+    if (i.captured && (e.kind == 1 || e.kind == 7 || e.kind == 2)) {
+        in.set(kOfxInteractPropPenPressure, 0.);
+        i.action(kOfxInteractActionPenUp, &in);
+        i.captured = false;
+        if (e.kind == 2)
+            in.set(kOfxInteractPropPenPressure, 1.);
+    }
     if (e.kind != 0 && e.kind != 8) {
         int status;
         if (e.kind == 5) {
@@ -220,6 +229,14 @@ extern "C" int ofx_interact(Module *m, uint64_t id, const Event *e, unsigned *fl
     auto status = dispatch(interact, fx, *e, *flags);
     if (status != kOfxStatOK)
         return status;
+    // A redraw or key event between motion and release must preserve
+    // capture, otherwise the editor coalesces away the final pen-up.
+    if (e->kind == 2)
+        interact.captured = (*flags & 1) != 0;
+    else if (e->kind == 4 || e->kind == 7 || e->kind == 1)
+        interact.captured = false;
+    if (interact.captured)
+        *flags |= 8;
     Props in;
     in.set(kOfxPropTime, fx.sample.time);
     in.set(kOfxPropChangeReason, kOfxChangePluginEdited);

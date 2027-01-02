@@ -69,7 +69,7 @@ impl Sink {
         let [r, b] = points[1];
         match mode {
             0 => {
-                for pair in points.chunks_exact(2) {
+                for pair in points.as_chunks::<2>().0 {
                     path.push(PathEl::Move(project(pair[0])));
                     path.push(PathEl::Line(project(pair[1])));
                 }
@@ -156,7 +156,7 @@ unsafe extern "C" fn ofx_overlay(sink: *mut Sink, rgba: *const u8, w: i32, h: i3
     // synchronous callback. Only the cropped result survives the call.
     let (sink, pixels) = unsafe { (&mut *sink, std::slice::from_raw_parts(rgba, w * h * 4)) };
     let (mut l, mut b, mut r, mut t) = (w, h, 0, 0);
-    for (at, p) in pixels.chunks_exact(4).enumerate() {
+    for (at, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
         if p[3] != 0 {
             l = l.min(at % w);
             r = r.max(at % w + 1);
@@ -171,7 +171,7 @@ unsafe extern "C" fn ofx_overlay(sink: *mut Sink, rgba: *const u8, w: i32, h: i3
     for y in (b..t).rev() {
         rgba8.extend_from_slice(&pixels[(y * w + l) * 4..(y * w + r) * 4]);
     }
-    for p in rgba8.chunks_exact_mut(4) {
+    for p in rgba8.as_chunks_mut::<4>().0 {
         let a = u16::from(p[3]);
         for v in &mut p[..3] {
             *v = ((u16::from(*v) * a + 127) / 255) as u8;
@@ -271,7 +271,7 @@ impl Module {
             drawing: sink.drawing,
             on: flags & 1 != 0,
             handled: flags & 1 != 0,
-            drag: flags & 1 != 0 && e.kind.is_press() && e.kind != (Drag { last: true }),
+            drag: flags & 8 != 0,
             same: flags & 2 != 0,
             never: flags & 4 != 0,
             ..Default::default()
