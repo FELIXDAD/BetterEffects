@@ -518,6 +518,98 @@ fn warm_scene() -> Result<(Stage, bae_model::PrimPath), bae_render::RenderError>
 mod tests {
     use super::*;
 
+    /// Exercise the verifier on three different frames. A corrupted copy
+    /// that agrees at the endpoints must fail at the middle frame.
+    #[test]
+    #[ignore = "requires a headless GPU device"]
+    fn verify_moved_package_and_detect_middle_frame_difference() {
+        use bae_model::Value;
+        use bae_package::pack::FrameCheck;
+        use bae_package::{PackSource, pack};
+        let temp = tempfile::tempdir().unwrap();
+        let image = temp.path().join("蓝.png");
+        bae_render::png_out::write_rgba8(
+            &image,
+            &bae_gpu::transfer::ImageData {
+                width: 8,
+                height: 8,
+                format: bae_gpu::wgpu::TextureFormat::Rgba8Unorm,
+                bytes_per_row: 32,
+                data: [0, 0, 255, 255].repeat(64),
+            },
+        )
+        .unwrap();
+        let rate = FrameRate::new(24, 1);
+        let make = |middle: f64| {
+            let mut scene = bae_render::fixture::SceneBuilder::new();
+            let comp = scene
+                .comp("film", 32, 16, rate, rate.frame_to_time(3))
+                .unwrap();
+            let asset = scene
+                .footage_asset("plate", &image, None, Some([8, 8]))
+                .unwrap();
+            let layer = scene
+                .layer(&comp, "plate", "footage", Some(&asset))
+                .unwrap();
+            scene
+                .set(
+                    &layer,
+                    "transform:anchor_point",
+                    Value::Vec3([4.0, 4.0, 0.0]),
+                )
+                .unwrap();
+            for (index, x) in [5.0, middle, 27.0].into_iter().enumerate() {
+                scene
+                    .key(
+                        &layer,
+                        "transform:position",
+                        rate.frame_to_time(index as i64),
+                        Value::Vec3([x, 8.0, 0.0]),
+                    )
+                    .unwrap();
+            }
+            (scene.into_stage(), comp)
+        };
+        let (stage, comp) = make(16.0);
+        let (changed, _) = make(7.0);
+        let archive = temp.path().join("check.baez");
+        let source = PackSource::stage(&stage, None);
+        pack(&source, &archive, &Default::default(), Default::default()).unwrap();
+        let project = bae_model::Project::open_isolated(&archive, None).unwrap();
+        let packed = PackSource::project(&project);
+        let check = PackageFrames {
+            sources: Arc::default(),
+            effects: Arc::default(),
+        };
+        check
+            .check(&source, &packed, std::slice::from_ref(&comp))
+            .unwrap();
+        let error = check
+            .check(
+                &PackSource::stage(&changed, None),
+                &packed,
+                std::slice::from_ref(&comp),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("[1]"), "{error}");
+        let frames = GpuFrames::headless(&bae_app::AppBuilder::new().build(), &project);
+        std::fs::rename(image, temp.path().join("offline")).unwrap();
+        for (frame, x) in [5, 16, 27].into_iter().enumerate() {
+            let req = FrameRequest {
+                comp: comp.clone(),
+                frame: frame as i64,
+                time: rate.frame_to_time(frame as i64),
+                width: 32,
+                height: 16,
+                frame_count: 3,
+            };
+            assert_eq!(
+                frames.render(&project.stage, &req).unwrap().pixel(x, 8),
+                [0, 0, 255, 255]
+            );
+        }
+    }
+
     /// Without a window nobody makes a new device after a loss: the next frame does.
     /// (Not on Windows, where a second device beside the other tests' can crash.)
     #[cfg(not(windows))]
