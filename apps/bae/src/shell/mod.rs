@@ -143,6 +143,7 @@ use crate::ui::{
 use bae_ui::Invocation;
 use bae_ui::action::ids;
 use bae_ui::dialog::{Alert, AlertButton, AlertKind};
+use bae_ui::panel::reopen::Startup as PanelStartup;
 
 fn save_notice_text(automatic: bool, when: &str, notes: &[String]) -> String {
     if notes.iter().any(|note| note.starts_with(tr("Saved."))) {
@@ -905,6 +906,15 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
             }
         });
     }
+    let file = dirs
+        .as_ref()
+        .map(|dirs| dirs.state_file("slow-panels.json"))
+        .unwrap_or_default();
+    app.insert_resource(PanelStartup::new(
+        file,
+        crate::session::ended_badly().is_some(),
+        &workspace.open_panels(),
+    ));
     let mut shell = Shell {
         loading_skins: None,
         skin_notice,
@@ -4222,6 +4232,9 @@ impl Shell {
             }
         };
         let closed = self.cep.sync(
+            self.app
+                .resource::<PanelStartup>()
+                .expect("desktop startup"),
             &view.window,
             &windows,
             view.egui_ctx.zoom_factor(),
@@ -5815,6 +5828,9 @@ impl Shell {
         }
 
         if presented {
+            if let Some(startup) = self.app.resource::<PanelStartup>() {
+                startup.presented();
+            }
             if self.last_present.is_none()
                 && let Some(card) = crate::graphics_card::started()
             {

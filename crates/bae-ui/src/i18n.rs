@@ -237,6 +237,10 @@ const ZH: &[(&str, &str)] = &[
     ("Reveal Project", "显示项目"),
     ("Switch Workspace", "切换工作区"),
     ("Open Panel", "打开面板"),
+    (
+        "This panel opened slowly last time. Click here to open it.",
+        "这个面板上次打开很慢，点这里打开",
+    ),
     ("BAE Help", "BAE 帮助"),
     ("History", "历史记录"),
     ("Not implemented yet.", "尚未实现。"),

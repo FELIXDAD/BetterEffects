@@ -156,6 +156,7 @@ pub(super) fn create(
     wake: Arc<dyn Fn() + Send + Sync>,
     cache: &Path,
 ) -> wry::Result<(WebView, Bridge)> {
+    let _environment = super::super::MAIN_STEP.enter("web panel environment", &page.key);
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let host = format!("p{id}.localhost");
@@ -209,15 +210,15 @@ pub(super) fn create(
         responder.respond(super::response(None))
     };
     cep_cut::before_the_first();
-    let mut context = wry::WebContext::new(Some(cache.join("panels")));
-    let builder = wry::WebViewBuilder::new_with_web_context(&mut context);
     #[cfg(windows)]
-    let builder = {
-        use wry::WebViewBuilderExtWindows as _;
-        builder.with_browser_accelerator_keys(false)
-    };
+    let _com = super::super::win_save::Com::init();
+    #[cfg(windows)]
+    let builder = super::windows_builder(&cache.join("panels"), false)?;
     #[cfg(not(windows))]
-    let builder = builder.with_url(format!("bae-panel://{entry}"));
+    let mut context = wry::WebContext::new(Some(cache.join("panels")));
+    #[cfg(not(windows))]
+    let builder = wry::WebViewBuilder::new_with_web_context(&mut context);
+    let _controller = super::super::MAIN_STEP.enter("web panel controller", &page.key);
     let web = builder
         .with_incognito(true)
         .with_devtools(false)
@@ -232,6 +233,9 @@ pub(super) fn create(
         .with_initialization_script_for_main_only(include_str!("bridge.js"), false)
         .with_asynchronous_custom_protocol("bae-panel".into(), move |_, req, res| serve(req, res))
         .build_as_child(window)?;
+    let _navigation = super::super::MAIN_STEP.enter("web panel navigation", &page.key);
+    #[cfg(not(windows))]
+    web.load_url(&format!("{prefix}{entry}"))?;
     #[cfg(windows)]
     let keys = {
         filter(&web, local, page.clone())?;
