@@ -4530,10 +4530,10 @@ impl Shell {
             }
         }
 
+        let took = frame_start.elapsed();
+        bae_render::view_timing::finish_frame(took, waited, presented);
         if presented {
             self.last_present = Some(Instant::now());
-            let took = frame_start.elapsed();
-            bae_render::view_timing::presented(took, waited);
             self.drawing = took.saturating_sub(waited);
             if let Some((_, busy)) = self.to_show {
                 self.document.took_to_show(

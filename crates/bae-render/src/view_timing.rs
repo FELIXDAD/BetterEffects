@@ -1,5 +1,5 @@
-//! Optional viewport CPU tracing. A record is the work completed since the
-//! previous presented frame. Render-worker spans may overlap the UI thread.
+//! Optional viewport CPU tracing. One record per redraw, including redraws
+//! without an available surface. Render-worker spans may overlap the UI thread.
 //! Nested spans (mesh inside execute, evaluate inside UI) are not additive.
 use std::io::Write;
 use std::sync::{
@@ -31,7 +31,7 @@ pub enum Phase {
 }
 use Phase::*;
 const N: usize = Draws as usize + 1;
-const HEADER: &str = "elapsed_us,frame_us,acquire_us,ui_us,eval_us,bounds_us,pick_us,render_us,execute_us,mesh_us,finish_us,submit_us,wait_us,window_us,present_us,scene_us,ipc_us,convert_us,shown,draws";
+const HEADER: &str = "elapsed_us,frame_us,acquire_us,ui_us,eval_us,bounds_us,pick_us,render_us,execute_us,mesh_us,finish_us,submit_us,wait_us,window_us,present_us,scene_us,ipc_us,convert_us,shown,draws,presented";
 
 struct Trace {
     start: Instant,
@@ -79,7 +79,7 @@ pub fn count(phase: Phase, amount: usize) {
     }
 }
 
-pub fn presented(frame: Duration, acquire: Duration) {
+pub fn finish_frame(frame: Duration, acquire: Duration, presented: bool) {
     let Some(t) = TRACE.as_ref() else { return };
     let mut row = format!(
         "{},{},{}",
@@ -101,6 +101,6 @@ pub fn presented(frame: Duration, acquire: Duration) {
         );
     }
     if let Ok(mut file) = t.file.lock() {
-        let _ = writeln!(file, "{row}");
+        let _ = writeln!(file, "{row},{}", u8::from(presented));
     }
 }
