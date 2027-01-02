@@ -132,7 +132,7 @@ impl Builder<'_, '_> {
                 // matte and effect paths. Never re-enter external_groups here.
                 let mut ops = Vec::new();
                 if layer.adjustment {
-                    ops = self.adjustment(comp, index, region, scale, depth, ops, false)?;
+                    ops = self.adjustment(comp, index, region, scale, depth, ops, false, None)?;
                 } else if layer.matrix_3d.is_none() || layer.layer_styles.is_some() {
                     self.plan_flat(comp, index, region, scale, depth, &mut ops)?;
                 } else {

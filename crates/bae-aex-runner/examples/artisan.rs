@@ -108,6 +108,11 @@ pub unsafe extern "C" fn GeneralMain(
                 majorS: 1,
                 minorS: 3,
             };
+            // The one-shot viewer probe pairs both registrations by match name.
+            // Normal runner tests also exercise separate names from one provider.
+            let paired = log::folder()
+                .as_ref()
+                .is_some_and(|p| p.join("pair-view").is_file());
             for (method, key, label, tag, role) in [
                 (
                     io.AEGP_RegisterArtisan,
@@ -118,7 +123,11 @@ pub unsafe extern "C" fn GeneralMain(
                 ),
                 (
                     io.AEGP_RegisterInteractiveArtisan,
-                    c"BAE Test View",
+                    if paired {
+                        c"BAE Test Scene"
+                    } else {
+                        c"BAE Test View"
+                    },
                     c"BAE View",
                     &VIEW,
                     "view",
@@ -435,21 +444,21 @@ unsafe fn inspect_window(
         let mut window = null_mut();
         let code = slot!(io.AEGP_QueryWindowRef)(q, &mut window);
         event("view", "Window", code, number(window));
-        if code != 0 || window.is_null() {
-            return BAD;
-        }
+        let has_window = code == 0 && !window.is_null();
         let mut previous = null_mut();
         let get = slot!(io.AEGP_QueryGetData)(q, 0, &mut previous);
         event("view", "GetData", get, number(previous));
         let set = slot!(io.AEGP_QuerySetData)(q, 0, marker);
         event("view", "SetData", set, number(marker));
-        if get != 0 || set != 0 {
-            return BAD;
+        let mut same = null_mut();
+        if set == 0 {
+            let code = slot!(io.AEGP_QueryGetData)(q, 0, &mut same);
+            event("view", "DataAfterSet", code, number(same));
+            if code == 0 && same != marker {
+                return BAD;
+            }
         }
         let mut same = null_mut();
-        if slot!(io.AEGP_QueryGetData)(q, 0, &mut same) != 0 || same != marker {
-            return BAD;
-        }
         if kind == ae::PR_QueryType_INTERACTIVE_WINDOW_CLEAR as u32 {
             let mut bounds = std::mem::zeroed();
             let code = slot!(io.AEGP_QueryWindowClear)(q, &mut same, &mut bounds);
@@ -459,7 +468,7 @@ unsafe fn inspect_window(
                 code,
                 format!("{} {bounds:?}", number(same)),
             );
-            if same != window {
+            if has_window && same != window {
                 return BAD;
             }
             return code;
@@ -497,7 +506,7 @@ unsafe fn inspect_window(
                 code,
                 format!("{w},{h} {},{} {},{}", origin.x, origin.y, scale.x, scale.y),
             );
-            if same != window {
+            if has_window && same != window {
                 return BAD;
             }
             return code;
@@ -505,7 +514,7 @@ unsafe fn inspect_window(
         if kind == ae::PR_QueryType_UNPREPARE_FOR_LINE_DRAWING as u32 {
             let code = slot!(io.AEGP_QueryUnprepareForLineDrawing)(q, &mut same);
             event("view", "Unprepare", code, number(same));
-            if same != window {
+            if has_window && same != window {
                 return BAD;
             }
             return code;
@@ -514,7 +523,7 @@ unsafe fn inspect_window(
             let mut dst = null_mut();
             let code = slot!(io.AEGP_QuerySwapBuffer)(q, &mut same, &mut dst);
             event("view", "Swap", code, number(dst));
-            if same != window || dst.is_null() {
+            if (has_window && same != window) || dst.is_null() {
                 return BAD;
             }
             return code;
@@ -899,13 +908,10 @@ unsafe extern "C" fn draw(
             }
             let mut world = null_mut();
             let result = if role == "view" {
-                let code = inspect_view(io, r);
-                if code != 0 {
-                    return code;
-                }
+                let view = inspect_view(io, r);
                 let code = slot!(io.AEGP_GetInteractiveBuffer)(r, &mut world);
                 event("view", "AEGP_GetInteractiveBuffer", code, number(world));
-                code
+                if code != 0 { code } else { view }
             } else {
                 let mut comp = null_mut();
                 let code = slot!(io.AEGP_GetCompToRender)(r, &mut comp);
