@@ -1,0 +1,73 @@
+name: Check sdk-s4-compute
+on:
+  push:
+    branches: ['tmp/sdk-s4-compute']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Build only the worker and test effects
+        run: |
+          set -euo pipefail
+          bash tools/ci/aex_linux.sh
+          sed -i 's/match self.backend {/match \&self.backend {/' crates/bae-aex-runner/src/gpu.rs
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example declares_directx --example talks --example arbitrary_answers 2>&1 |tee results/build.log
+      - name: Run OpenCL through an installed CPU ICD
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends pocl-opencl-icd ocl-icd-libopencl1
+          export BAE_AEX_SOFTWARE_OPENCL=1
+          cargo test --locked -p bae-aex-runner --lib --test declares_directx --no-fail-fast -- --ignored opencl_buffers_preserve_all_slots opencl_effect_accepts_a_device 2>&1 |tee results/icd.log
+          grep -F 'opencl_buffers_preserve_all_slots_and_reject_oversized_reads ... ok' results/icd.log
+          grep -F 'opencl_effect_accepts_a_device_and_chooses_each_frame ... ok' results/icd.log
+      - name: Sample other effects at target time and copy key columns
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --test suites --test key_column --no-fail-fast -- a_plugin_calls_the_other_effects_on_its_layer the_effect_controls_its_text 2>&1 |tee results/peers.log
+          grep -F 'a_plugin_calls_the_other_effects_on_its_layer ... ok' results/peers.log
+          grep -F 'the_effect_controls_its_text_and_bad_rows_never_produce_a_partial_paste ... ok' results/peers.log
+      - name: Check idle callbacks at active and throttled rates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-ui-motion --lib -- idle_time_ends_and_keys_wait_their_turn drawing_it_all_again_is_nothing_the_plug_in_did 2>&1 |tee results/idle.log
+          grep -F '2 passed; 0 failed' results/idle.log
+      - name: Lint both ends
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-ui-motion --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
