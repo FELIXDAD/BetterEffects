@@ -85,6 +85,15 @@ pub fn adobe_setting(of: &str, table: &str, value: &str) -> Option<String> {
     user_text(&format!(r"Software\Adobe\{of}\{table}"), value)
 }
 
+/// winit reports Cocoa scrolling deltas without the corresponding inversion flag.
+#[cfg(target_os = "macos")]
+pub fn natural_scrolling() -> bool {
+    use objc2_foundation::{NSUserDefaults, ns_string};
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = ns_string!("com.apple.swipescrolldirection");
+    defaults.objectForKey(key).is_none() || defaults.boolForKey(key)
+}
+
 #[cfg(target_os = "macos")]
 pub fn adobe_setting(of: &str, table: &str, value: &str) -> Option<String> {
     use objc2::AnyThread as _;

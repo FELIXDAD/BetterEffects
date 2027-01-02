@@ -8,6 +8,13 @@ use bae_anim::{
 use bae_render::camera::{Camera, OrthoView, Projection};
 use egui::{Context, Event, Id, MouseWheelUnit, PointerButton, Pos2, Rect, Vec2};
 
+fn natural_scroll() -> bool {
+    #[cfg(target_os = "macos")]
+    return bae_platform::registry::natural_scrolling();
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
 #[derive(Clone, Copy)]
 struct Rig {
     pivot: DVec3,
@@ -311,8 +318,10 @@ pub(crate) fn navigate(
         current.zoom
     };
     let mut rig = nav.world.unwrap_or_else(|| {
+        // The AE-style arrangement also starts with an independent rig.
+        // Match its composition framing until the first navigation input.
+        nav.active = false;
         if blender && let Some(units) = units {
-            nav.active = false;
             return Rig::factory(units, zoom);
         }
         Rig::from_camera(current, (size * 0.5).extend(0.), zoom)
@@ -408,7 +417,13 @@ pub(crate) fn navigate(
                                 let old = rig;
                                 let y =
                                     i.pointer.hover_pos().unwrap_or(area.center()).y - area.top();
-                                rig.gesture(motion, *delta, view, y, density);
+                                // Orbit follows the fingers, pan follows system scrolling.
+                                let delta = if motion == Motion::Orbit && !natural_scroll() {
+                                    -*delta
+                                } else {
+                                    *delta
+                                };
+                                rig.gesture(motion, delta, view, y, density);
                                 if motion == Motion::Orbit {
                                     rig.keep_anchor(old, anchor);
                                 }
@@ -532,6 +547,7 @@ pub(super) fn inspect(
     Some(serde_json::json!({
         "distance":rig.distance, "pivot":rig.pivot.to_array(), "active":nav.active,
         "zoom":camera.zoom, "scale":view.scale, "density":ctx.pixels_per_point(),
+        "natural":natural_scroll(),
         "viewMenu":centre("blend.viewMenu"), "orbitToggle":centre("blend.orbitToggle"),
         "sceneCamera":view3d::active_camera(comp,size).world.to_cols_array(),
         "around":around, "ball":ball.map(|p| [p.x,p.y]), "axes":axes

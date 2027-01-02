@@ -135,7 +135,7 @@ fn place_factory(ctx: &Context, cx: &mut PanelContext<'_>, comp: &Option<PrimPat
             let target = if kind == "camera"
                 && ctx.data(|d| d.get_temp::<bool>(Id::new(PICK)).unwrap_or_default())
             {
-                // The startup camera aims slightly above the cube's origin.
+                // The startup camera aims slightly off the cube's origin.
                 let forward = [-0.6515582, 0.6141704, -0.4452714];
                 factory_point(
                     w,

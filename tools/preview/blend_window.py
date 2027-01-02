@@ -73,7 +73,8 @@ def navigation(base):
         assert axis["ortho"] and near(axis["camera"][8:11], direction), (key, axis)
     assert not keys("F31")["ortho"]
     aligned = keys("F27", "F25")
-    assert near(keys("F26")["camera"], base["camera"])
+    camera = keys("F26")
+    assert camera["nav"]["active"] and near(camera["camera"], base["nav"]["sceneCamera"])
     assert near(keys("F26")["camera"], aligned["camera"])
     print("PASS keypad views, opposite, projection, frame and camera", flush=True)
     return aligned
@@ -161,10 +162,12 @@ def calibration(base):
     assert isclose(depth(eye) / depth(wheel), 1.2, rel_tol=1e-5), wheel
     # Drag up 20 points at two different offsets from the header.
     for offset in (183.5, 343.5):
-        y = front["body"][1] + 26 + offset
+        y = front["body"][1] + offset
         prior = view()
         dolly = gesture("ctrl-middle-", (x, y), (x, y - 20))
-        assert isclose(depth(dolly) / depth(prior), 1 - 40 / (offset + 10), rel_tol=1e-5), dolly
+        density = front["nav"]["density"]
+        length = offset - 1 / density + 5 * density
+        assert isclose(depth(dolly) / depth(prior), 1 - 40 / length, rel_tol=1e-5), dolly
     print("PASS measured turntable, keypad pitch/yaw, dolly and wheel ratio", flush=True)
 
 
