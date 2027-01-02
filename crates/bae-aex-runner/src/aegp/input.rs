@@ -281,6 +281,7 @@ pub(super) fn suite(version: i32) -> Option<*const c_void> {
         f!("AEGP_GetInSpecDuration", get_duration, *mut ae::A_Time),
         f!("AEGP_SetInSpecDuration", duration, *const ae::A_Time),
         f!("AEGP_GetInSpecDimensions", get_dimensions, *mut i32, *mut i32),
+        f!("AEGP_SetInSpecDimensions", dimensions, i32, i32),
         f!("AEGP_GetInSpecSoundRate", get_rate, *mut f64),
         f!("AEGP_SetInSpecSoundRate", set_rate, f64),
         f!("AEGP_GetInSpecSoundEncoding", get_encoding, *mut i16),
