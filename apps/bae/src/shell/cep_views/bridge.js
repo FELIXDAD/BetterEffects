@@ -137,7 +137,8 @@
     });
     const focus = active => fetch(location.protocol + "//" + location.host + "/__focus",
         {method: "POST", body: String(active)});
+    // A range control has no text to undo. Leave Cmd/Ctrl+Z with the project.
     addEventListener("focusin", ({target}) =>
-        focus(target.isContentEditable || target.matches("input,textarea,select")));
+        focus(target.isContentEditable || (target.type !== "range" && target.matches("input,textarea,select"))));
     addEventListener("focusout", () => focus(false));
 })();
