@@ -82,14 +82,16 @@ pub(super) fn register(
         let (effects, detail) = read_file(&cache, &describe, &path, &[], now, false, again);
         let mut failures = Vec::new();
         for (index, item) in effects.into_iter().enumerate() {
-            let info = match item {
+            let mut info = match item {
                 Ok(info) => info,
                 Err(why) => {
                     failures.push(why);
                     continue;
                 }
             };
-            let Some(mut def) = info.native else { continue };
+            let Some(mut def) = info.native.take() else {
+                continue;
+            };
             let name = &def.match_name;
             if !name.starts_with("ofx/") || name != &info.match_name || names.contains(name) {
                 continue;
@@ -102,22 +104,23 @@ pub(super) fn register(
             if !group.is_empty() {
                 def.category = format!("{}/{}", bae_ofx_host::CATEGORY, group);
             }
-            let plugin = Arc::new(Plugin::new(
-                path.clone(),
-                index as u32,
-                def.name.clone(),
-                runner.clone(),
-                notices.clone(),
-                name.clone(),
-                learned.clone(),
-            ));
-            let mut effect = AexEffect::new((*def).clone(), plugin, info.params, info.caps);
-            effect.registries = Some(registries.clone());
             let name = name.clone();
-            let ready = Prepared {
-                id: registry_id(&name).into_owned(),
-                effect: Arc::new(effect),
-                def: Arc::from(def),
+            let ready = match prepare_defined(
+                registries,
+                notices,
+                &runner,
+                (&path, index as u32),
+                *def,
+                &info,
+                &learned,
+                &OFF.lock(),
+            ) {
+                Ok(Some(ready)) => ready,
+                Ok(None) => continue,
+                Err(why) => {
+                    failures.push(why);
+                    continue;
+                }
             };
             match publish(registries, &name, ready) {
                 Ok(()) => {

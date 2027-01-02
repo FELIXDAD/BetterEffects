@@ -206,3 +206,97 @@ fn installed_gain_survives_save_as_and_renders_in_the_graph() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires OpenCL.ofx and DrawSuite.ofx bundles plus the OpenCL ICD"]
+fn opencl_external_frame_and_registered_draw_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let known = Known::with_startup(Arc::new(crate::startup::Startup::new(
+        dir.path().join("startup.json"),
+    )));
+    let registries = AppEffectRegistries {
+        definitions: Arc::default(),
+        effects: Arc::default(),
+    };
+    let mut done = Registered::default();
+    let cache = CacheFile::new(dir.path().join("ae.json"));
+    let names = register(
+        &registries,
+        &Notices::default(),
+        &cache,
+        &known,
+        &mut done,
+        false,
+    );
+    assert_eq!(names.len(), 2, "{:?}", done.problems);
+    let gpu_name = names.iter().find(|s| s.contains("tests.opencl")).unwrap();
+    let id = registry_id(gpu_name);
+    let def = registries.definitions.get(&id).unwrap();
+    assert!(def.gpu);
+    let registered = registries.effects.get(&id).unwrap();
+    let mut commands = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut commands);
+    bae_motion::effect::register_effect_commands(&mut commands, registries.definitions.clone());
+    let author = AuthorId::new("user:test").unwrap();
+    let mut stage = Stage::new();
+    let comp = commands
+        .execute(
+            &mut stage,
+            &author,
+            "comp.create",
+            json!({"width":640,"height":360}),
+        )
+        .unwrap()
+        .output;
+    commands.execute(&mut stage,&author,"layer.create",json!({"kind":"solid","size":[640,360],"color":[0.18,0.27,0.46,1.],"comp":comp["path"]})).unwrap();
+    if let Some(dir) = std::env::var_os("OFX_PROOFS") {
+        Project::from_stage(stage)
+            .save_as(PathBuf::from(dir).join("ofx.bae"))
+            .unwrap();
+    }
+    let instance = RenderEffect {
+        path: PrimPath::new("/test").unwrap(),
+        effect: gpu_name.clone(),
+        enabled: true,
+        params: vec![],
+    };
+    let gpu =
+        bae_gpu::testing::shared_context().expect("requires a Vulkan device or software adapter");
+    let samples = (0..35)
+        .map(|k| [k as f32 / 64., 0.25, 0.125, 0.5])
+        .collect::<Vec<_>>();
+    let image = testing::upload(&gpu, IRect::new(0, 0, 7, 5), 1., &samples).unwrap();
+    let out = testing::render_effect(
+        &gpu,
+        &*registered,
+        &EffectParams::new(&instance),
+        &image,
+        image.rect,
+    )
+    .unwrap();
+    let result = testing::read_pixels(&gpu, &out).unwrap();
+    assert_eq!(result.len(), samples.len());
+    for (i, pixel) in result.iter().enumerate() {
+        // The first texel written by the OpenCL command is the bottom-left one.
+        let expected = if i == 28 {
+            [0.75, 0.5, 0.25, 1.]
+        } else {
+            samples[i]
+        };
+        for (&v, want) in pixel.iter().zip(expected) {
+            assert!((v - want).abs() < 0.003, "{i}: {pixel:?}");
+        }
+    }
+    assert_eq!(
+        register(
+            &registries,
+            &Notices::default(),
+            &cache,
+            &known,
+            &mut done,
+            false
+        ),
+        names
+    );
+    assert_eq!(done.effects, 2);
+}

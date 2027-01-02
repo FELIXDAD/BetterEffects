@@ -1482,9 +1482,34 @@ fn prepare(
     learned: &Arc<crate::learned::Learned>,
     off: &Off,
 ) -> Result<Option<Prepared>, String> {
-    let name = installed.descriptor.match_name.as_str();
     let mut def = registered_definition(&installed.descriptor, info)?;
     def.category = category(&def.category).to_owned();
+    prepare_defined(
+        registries,
+        notices,
+        runner_exe,
+        (&installed.path, installed.effect),
+        def,
+        info,
+        learned,
+        off,
+    )
+}
+
+// Both plug-in APIs use this non-generic path from an editor-ready definition
+// through the render node to the two live registries.
+#[allow(clippy::too_many_arguments)]
+fn prepare_defined(
+    registries: &AppEffectRegistries,
+    notices: &Notices,
+    runner_exe: &Path,
+    (path, index): (&Path, u32),
+    def: bae_model::EffectDef,
+    info: &EffectInfo,
+    learned: &Arc<crate::learned::Learned>,
+    off: &Off,
+) -> Result<Option<Prepared>, String> {
+    let name = def.match_name.as_str();
     let id = registry_id(name).into_owned();
     let own = PLUGIN_FIRST
         .contains(&name)
@@ -1494,13 +1519,13 @@ fn prepare(
         && registries
             .definitions
             .get(&id)
-            .is_some_and(|d| !is_plugins(&d))
+            .is_some_and(|d| !is_plugins(&d) && !d.match_name.starts_with("ofx/"))
     {
         return Ok(None);
     }
     let plugin = Arc::new(Plugin::new(
-        installed.path.clone(),
-        installed.effect,
+        path.to_owned(),
+        index,
         def.name.clone(),
         runner_exe.to_owned(),
         notices.clone(),
