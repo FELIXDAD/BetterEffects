@@ -646,6 +646,7 @@ impl Part {
                         f(Part::ModelPoses);
                     }
                 }
+                NodeKind::External(_) => {}
                 NodeKind::ShadowMap(m) => {
                     f(Part::ShadowMap);
                     if !m.lighting.models.is_empty() {

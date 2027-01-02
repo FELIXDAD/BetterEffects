@@ -86,6 +86,10 @@ libc.workspace = true
 
 # Plug-ins for the tests.
 [[example]]
+name = "artisan"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "asks_for_more"
 crate-type = ["cdylib"]
 

@@ -19,6 +19,8 @@ static DEATHS: Mutex<Vec<(ae::AEGP_PluginID, usize, usize)>> = Mutex::new(Vec::n
 
 /// The plug-ins' hooks for AE's end: this process ends.
 pub fn over() {
+    // Renderer callbacks can still use the general plug-in's private data.
+    super::artisan::clear();
     let hooks = std::mem::take(&mut *DEATHS.lock().unwrap_or_else(PoisonError::into_inner));
     let _doing = crate::crash::doing("a hook for the end");
     for (id, hook, refcon) in hooks {
@@ -51,7 +53,7 @@ unsafe extern "C" fn death_hook(
 
 /// A general plug-in may require these registrations before it offers its suite.
 /// A copy loaded for another effect cannot own a second About text or renderer.
-fn duplicate(name: &'static str) -> ae::A_Err {
+pub(super) fn duplicate(name: &'static str) -> ae::A_Err {
     crate::gaps::once(crate::gaps::Key::Text(name.to_owned()), || {
         format!("skipping duplicate {name} in a suite provider")
     });
@@ -77,26 +79,7 @@ unsafe extern "C" fn about_hook<const SLOT: usize>(
     }
 }
 
-/// A 3D renderer.
-unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
-    _: ae::A_Version,
-    _: ae::A_Version,
-    id: ae::AEGP_PluginID,
-    _: *mut c_void,
-    _: *const c_char,
-    _: *const c_char,
-    entries: *mut ae::PR_ArtisanEntryPoints,
-) -> ae::A_Err {
-    if entries.is_null() {
-        return bad();
-    }
-    match (INTERACTIVE, general::is_guest(id)) {
-        (true, true) => duplicate("AEGP_RegisterInteractiveArtisan"),
-        (false, true) => duplicate("AEGP_RegisterArtisan"),
-        (true, false) => unavailable("AEGP_RegisterInteractiveArtisan"),
-        (false, false) => unavailable("AEGP_RegisterArtisan"),
-    }
-}
+use super::artisan::register as artisan;
 
 /// Only version 6 is known to take this module and callback layout.
 unsafe extern "C" fn file_kind(

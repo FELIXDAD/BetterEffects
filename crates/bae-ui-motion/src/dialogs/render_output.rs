@@ -908,6 +908,47 @@ fn post_action(index: usize, target: impl FnOnce() -> PrimPath) -> PostRender {
     }
 }
 
+pub(super) type OptionsReply = std::sync::Arc<std::sync::OnceLock<Result<Option<Vec<u8>>, String>>>;
+
+struct ReplyGuard {
+    answer: OptionsReply,
+    wake: egui::Context,
+}
+
+impl Drop for ReplyGuard {
+    fn drop(&mut self) {
+        self.answer
+            .get_or_init(|| Err(tr("The plug-in stopped before returning its options.").into()));
+        self.wake.request_repaint();
+    }
+}
+
+/// Keep the parent dialog responsive while the plug-in owns a window.
+pub(super) fn plugin_options(
+    ctx: &egui::Context,
+    edit: impl FnOnce() -> Result<Option<Vec<u8>>, String> + Send + 'static,
+) -> std::io::Result<OptionsReply> {
+    launch_options(ctx, Box::new(edit))
+}
+
+type Edit = Box<dyn FnOnce() -> Result<Option<Vec<u8>>, String> + Send>;
+
+#[inline(never)]
+fn launch_options(ctx: &egui::Context, edit: Edit) -> std::io::Result<OptionsReply> {
+    let reply = OptionsReply::default();
+    let guard = ReplyGuard {
+        answer: reply.clone(),
+        wake: ctx.clone(),
+    };
+    std::thread::Builder::new()
+        .name("plug-in options".into())
+        .spawn(move || {
+            let _ = guard.answer.set(edit());
+            drop(guard);
+        })?;
+    Ok(reply)
+}
+
 /// The open Output Module Settings dialog.
 #[derive(Clone, Debug)]
 pub struct OutputModule {

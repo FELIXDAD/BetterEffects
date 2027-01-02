@@ -398,6 +398,8 @@ impl Picture {
         self.reading_samples = self.samples.is_waiting();
         pace.last = Some(Instant::now());
         self.live.submit(LiveJob {
+            // The panel has no composition viewer or interactive viewport.
+            external_view: None,
             scene,
             resolution: self.spec.resolution(comp.width, comp.height),
             comp,

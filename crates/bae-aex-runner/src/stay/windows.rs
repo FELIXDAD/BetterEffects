@@ -227,6 +227,44 @@ unsafe extern "system" fn of_panel(
 }
 
 impl Window {
+    pub(crate) fn surface() -> Option<Self> {
+        // SAFETY: a hidden borderless window on the runner thread, with
+        // a system class and no pointer or handle borrowed from the host.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                wide("STATIC").as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        (!window.is_null()).then_some(Window(window as usize))
+    }
+
+    pub(crate) fn resize(self, [w, h]: [u32; 2]) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow;
+        // SAFETY: surface() created this window on the same thread.
+        unsafe {
+            MoveWindow(self.0 as HWND, 0, 0, w as i32, h as i32, 0);
+        }
+    }
+
+    pub(crate) fn retire(self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        // SAFETY: this is the last use of the session's own window.
+        unsafe {
+            DestroyWindow(self.0 as HWND);
+        }
+    }
+
     pub(crate) fn new(title: &str) -> Option<Window> {
         static CLASS: std::sync::Once = std::sync::Once::new();
         let (class, title) = (wide("BAEPluginPanel"), wide(title));

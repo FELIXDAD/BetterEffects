@@ -25,7 +25,7 @@ use crate::host::{Call, OtherEffect, When, call, running, unsupported};
 /// Suites AE always has whose functions the runner does not give yet:
 /// plug-ins get them, and every function says which one was called (its
 /// slot in the suite) and fails, so a log shows what to implement next.
-const STUBBED_SUITES: [&[u8]; 37] = [
+const STUBBED_SUITES: [&[u8]; 38] = [
     b"AEGP Stream Suite\0",
     b"AEGP Keyframe Suite\0",
     b"AEGP Dynamic Stream Suite\0",
@@ -63,6 +63,7 @@ const STUBBED_SUITES: [&[u8]; 37] = [
     b"AEGP Render Asyc Manager Suite\0",
     b"AEGP IO In Suite\0",
     ae::kAEGPRenderQueueMonitorSuite,
+    ae::kAEGPCanvasSuite,
 ];
 
 /// Function slots of a stubbed suite (more than any of them has).
@@ -501,6 +502,7 @@ static STUB_TABLES: [[Stub; STUB_SLOTS]; STUBBED_SUITES.len() + SPARE_TABLES] = 
     stub_table!(42; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(43; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
     stub_table!(44; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
+    stub_table!(45; 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63),
 ];
 
 /// The plug-in's out value `out`, emptied: a function that refuses gives no handle, nor
@@ -1055,6 +1057,7 @@ fn by_name(
 
 mod adv_app;
 mod application;
+pub mod artisan;
 mod camera;
 mod collections;
 mod comp;
@@ -1154,6 +1157,15 @@ fn own(name: &[u8], version: i32) -> Option<*const c_void> {
     let v = |n: u32| version == n as i32;
     let found: *const c_void = match name {
         n if n == ae::kAEGPPFInterfaceSuite => padded_suite!(name, *PF_INTERFACE_SUITE),
+        n if n == ae::kAEGPQueryXformSuite && matches!(version, 1 | 4) => {
+            artisan::canvas::query::suite(version)?
+        }
+        n if n == ae::kAEGPCanvasSuite && matches!(version, 9 | 10 | 11 | 13 | 14) => {
+            artisan::canvas::suite(version)?
+        }
+        n if n == ae::kAEGPArtisanUtilSuite && matches!(version, 1 | 2) => {
+            padded_suite!(name, artisan::UTIL)
+        }
         n if n == ae::kAEGPLayerSuite => layers::suite(version)?,
         n if n == ae::kAEGPCollectionSuite => collections::suite(version)?,
         n if n == ae::kAEGPColorSettingsSuite => color_settings_suite(version)?,
