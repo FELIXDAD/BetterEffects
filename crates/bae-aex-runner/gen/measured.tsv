@@ -240,6 +240,9 @@ suite	PF AE Adv Item Suite	PF_EffectIsActiveOrEnabled	aex-compat 3.16: two open 
 suite	PF AE App Suite	PF_AppGetBgColor	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_AppGetColor	aex-runner drawbot.rs: AE's answers
 suite	PF AE App Suite	PF_GetColorAtGlobalPoint	tests/examiner/ae-26.2.1.tsv:961-964, four sample sizes, status and alpha only
+suite	PF AE Channel Suite	PF_GetLayerChannelCount	aex-compat 3.16: solid layer, no channels
+suite	PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	aex-compat 3.16: solid layer, index 0
+suite	PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	aex-compat 3.16: solid layer, unknown type BAE?
 suite	PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma	aex-runner aegp.rs, param_utils.rs: AE's answers
 suite	PF Color Suite	*	aex-runner color.rs: AE's answers
 suite	PF Color16 Suite	*	aex-runner color.rs: AE's answers
