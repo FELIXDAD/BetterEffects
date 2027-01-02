@@ -256,6 +256,9 @@ impl Effect for Optics {
         let v = Params::new(&self.def, p);
         match self.mode {
             _ if self.dependency(p).is_some() => None,
+            // Smart Blur filters alpha too. The output stays within the layer,
+            // but a soft edge can spread beyond the last nonzero input texel.
+            Mode::Smart => Some(ink.inflate(self.radius(v).ceil() as i32)),
             Mode::Lens | Mode::Channel if !self.repeats(v) => Some(ink.inflate(self.margin(v))),
             // Away from the centre, which it keeps in the layer, as far as there is anything.
             Mode::Fast if !p.layer_bounds.is_empty() => {
