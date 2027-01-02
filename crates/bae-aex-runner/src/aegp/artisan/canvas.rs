@@ -182,8 +182,35 @@ unsafe extern "C" fn progress<const LAYER: bool>(r: Render, done: i32, total: i3
     })
 }
 
+pub(in crate::aegp) fn in_callback() -> bool {
+    !ACTIVE.get().r.is_null() || !ACTIVE.get().q.is_null()
+}
+
+pub(in crate::aegp) fn camera(r: Render, at: Option<Time>) -> Option<Handle> {
+    if r.is_null() || r != ACTIVE.get().r {
+        return None;
+    }
+    CURRENT.with(|state| {
+        let state = state.try_borrow().ok()?;
+        let c = state.as_ref()?;
+        let scale = c.scene.comp.frame_rate[0];
+        if at.is_some_and(|t| {
+            t.scale == 0
+                || i64::from(t.value) * i64::from(scale)
+                    != i64::from(c.scene.time) * i64::from(t.scale)
+        }) {
+            return None;
+        }
+        c.scene
+            .layers
+            .iter()
+            .position(|l| l.active && l.info.kind == bae_aex_host::ipc::LayerKind::Camera)
+            .map_or(Some(std::ptr::null_mut()), |index| c.handle(index))
+    })
+}
+
 pub(in crate::aegp) fn comp_info(id: u32) -> Option<bae_aex_host::ipc::CompInfo> {
-    if ACTIVE.get().r.is_null() && ACTIVE.get().q.is_null() {
+    if !in_callback() {
         return None;
     }
     CURRENT.with(|state| {

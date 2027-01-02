@@ -110,6 +110,20 @@ impl Services {
         Ok(Answer::Service(0, data, spec))
     }
 
+    /// Revoke a failed operation without unmapping storage still referenced by the GPU.
+    pub(crate) fn reclaim(&mut self, path: &str) -> Option<Shm> {
+        self.outstanding.take_if(|(p, _)| p == path).map(|(_, m)| m)
+    }
+
+    pub(crate) fn signal(&mut self) -> bool {
+        if let Some((_, memory)) = &mut self.outstanding {
+            memory.signal();
+            true
+        } else {
+            false
+        }
+    }
+
     #[cfg(unix)]
     pub(crate) fn memory(&self) -> Option<&Shm> {
         self.outstanding.as_ref().map(|(_, shm)| shm)

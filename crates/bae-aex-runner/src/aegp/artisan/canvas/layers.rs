@@ -88,7 +88,7 @@ pub(super) unsafe extern "C" fn sublayer(
     }
     with(r, |c| {
         let Some(i) = c.index(key) else { return bad() };
-        let (top, sub) = c.scene.layers[i].parent.unwrap_or((i, 0));
+        let (top, sub) = c.scene.layers[i].parent.unwrap_or((i, -1));
         let Some(handle) = c.handle(top) else {
             return bad();
         };
@@ -214,7 +214,17 @@ pub(super) unsafe extern "C" fn mapped(r: Render, k: Key, at: *const Time, out: 
 
 pub(super) unsafe extern "C" fn effects(r: Render, key: Key, out: *mut i16) -> i32 {
     // SAFETY: a writable count.
-    unsafe { output(r, out, |c| Some(c.layer(key)?.effects)) }
+    // AE reports ALL_EFFECTS when there is no separate software pass.
+    unsafe {
+        output(r, out, |c| {
+            let n = c.layer(key)?.effects;
+            Some(if n == 0 {
+                ae::AEGP_RenderNumEffects_ALL_EFFECTS as i16
+            } else {
+                n
+            })
+        })
+    }
 }
 
 pub(super) unsafe extern "C" fn flatten(r: Render, key: Key, out: *mut u8) -> i32 {
