@@ -1,0 +1,242 @@
+name: Undo cost and compatibility
+on:
+  push:
+    branches: ['tmp/undo-apart-020-measure']
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  RUSTUP_TOOLCHAIN: '1.100'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [core, desktop, clippy, size-after]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Build environment
+        run: |
+          set -e
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c clippy,rustfmt --no-self-update
+          if [[ '${{ matrix.check }}' != core ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers libwebkit2gtk-4.1-dev
+            mkdir -m700 "$RUNNER_TEMP/xdg"
+            echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          fi
+          if [[ '${{ matrix.check }}' = size-before ]]; then git checkout --detach 6e5a6363e61e4000718ff91874db1c298ec22d12; fi
+          if [[ '${{ matrix.check }}' != size-* ]]; then
+            printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          fi
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: undo-apart-020-${{ matrix.check }}
+          cache-on-failure: true
+      - name: Desktop release bytes
+        if: startsWith(matrix.check, 'size-')
+        run: |
+          git log -1 --format=%s
+          cargo build --locked --release -p bae --bin bae -q
+          stat -c 'SIZE %s' target/release/bae
+      - name: Model and sync
+        if: matrix.check == 'core'
+        run: |
+          cargo test --locked -q -p bae-model --test undo_apart --no-run
+          status=0
+          time cargo test --locked -q -p bae-model --test undo_apart || status=1
+          cargo test --locked -q -p bae-model --test stage undo || status=1
+          cargo test --locked -q -p bae-sync --test conflicts --test identity --test retention -- undo receipt replacing_a_baseline || status=1
+          cargo test --locked -q -p bae-agent --lib -- identity::tests session::tests || status=1
+          cargo test --locked -q -p bae-agent --test mcp_http --test history_memory --test nothing_here --test renamed_apart --test revert_off_host || status=1
+          exit "$status"
+      - name: Clippy
+        if: matrix.check == 'clippy'
+        run: |
+          cargo clippy --locked -q --all-targets --no-deps --keep-going -p bae-model -p bae-sync -p bae-agent -p bae-actions -p bae-anim -p bae-motion -p bae-script -p bae-ui -p bae-ui-motion -p bae-render -p bae-shell -p bae -- -D warnings
+      - name: App and commands
+        if: matrix.check == 'desktop'
+        run: |
+          status=0
+          cargo test --locked -q -p bae-motion --test on_proposals --test stroke_reconcile -- --skip hundreds || status=1
+          cargo test --locked -q -p bae-ui --lib history::tests || status=1
+          cargo test --locked -q -p bae-ui-motion --lib chinese || status=1
+          cargo test --locked -q -p bae-shell --lib -- --test-threads=1 agent_host::tests agents_sublayer:: script_services::an_agent script_services::a_menu_command_a_script_runs_is_part_of_its_undo_step a_panel_sees_the_current_stage_and_undo_step panel_drag_has_one_owner_one_undo a_collaborators_proposal_layer_arrives_on_top undo_says_why_it_left_something chinese_ui_names_every_command_and_panel || status=1
+          cargo test --locked -q -p bae-plugin --test app_module grid_plugin_runs_both_exports_in_the_callers_transaction || status=1
+          exit "$status"
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [before, after, old]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 12
+          persist-credentials: false
+      - name: Prepare comparison
+        run: |
+          cp undo-check.rs "$RUNNER_TEMP/"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          case "${{ matrix.version }}" in
+            before) git checkout --detach 6e5a6363e61e4000718ff91874db1c298ec22d12 ;;
+            old) git fetch --depth 1 origin tag v0.2.18; git checkout --detach v0.2.18 ;;
+          esac
+          git log -1 --format=%s
+          cp "$RUNNER_TEMP/undo-check.rs" crates/bae-model/examples/undo_probe.rs
+      - name: Compile
+        run: |
+          cargo build --locked --release -p bae-model --example undo_probe -q
+          cp target/release/examples/undo_probe ${{ matrix.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-${{ matrix.version }}
+          path: ${{ matrix.version }}
+          retention-days: 1
+      - name: Extended interleavings
+        if: matrix.version == 'after'
+        run: APART_TIMES=20 cargo test --locked --release -p bae-model --test undo_apart -q nobodys_undo_takes_away_what_another_did -- --nocapture
+  compare:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: probe-*
+          merge-multiple: true
+      - run: |
+          chmod +x before after old
+          python3 compare-undo.py
+  client-a:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-after
+      - run: |
+          chmod +x after
+          ./after pair a >trace 2>&1 < /dev/null &
+      - name: Send a1
+        run: |
+          timeout 160 bash -c 'until test -s a1.loro; do sleep 1; done' || { cat trace; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a1
+          path: a1.loro
+          retention-days: 1
+      - run: sleep 80
+      - uses: actions/download-artifact@v4
+        with:
+          name: b1
+          path: delivered
+      - run: mv delivered/b1.loro .
+      - name: Send a2
+        run: |
+          timeout 160 bash -c 'until test -s a2.loro; do sleep 1; done' || { cat trace; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a2
+          path: a2.loro
+          retention-days: 1
+      - run: sleep 50
+      - uses: actions/download-artifact@v4
+        with:
+          name: b2
+          path: delivered
+      - run: mv delivered/b2.loro .
+      - name: Send a3
+        run: |
+          timeout 160 bash -c 'until test -s a3.loro; do sleep 1; done' || { cat trace; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a3
+          path: a3.loro
+          retention-days: 1
+      - run: sleep 50
+      - uses: actions/download-artifact@v4
+        with:
+          name: b3
+          path: delivered
+      - run: mv delivered/b3.loro .
+      - if: always()
+        run: |
+          sleep 3
+          cat trace
+          grep 'TWO-PEER a PASS' trace
+  client-b:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: probe-after
+      - run: |
+          chmod +x after
+          ./after pair b >trace 2>&1 < /dev/null &
+      - run: sleep 50
+      - uses: actions/download-artifact@v4
+        with:
+          name: a1
+          path: delivered
+      - run: mv delivered/a1.loro .
+      - name: Send b1
+        run: |
+          timeout 160 bash -c 'until test -s b1.loro; do sleep 1; done' || { cat trace; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b1
+          path: b1.loro
+          retention-days: 1
+      - run: sleep 50
+      - uses: actions/download-artifact@v4
+        with:
+          name: a2
+          path: delivered
+      - run: mv delivered/a2.loro .
+      - name: Send b2
+        run: |
+          timeout 160 bash -c 'until test -s b2.loro; do sleep 1; done' || { cat trace; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b2
+          path: b2.loro
+          retention-days: 1
+      - run: sleep 50
+      - uses: actions/download-artifact@v4
+        with:
+          name: a3
+          path: delivered
+      - run: mv delivered/a3.loro .
+      - name: Send b3
+        run: |
+          timeout 160 bash -c 'until test -s b3.loro; do sleep 1; done' || { cat trace; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b3
+          path: b3.loro
+          retention-days: 1
+      - if: always()
+        run: |
+          sleep 3
+          cat trace
+          grep 'TWO-PEER b PASS' trace
