@@ -343,7 +343,7 @@ pub(crate) struct Plan {
     warnings: Vec<Warning>,
     links: HashMap<String, String>,
     issues: Vec<(PrimPath, String)>,
-    children: Vec<(usize, Project, Plan)>,
+    children: Vec<LinkedProject>,
     archives: HashMap<usize, PathBuf>,
     rewrites: HashMap<usize, Vec<u8>>,
     owners: HashMap<usize, PrimPath>,
@@ -355,6 +355,14 @@ pub(crate) struct PlannedFont {
     pub(crate) status: FontStatus,
     embedding: Option<Embedding>,
     packaged_as: Option<String>,
+}
+
+#[derive(Debug)]
+struct LinkedProject {
+    file: usize,
+    origin: FileSource,
+    project: Project,
+    plan: Plan,
 }
 
 impl Plan {
@@ -1087,7 +1095,11 @@ impl Plan {
         let assets: Vec<AssetReport> = self
             .items
             .iter()
-            .chain(self.children.iter().flat_map(|(_, _, p)| p.items.iter()))
+            .chain(
+                self.children
+                    .iter()
+                    .flat_map(|child| child.plan.items.iter()),
+            )
             .map(|i| AssetReport {
                 path: i.entry.path.clone(),
                 name: i.entry.name.clone(),

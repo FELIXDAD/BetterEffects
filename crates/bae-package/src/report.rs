@@ -196,7 +196,14 @@ impl PackageReport {
 
     /// Whether the package is complete: nothing missing, nothing outside it.
     pub fn is_self_contained(&self) -> bool {
-        self.stats.missing == 0 && self.stats.excluded == 0 && self.external_projects.is_empty()
+        self.stats.missing == 0
+            && self.stats.excluded == 0
+            && self.external_projects.is_empty()
+            && self.fonts.iter().all(|f| f.embedded)
+            && !self
+                .warnings
+                .iter()
+                .any(|w| w.code == WarningCode::EffectFiles)
     }
 }
 
