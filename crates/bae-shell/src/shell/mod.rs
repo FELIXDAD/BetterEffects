@@ -685,7 +685,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         && global.smoke_test.is_none()
         && !global.safe_mode
     {
-        match crate::document::demo::load(&mut document) {
+        match crate::document::demo::load(&mut document, app.resource::<AppDirs>()) {
             Ok(()) => {
                 crate::document::demo::show(&document, &mut workspace, None);
                 #[cfg(feature = "preview-tour")]

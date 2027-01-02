@@ -5,9 +5,41 @@ use crate::ui::Workspace;
 use bae_model::{PrimPath, Time};
 use serde::Deserialize;
 use std::path::Path;
+#[cfg(feature = "preview-tour")]
 mod generate;
-pub(crate) fn load(doc: &mut Document) -> anyhow::Result<()> {
-    generate::build(doc)
+
+pub(crate) fn load(doc: &mut Document, dirs: Option<&bae_platform::AppDirs>) -> anyhow::Result<()> {
+    #[cfg(feature = "preview-tour")]
+    if std::env::var_os("BETTER_SAMPLE").is_some() && std::env::var_os("BETTER_TOUR").is_some() {
+        return generate::build(doc);
+    }
+    use std::{fs, io::Write};
+    // Open a template copy. Keep the packed file available for deferred
+    // pixel reads even when the preview was launched without its repository.
+    let bytes = include_bytes!("../../../../docs/trial/demo/演示.bae");
+    let cache = dirs
+        .ok_or_else(|| anyhow::anyhow!("No preview cache"))?
+        .cache
+        .join("samples");
+    fs::create_dir_all(&cache)?;
+    for n in 0..64 {
+        let path = cache.join(format!("rimfx-{n}.bae"));
+        match fs::File::create_new(&path) {
+            Ok(mut output) => output.write_all(bytes)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !fs::symlink_metadata(&path)
+                    .is_ok_and(|f| f.is_file() && f.len() == bytes.len() as u64)
+                    || !fs::read(&path).is_ok_and(|src| src.as_slice() == bytes)
+                {
+                    continue;
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+        doc.replace(Document::load_template(&path)?);
+        return Ok(());
+    }
+    anyhow::bail!("Cannot store walkthrough in the preview cache")
 }
 
 #[derive(Deserialize)]
