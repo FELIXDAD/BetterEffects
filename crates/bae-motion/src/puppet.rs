@@ -271,7 +271,7 @@ impl Command for SetMesh {
 fn mask_outline(stage: &bae_model::Stage, layer: &PrimPath, time: Time) -> Option<Value> {
     use bae_anim::glam::DVec2;
     use bae_anim::puppet::{Mask, TRACE_CELLS};
-    use bae_vector::kurbo::{self, Affine, PathEl, Shape};
+    use bae_vector::kurbo::{Affine, Shape};
 
     let masks = stage.children(&layer.child("masks").ok()?);
     let [mask] = masks.as_slice() else {
@@ -313,12 +313,9 @@ fn mask_outline(stage: &bae_model::Stage, layer: &PrimPath, time: Time) -> Optio
     };
     let bounds = path.bounding_box();
     let step = (bounds.width().max(bounds.height()) / TRACE_CELLS).max(1.0);
-    let mut points = Vec::new();
-    kurbo::flatten(path, step * 0.25, |el| {
-        if let PathEl::MoveTo(p) | PathEl::LineTo(p) = el {
-            points.push(DVec2::new(p.x, p.y));
-        }
-    });
+    let points: Vec<_> = bae_vector::variable_stroke::closed_contour(&path, step * 0.25)
+        .map(|p| DVec2::new(p.x, p.y))
+        .collect();
     if points.len() < 3 || !points.iter().all(|p| p.is_finite()) {
         return None;
     }
@@ -328,6 +325,7 @@ fn mask_outline(stage: &bae_model::Stage, layer: &PrimPath, time: Time) -> Optio
 
 /// Save the outline in the same undo step as the first pin or an explicit
 /// reset. Never replace geometry that came with a project or a pasted effect.
+#[cold]
 pub(crate) fn bind_mask(
     tx: &mut Transaction<'_>,
     layer: &PrimPath,

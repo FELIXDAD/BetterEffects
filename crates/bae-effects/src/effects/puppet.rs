@@ -216,11 +216,16 @@ pub fn take_trace_in(effect: &PrimPath, stage: &bae_model::Stage) -> Option<Valu
 /// Called on the UI thread before scheduling a frame. A reset or undo can
 /// reuse the path and bounds before the renderer sees the stored outline.
 pub fn refresh_traces(stage: &bae_model::Stage) {
-    use bae_model::{Change, EventOrigin};
     let previous = TAKEN_AT.load(Ordering::Relaxed);
     if previous == 0 || previous == stage.revision() {
         return;
     }
+    refresh_taken(stage, previous);
+}
+
+#[cold]
+fn refresh_taken(stage: &bae_model::Stage, previous: u64) {
+    use bae_model::{Change, EventOrigin};
     let mut next = 0;
     TRACES.lock().unwrap().retain(|effect, trace| {
         if !matches!(trace, Trace::Taken { .. }) {
