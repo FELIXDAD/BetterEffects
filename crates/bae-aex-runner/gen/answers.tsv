@@ -5,9 +5,9 @@ AEGP Register Suite	AEGP_RegisterUpdateMenuHook	part	通用插件和已选命令
 AEGP Register Suite	AEGP_RegisterArtisan	none	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
 AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
 AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	none	尚不支持这种导入登记，清零输出编号，返回 515 并记录函数名
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	none	未接入这种登记，返回 515 并记录函数名
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	none	未接入这种登记，返回 515 并记录函数名
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	part	登记独立进程中的导入格式，编号供启动期间关联文件类型和回调
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	part	按类型、创建者及扩展名筛选可用格式，经典文件类型待跨平台核验
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	part	接受标志 1、2 的回调。AE 在标志为 0 时报 68::68，未得到正常返回码
 AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 正常启动同样返回 20。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
@@ -104,7 +104,7 @@ AEGP Render Options Suite	AEGP_SetRenderGuideLayers	part	按设置读回，取�
 AEGP Render Options Suite	AEGP_GetRenderGuideLayers	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
 AEGP Render Options Suite	AEGP_SetRenderQuality	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
 AEGP Render Options Suite	AEGP_GetRenderQuality	part	按设置读回，取帧时传给宿主。AE 第 4 版已核对读回，未比画面
-AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	画帧可按独立横纵步长取本合成或嵌套合成的图层，使用目标合成时间。更高分辨率的原始细节待接
+AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame	part	按目标合成时间和独立横纵步长取本合成或嵌套合成的图层。放大时的原始细节待比图
 event	PF_Event_KEYDOWN	part	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理
 event	PF_Event_IDLE	part	一秒 20 次，连着 8 次没反应改成两次，再 6 次没反应就停，动一下它又开始；AE 一直一秒 30 次
 event out_flags	PF_EO_ALWAYS_UPDATE	nothing	拖的时候 BAE 每次都重画
@@ -117,8 +117,8 @@ AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份
 AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
-AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
-AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
+AEGP Render Suite	AEGP_RenderNewItemSoundData	part	按请求的项目编号和时间取合成或素材声音，帧内首次询问时补取。失效编号不回退到当前合成
+AEGP Item Suite	AEGP_RenderNewItemSoundData	part	按项目编号和时间取声音，第 3、4 版的 AE 回读待核
 AEGP Render Suite	AEGP_CheckinRenderedFrame	nothing	我们试的那样 AE 也拒绝
 AEGP Render Suite	AEGP_RenderAndCheckoutLayerFrame_Async	part	常驻插件按工程快照启动后台取图，回到发起线程交还。取消时返回 517 与仍需归还的回执
 AEGP Render Asyc Manager Suite	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	part	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器
@@ -152,3 +152,59 @@ PF_ChannelDesc	channel_type	part	未找到时清空描述，尚不能提供 EXR 
 PF_ChannelDesc	data_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
 PF_ChannelDesc	dimension	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
 PF_ChannelRef	opaque	part	未找到时清空引用，尚不能借出有效通道的引用
+AEGP IO In Suite	AEGP_AddAuxExtMap	part	登记伴随文件扩展名，过滤同名的附属文件。系统文件对话框待核
+AEGP IO In Suite	AEGP_GetInSpecHSF	part	读写像素长宽比，原样保留有效分数。AE 的 4/3 用例已核，其他输入格式待核
+AEGP IO In Suite	AEGP_GetInSpecInterlaceLabel	part	读写场标签，传到素材解释。逐行及上下场顺序之外的标签待核
+AEGP IO In Suite	AEGP_SetInSpecAssignedColorProfile	part	记录输入模块声明的色彩信息。AE 在本次导入中返回成功，未比对转换后的像素
+AEGP IO In Suite	AEGP_SetInSpecEmbeddedColorProfile	part	记录输入模块声明的色彩信息。AE 在本次导入中返回成功，未比对转换后的像素
+AEGP IO In Suite	AEGP_SetInSpecHSF	part	读写像素长宽比，原样保留有效分数。AE 的 4/3 用例已核，其他输入格式待核
+AEGP IO In Suite	AEGP_SetInSpecInterlaceLabel	part	读写场标签，传到素材解释。逐行及上下场顺序之外的标签待核
+AEGP IO In Suite	AEGP_ClearInSpecNativeStartTime	part	读取或更新素材起始时间，清除后回到 0/1。负起点待比对
+AEGP IO In Suite	AEGP_GetInSpecNativeDisplayDropFrame	part	保存输入模块指定的丢帧显示标志，未核时间码显示
+AEGP IO In Suite	AEGP_GetInSpecNativeStartTime	part	读取或更新素材起始时间，清除后回到 0/1。负起点待比对
+AEGP IO In Suite	AEGP_SetInSpecNativeDisplayDropFrame	part	保存输入模块指定的丢帧显示标志，未核时间码显示
+AEGP IO In Suite	AEGP_SetInSpecNativeStartTime	part	读取或更新素材起始时间，清除后回到 0/1。负起点待比对
+AEGP IO In Suite	AEGP_SetInSpecColorSpaceFromCICP	part	记录输入模块声明的色彩信息。AE 在本次导入中返回成功，未比对转换后的像素
+AEGP IO In Suite	AEGP_SetInSpecColorSpaceFromCICP2	part	记录输入模块声明的色彩信息。AE 在本次导入中返回成功，未比对转换后的像素
+AEGP IO Out Suite	AEGP_GetNewOutSpecColorProfile	part	按输出设置返回独立的颜色配置或可用的 CICP。AE 已测未嵌入 ICC 的情形
+AEGP IO Out Suite	AEGP_GetOutSpecAlphaLabel	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecDepth	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecDimensions	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecDuration	part	初始化时为静帧、时长 0/0。开始写电影后取选定区间时长，单张输出待核
+AEGP IO Out Suite	AEGP_GetOutSpecFPS	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecFilePath	part	分配独立的 UTF-16 文件名句柄，保留调用方的保留字节。系统路径待核
+AEGP IO Out Suite	AEGP_GetOutSpecHSF	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecInterlaceLabel	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecIsMissing	part	只对正在写出的有效描述符报告未缺失，离线模块待核
+AEGP IO Out Suite	AEGP_GetOutSpecIsStill	part	初始化时为静帧、时长 0/0。开始写电影后取选定区间时长，单张输出待核
+AEGP IO Out Suite	AEGP_GetOutSpecOptionsHandle	part	输出描述符分别保存插件选项，替换时交还旧句柄。跨平台重开待核
+AEGP IO Out Suite	AEGP_GetOutSpecOutputModule	part	第 7–9 版在输出回调中返回 1，清空两个输出句柄。其他时机待核
+AEGP IO Out Suite	AEGP_GetOutSpecPosterTime	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecPullDown	part	只支持未启用下拉的输出
+AEGP IO Out Suite	AEGP_GetOutSpecShouldEmbedICCProfile	part	按输出设置返回独立的颜色配置或可用的 CICP。AE 已测未嵌入 ICC 的情形
+AEGP IO Out Suite	AEGP_GetOutSpecSoundChannels	part	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz
+AEGP IO Out Suite	AEGP_GetOutSpecSoundEncoding	part	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz
+AEGP IO Out Suite	AEGP_GetOutSpecSoundRate	part	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz
+AEGP IO Out Suite	AEGP_GetOutSpecSoundSampleSize	part	按输出设置提供采样率、编码、样本字节数和声道数。AE 核过双声道 48 kHz
+AEGP IO Out Suite	AEGP_GetOutSpecStartFrame	part	显示首帧在时间线起点上加一。AE 已核起点 37、显示 38
+AEGP IO Out Suite	AEGP_SetOutSpecOptionsHandle	part	输出描述符分别保存插件选项，替换时交还旧句柄。跨平台重开待核
+AEGP IO Out Suite	AEGP_GetOutSpecFrameTime	part	输出开始后按精确时间基给起点，单帧时间按 AE 第 8、9 版给 0/0。其他时间基待核
+AEGP IO Out Suite	AEGP_GetOutSpecIsDropFrame	part	从当前输出描述符读取图像设置，已测 64×34、24 位逐行输出。其他组合待核
+AEGP IO Out Suite	AEGP_GetOutSpecStartTime	part	输出开始后按精确时间基给起点，单帧时间按 AE 第 8、9 版给 0/0。其他时间基待核
+AEGP IO Out Suite	AEGP_GetOutSpecColorSpaceAsCICPIfCompatible	part	按输出设置返回独立的颜色配置或可用的 CICP。AE 已测未嵌入 ICC 的情形
+AEGP File Import Manager Suite	AEGP_SetImportedItem	part	只接受本次导入创建的同目录素材，尚未开放多项工程导入
+AEGP File Import Manager Suite	AEGP_FileSequenceImportOptionsFromFIMImportOptions	part	从有效导入上下文返回序列范围和排序选项，AE 回读待核
+AEGP IO In Suite	AEGP_SetInSpecStillSequenceNativeFPS	part	静帧序列取首个文件声明的帧率，未指定时沿用导入偏好。待在 AE 核对无时间输入
+AEGP IO Out Suite	AEGP_SetOutSpecAlphaLabel	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecDepth	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecDuration	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecHSF	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecInterlaceLabel	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecNativeFPS	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundChannels	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundEncoding	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundRate	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP IO Out Suite	AEGP_SetOutSpecSoundSampleSize	part	在有效输出描述符上校验并保存设置。AE 写入的返回码和回读值待核
+AEGP_FootageInterp	depthL	part	只返回素材明确声明的位深，未声明时为零。AE 素材回读待核
+AEGP_FootageInterp	il	part	读写逐行和上下场顺序，未知顺序拒绝写入。AE 素材回读待核
+AEGP_FootageInterp	motion_dB	part	分场启用时读写高质量分场标志。AE 素材回读待核
