@@ -29,6 +29,7 @@ pub fn run() -> u8 {
 
 fn execute(name: &str, data: Value) -> Result<(), String> {
     let value = match name {
+        "keys" => crate::host::key_column(data).ok_or("unsupported key column")?,
         "open" => {
             let (plugin, key, options): (PathBuf, String, _) =
                 serde_json::from_value(data).map_err(|_| "invalid tracker request")?;

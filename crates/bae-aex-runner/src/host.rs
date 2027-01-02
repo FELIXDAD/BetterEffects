@@ -8448,6 +8448,7 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
 }
 
 mod arbitrary;
+pub(crate) use arbitrary::key_column;
 
 #[cfg(test)]
 pub(crate) mod tests {

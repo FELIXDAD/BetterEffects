@@ -166,6 +166,55 @@ fn plugin_of(stage: &Stage, effect: &PrimPath) -> Option<Arc<AexEffect>> {
     find(prim.value("match_name")?.as_str()?)
 }
 
+/// A system clipboard conversion is opt-in. It uses a short-lived runner so
+/// a declined selector cannot discard a live render instance.
+pub struct ArbitraryColumn {
+    plugin: Arc<Plugin>,
+    disk: u32,
+    /// The effect and parameter as shown on the timeline.
+    pub labels: [String; 2],
+}
+
+impl ArbitraryColumn {
+    /// Resolve a selected effect attribute by disk ID, never by its name.
+    pub fn of(stage: &Stage, effect: &PrimPath, attr: &str) -> Option<Self> {
+        let disk = bae_model::effect::param_id(attr)?;
+        let fx = plugin_of(stage, effect)?;
+        let p = fx.params.iter().find(|p| p.disk_id.0 == disk)?;
+        if !matches!(p.kind, ParamKind::ArbitraryData { .. }) {
+            return None;
+        }
+        Some(Self {
+            plugin: fx.plugin.clone(),
+            disk,
+            // Clipboard labels count the effect in the stack and the input
+            // layer as parameter one. Disk IDs are private to the plug-in.
+            labels: [
+                format!(
+                    "{} #{}",
+                    fx.def.name,
+                    stage
+                        .children_of_type(&effect.parent()?, &PrimType::EFFECT)
+                        .iter()
+                        .position(|other| other == effect)?
+                        + 1
+                ),
+                format!("{} #{}", p.name.as_str(), p.index.checked_add(1)?),
+            ],
+        })
+    }
+
+    /// Runs on the clipboard thread. The plug-in can refuse the entire column.
+    pub fn convert(&self, values: serde_json::Value) -> Option<serde_json::Value> {
+        let mut runner =
+            bae_aex_host::input::Worker::start_for(&self.plugin.runner_exe, &self.plugin.path)
+                .ok()?;
+        runner
+            .key_column(self.plugin.effect, self.disk, &self.labels, values)
+            .ok()
+    }
+}
+
 /// What the plug-in of `effect` is called in the menu.
 pub fn plugin_name(stage: &Stage, effect: &PrimPath) -> Option<String> {
     Some(plugin_of(stage, effect)?.def.name.clone())
