@@ -1064,7 +1064,8 @@ impl Workbench {
         } else {
             Vec::new()
         };
-        if let (Some(nav), Some(start), Some(pages)) = (&self.suite, chrome, pages) {
+        if let (Some(nav), Some(start), Some(pages)) = (&mut self.suite, chrome, pages) {
+            nav.use_prelayout(&self.active, &mut self.dock);
             nav.prepare(
                 ui,
                 self.dock.suite_paint.get_or_insert_default(),
@@ -1099,6 +1100,7 @@ impl Workbench {
         ime_follows_caret(ui.ctx());
         ime_undo_after(ui.ctx());
         self.focus_before = KeyFocus::of(ui.ctx());
+        self.prelayout(ui, cx, modal);
         std::mem::take(&mut self.requests.invocations)
     }
 
