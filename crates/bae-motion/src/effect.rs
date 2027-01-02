@@ -911,6 +911,67 @@ impl bae_model::Command for SetEffectsEnabled {
 
 // ---------------------------------------------------------------------------
 
+/// Reset one color corrector or the complete serial grade as a single transaction.
+/// AE's separate effect.reset deliberately keeps animation on the other frames.
+struct ResetGrade(Arc<Registry<EffectDef>>);
+
+#[derive(Deserialize, JsonSchema)]
+struct ResetGradeParams {
+    clip: PrimPath,
+    /// Omit to reset the entire grade on the clip.
+    #[serde(default)]
+    node: Option<PrimPath>,
+}
+
+impl bae_model::Command for ResetGrade {
+    type Params = ResetGradeParams;
+    type Output = ();
+    const ID: &'static str = "grade.reset";
+    const TITLE: &'static str = "Reset grade";
+    const DESCRIPTION: &'static str = "Reset a single Lumetri node or the entire clip grade, keeping unrelated effects and their animation.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
+        const NAME: &str = "ADBE Lumetri";
+        if !is_clip(tx.stage(), &p.clip)? {
+            return Err(fail("grade.reset requires a clip"));
+        }
+        ensure_unlocked(tx.stage(), [&p.clip])?;
+        let nodes: Vec<_> = effects_of(tx.stage(), &p.clip)
+            .into_iter()
+            .filter(|path| {
+                tx.stage()
+                    .prim(path)
+                    .and_then(|v| v.value("match_name"))
+                    .and_then(Value::as_str)
+                    == Some(NAME)
+            })
+            .collect();
+        let node = match p.node.as_ref() {
+            Some(path) if nodes.contains(path) => path,
+            Some(_) => {
+                return Err(fail(
+                    "The node is not a color corrector on the specified clip",
+                ));
+            }
+            None => {
+                let Some((first, rest)) = nodes.split_first() else {
+                    return Ok(());
+                };
+                delete_all(tx, rest)?;
+                first
+            }
+        };
+        let def = find_def(&self.0, NAME).ok_or_else(|| fail("Missing Lumetri definition"))?;
+        for param in &def.params {
+            if let Some(value) = instance_default(tx.stage(), &p.clip, param) {
+                write_attr(tx, node, &param_attr(param.id), AttrSpec::with_value(value))?;
+            }
+        }
+        set(tx, node, "enabled", Value::Bool(true))?;
+        Ok(())
+    }
+}
+
 pub struct ResetEffects {
     defs: Arc<Registry<EffectDef>>,
 }
@@ -1282,6 +1343,7 @@ pub fn register_effect_commands(r: &mut CommandRegistry, defs: Arc<Registry<Effe
         r.register(AudioAmplitude { defs: defs.clone() }),
         r.register(crate::point_nulls::NullControllers { defs: defs.clone() }),
         r.register(ResetEffects::new(defs.clone())),
+        r.register(ResetGrade(defs.clone())),
         r.register(crate::stereo_rig::CreateStereoRig { defs: defs.clone() }),
         r.register(crate::light_background::CreateEnvironmentBackground { defs: defs.clone() }),
         r.register(crate::layer_instance::Create3dInstance { defs: defs.clone() }),
