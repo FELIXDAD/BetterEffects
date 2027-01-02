@@ -1251,6 +1251,12 @@ impl AnimEvaluator {
                         .iter()
                         .filter_map(|(id, v)| Some((id.parse().ok()?, v.clone())))
                         .collect();
+                    if l.masks_last
+                        && e.match_name == bae_model::effect::grade::LUMETRI
+                        && let Some(route) = e.params.get(bae_model::effect::grade::ROUTE)
+                    {
+                        params.push((crate::graph::GRADE_ROUTE, route.clone()));
+                    }
                     if e.match_name == bae_model::effect::stabilizer::MATCH_NAME {
                         // Select by the layer's sampled source time, before proxy
                         // and decoder frame conversion, including Time Remap.

@@ -2072,10 +2072,45 @@ fn compile_layer(
             path: ep,
         })
     };
-    let effects = child_prims(l::EFFECTS)
+    let mut effects: Vec<_> = child_prims(l::EFFECTS)
         .into_iter()
         .filter_map(&compile_effect)
         .collect();
+    // Only clips with an authored grade subtree expand into forks. Branches
+    // have real animated Effect prims, but never enter the legacy stack.
+    use bae_model::effect::grade;
+    if !effects.is_empty()
+        && v.is_a(&PrimType::CLIP)
+        && grade::root(&lpath).is_some_and(|p| stage.has_prim(&p))
+    {
+        let mark = |e: &mut CompiledEffect, route: i64| {
+            e.params
+                .push((grade::ROUTE.to_owned(), Prop::Static(Value::Int(route))));
+            e.fixed_params = fixed_params(&e.params);
+        };
+        let mut expanded = Vec::new();
+        let output = grade::output(stage, &lpath);
+        for mut main in effects {
+            let last = output.as_ref() == Some(&main.path);
+            if let Some((mode, side)) = grade::branches(stage, &main.path) {
+                let mut fresh = !main.enabled;
+                mark(&mut main, grade::FORK);
+                expanded.push(main);
+                for mut branch in side.into_iter().filter_map(&compile_effect) {
+                    let route = mode as i64 + if fresh { grade::BYPASS } else { 0 };
+                    mark(&mut branch, route);
+                    fresh &= !branch.enabled;
+                    expanded.push(branch);
+                }
+            } else {
+                expanded.push(main);
+            }
+            if last {
+                break;
+            }
+        }
+        effects = expanded;
+    }
     let layer_styles =
         bae_model::layer_styles::effective_styles(stage, v.path()).and_then(compile_effect);
     let trackers = child_prims(l::TRACKERS)

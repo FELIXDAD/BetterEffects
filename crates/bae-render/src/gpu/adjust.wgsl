@@ -15,7 +15,7 @@ struct Params {
     // Output texel (0, 0)'s corner in space pixels, and space pixels per texel.
     origin: vec2<f32>,
     scale: f32,
-    weight: f32, // negative: read the coverage image
+    weight: f32, // -1: coverage image, -2 - mode: grade fork
     base: Img,
     over: Img,
     cover: Img,
@@ -49,12 +49,47 @@ fn fetch(t: texture_2d<f32>, img: Img, q: vec2<f32>) -> vec4<f32> {
     return c;
 }
 
+// The lower input is B. Work on straight RGB, preserving the source matte.
+// The ordinary adjustment pass applies any window to the output of this pass.
+fn grade(mode: u32, a: vec3f, b: vec3f, x: vec3f) -> vec3f {
+    switch mode {
+        case 0u: { return a + (b - x); }
+        case 1u: { return b; }
+        case 2u: { return a + b; }
+        case 3u: {
+            let y = dot(a, vec3f(.299, .587, .114));
+            let i = dot(b, vec3f(.596, -.274, -.322));
+            let q = dot(b, vec3f(.212, -.523, .311));
+            return vec3f(y + .956*i + .621*q, y - .272*i - .647*q, y - 1.105*i + 1.702*q);
+        }
+        case 4u: {
+            let zero = b == vec3f(0.);
+            return select(1. - (1. - a) / select(b, vec3f(1.), zero), vec3f(0.), zero);
+        }
+        case 5u: {
+            let white = b == vec3f(1.);
+            return select(a / select(1. - b, vec3f(1.), white), vec3f(1.), white);
+        }
+        default: { return a; }
+    }
+}
+
+fn straight(c: vec4f) -> vec3f {
+    if c.a == 0. { return vec3f(0.); }
+    return c.rgb / c.a;
+}
+
 @fragment
 fn fs_mix(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // pos.xy is the texel centre (x + 0.5).
     let q = u.origin + pos.xy * u.scale;
     let b = fetch(t_base, u.base, q);
     var e = fetch(t_over, u.over, q);
+    if u.weight <= -2.0 {
+        let x = fetch(t_cover, u.cover, q);
+        let rgb = grade(u32(-2.0 - u.weight), straight(b), straight(e), straight(x));
+        return vec4f(rgb * x.a, x.a);
+    }
     if u.alpha.info.x > 0.0 {
         let a = fetch(t_alpha, u.alpha, q).a;
         e = select(vec4<f32>(0.0), vec4<f32>(e.rgb * (a / max(e.a, 1e-6)), a), e.a > 0.0);

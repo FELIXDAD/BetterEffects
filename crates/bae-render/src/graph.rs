@@ -406,7 +406,12 @@ pub struct MixNode {
 pub enum MixCoverage {
     Alpha(NodeId),
     Weight(f32),
+    /// Original fork input and mix function index (effect::grade::MODES).
+    Grade(NodeId, u8),
 }
+
+/// Evaluated routing metadata, removed before dispatch to Lumetri.
+pub(crate) const GRADE_ROUTE: u32 = u32::MAX - 19;
 
 impl NodeKind {
     /// Calls `f` for every node this one reads.
@@ -431,7 +436,7 @@ impl NodeKind {
                 f(m.base);
                 f(m.over);
                 m.alpha.into_iter().for_each(&mut f);
-                if let MixCoverage::Alpha(id) = m.coverage {
+                if let MixCoverage::Alpha(id) | MixCoverage::Grade(id, _) = m.coverage {
                     f(id);
                 }
             }
@@ -6754,16 +6759,35 @@ impl Builder<'_, '_> {
         comp: &RenderComp,
         layer: &RenderLayer,
         effect: Arc<dyn Effect>,
-        instance: RenderEffect,
+        mut instance: RenderEffect,
         frame: EffectFrame,
         input: NodeId,
         rect: IRect,
         scale: f64,
         depth: usize,
     ) -> Result<NodeId, RenderError> {
+        use bae_model::effect::grade;
+        let mut mix = None;
+        let mut input = input;
+        if let Some(&(GRADE_ROUTE, Value::Int(code))) = instance.params.last()
+            && instance.effect == grade::LUMETRI
+        {
+            instance.params.pop();
+            if code == grade::FORK {
+                kept.fork = Some(input);
+            } else {
+                if code >= grade::BYPASS {
+                    kept.fork = Some(input);
+                }
+                if let Some(source) = kept.fork {
+                    mix = Some((input, (code % grade::BYPASS) as u8));
+                    input = source;
+                }
+            }
+        }
         if kept.left == 0 {
             return self.effect_node(
-                comp, layer, effect, instance, frame, input, rect, scale, depth,
+                comp, layer, effect, instance, frame, input, rect, scale, depth, mix,
             );
         }
         kept.left -= 1;
@@ -6785,6 +6809,7 @@ impl Builder<'_, '_> {
                 rect,
                 scale,
                 depth,
+                mix,
             )
         };
         let node = apply(seen)?;
@@ -6868,6 +6893,7 @@ impl Builder<'_, '_> {
         rect: IRect,
         scale: f64,
         depth: usize,
+        mix: Option<(NodeId, u8)>,
     ) -> Result<NodeId, RenderError> {
         let mut h = FxHasher::default();
         "effect".hash(&mut h);
@@ -7271,6 +7297,16 @@ impl Builder<'_, '_> {
             key: h.finish(),
             cacheable: true,
         });
+        // Form F from the complete branch first. The window and opacity
+        // then interpolate between D (the prior ports) and F, not X and B.
+        let (input, node) = if let Some((base, mode)) = mix {
+            (
+                base,
+                self.over_input(layer, base, node, MixCoverage::Grade(input, mode)),
+            )
+        } else {
+            (input, node)
+        };
         // Compositing Options > Masks: the effect's result inside the mask,
         // its input outside (AE 26.2.1, tests/aep t30).
         let inside = limit.and_then(|first| {
@@ -7323,6 +7359,7 @@ impl Builder<'_, '_> {
         let covers = match coverage {
             MixCoverage::Alpha(id) => (Some(of(id).key), 0),
             MixCoverage::Weight(weight) => (None, weight.to_bits()),
+            MixCoverage::Grade(source, mode) => (Some(of(source).key), 1 + u32::from(mode)),
         };
         let key = hash_of(&("effect mask mix", base.key, over.key, covers, rect));
         self.push(Node {
@@ -8309,6 +8346,8 @@ const DISSOLVE: &str = "ADBE Cross Dissolve New";
 /// The colours of a layer under what its masks and effects made transparent, as
 /// far as an effect after them reveals them ([`crate::effect::Transparency`]).
 struct KeptColors {
+    /// Input shared by all ports of the current clip grade mixer.
+    fork: Option<NodeId>,
     /// The last effect that reveals some.
     last: Option<usize>,
     /// An effect before it leaves some under transparent pixels.
@@ -8328,6 +8367,7 @@ impl KeptColors {
         let last = effects.iter().rposition(|e| of(e).reveals.is_some());
         let before = &effects[..last.unwrap_or(0)];
         let mut kept = Self {
+            fork: None,
             last,
             hidden: before.iter().any(|e| of(e).colors == Colors::Kept),
             left: 0,

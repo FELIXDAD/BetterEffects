@@ -4,6 +4,8 @@
   "bindings": {
     "leonardo_color": {
       "node.after": "Alt+S",
+      "node.parallel": "Alt+P",
+      "node.layer": "Alt+L",
       "node.toggle": "Cmd+D"
     }
   },
