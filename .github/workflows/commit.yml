@@ -1,0 +1,29 @@
+name: Exercise buttons on the stock recovery prompt
+on:
+  push:
+    branches: ['tmp/sdk-019-commit-pilot*']
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install release in a temporary directory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download v0.2.18 -p BAE-0.2.18-x86_64-windows.zip
+          echo "9405679e0f619a45929f652c21e1f4b72b08591a9c852aaa7bcc24945692a7a8  BAE-0.2.18-x86_64-windows.zip" | sha256sum -c
+          python -m zipfile -e BAE-0.2.18-x86_64-windows.zip old
+          python -m pip install -q pywin32 psutil uiautomation
+      - name: Verify the native dialog automation and the release recovery tree
+        run: python -u .github/pilot.py probe
