@@ -306,6 +306,7 @@ pub fn register(app: &mut AppBuilder) {
         // (Those that are on or off.)
         let on: Option<fn(&state::DrawState) -> bool> = match id {
             ids::RULERS => Some(|s| s.rulers),
+            ids::CONTEXT_BAR => Some(|s| !s.hide_context_bar),
             ids::SMART_GUIDES => Some(|s| s.guides.lines),
             ids::SNAP_TO_POINT => Some(|s| s.guides.points),
             ids::GUIDES_LOCK => Some(|s| s.guide_lines.locked),
