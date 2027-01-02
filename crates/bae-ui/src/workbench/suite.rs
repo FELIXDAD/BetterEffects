@@ -223,7 +223,7 @@ pub fn bounds(r: Rect) -> [f32; 4] {
 }
 
 impl Workbench {
-    fn suite_index(&self) -> usize {
+    pub(super) fn suite_index(&self) -> usize {
         match self.active.as_str() {
             "blend" | "blender" => 5,
             "leonardo" | "leonardo_color" | "leonardo_deliver" => 4,
@@ -269,7 +269,7 @@ impl Workbench {
         name.unwrap_or_else(|| FACES[self.suite_index()].1.into())
     }
 
-    fn enter(&mut self, inv: &Invocation, stage: &Stage) {
+    pub(super) fn enter(&mut self, inv: &Invocation, stage: &Stage) {
         let Ok(e) = serde_json::from_value::<Entry>(inv.params.clone()) else {
             self.unfinished();
             return;
@@ -325,7 +325,7 @@ impl Workbench {
             json!({"text":tr("Not implemented yet.")}),
         ));
     }
-    fn suite_keys(&mut self, ctx: &Context, stage: &Stage) {
+    pub(super) fn suite_keys(&mut self, ctx: &Context, stage: &Stage) {
         if self.suite.is_none() || ctx.text_edit_focused() {
             return;
         }
@@ -375,7 +375,7 @@ impl Workbench {
         }
     }
 
-    fn suite_bar(&mut self, ui: &mut Ui, stage: &Stage, rect: Rect) {
+    pub(super) fn suite_bar(&mut self, ui: &mut Ui, stage: &Stage, rect: Rect) {
         ui.painter().rect_filled(rect, 0., color::PANEL);
         let mut bar = ui.new_child(
             egui::UiBuilder::new()
@@ -436,7 +436,7 @@ impl Workbench {
             self.back(stage, i);
         }
     }
-    fn suite_pages(&mut self, ui: &mut Ui, rect: Rect) {
+    pub(super) fn suite_pages(&mut self, ui: &mut Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 0., color::PANEL);
         let mut bar = ui.new_child(
             egui::UiBuilder::new()

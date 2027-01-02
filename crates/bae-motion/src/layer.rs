@@ -257,6 +257,9 @@ pub(crate) fn source_size_and_duration(
     if let Some(shown) = bae_model::document::shown(stage, source, None) {
         return Some((shown.size, None));
     }
+    if let Some(photo) = bae_model::document::photo(stage, source) {
+        return Some((photo.size.map(f64::from), None));
+    }
     let view = stage.prim(source)?;
     if !view.is_a(&PrimType::ASSET) {
         return None;

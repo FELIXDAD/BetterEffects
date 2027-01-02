@@ -460,6 +460,13 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     };
 
     let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(all(feature = "preview-tour", target_os = "macos"))]
+    if tour::active() {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder
+            .with_activate_ignoring_other_apps(false)
+            .with_activation_policy(ActivationPolicy::Accessory);
+    }
     #[cfg(windows)]
     {
         use winit::platform::windows::EventLoopBuilderExtWindows as _;
@@ -673,6 +680,10 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     document.set_display_name(prefs.current().str(bae_prefs::keys::COLLABORATOR_NAME));
     apply_collab_prefs(&mut document, &prefs.current());
     let mut workspace = Workspace::new(&mut app, workbench_state);
+    #[cfg(feature = "preview-tour")]
+    if tour::active() && global.open.is_empty() {
+        tour::scene(&mut document, &mut workspace);
+    }
     workspace.restore_project_workspace(&document);
     #[cfg(target_os = "macos")]
     workspace.set_standard_system_shortcuts(
@@ -4007,6 +4018,10 @@ impl Shell {
         #[cfg(target_os = "macos")]
         control_click_as_secondary(&mut input.events, &mut view.control_click);
         input.events.append(&mut view.screenshots);
+        #[cfg(feature = "preview-tour")]
+        if tour::active() {
+            tour::drive(&view.egui_ctx, &mut input);
+        }
         view.viewport_info.events.clear();
 
         let registry = self.app.resource::<Arc<ViewportTextureRegistry>>().cloned();
@@ -4870,6 +4885,9 @@ fn double_click_distance() -> Option<f32> {
 /// project opens, else every file is imported.
 /// How often the window redraws while agents' tool calls run.
 const AGENT_REDRAW: Duration = Duration::from_millis(33);
+
+#[cfg(feature = "preview-tour")]
+mod tour;
 
 fn open_paths_invocation(app: &App, paths: &[std::path::PathBuf]) -> Option<Invocation> {
     // A project opens (an After Effects one too, as in AE); other files are
