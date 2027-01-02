@@ -1,0 +1,80 @@
+name: Compare accepted size changes on one Windows runner
+on:
+  push:
+    branches: [tmp/size-019-shipbatch2]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 235
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: |
+          cp tools/ci/{compare019.py,size019_symbols.py,probe.py,keys-probe.rs,masks-probe.rs} "$RUNNER_TEMP/"
+          git switch --detach 70ecf239f7b40aa1b4d5e99af5ab76ea017ed2c5
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        run: |
+          git switch --detach 70ecf239f7b40aa1b4d5e99af5ab76ea017ed2c5
+          python -u "$RUNNER_TEMP/compare019.py" base 70ecf239f7b40aa1b4d5e99af5ab76ea017ed2c5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-base
+          path: ${{ runner.temp }}/sizes/base
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build keys timing probe for base
+        run: python -u "$RUNNER_TEMP/probe.py" keys build basekeys
+      - name: Measure keys
+        run: |
+          git switch --detach b08c05806dc22c0b8ef54aaad50b9e9fa29714fe
+          python -u "$RUNNER_TEMP/compare019.py" keys b08c05806dc22c0b8ef54aaad50b9e9fa29714fe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-keys
+          path: ${{ runner.temp }}/sizes/keys
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build keys timing probe for keys
+        run: python -u "$RUNNER_TEMP/probe.py" keys build keyskeys
+
+      - name: Compare keys
+        run: python -u "$RUNNER_TEMP/probe.py" keys compare basekeys keyskeys
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keys-times
+          path: ${{ runner.temp }}/sizes/keys-times.json
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build masks timing probe for keys
+        run: python -u "$RUNNER_TEMP/probe.py" masks build keysmasks
+      - name: Measure masks
+        run: |
+          git switch --detach 6babe5cea2d1eccd2e136195057def4fffa290be
+          python -u "$RUNNER_TEMP/compare019.py" masks 6babe5cea2d1eccd2e136195057def4fffa290be
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-masks
+          path: ${{ runner.temp }}/sizes/masks
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build masks timing probe for masks
+        run: python -u "$RUNNER_TEMP/probe.py" masks build masksmasks
+
+      - name: Compare masks
+        run: python -u "$RUNNER_TEMP/probe.py" masks compare keysmasks masksmasks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: masks-times
+          path: ${{ runner.temp }}/sizes/masks-times.json
+          retention-days: 3
+          if-no-files-found: error
