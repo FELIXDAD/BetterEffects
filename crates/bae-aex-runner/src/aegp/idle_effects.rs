@@ -364,7 +364,7 @@ fn reference(
     let Ok(number) = changed_effect(effect) else {
         return bad();
     };
-    if id == 0 || index.is_some_and(|i| i >= MASK_SLOT) {
+    if id <= 0 || index.is_some_and(|i| i >= MASK_SLOT) {
         return bad();
     }
     let property = match index {
@@ -576,6 +576,48 @@ mod tests {
     use crate::aegp::function;
     use crate::aegp::layers::tests::{bae, comp};
     use crate::aegp::script::{item_handle, with_idle};
+
+    /// AE 26.2.1 returns parameter error 3 and no stream for mask ID -1.
+    /// Failing inside the generated script would give a generic error instead.
+    #[test]
+    fn negative_effect_mask_ids_fail_before_any_project_edit() {
+        let _one = crate::host::ONE_CALL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut edits = Vec::new();
+        let mut script = |source: &str| {
+            if source.contains("m.property(1).setValue(") {
+                edits.push(source.to_owned());
+                return Err("invalid mask reference".into());
+            }
+            bae(source)
+        };
+        with_idle(Some(comp()), 1, &mut script, || {
+            let effect = handle(7, 1, "Mask Probe");
+            for version in [4, 5] {
+                // SAFETY: the two published versions have the same slots and
+                // signatures here. The sentinel is only an output value.
+                unsafe {
+                    let add: unsafe extern "C" fn(
+                        ae::AEGP_EffectRefH,
+                        ae::AEGP_MaskIDVal,
+                        *mut ae::AEGP_StreamRefH,
+                    ) -> ae::A_Err = std::mem::transmute(function(
+                        ae::kAEGPEffectSuite,
+                        version,
+                        "AEGP_AddEffectMask",
+                    ));
+                    let mut stream = std::ptr::dangling_mut();
+                    assert_eq!(add(effect, -1, &mut stream), 3);
+                    assert!(stream.is_null());
+                    stream = std::ptr::dangling_mut();
+                    assert_eq!(set_mask(effect, 0, -1, &mut stream), 3);
+                    assert!(stream.is_null());
+                }
+            }
+        });
+        assert!(edits.is_empty());
+    }
 
     #[test]
     fn removing_an_earlier_mask_rejects_stale_streams_even_after_slot_reuse() {
