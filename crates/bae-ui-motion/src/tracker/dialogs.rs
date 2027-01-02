@@ -9,6 +9,9 @@ pub(super) struct Target {
     point: Option<(PrimPath, String)>,
 }
 pub(super) struct Options {
+    plugin: String,
+    previous_plugin: String,
+    settings: Box<super::plugin::Settings>,
     name: String,
     channel: String,
     subpixel: bool,
@@ -40,7 +43,13 @@ impl Dialog {
         })
     }
     pub fn options(stage: &Stage, track: &PrimPath) -> Self {
+        let plugin = token(stage, track, "tracker_plugin");
+        let mut settings = Box::<super::plugin::Settings>::default();
+        settings.data = super::plugin::saved(stage, track);
         Self::Options(Options {
+            settings,
+            previous_plugin: plugin.clone(),
+            plugin,
             name: query::display_name_of(stage, track),
             channel: token(stage, track, "channel"),
             subpixel: flag(stage, track, "subpixel"),
@@ -75,7 +84,7 @@ impl Dialog {
                 Self::Target(target) => target.draw(ui, cx, track),
                 Self::Options(opts) => {
                     opts.draw(ui);
-                    !opts.name.trim().is_empty()
+                    !opts.settings.busy() && !opts.name.trim().is_empty()
                 }
                 Self::Apply(axes) => {
                     ui.set_width(290.);
@@ -280,46 +289,52 @@ impl Options {
         dialog::line(ui, dialog::CONTROL_H, |ui| {
             dialog::label_to(ui, label, labels[1]);
             dialog::at_x(ui, start);
-            dialog::fixed_dropdown(ui, "plug_in", tr("Built-in"), 120.);
+            self.settings.draw(ui, &mut self.plugin);
         });
-        dialog::group(ui, tr("Channel"), |ui| {
-            ui.spacing_mut().item_spacing.y = 10.;
-            for (key, name) in [
-                ("rgb", "RGB"),
-                ("luminance", "Luminance"),
-                ("saturation", "Saturation"),
-            ] {
-                widgets::radio_value(ui, &mut self.channel, key.into(), tr(name));
-            }
+        if self.settings.failed() {
+            ui.label(tr("Could not edit tracker settings."));
+        }
+        let built_in = self.plugin.is_empty();
+        dialog::enabled_ui(ui, built_in, |ui| {
+            dialog::group(ui, tr("Channel"), |ui| {
+                ui.spacing_mut().item_spacing.y = 10.;
+                for (key, name) in [
+                    ("rgb", "RGB"),
+                    ("luminance", "Luminance"),
+                    ("saturation", "Saturation"),
+                ] {
+                    widgets::radio_value(ui, &mut self.channel, key.into(), tr(name));
+                }
+            });
+            dialog::line(ui, dialog::CONTROL_H, |ui| {
+                let mut on = self.enhance != "none";
+                if widgets::checkbox(ui, &mut on, tr("Enhance Before Match")).changed() {
+                    self.enhance = if on { "blur" } else { "none" }.into();
+                }
+                if on {
+                    ui.add_space(12.);
+                    let items = [("blur", "Blur"), ("sharpen", "Sharpen")];
+                    choose(ui, "enhance", &mut self.enhance, &items, 90.);
+                    ui.add_space(8.);
+                    ui.add(
+                        HotNumber::new(&mut self.radius)
+                            .label(tr("Enhance Before Match"))
+                            .range(1.0..=32.0)
+                            .suffix(&format!(" {}", tr("px"))),
+                    );
+                }
+            });
         });
-        dialog::line(ui, dialog::CONTROL_H, |ui| {
-            let mut on = self.enhance != "none";
-            if widgets::checkbox(ui, &mut on, tr("Enhance Before Match")).changed() {
-                self.enhance = if on { "blur" } else { "none" }.into();
-            }
-            if on {
-                ui.add_space(12.);
-                let items = [("blur", "Blur"), ("sharpen", "Sharpen")];
-                choose(ui, "enhance", &mut self.enhance, &items, 90.);
-                ui.add_space(8.);
-                ui.add(
-                    HotNumber::new(&mut self.radius)
-                        .label(tr("Enhance Before Match"))
-                        .range(1.0..=32.0)
-                        .suffix(&format!(" {}", tr("px"))),
-                );
-            }
-        });
-        for (on, name) in [
-            (&mut self.fields, "Track Fields"),
-            (&mut self.subpixel, "Subpixel Positioning"),
-            (&mut self.adapt, "Adapt Feature On Every Frame"),
+        for (on, name, enabled) in [
+            (&mut self.fields, "Track Fields", true),
+            (&mut self.subpixel, "Subpixel Positioning", built_in),
+            (&mut self.adapt, "Adapt Feature On Every Frame", true),
         ] {
             dialog::line(ui, dialog::CONTROL_H, |ui| {
-                widgets::checkbox(ui, on, tr(name));
+                dialog::enabled_ui(ui, enabled, |ui| widgets::checkbox(ui, on, tr(name)));
             });
         }
-        if self.adapt && self.policy == "adapt" {
+        if built_in && self.adapt && self.policy == "adapt" {
             self.policy = "continue".into();
         }
         let policies = [
@@ -328,23 +343,25 @@ impl Options {
             ("extrapolate", "Extrapolate Motion"),
             ("adapt", "Adapt Feature"),
         ];
-        let policies = &policies[..if self.adapt { 3 } else { 4 }];
-        dialog::line(ui, dialog::CONTROL_H, |ui| {
-            choose(ui, "low_confidence", &mut self.policy, policies, 160.);
-            ui.add_space(12.);
-            let below = tr("If Confidence Is Below");
-            ui.label(below);
-            ui.add_space(8.);
-            ui.add(
-                HotNumber::new(&mut self.threshold)
-                    .label(below)
-                    .range(0.0..=100.0)
-                    .suffix(" %"),
-            );
+        let policies = &policies[..if built_in && self.adapt { 3 } else { 4 }];
+        dialog::enabled_ui(ui, built_in, |ui| {
+            dialog::line(ui, dialog::CONTROL_H, |ui| {
+                choose(ui, "low_confidence", &mut self.policy, policies, 160.);
+                ui.add_space(12.);
+                let below = tr("If Confidence Is Below");
+                ui.label(below);
+                ui.add_space(8.);
+                ui.add(
+                    HotNumber::new(&mut self.threshold)
+                        .label(below)
+                        .range(0.0..=100.0)
+                        .suffix(" %"),
+                );
+            })
         });
     }
     fn values(&self) -> BTreeMap<String, Value> {
-        [
+        let mut values: BTreeMap<String, Value> = [
             ("name", Value::String(self.name.trim().into())),
             ("channel", Value::Enum(self.channel.clone())),
             ("enhance", Value::Enum(self.enhance.clone())),
@@ -357,10 +374,20 @@ impl Options {
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), v))
-        .collect()
+        .collect();
+        if self.previous_plugin != self.plugin {
+            values.insert("tracker_plugin".into(), Value::String(self.plugin.clone()));
+        }
+        if self.settings.edited
+            && let Some(data) = &self.settings.data
+        {
+            values.insert("tracker_options".into(), Value::Bytes(data.clone()));
+        }
+        values
     }
 }
 pub(super) const ZH: &[(&str, &str)] = &[
+    ("Could not edit tracker settings.", "无法编辑跟踪器设置。"),
     ("Motion Trackers", "动态跟踪器"),
     ("Feature Center", "功能中心"),
     ("Feature Size", "功能大小"),

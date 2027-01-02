@@ -23,13 +23,18 @@ pub(super) fn start(
     start: Time,
     step: i32,
     single: bool,
+    method: Option<bae_aex::stay::point::Method>,
 ) -> Result<Job, String> {
+    let method = match method {
+        Some(m) => Some(m),
+        None => super::plugin::selected(&super::token(cx.stage, tracker, "tracker_plugin"))?,
+    };
     let mode = Mode::Point {
         start,
         step,
         single,
     };
-    launch(cx, ui, tracker, mode)
+    with_method(cx, ui, tracker, mode, method)
 }
 
 pub(super) fn launch(
@@ -37,6 +42,16 @@ pub(super) fn launch(
     ui: &egui::Context,
     tracker: &PrimPath,
     mode: Mode,
+) -> Result<Job, String> {
+    with_method(cx, ui, tracker, mode, None)
+}
+
+fn with_method(
+    cx: &PanelContext<'_>,
+    ui: &egui::Context,
+    tracker: &PrimPath,
+    mode: Mode,
+    method: Option<bae_aex::stay::point::Method>,
 ) -> Result<Job, String> {
     let input = super::input(cx.resources).ok_or("Tracker is warming up")?;
     let source = query::owning_layer(cx.stage, tracker).ok_or("Missing motion source")?;
@@ -49,7 +64,16 @@ pub(super) fn launch(
     let ui = ui.clone();
     let wake = move || ui.request_repaint();
     Ok(Job {
-        run: bae_track::worker::launch(cx.stage, input, tracker, mode, wake)?,
+        run: bae_track::worker::launch_with_matcher(
+            cx.stage,
+            input,
+            tracker,
+            mode,
+            Box::new(wake),
+            method.map(|method| {
+                super::plugin::matcher(method, super::plugin::saved(cx.stage, tracker))
+            }),
+        )?,
         end: None,
         watch,
         tracker: tracker.clone(),

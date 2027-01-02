@@ -26,6 +26,7 @@ pub(crate) use arguments::args;
 pub mod actions;
 pub mod ae_panels;
 mod ae_shells;
+mod arbitrary_keys;
 pub mod artwork;
 mod assist;
 mod attr_names;

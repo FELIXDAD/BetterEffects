@@ -1,0 +1,6 @@
+utils	8	render	0	begin=false end=false subpixel=true app=true
+AcquireSuite	batch sampling	8	0	table
+batch slots	8	render	0	begin=false end=false get=false get16=false
+utils	16	render	0	begin=false end=false subpixel=true app=true
+AcquireSuite	batch sampling	16	0	table
+batch slots	16	render	0	begin=false end=false get=false get16=false

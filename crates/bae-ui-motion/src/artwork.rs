@@ -139,6 +139,7 @@ pub struct Clipboard {
     pub source: Option<Arc<dyn Source>>,
     /// What is fetched of it before it is pasted, and the last Copy in BAE.
     ahead: Arc<Ahead>,
+    pub(crate) columns: crate::arbitrary_keys::Exchange,
     /// The paste whose layers are not on the screen yet.
     unseen: Option<Arc<Job>>,
     /// The one whose layers are, but maybe not yet in the picture of the comp: the images of a
@@ -183,6 +184,7 @@ impl Clipboard {
 
     /// Something was copied in BAE: Paste pastes that until another program copies.
     pub(crate) fn copied_here(&self) {
+        self.columns.cancel();
         if let Some(source) = &self.source {
             self.ahead.copied_here(&**source);
         }
@@ -242,6 +244,14 @@ impl Clipboard {
         let source = self.source.as_deref()?;
         let now = source.glance().0?;
         (self.ahead.own() != Some(now) && source.has_styles()).then_some(source)
+    }
+
+    /// An external text copy must not replay old internal keys.
+    pub(crate) fn external_copy(&self) -> bool {
+        self.source
+            .as_deref()
+            .and_then(|s| s.glance().0)
+            .is_some_and(|seq| Some(seq) != self.ahead.own())
     }
 
     pub(crate) fn external(&self) -> bool {

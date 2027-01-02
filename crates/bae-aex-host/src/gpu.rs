@@ -14,7 +14,8 @@
 //! convert between RGBA16F textures and those buffers with
 //! [`crate::shaders::CONVERT_WGSL`] — zero CPU involvement. CUDA (Windows,
 //! NVIDIA) would need D3D12↔CUDA external-memory interop and is deferred;
-//! OpenCL is not offered.
+//! OpenCL is not shared with wgpu. The isolated runner can offer its own
+//! CUDA and OpenCL devices, using CPU transfers across processes.
 
 use core::num::NonZeroUsize;
 

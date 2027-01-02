@@ -471,7 +471,7 @@ pub struct FrameContext {
     /// Which of its layer's effects it is, the first one 0.
     #[serde(default)]
     pub place: Option<u32>,
-    /// The effects on its layer, itself among them, for a plug-in that calls the others
+    /// The comp’s effect stacks, each in layer order, for a plug-in that calls others
     /// ([`LayerDetail::Effects`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beside: Vec<BesideEffect>,
@@ -559,9 +559,12 @@ pub struct OcioNames {
     pub working: String,
 }
 
-/// An effect on the layer of the one that renders, which may call it.
+/// An effect available to a plug-in that calls others in this composition.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BesideEffect {
+    /// Target layer and its clock. Older senders only include the caller’s layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<(u32, FrameTime)>,
     /// Its plug-in's file, and which of the file's effects it is; `None` for one of BAE's.
     pub plugin: Option<(PathBuf, u32)>,
     /// Which use of the effect.
@@ -1175,10 +1178,44 @@ pub struct SourceItem {
     pub footage: Option<Footage>,
 }
 
+/// An EXR source at the current composition time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExrFrame {
+    /// Only the host needs the resolved file, range and sequence ordering.
+    #[serde(skip)]
+    pub file: PathBuf,
+    /// Zero-based frame after time remapping, trimming and loops. None for stills.
+    pub frame: Option<i64>,
+    /// Imported sequence range.
+    #[serde(skip)]
+    pub range: Option<(i64, i64)>,
+    /// Sequence sorted by file name.
+    #[serde(skip)]
+    pub alphabetical: bool,
+}
+
+#[test]
+fn the_runner_only_knows_an_exr_is_a_sequence_and_its_frame() {
+    let source = ExrFrame {
+        file: PathBuf::from("private-proxy.exr"),
+        frame: Some(23),
+        range: Some((7, 49)),
+        alphabetical: true,
+    };
+    let encoded = serde_json::to_string(&source).unwrap();
+    assert_eq!(encoded, r#"{"frame":23}"#);
+    let read: ExrFrame = serde_json::from_str(&encoded).unwrap();
+    assert!(read.file.as_os_str().is_empty());
+    assert_eq!(read.frame, source.frame);
+}
+
 /// What footage is made of, and how it is read (AE's Footage suite).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Footage {
+    /// Resolved source selected by the render graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exr: Option<std::sync::Arc<ExrFrame>>,
     /// Its file; empty: a solid or a placeholder.
     pub file: String,
     /// A solid's colour.
@@ -1958,7 +1995,7 @@ pub enum LayerDetail {
     Keys,
     /// Their properties too ([`CompLayer::tree`]), and nested comps.
     Trees,
-    /// All that the effects on its own layer are set to ([`FrameContext::beside`]).
+    /// All that the effects in its comp are set to ([`FrameContext::beside`]).
     Effects,
 }
 
@@ -2304,6 +2341,7 @@ impl FrameHold {
 pub struct Runner {
     services: crate::service::Services,
     child: Helper,
+    inputs: Option<crate::input::Sources>,
     /// Open until the runner is let go.
     stdin: Option<RunnerInput>,
     replies: Receiver<io::Result<Vec<u8>>>,
@@ -2393,7 +2431,7 @@ impl Runner {
 
     /// Starts `program` (the runner executable).
     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, None, false)
+        Self::started(program, None, false, false)
     }
 
     /// [`Runner::start`] for the plug-in file `plugin`: without CUDA when that
@@ -2401,18 +2439,31 @@ impl Runner {
     /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
         let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
-        Self::started(program, Some(plugin), unseen)
+        Self::started(program, Some(plugin), unseen, false)
     }
 
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
     /// windows are for them.
     pub fn start_for_user(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        let mut runner = Self::started(program, Some(plugin), false)?;
+        let mut runner = Self::started(program, Some(plugin), false, false)?;
         runner.for_user = true;
         Ok(runner)
     }
 
-    fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
+    pub(crate) fn input(program: &Path, plugin: &Path, visible: bool) -> Result<Self, RunnerError> {
+        let unseen =
+            !visible && !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
+        let mut runner = Self::started(program, Some(plugin), unseen, true)?;
+        runner.for_user = visible;
+        Ok(runner)
+    }
+
+    fn started(
+        program: &Path,
+        plugin: Option<&Path>,
+        unseen: bool,
+        input: bool,
+    ) -> Result<Runner, RunnerError> {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
@@ -2424,6 +2475,9 @@ impl Runner {
             ("BAE_AEX_TOOLS", "1"),
             ("BAE_AEX_AREAS", "1"),
         ];
+        if input {
+            set.push(("BAE_AEX_INPUT", "1"));
+        }
         if plugin.is_some() && cuda.is_none() {
             set.push(("CUDA_VISIBLE_DEVICES", "-1"));
         }
@@ -2503,6 +2557,7 @@ impl Runner {
             shm: None,
             output: None,
             spare: None,
+            inputs: None,
             shm_id: 0,
             mapped: false,
             told_where: false,
@@ -2937,6 +2992,11 @@ impl Runner {
         self.receive(timeout)
     }
 
+    /// Share evaluated sources with the input service only while handling a frame.
+    pub fn input_sources(&mut self) -> crate::input::Sources {
+        self.inputs.get_or_insert_with(Default::default).clone()
+    }
+
     /// Writes `request` to the runner (with the frame memory, the first
     /// time a render uses it).
     fn send(&mut self, request: &Request) -> Result<(), RunnerError> {
@@ -3123,8 +3183,12 @@ impl Runner {
             }
             let now = std::time::Instant::now();
             if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
-                self.shm.as_mut().unwrap().signal();
-                signalled = true;
+                if let Some(shm) = self.shm.as_mut() {
+                    shm.signal();
+                    signalled = true;
+                } else {
+                    signalled = self.services.signal_frame("input/pictures");
+                }
             }
             if now < check {
                 continue;
@@ -3198,6 +3262,22 @@ impl Runner {
     /// does nothing meanwhile is among [`doing_nothing`].
     fn loads(&mut self, request: &Request) -> Result<Reply, RunnerError> {
         self.send(request)?;
+        self.wait_load()
+    }
+
+    pub(crate) fn wait_input(&mut self, frame: bool) -> Result<(), RunnerError> {
+        let reply = if frame {
+            self.receive_frame(true)?
+        } else {
+            self.wait_load()?
+        };
+        match reply {
+            Reply::Done => Ok(()),
+            _ => Err(RunnerError::Failed("invalid input reply".into())),
+        }
+    }
+
+    fn wait_load(&mut self) -> Result<Reply, RunnerError> {
         let timeout = self.load_timeout;
         let mut until = std::time::Instant::now() + timeout;
         let mut watch = Watch::default();
@@ -3374,6 +3454,10 @@ impl Runner {
                 comp: self.list_told(comp),
                 context: self.told(instance, context),
             };
+            let _sources = self
+                .inputs
+                .as_ref()
+                .map(|s| s.enter(comp, context, frame.scale));
             return match self.exchange_frame(&request)? {
                 Reply::Bounds(said) => {
                     self.answers.keep(&question, &said);
@@ -3510,6 +3594,10 @@ impl Runner {
     ) -> Result<(), RunnerError> {
         let mut again = false;
         loop {
+            let _sources = self
+                .inputs
+                .as_ref()
+                .map(|s| s.enter(comp, context, frame.scale));
             let context = self.told(instance, context);
             let comp = self.list_told(comp);
             let shm = self

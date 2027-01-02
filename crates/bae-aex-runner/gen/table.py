@@ -151,6 +151,9 @@ for (owner, name), versions in suites.items():
     at = test = ""
     if not asked:
         state, how = "不用", "AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供"
+    elif all(versions[v] == "null" for v in asked) and notes.get((owner, name), ("",))[0] == "unused":
+        state, how = KIND["unused"], notes[owner, name][1]
+        test = tested(owner, name, "")
     elif versions[max(asked)] != "yes":
         kind, how = notes.get((owner, name), ("none", ""))
         state = KIND[kind if kind == "none" else "none"]
@@ -177,7 +180,7 @@ for group, owner, version, name, has, where in rows:
     kind, how = note or notes.get((group, name), ("", ""))
     state = KIND[kind] if kind else "做了" if has == "yes" else "没做"
     at, function = place(owner, name) if group == "callback" and has == "yes" else ("", "")
-    test = tested(owner, name, function) if has == "yes" else ""
+    test = tested(owner, name, function) if has in ("yes", "null") else ""
     out.append([GROUP[group], owner, "", name, state, how or ("不填、不读" if group == "field" and has != "yes" else ""), at, test, "量过" if (owner, name) in compared else ""])
 for line in (here / "beside.tsv").read_text(encoding="utf-8").splitlines():
     if line and not line.startswith("#"):

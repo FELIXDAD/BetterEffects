@@ -428,6 +428,52 @@ fn a_plugin_calls_the_other_effects_on_its_layer() {
     let mut other = beside.clone();
     other[2].values = vec![ParamValue::Int(70)];
     assert_eq!(draw(Some(&tree), &other).unwrap()[1..3], [100, 1]);
+    // AE 26.2.1: 3/2 seconds on a 200% target layer, not the caller's current time.
+    // The target checks the clock as well as the direct and checked-out slider values.
+    use bae_aex_host::ipc::{ParamKey, ParamKeys};
+    let mut peer = layer(Some(&tree));
+    peer.id = 2;
+    peer.stretch = 2.;
+    peer.out_point = 4.;
+    let at = FrameTime {
+        time: 0,
+        step: 1024,
+        scale: 51200,
+    };
+    let mut target = beside.clone();
+    for effect in &mut target {
+        effect.on = Some((peer.id, at));
+        effect.instance += 10;
+    }
+    target[0].values[0] = ParamValue::Int(11);
+    target[0].params = vec![ParamKeys {
+        param: 0,
+        keys: [(0.0, 11), (1.5, 91)]
+            .map(|(time, value)| ParamKey {
+                time,
+                value: ParamValue::Int(value),
+                hold: true,
+            })
+            .into(),
+        curve: None,
+        expression: None,
+        samples: vec![],
+    }];
+    target[2].values[0] = ParamValue::Int(0);
+    let context = FrameContext {
+        place: Some(1),
+        beside: beside.into_iter().chain(target).collect(),
+        ..FrameContext::default()
+    };
+    let result = draw_in(
+        &mut runner,
+        &[0; 256],
+        &[ParamValue::Int(1)],
+        &[layer(Some(&tree)), peer],
+        &context,
+    )
+    .unwrap();
+    assert_eq!(result[1..3], [91, 1]);
     let _ = std::fs::remove_dir_all(&folder);
 }
 

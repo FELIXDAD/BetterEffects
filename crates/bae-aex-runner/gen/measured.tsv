@@ -38,6 +38,15 @@ field	PF_ChannelDesc	channel_type	aex-compat 3.16: solid and depth channel queri
 field	PF_ChannelDesc	data_type	aex-compat 3.16: solid and depth channel queries, data_type
 field	PF_ChannelDesc	dimension	aex-compat 3.16: solid and depth channel queries, dimension
 field	PF_ChannelRef	opaque	aex-compat 3.16: solid and depth channel queries, opaque
+field	PF_ChannelDesc	name	aex-compat 3.16: EXR channel names in file order
+field	PF_ChannelChunk	channel_ref	aex-compat 3.16: EXR depth and object ID, channel_ref
+field	PF_ChannelChunk	widthL	aex-compat 3.16: EXR depth and object ID, widthL
+field	PF_ChannelChunk	heightL	aex-compat 3.16: EXR depth and object ID, heightL
+field	PF_ChannelChunk	dimensionL	aex-compat 3.16: EXR depth and object ID, dimensionL
+field	PF_ChannelChunk	row_bytesL	aex-compat 3.16: EXR depth and object ID, row_bytesL
+field	PF_ChannelChunk	data_type	aex-compat 3.16: EXR depth and object ID, data_type
+field	PF_ChannelChunk	dataH	aex-compat 3.16: EXR depth and object ID, dataH
+field	PF_ChannelChunk	dataPV	aex-compat 3.16: EXR depth and object ID, dataPV
 field	PF_CheckoutResult	max_result_rect	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_height	20-aex-compat: the part asked for
 field	PF_CheckoutResult	ref_width	20-aex-compat: the part asked for
@@ -266,6 +275,8 @@ suite	PF AE App Suite	PF_GetColorAtGlobalPoint	tests/examiner/ae-26.2.1.tsv:961-
 suite	PF AE Channel Suite	PF_GetLayerChannelCount	aex-compat 3.16: solid layer, no channels
 suite	PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	aex-compat 3.16: solid layer, index 0
 suite	PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	aex-compat 3.16: solid and depth channel queries, PF_GetLayerChannelTypedRefAndDesc
+suite	PF AE Channel Suite	PF_CheckoutLayerChannel	aex-compat 3.16: EXR depth, PF_CheckoutLayerChannel
+suite	PF AE Channel Suite	PF_CheckinLayerChannel	aex-compat 3.16: EXR depth, PF_CheckinLayerChannel
 suite	PF Color Settings Suite	AEGP_GetColorProfileApproximateGamma	aex-runner aegp.rs, param_utils.rs: AE's answers
 suite	PF Color Suite	*	aex-runner color.rs: AE's answers
 suite	PF Color16 Suite	*	aex-runner color.rs: AE's answers
@@ -312,3 +323,47 @@ suite	PF iterateFloat Suite	iterate_origin_non_clip_src	20-aex-compat: samples a
 suite	Premiere Memory Manager Suite	AddBlock	aex-runner host/premiere.rs: AE declined without writing output
 suite	Premiere Memory Manager Suite	GetMemoryManagerSize	aex-runner host/premiere.rs: AE declined without writing output
 suite	Premiere Memory Manager Suite	ReserveMemory	aex-runner host/premiere.rs: AE declined without writing output
+suite	AEGP Register Suite	AEGP_RegisterTracker	aex-compat 3.16: AE 26.2.1, registration v1
+suite	AEGP Tracker Suite	AEGP_GetNumFeatures	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_GetFeatureRegionByIndex	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_GetSearchRegionByIndex	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_GetFeatureWorldByIndex	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_GetFrameWorld	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_GetTrackerSourceDimensions	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_SetFeatureRegionByIndex	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_SetAccuracyByIndex	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Suite	AEGP_ShouldTrackFeature	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Utility Suite	AEGP_HasUserCancelled	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Utility Suite	AEGP_GetTrackerFromTrackerInstance	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Utility Suite	AEGP_GetTrackerInstanceFromTrackingContext	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Utility Suite	AEGP_GetGlobalData	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Utility Suite	AEGP_GetInstanceData	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+suite	AEGP Tracker Utility Suite	AEGP_GetTrackData	aex-compat 3.16: AE 26.2.1, 120x64, one active feature, both directions
+command	PF_Cmd	PF_Cmd_ARBITRARY_CALLBACK	aex-compat 3.16: AE 26.2.1, native keyframe copy, size 5 and print flags 0
+arbitrary data function	PF_Arbitrary	PF_Arbitrary_PRINT_SIZE_FUNC	aex-compat 3.16: AE 26.2.1, native keyframe copy, size 5 and print flags 0
+arbitrary data function	PF_Arbitrary	PF_Arbitrary_PRINT_FUNC	aex-compat 3.16: AE 26.2.1, native keyframe copy, size 5 and print flags 0
+command	PF_Cmd	PF_Cmd_COMPLETELY_GENERAL	aex-compat 3.14: AE 26.2.1, 200% target at 3/2 seconds, clock 76800/51200, step 1024, value 91
+get_platform_data	PF_PlatData	PF_PlatData_RES_REFNUM	tests/examiner/ae-26.2.1.tsv:238 Mac, error 516 and zero first eight bytes
+get_platform_data	PF_PlatData	PF_PlatData_SP_PLUG_REF	tests/examiner/ae-26.2.1.tsv:240 Mac, error 516 and zero first eight bytes
+callback	PF_EventExtra->cbs	info_draw_color	aex-compat 3.16: PF_Event_DO_CLICK, ARGB8 and two lines
+callback	PF_EventExtra->cbs	info_draw_text	aex-compat 3.16: PF_Event_DO_CLICK, ARGB8 and two lines
+callback	in_data->inter	register_ui	aex-compat 3.16: all four ports, flags 15
+callback	in_data->utils	begin_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+callback	in_data->utils	end_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+event	PF_Event	PF_Event_ADJUST_CURSOR	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+event	PF_Event	PF_Event_DO_CLICK	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+event	PF_Event	PF_Event_DRAG	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+event	PF_Event	PF_Event_IDLE	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+field	PF_AdjustCursorEventInfo	modifiers	aex-compat 3.16: mouse in a composition, layer and effect controls
+field	PF_AdjustCursorEventInfo	screen_point	aex-compat 3.16: mouse in a composition, layer and effect controls
+field	PF_DoClickEventInfo	last_time	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	modifiers	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	num_clicks	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	screen_point	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	when	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_EventExtra	evt_in_flags	aex-compat 3.16: composition drag versus layer click
+suite	PF Batch Sampling Suite	begin_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Batch Sampling Suite	end_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Batch Sampling Suite	get_batch_func	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Batch Sampling Suite	get_batch_func16	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	aex-compat 3.16: v7, no view transform, separate zeroed ARGB8 destination

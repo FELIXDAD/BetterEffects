@@ -153,6 +153,15 @@ impl Services {
         Ok(Answer::Service(0, data, spec))
     }
 
+    /// Only a route that reserves the final byte for cancellation may use it.
+    pub(crate) fn signal_frame(&mut self, route: &str) -> bool {
+        let Some((_, memory)) = self.outstanding.as_mut().filter(|(path, _)| path == route) else {
+            return false;
+        };
+        memory.signal();
+        true
+    }
+
     #[cfg(unix)]
     pub(crate) fn memory(&self) -> Option<&Shm> {
         self.outstanding.as_ref().map(|(_, shm)| shm)

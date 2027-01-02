@@ -408,6 +408,8 @@ mod tests {
                     o.sequence_data = new(b'L', number);
                 }
                 c if c == ae::PF_Cmd_SEQUENCE_FLATTEN as u32 => {
+                    // The obsolete length must neither truncate nor extend the owned handle.
+                    o.flat_sdata_size = 1;
                     assert!(!COPIES);
                     let number = *has(i.sequence_data, b'L');
                     host_dispose_handle(i.sequence_data);
@@ -418,6 +420,7 @@ mod tests {
                     };
                 }
                 GET_FLAT => {
+                    o.flat_sdata_size = 4096;
                     let live = has(i.sequence_data, b'L');
                     if let Some(value) = LATE.take() {
                         *live = value;

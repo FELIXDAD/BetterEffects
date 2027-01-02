@@ -93,3 +93,38 @@ fn directx_requires_the_plugin_flag_and_enabled_gpu_rendering() {
         .unwrap();
     assert_eq!(row.split('\t').nth(4), Some("做了"), "{row}");
 }
+
+#[test]
+#[ignore = "requires an installed OpenCL implementation"]
+fn opencl_effect_accepts_a_device_and_chooses_each_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    install::install_as(dir.path(), "declares_directx", "Compute", "BAE Compute");
+    let file = if cfg!(windows) {
+        "Compute.aex"
+    } else {
+        "Compute.plugin"
+    };
+    for (accept, frame) in [(false, true), (true, false), (true, true)] {
+        let mut cmd = std::process::Command::new(install::RUNNER);
+        cmd.arg("try")
+            .arg(dir.path().join(file))
+            .env("BAE_AEX_GPU", "1")
+            .env("BAE_AEX_SOFTWARE_OPENCL", "1")
+            .env_remove("BAE_TEST_DIRECTX")
+            .env_remove("BAE_TEST_FRAME_ON_GPU")
+            .env_remove("BAE_TEST_ACCEPT_OPENCL");
+        if accept {
+            cmd.env("BAE_TEST_ACCEPT_OPENCL", "1");
+        }
+        if frame {
+            cmd.env("BAE_TEST_FRAME_ON_GPU", "1");
+        }
+        let output = cmd.output().unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{log}");
+        assert_eq!(log.matches("offered OpenCL").count(), 1, "{log}");
+        let gpu = usize::from(accept && frame);
+        assert_eq!(log.matches("rendered on CPU").count(), 2 - gpu, "{log}");
+        assert_eq!(log.matches("rendered on OpenCL").count(), gpu, "{log}");
+    }
+}

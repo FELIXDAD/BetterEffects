@@ -467,12 +467,7 @@ fn embedded_manifest(value: &exr::meta::attribute::Text) -> String {
         .unwrap_or_else(|_| value.to_string())
 }
 
-fn channels(
-    path: &Path,
-    headers: &[Header],
-    size: [u32; 2],
-    gpu: &crate::MediaGpu,
-) -> Arc<FootageChannels> {
+fn describe(path: &Path, headers: &[Header], size: [u32; 2]) -> (ChannelInfo, Vec<Source>) {
     let mut list = Vec::new();
     let mut sources = Vec::new();
     let mut attrs = BTreeMap::new();
@@ -521,11 +516,68 @@ fn channels(
             sources.push((part, idx));
         }
     }
-    let info = Arc::new(ChannelInfo {
-        crypto: crypto_layers(path, &attrs, &list, prefixes),
-        channels: list,
-        size,
-    });
+    (
+        ChannelInfo {
+            crypto: crypto_layers(path, &attrs, &list, prefixes),
+            channels: list,
+            size,
+        },
+        sources,
+    )
+}
+
+/// An open EXR for a CPU consumer. Listing passes never decompresses any pixels.
+pub struct ExrChannels {
+    /// Names, sample types and display extent in the GPU loader's order.
+    pub info: ChannelInfo,
+    path: std::path::PathBuf,
+    reader: exr::block::reader::Reader<BufReader<File>>,
+    sources: Vec<Source>,
+}
+
+impl ExrChannels {
+    /// Open the same flat parts accepted by the image importer.
+    pub fn open(path: &Path) -> Result<Self, MediaError> {
+        let reader = read_header(path)?;
+        let (video, _) = super::exr_video(path, reader.headers())?;
+        let (info, sources) = describe(path, reader.headers(), [video.width, video.height]);
+        Ok(Self {
+            info,
+            path: path.into(),
+            reader,
+            sources,
+        })
+    }
+
+    /// Raw native-endian planes for distinct channel indices, in request order.
+    pub fn planes(self, indices: &[usize]) -> Result<Vec<Vec<u8>>, MediaError> {
+        let mut sources = Vec::new();
+        for index in indices {
+            let Some(&source) = self.sources.get(*index) else {
+                return Err(MediaError::decode(&self.path, "missing EXR channel"));
+            };
+            if sources.contains(&source) {
+                return Err(MediaError::decode(&self.path, "duplicate EXR channel"));
+            }
+            sources.push(source);
+        }
+        read_planes(
+            self.reader,
+            &self.path,
+            &sources,
+            self.info.size.map(|n| n as usize),
+        )
+    }
+}
+
+fn channels(
+    path: &Path,
+    headers: &[Header],
+    size: [u32; 2],
+    gpu: &crate::MediaGpu,
+) -> Arc<FootageChannels> {
+    let (info, sources) = describe(path, headers, size);
+    let info = Arc::new(info);
     let ctx = gpu.context().clone();
     let path = path.to_owned();
     Arc::new(FootageChannels::new(info.clone(), move |request| {

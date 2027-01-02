@@ -1,6 +1,6 @@
 //! The GPU plug-ins render on through AE's PF GPU Device Suite: a device of
 //! the runner's own on the platform's framework (Metal on macOS; CUDA on Windows, or
-//! DirectX 12 where there is none or the plug-in does not take it), with frames uploaded from
+//! DirectX 12 and OpenCL if earlier devices were unavailable or declined), with frames uploaded from
 //! and read back to the frame memory.
 //! Only when `BAE_AEX_GPU=1` (until it is measured faster than the CPU).
 
@@ -15,6 +15,8 @@ pub(crate) use bae_aex_host::gpu_enabled as enabled;
 
 #[cfg(windows)]
 mod directx;
+#[cfg(any(windows, target_os = "linux"))]
+mod opencl;
 
 /// The device the plug-in that renders now was told of.
 static CURRENT: Mutex<Option<&'static Device>> = Mutex::new(None);
@@ -68,9 +70,20 @@ pub(crate) fn offered(directx: bool) -> impl Iterator<Item = &'static Device> {
         let _ = directx;
         None
     };
-    std::iter::once_with(usual)
-        .chain(std::iter::once_with(other))
-        .flatten()
+    let offers = std::iter::once_with(usual).chain(std::iter::once_with(other));
+    #[cfg(windows)]
+    let offers = offers.chain(std::iter::once_with(|| {
+        static OPENCL: OnceLock<Option<Device>> = OnceLock::new();
+        OPENCL
+            .get_or_init(|| {
+                opened(opencl::OpenCl::open().map(|driver| Device {
+                    backend: Backend::OpenCl(driver),
+                    host: Mutex::new(Vec::new()),
+                }))
+            })
+            .as_ref()
+    }));
+    offers.flatten()
 }
 
 /// `framework`'s name, for logs.
@@ -98,6 +111,8 @@ enum Backend {
     Cuda(cuda::Cuda),
     #[cfg(windows)]
     DirectX(directx::DirectX),
+    #[cfg(any(windows, target_os = "linux"))]
+    OpenCl(opencl::OpenCl),
 }
 
 impl Device {
@@ -106,9 +121,11 @@ impl Device {
         let backend = Backend::Metal(metal::Metal::open()?);
         #[cfg(windows)]
         let backend = Backend::Cuda(cuda::Cuda::open()?);
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(target_os = "linux")]
+        let backend = Backend::OpenCl(opencl::OpenCl::open()?);
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         return Err("no GPU framework on this platform".into());
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
         Ok(Device {
             backend,
             host: Mutex::new(Vec::new()),
@@ -124,6 +141,8 @@ impl Device {
             Backend::Cuda(_) => ae::PF_GPU_Framework_CUDA as _,
             #[cfg(windows)]
             Backend::DirectX(_) => ae::PF_GPU_Framework_DIRECTX as _,
+            #[cfg(any(windows, target_os = "linux"))]
+            Backend::OpenCl(_) => ae::PF_GPU_Framework_OPENCL as _,
         }
     }
 
@@ -155,6 +174,13 @@ impl Device {
                 info.devicePV = d.device_ptr();
                 info.command_queuePV = d.queue_ptr();
             }
+            #[cfg(any(windows, target_os = "linux"))]
+            Backend::OpenCl(cl) => {
+                info.platformPV = cl.platform;
+                info.devicePV = cl.device;
+                info.contextPV = cl.context;
+                info.command_queuePV = cl.queue;
+            }
         }
         info
     }
@@ -169,6 +195,8 @@ impl Device {
             Backend::Cuda(c) => c.alloc(bytes),
             #[cfg(windows)]
             Backend::DirectX(d) => d.alloc(bytes),
+            #[cfg(any(windows, target_os = "linux"))]
+            Backend::OpenCl(d) => d.alloc(bytes),
         }
     }
 
@@ -180,6 +208,8 @@ impl Device {
             Backend::Cuda(c) => c.free(memory),
             #[cfg(windows)]
             Backend::DirectX(d) => d.free(memory),
+            #[cfg(any(windows, target_os = "linux"))]
+            Backend::OpenCl(d) => d.free(memory),
         }
     }
 
@@ -192,6 +222,8 @@ impl Device {
             Backend::Cuda(c) => c.write(memory, bytes),
             #[cfg(windows)]
             Backend::DirectX(d) => d.write(memory, bytes),
+            #[cfg(any(windows, target_os = "linux"))]
+            Backend::OpenCl(d) => d.write(memory, bytes),
         }
     }
 
@@ -205,6 +237,8 @@ impl Device {
             Backend::Cuda(c) => c.read(memory, bytes),
             #[cfg(windows)]
             Backend::DirectX(d) => d.read(memory, bytes),
+            #[cfg(any(windows, target_os = "linux"))]
+            Backend::OpenCl(d) => d.read(memory, bytes),
         }
     }
 
@@ -244,9 +278,13 @@ pub(crate) fn new_world(
     clear: bool,
 ) -> Result<ae::PF_EffectWorld, String> {
     let rowbytes = width.max(0) as usize * GPU_PIXEL_BYTES;
-    let memory = device.alloc(rowbytes * height.max(0) as usize)?;
-    if clear {
-        device.write(memory, &vec![0; rowbytes * height.max(0) as usize])?;
+    let bytes = rowbytes
+        .checked_mul(height.max(0) as usize)
+        .ok_or("GPU world too large")?;
+    let memory = device.alloc(bytes)?;
+    if clear && let Err(error) = device.write(memory, &vec![0; bytes]) {
+        device.free(memory);
+        return Err(error);
     }
     // SAFETY: all-zero is a valid PF_EffectWorld.
     let mut w: ae::PF_EffectWorld = unsafe { std::mem::zeroed() };

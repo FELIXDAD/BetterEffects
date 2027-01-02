@@ -744,8 +744,8 @@ pub(super) fn view_suite(version: i32) -> Option<*const std::ffi::c_void> {
     by_name(ae::kAEGPItemViewSuite, version, &given, &VIEW_TABLES)
 }
 
-/// AEGP_XformWorkingToViewColorSpace: the viewer shows what is worked in
-/// ([`view_changes_colors`]), so it is a copy.
+/// Without a view transform, AE 26.2.1 reports success without copying
+/// the input to a separate destination. See [`view_changes_colors`].
 pub(super) unsafe extern "C" fn to_view_colors(
     view: ae::AEGP_ItemViewP,
     from: ae::AEGP_WorldH,
@@ -765,12 +765,6 @@ pub(super) unsafe extern "C" fn to_view_colors(
         || crate::host::world_format(from) != crate::host::world_format(to)
     {
         return bad();
-    }
-    for y in 0..from.height {
-        for x in 0..from.width {
-            // SAFETY: (x, y) is inside both.
-            unsafe { store_pixel(to, x, y, crate::host::load_pixel(from, x, y)) };
-        }
     }
     ok()
 }
@@ -944,6 +938,33 @@ mod tests {
             "{}",
             draws[1]
         );
+    }
+
+    #[test]
+    fn an_untransformed_view_does_not_copy_the_source_to_a_second_world() {
+        let mut handle = std::ptr::null_mut();
+        let mut active = 1;
+        // SAFETY: both single-pixel worlds and the item view belong to this
+        // runner. Their storage remains live through both calls.
+        unsafe {
+            assert_eq!(view(script::item_handle(216), &mut handle), ok());
+            assert_eq!(view_changes_colors(handle, &mut active), ok());
+            assert_eq!(active, 0);
+            let mut input: ae::PF_EffectWorld = std::mem::zeroed();
+            let mut output: ae::PF_EffectWorld = std::mem::zeroed();
+            make_world(1, 1, ARGB32, &mut input);
+            make_world(1, 1, ARGB32, &mut output);
+            let pixel = [255, 32, 128, 200];
+            input.data.cast::<[u8; 4]>().write(pixel);
+            let src = (&raw mut input).cast();
+            let dst = (&raw mut output).cast();
+            assert_eq!(to_view_colors(handle, src, dst), ok());
+            assert_eq!(output.data.cast::<[u8; 4]>().read(), [0; 4]);
+            assert_eq!(to_view_colors(handle, src, src), ok());
+            assert_eq!(input.data.cast::<[u8; 4]>().read(), pixel);
+            crate::host::free_world(&mut input);
+            crate::host::free_world(&mut output);
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ bae-aex-host.workspace = true
 bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
+half.workspace = true
 libloading.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -66,6 +67,7 @@ objc2-metal = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+exr.workspace = true
 # BAE's side, which starts the runner (`tests/memory.rs`).
 bae-aex.workspace = true
 bae-aex-host = { workspace = true, features = ["testing"] }
@@ -106,6 +108,10 @@ name = "sleeps"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "reads_depth"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "asks_facts"
 crate-type = ["cdylib"]
 
@@ -139,6 +145,14 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "ends_at_start"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "arbitrary_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "tracker_answers"
 crate-type = ["cdylib"]
 
 [[example]]
