@@ -272,6 +272,47 @@ fn give_back() {
 pub(crate) struct Window(usize);
 
 impl Window {
+    /// An off-screen native view in the renderer process. Never order it
+    /// front or attach the application's view to the plug-in.
+    pub(crate) fn surface() -> Option<Self> {
+        let _ = dialog::application();
+        // SAFETY: created on the runner main thread, owned until retire().
+        unsafe {
+            let new: *mut AnyObject = msg_send![class!(NSWindow), alloc];
+            let window: *mut AnyObject = msg_send![new,
+                initWithContentRect: Rect([0., 0., 1., 1.]),
+                styleMask: 0usize, backing: 2usize, defer: false,
+            ];
+            if window.is_null() {
+                return None;
+            }
+            let _: () = msg_send![window, setReleasedWhenClosed: false];
+            Some(Window(window as usize))
+        }
+    }
+
+    pub(crate) fn resize(self, [w, h]: [u32; 2]) {
+        // SAFETY: the borderless backing window is still owned by the session.
+        unsafe {
+            let scale: f64 = msg_send![self.object(), backingScaleFactor];
+            let frame = Rect([
+                0.,
+                0.,
+                f64::from(w) / scale.max(1.),
+                f64::from(h) / scale.max(1.),
+            ]);
+            let _: () = msg_send![self.object(), setFrame: frame, display: false];
+        }
+    }
+
+    pub(crate) fn retire(self) {
+        // SAFETY: surface() retains one reference and disables release on close.
+        unsafe {
+            let _: () = msg_send![self.object(), close];
+            drop(objc2::rc::Retained::from_raw(self.object()));
+        }
+    }
+
     pub(crate) fn new(title: &str) -> Option<Window> {
         /// With a title, closed and resized by the user, and the small title of a panel.
         const STYLE: usize = 1 | 2 | 8 | 16;
