@@ -192,7 +192,7 @@ pub struct ActorAtlas {
     pub height: usize,
     pub tile: usize,
     pub rgba: Vec<u8>,
-    pub sizes: Vec<u8>,
+    pub sizes: Vec<u16>,
 }
 
 /// Read each file once. Decode one frame at a time, keeping only the small
@@ -201,7 +201,18 @@ pub fn decode_actors(
     actors: &[Actor],
     mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<Option<ActorAtlas>, String> {
-    let Some(max) = actors.iter().map(|a| a.size).max() else {
+    decode_actors_at(actors, 100, &mut read)
+}
+
+/// Rebuild from source at two pixels per display point, subject to the same
+/// source and GPU limits as the initial decode.
+pub fn decode_actors_at(
+    actors: &[Actor],
+    percent: u16,
+    read: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<Option<ActorAtlas>, String> {
+    let pixels = |a: &Actor| (u16::from(a.size) * 2 * percent.clamp(50, 200) + 50) / 100;
+    let Some(max) = actors.iter().map(pixels).max() else {
         return Ok(None);
     };
     let mut unique = super::BTreeSet::new();
@@ -216,18 +227,18 @@ pub fn decode_actors(
             .map(usize::from)
         {
             if slot >= sizes.len() {
-                sizes.resize(slot + 1, 0u8);
+                sizes.resize(slot + 1, 0u16);
             }
-            sizes[slot] = sizes[slot].max(2 * actor.size);
+            sizes[slot] = sizes[slot].max(pixels(actor));
         }
     }
     if sizes.is_empty() || files.len() > 8 * (11 * 60 + 1) {
         return Err("invalid actor frame count".into());
     }
     let columns = (sizes.len() as f32).sqrt().ceil() as usize;
-    let tile = (usize::from(max) * 2).min(4096 / columns);
+    let tile = usize::from(max).min(4096 / columns);
     for size in &mut sizes {
-        *size = (*size).min(tile as u8);
+        *size = (*size).min(tile as u16);
     }
     let width = columns * tile;
     let height = sizes.len().div_ceil(columns) * tile;
@@ -394,6 +405,17 @@ mod tests {
             .unwrap();
         assert_eq!(reduced.tile, 64);
         assert!((127..=128).contains(&reduced.rgba[0]));
+        let enlarged = decode_actors_at(actors, 200, &mut |_| Ok(stripes.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(enlarged.tile, 128);
+        assert_eq!((enlarged.rgba[0], enlarged.rgba[4]), (0, 255));
+        let mut largest = resolved.extension.actors.clone();
+        largest[0].size = 64;
+        let atlas = decode_actors_at(&largest, 200, &mut |_| Ok(stripes.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(atlas.sizes[0], 256);
         let mut reads = 0;
         let atlas = decode_actors(actors, |_| {
             reads += 1;

@@ -167,6 +167,14 @@ impl SettingsDialog {
                 self.requests.push(skin::LOAD_PLUGGED.to_owned());
             }
         });
+        if motion {
+            dialog::line(ui, height, |ui| {
+                let name = tr("Agent Pointer Size");
+                self.label(ui, name);
+                ui.add_space(8.);
+                crate::pointers::size_control(ui, &crate::pointers::preferences(), name);
+            });
+        }
     }
 
     pub(super) fn skin_picker(&mut self, ctx: &egui::Context) {

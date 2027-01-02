@@ -14,7 +14,9 @@ use super::{Pointer, PointerKind};
 pub(crate) struct Atlas {
     image: Arc<egui::ColorImage>,
     tile: usize,
-    sizes: Arc<[u8]>,
+    sizes: Arc<[u16]>,
+    percent: u16,
+    decoding: bool,
 }
 
 // The window owns these handles. A closed window never stays reachable
@@ -35,11 +37,15 @@ impl std::fmt::Debug for Atlas {
 }
 
 impl Atlas {
-    pub(crate) fn new(image: egui::ColorImage, tile: usize, sizes: Vec<u8>) -> Self {
+    pub(crate) fn new(atlas: bae_prefs::skin::ActorAtlas, percent: u16) -> Self {
+        let image =
+            egui::ColorImage::from_rgba_unmultiplied([atlas.width, atlas.height], &atlas.rgba);
         Self {
             image: Arc::new(image),
-            tile,
-            sizes: sizes.into(),
+            tile: atlas.tile,
+            sizes: atlas.sizes.into(),
+            percent,
+            decoding: false,
         }
     }
 
@@ -110,6 +116,7 @@ impl Atlas {
 }
 
 struct Profile {
+    id: String,
     extension: Arc<Extension>,
     resources: Arc<Resources>,
 }
@@ -133,18 +140,21 @@ pub(crate) fn apply_profile(skin: Option<&Skin>) {
     let next = skin.and_then(|s| {
         s.resources.atlas.as_ref()?;
         Some(Profile {
+            id: s.id.clone(),
             extension: s.extension.clone()?,
             resources: s.resources.clone(),
         })
     });
     ACTIVE.with_borrow_mut(|current| {
         if let (Some(a), Some(b)) = (current.as_ref(), next.as_ref())
+            && a.id == b.id
             && a.resources == b.resources
             && a.extension == b.extension
         {
             return;
         }
         if current.is_some() || next.is_some() {
+            super::LOCAL.take();
             *current = next;
             REVISION.set(REVISION.get().wrapping_add(1));
         }
@@ -180,6 +190,7 @@ pub(crate) fn thumbnail(p: &Painter, skin: &Skin, rect: Rect) -> bool {
         return false;
     }
     let size = rect.height().min(rect.width() / n as f32);
+    let atlas = atlas.lock().unwrap().clone();
     let mut mesh = atlas.mesh(p.ctx());
     for (i, actor) in e.actors.iter().take(n).enumerate() {
         let offset = size * (i as f32 - (n - 1) as f32 / 2.);
@@ -194,6 +205,7 @@ fn draw_portrait(p: &Painter, profile: &Profile, actor: &Actor, rect: Rect) {
     let Some(atlas) = &profile.resources.atlas else {
         return;
     };
+    let atlas = atlas.lock().unwrap().clone();
     let seq = actor.portrait.as_ref().unwrap_or(&actor.actions["idle"]);
     let name = &seq.frames[0];
     let Some(t) = atlas.texture(p.ctx(), name, || {
@@ -426,83 +438,169 @@ fn color(actor: &Actor, fallback: Color32) -> Color32 {
     }
 }
 
+impl Profile {
+    // At most one background decode per shared atlas, even with multiple
+    // windows. Never hold the lock over a decode or a texture upload.
+    fn atlas(&self, ctx: &Context, display: super::Display) -> Option<Atlas> {
+        let shared = self.resources.atlas.as_ref()?;
+        let mut atlas = shared.lock().unwrap();
+        if !display.dragging && display.percent != atlas.percent && !atlas.decoding {
+            let resources = self.resources.clone();
+            let extension = self.extension.clone();
+            let shared = shared.clone();
+            let ctx = ctx.clone();
+            atlas.decoding = std::thread::Builder::new()
+                .spawn(move || {
+                    let read = &mut |name: &str| {
+                        resources.files.get(name).cloned().ok_or_else(String::new)
+                    };
+                    let result =
+                        bae_prefs::skin::decode_actors_at(&extension.actors, display.percent, read);
+                    let next = result
+                        .ok()
+                        .flatten()
+                        .map(|a| Atlas::new(a, display.percent));
+                    let mut atlas = shared.lock().unwrap();
+                    if let Some(next) = next {
+                        *atlas = next;
+                    } else {
+                        atlas.decoding = false;
+                    }
+                    drop(atlas);
+                    ctx.request_repaint();
+                })
+                .is_ok();
+        }
+        Some(atlas.clone())
+    }
+}
+
+pub(super) fn preferences() -> Arc<bae_prefs::plugin::Local> {
+    ACTIVE.with_borrow(|a| {
+        let id = a
+            .as_ref()
+            .and_then(|p| p.id.strip_prefix(crate::skin::PLUGGED_PREFIX))
+            .and_then(|id| id.split_once('/'))
+            .map_or("pointer", |(plugin, _)| plugin);
+        super::open_preferences(id)
+    })
+}
+
+pub(super) fn preview(
+    p: &Painter,
+    skin: &Skin,
+    d: &super::Drawn,
+    display: super::Display,
+) -> Option<(Rect, Color32)> {
+    let profile = Profile {
+        id: String::new(),
+        extension: skin.extension.clone()?,
+        resources: skin.resources.clone(),
+    };
+    let actors = &profile.extension.actors;
+    let index = actors
+        .iter()
+        .position(|a| a.who.starts_with("agent:"))
+        .unwrap_or(0);
+    let pose = Pose {
+        index,
+        slot: actors.get(index)?.actions["idle"].slots[0],
+        from: None,
+        flip: false,
+        lean: 0.,
+        offset: Vec2::ZERO,
+        wait: None,
+    };
+    paint_actor(p, &profile, pose, d, f32::INFINITY, display, false)
+}
+
 pub(super) fn paint(
     p: &Painter,
     pose: Pose,
-    tip: Pos2,
-    alpha: f32,
+    d: &super::Drawn,
     limit: f32,
-    fallback: Color32,
+    display: super::Display,
 ) -> Option<(Rect, Color32)> {
-    ACTIVE.with_borrow(|active| {
-        let profile = active.as_ref()?;
-        let actor = profile.extension.actors.get(pose.index)?;
-        let atlas = profile.resources.atlas.as_ref()?;
-        let side = f32::from(actor.size).min(limit);
-        let scale = side / f32::from(actor.size);
-        let anchor = vec2(f32::from(actor.anchor[0]), f32::from(actor.anchor[1])) * scale;
-        let anchor = if pose.flip {
-            vec2(side - anchor.x, anchor.y)
-        } else {
-            anchor
-        };
-        let pivot = tip + vec2(11. + side / 2., 5. + side) + pose.offset;
-        let rect = Rect::from_min_size(pivot - anchor, Vec2::splat(side));
-        if !p.clip_rect().intersects(rect) {
-            return None;
+    ACTIVE.with_borrow(|active| paint_actor(p, active.as_ref()?, pose, d, limit, display, true))
+}
+
+fn paint_actor(
+    p: &Painter,
+    profile: &Profile,
+    pose: Pose,
+    d: &super::Drawn,
+    limit: f32,
+    display: super::Display,
+    hoverable: bool,
+) -> Option<(Rect, Color32)> {
+    let alpha = d.alpha;
+    let actor = profile.extension.actors.get(pose.index)?;
+    let zoom = display.zoom();
+    let side = f32::from(actor.size).min(limit) * zoom;
+    let scale = side / f32::from(actor.size);
+    let anchor = vec2(f32::from(actor.anchor[0]), f32::from(actor.anchor[1])) * scale;
+    let anchor = if pose.flip {
+        vec2(side - anchor.x, anchor.y)
+    } else {
+        anchor
+    };
+    let pivot = d.pos + vec2(11. * zoom + side / 2., 5. * zoom + side) + pose.offset * zoom;
+    let rect = Rect::from_min_size(pivot - anchor, Vec2::splat(side));
+    if !p.clip_rect().intersects(rect) {
+        return None;
+    }
+    let pass = p.ctx().cumulative_pass_nr();
+    let quota = egui::Id::new("bae.actors.count");
+    let allowed = p.ctx().data_mut(|d| {
+        let count = d.get_temp_mut_or_insert_with::<(u64, u8)>(quota, || (pass, 0));
+        if count.0 != pass {
+            *count = (pass, 0);
         }
-        let pass = p.ctx().cumulative_pass_nr();
-        let quota = egui::Id::new("bae.actors.count");
-        let allowed = p.ctx().data_mut(|d| {
-            let count = d.get_temp_mut_or_insert_with::<(u64, u8)>(quota, || (pass, 0));
-            if count.0 != pass {
-                *count = (pass, 0);
-            }
-            count.1 = count.1.saturating_add(1);
-            count.1 <= 8
-        });
-        if !allowed {
-            return None;
+        count.1 = count.1.saturating_add(1);
+        count.1 <= 8
+    });
+    if !allowed {
+        return None;
+    }
+    let atlas = profile.atlas(p.ctx(), display)?;
+    let mut mesh = atlas.mesh(p.ctx());
+    if let Some((old, t)) = pose.from {
+        atlas.quad(&mut mesh, old, rect, pose.flip, alpha * (1. - t));
+    }
+    atlas.quad(
+        &mut mesh,
+        pose.slot,
+        rect,
+        pose.flip,
+        alpha * pose.from.map_or(1., |(_, t)| t),
+    );
+    if pose.lean != 0. {
+        let rotation = egui::emath::Rot2::from_angle(pose.lean);
+        for v in &mut mesh.vertices {
+            v.pos = pivot + rotation * (v.pos - pivot)
         }
-        let mut mesh = atlas.mesh(p.ctx());
-        if let Some((old, t)) = pose.from {
-            atlas.quad(&mut mesh, old, rect, pose.flip, alpha * (1. - t));
+    }
+    p.add(mesh);
+    if hoverable
+        && let Some(hover) = p.ctx().pointer_hover_pos()
+        && rect.contains(hover)
+        && p.clip_rect().contains(hover)
+    {
+        let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("bae.actor.portrait"));
+        let overlay = p.ctx().layer_painter(layer);
+        let area = p.ctx().content_rect().shrink(4.);
+        let mut slot = Rect::from_min_size(rect.right_top() + vec2(8., 0.), Vec2::splat(192.));
+        if slot.right() > area.right() {
+            slot = slot.translate(vec2(-208. - rect.width(), 0.));
         }
-        atlas.quad(
-            &mut mesh,
-            pose.slot,
-            rect,
-            pose.flip,
-            alpha * pose.from.map_or(1., |(_, t)| t),
-        );
-        if pose.lean != 0. {
-            let rotation = egui::emath::Rot2::from_angle(pose.lean);
-            for v in &mut mesh.vertices {
-                v.pos = pivot + rotation * (v.pos - pivot)
-            }
+        if slot.bottom() > area.bottom() {
+            slot = slot.translate(vec2(0., area.bottom() - slot.bottom()));
         }
-        p.add(mesh);
-        if let Some(hover) = p.ctx().pointer_hover_pos()
-            && rect.contains(hover)
-            && p.clip_rect().contains(hover)
-        {
-            let layer =
-                egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("bae.actor.portrait"));
-            let overlay = p.ctx().layer_painter(layer);
-            let area = p.ctx().content_rect().shrink(4.);
-            let mut slot = Rect::from_min_size(rect.right_top() + vec2(8., 0.), Vec2::splat(192.));
-            if slot.right() > area.right() {
-                slot = slot.translate(vec2(-208. - rect.width(), 0.));
-            }
-            if slot.bottom() > area.bottom() {
-                slot = slot.translate(vec2(0., area.bottom() - slot.bottom()));
-            }
-            overlay.rect_filled(slot, 6., p.ctx().global_style().visuals.window_fill());
-            draw_portrait(&overlay, profile, actor, slot.shrink(5.));
-        }
-        if let Some(wait) = pose.wait {
-            p.ctx().request_repaint_after(wait);
-        }
-        Some((rect, color(actor, fallback)))
-    })
+        overlay.rect_filled(slot, 6., p.ctx().global_style().visuals.window_fill());
+        draw_portrait(&overlay, profile, actor, slot.shrink(5.));
+    }
+    if let Some(wait) = pose.wait {
+        p.ctx().request_repaint_after(wait);
+    }
+    Some((rect, color(actor, d.color)))
 }

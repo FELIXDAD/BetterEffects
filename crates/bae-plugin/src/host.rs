@@ -301,6 +301,7 @@ impl PluginHost {
         bindings: Option<Arc<dyn crate::scripts::ScriptBindings>>,
     ) -> Self {
         Self {
+            config: None,
             plugins: BTreeMap::new(),
             scripts,
             bindings,

@@ -529,7 +529,7 @@ pub(crate) fn size_text(bytes: u64) -> String {
 }
 
 /// The way back to where the plug-in was found.
-fn back(ui: &mut Ui) -> egui::Response {
+pub(crate) fn back(ui: &mut Ui) -> egui::Response {
     let text = tr("Back");
     let galley = ui
         .painter()
