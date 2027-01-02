@@ -1,0 +1,57 @@
+name: Measure release bytes and ai timings
+on:
+  push:
+    branches: [tmp/size-019-shipinputs2]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 235
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: |
+          cp tools/ci/{compare019.py,probe.py,ai-probe.rs} "$RUNNER_TEMP/"
+          git switch --detach 2d14e3d27821b6eb7f4f73d56a5d7ec2099da9dd
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        run: |
+          git switch --detach 2d14e3d27821b6eb7f4f73d56a5d7ec2099da9dd
+          python -u "$RUNNER_TEMP/compare019.py" base 2d14e3d27821b6eb7f4f73d56a5d7ec2099da9dd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-base
+          path: ${{ runner.temp }}/sizes/base
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build a separate timing probe for base
+        run: python -u "$RUNNER_TEMP/probe.py" ai build base
+      - name: Measure ai
+        run: |
+          git switch --detach dd2a7659024a0c5e9eb2a248dabec6be1f892c1e
+          python -u "$RUNNER_TEMP/compare019.py" ai dd2a7659024a0c5e9eb2a248dabec6be1f892c1e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-ai
+          path: ${{ runner.temp }}/sizes/ai
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build a separate timing probe for ai
+        run: python -u "$RUNNER_TEMP/probe.py" ai build ai
+
+      - name: Compare timings on one core
+        run: python -u "$RUNNER_TEMP/probe.py" ai compare base ai
+      - uses: actions/upload-artifact@v4
+        with:
+          name: times
+          path: ${{ runner.temp }}/sizes/times.json
+          retention-days: 3
+          if-no-files-found: error
