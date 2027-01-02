@@ -161,7 +161,7 @@ fn field(
 // A field and its drag share a single scrub in the editing session. A
 // released drag or an accepted text edit commits one model command.
 fn number(
-    ui: &Ui,
+    ui: &mut Ui,
     cell: Rect,
     id: egui::Id,
     value: f64,
@@ -358,7 +358,7 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
         }
         let disk = Rect::from_center_size(center, vec2(diameter, diameter));
         let hit = ui.interact(disk, id, Sense::click_and_drag());
-        let p = ui.painter();
+        let p = ui.painter().clone();
         let mut mesh = egui::Mesh::default();
         mesh.colored_vertex(center, C::from_gray(68));
         for k in 0..=96 {
