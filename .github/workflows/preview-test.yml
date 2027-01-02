@@ -1,0 +1,45 @@
+name: Compile pinned inputs for isolated startup timing
+on:
+  push:
+    branches: ['tmp/train-019-start4083-a']
+permissions:
+  contents: read
+jobs:
+  windows:
+    defaults:
+      run:
+        shell: bash
+    runs-on: windows-latest
+    timeout-minutes: 135
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Keep the temporary build helpers outside the source checkout
+        run: |
+          set -euo pipefail
+          test "$RUNNER_OS" = Windows
+          RUNNER_TEMP=$(cygpath -u "$RUNNER_TEMP")
+          cp .github/preview-sources .github/preview-recipient.pem .github/build-only.sh "$RUNNER_TEMP/"
+          test "$(git rev-parse HEAD^)" = "$(awk 'NR==1 {print $2}' "$RUNNER_TEMP/preview-sources")"
+          git switch --detach HEAD^
+          rustup toolchain install || rustup show
+          rustc -vV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Build sealed x64 inputs without launching any app
+        run: bash "$(cygpath -u "$RUNNER_TEMP")/build-only.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-inputs-x64
+          path: ${{ runner.temp }}/preview-inputs
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
