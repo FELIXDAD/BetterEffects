@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 
 use crate::actions;
 use crate::effects::Lists;
-use crate::habits::{Hold, profile};
+use crate::habits::{Hold, profile as production};
 use crate::markers;
 use crate::monitor::PartDrag;
 use crate::pictures::Pictures;
@@ -57,7 +57,9 @@ const STICKS: f32 = 8.0;
 
 /// Use the host slop where no movement threshold was measured.
 fn drag_threshold() -> f32 {
-    profile().measured("timeline.drag.threshold").unwrap_or(3.0) as f32
+    production()
+        .measured("timeline.drag.threshold")
+        .unwrap_or(3.0) as f32
 }
 
 pub(crate) struct TimelinePanel {
@@ -318,7 +320,7 @@ impl TimelinePanel {
         }
         self.bars(ui, view, &t, (whole, tracks));
         let before = Rows::of(&t, view, tracks);
-        wheel(ui, view, &before, tracks, larger);
+        wheel(ui, view, &before, tracks, ruler, larger);
         let rows = Rows::of(&t, view, tracks);
         let playhead = view.playhead;
         let scale = Scale {
@@ -341,7 +343,7 @@ impl TimelinePanel {
         if let Some(mut grip) = self.grip.take() {
             let edits = grip.drag.edits();
             let gives_up = edits
-                && profile().gesture("timeline.escape", "cancel-drag")
+                && production().gesture("timeline.escape", "cancel-drag")
                 && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
             // (Of a rectangle what it has selected by then stays: PR-TIMELINE-194.)
             if gives_up {
@@ -458,7 +460,7 @@ impl TimelinePanel {
         self.effects_over(ui, cx, session, &t, (&scale, &rows));
         self.heads(ui, cx, session, &t, (&rows, heads));
         middle(ui, session, &rows, tracks.union(heads));
-        let up = profile().gesture("timeline.commit", "release")
+        let up = production().gesture("timeline.commit", "release")
             && ui.input(|i| i.pointer.any_released());
         let grip = match self.guests.take_if(|_| up && comes.is_some()) {
             Some((_, grip)) => {
@@ -685,18 +687,45 @@ impl TimelinePanel {
             _ => {}
         }
         // (A click that trembles is no drag.)
-        if (now - start).length() < drag_threshold() {
+        let profile = bae_ui::suite::input::profile(4);
+        let leo = bae_ui::suite::leonardo::active(ui.ctx());
+        let measured = leo && matches!(grip.drag, Drag::Move { .. }) && keys.is_none();
+        let threshold = if measured {
+            profile.measured("timeline_clip_drag").unwrap_or(3.) as f32
+        } else if leo {
+            3.0
+        } else {
+            drag_threshold()
+        };
+        if !grip.moved && (now - start).length() < threshold {
             return (None, None);
         }
-        let mut by = scale.long(now.x - start.x);
+        // Only a move of a clip has a measured threshold and edge scroll.
+        if measured {
+            grip.moved = true;
+            if now.x >= scale.area.right()
+                && grip.view_shift == 0.
+                && let Some(step) = profile.measured("timeline_horizontal_edge")
+                && let Some(view) = session.view()
+            {
+                grip.view_shift = step as f32;
+                view.from += scale.long(grip.view_shift);
+            }
+        }
+        let mut by = scale.long(now.x - start.x + grip.view_shift);
         let mut edge = None;
         // (Of whole tracks, with Shift only to other tracks: PR-TOOLS-142 and 145.)
         let stays = matches!(session.tool, Tool::TrackForward | Tool::TrackBackward);
         if stays && own.more.on(keys) {
             by = Time::ZERO;
         } else if session.snap {
-            (by, edge) = if bae_ui::suite::leonardo::active(ui.ctx()) {
-                grip.snapped(session.playhead(), by, scale.long(STICKS))
+            (by, edge) = if leo {
+                let mut radius = scale.long(STICKS);
+                if measured && let Some(excluded) = profile.measured("timeline_unsnapped_frames") {
+                    let limit = t.sequence.frame_rate.frame_duration().as_seconds() * excluded;
+                    radius = radius.min(Time::from_seconds(limit) - Time(1));
+                }
+                grip.snapped(session.playhead(), by, radius)
             } else {
                 grip.production_snap(session.playhead(), by, scale)
             };
@@ -747,7 +776,7 @@ impl TimelinePanel {
         let at = ui.input(|i| i.pointer.interact_pos());
         // Down on it still, or up again already: on a slow computer a click is over in a frame.
         let on = |r: &egui::Response| pressed && (r.is_pointer_button_down_on() || r.clicked());
-        if on(on_ruler) && profile().gesture("timeline.ruler", "seek-on-press") {
+        if on(on_ruler) && production().gesture("timeline.ruler", "seek-on-press") {
             let at = at.unwrap_or_default();
             session.go_to(scale.time(at.x));
             self.grip = Some(Grip::new(Drag::Playhead, at, t));
@@ -783,7 +812,7 @@ impl TimelinePanel {
         let twice = bae_ui::clicks::double_clicked(on_tracks);
         let on_cut = hit.as_ref().is_some_and(|h| h.points.is_some());
         if twice
-            && profile().gesture("timeline.double.cut", "trim-in-monitor")
+            && production().gesture("timeline.double.cut", "trim-in-monitor")
             && on_cut
             && let Some(cut) = session
                 .points
@@ -794,7 +823,7 @@ impl TimelinePanel {
             session.go_to(cut);
         }
         if twice
-            && profile().gesture("timeline.double.clip", "open-source")
+            && production().gesture("timeline.double.clip", "open-source")
             && !on_cut
             && let Some(source) = &session.source
             && let Some(row) = rows.at(at.y)
@@ -804,6 +833,8 @@ impl TimelinePanel {
             && let Some(item) = &clip.source
         {
             if bae_ui::suite::enabled(ui.ctx())
+                && !(bae_ui::suite::leonardo::active(ui.ctx())
+                    && bae_ui::suite::input::profile(4).gesture("timeline_clip_double", "source"))
                 && let Some(face) = bae_ui::suite::document_face(stage, item)
                     .or_else(|| stage.prim(item)?.is_a(&PrimType::COMP).then_some("motion"))
             {
@@ -872,7 +903,7 @@ impl TimelinePanel {
             (Some(h), _) if h.points.is_some() => CursorIcon::ResizeHorizontal,
             _ => CursorIcon::Default,
         });
-        if profile().gesture("timeline.secondary", "select-context")
+        if production().gesture("timeline.secondary", "select-context")
             && ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary))
         {
             // What the menu is about is selected.
@@ -917,7 +948,7 @@ impl TimelinePanel {
             down: session.view().map_or(0.0, |v| v.down[half]),
             half,
         };
-        if middle && profile().gesture("timeline.middle", "pan") {
+        if middle && production().gesture("timeline.middle", "pan") {
             self.grip = Some(Grip::new(pan, at, t));
             return;
         }
@@ -1012,7 +1043,7 @@ impl TimelinePanel {
             (_, Some(h)) => {
                 // (What is selected is moved together; which one alone, a click says.)
                 let more = own.more.on(keys);
-                if profile().gesture("timeline.selection", "select-on-press")
+                if production().gesture("timeline.selection", "select-on-press")
                     && (more || !session.selected.contains(&h.clip))
                 {
                     session.select(&h.clip, more, own.alone.on(keys));
@@ -1026,7 +1057,7 @@ impl TimelinePanel {
             (_, None) => {
                 let (more, cuts) = (own.more.on(keys), own.cuts.on(keys));
                 let mut before = std::mem::take(&mut session.selected);
-                if (more || !profile().gesture("timeline.blank", "clear-selection")) && !cuts {
+                if (more || !production().gesture("timeline.blank", "clear-selection")) && !cuts {
                     session.selected = before.clone();
                 } else {
                     before.clear();
@@ -1290,7 +1321,7 @@ fn razor(
     let mut time = nearest_frame(t.sequence.frame_rate, scale.time(at.x));
     let (playhead, off) = (session.playhead(), at.x - scale.x(session.playhead()));
     // (Eight points to the right it still sticks, to the left no more: PR-TOOLS-217 to 222.)
-    let radius = profile().measured("timeline.snap.razor").unwrap_or(8.0) as f32;
+    let radius = production().measured("timeline.snap.razor").unwrap_or(8.0) as f32;
     let sticks = session.snap && off > -radius && off <= radius;
     if sticks {
         time = playhead;
@@ -1368,10 +1399,50 @@ pub(crate) fn look_at(view: &mut View, scale: f64, middle: Time) {
 
 /// The wheel scrolls the tracks of the half it is over, with Shift the time, and with
 /// `larger` held it zooms.
-fn wheel(ui: &Ui, view: &mut View, rows: &Rows, body: Rect, larger: Hold) {
+fn wheel(ui: &Ui, view: &mut View, rows: &Rows, body: Rect, ruler: Rect, larger: Hold) {
     let over = rows.over();
     for half in [0, 1] {
         view.down[half] = view.down[half].clamp(0.0, over[half]);
+    }
+    // One wheel notch is a physical event. The smoothed delta spans many
+    // passes and depends on the platform's "lines per notch" setting.
+    let profile = bae_ui::suite::input::profile(4);
+    let leo = bae_ui::suite::leonardo::active(ui.ctx());
+    if leo
+        && ui.rect_contains_pointer(body.union(ruler).with_min_x(body.left() - HEADS))
+        && profile.gesture("timeline_wheel", "pan_x")
+        && ui.input(|i| i.modifiers.is_none() && i.zoom_delta() == 1.)
+    {
+        let delta = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|event| {
+                    let egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } = event
+                    else {
+                        return None;
+                    };
+                    if !modifiers.is_none() {
+                        return None;
+                    }
+                    match unit {
+                        egui::MouseWheelUnit::Line => profile
+                            .measured("timeline_horizontal_line")
+                            .map(|step| step * f64::from(delta.x)),
+                        egui::MouseWheelUnit::Point => Some(f64::from(delta.x)),
+                        _ => None,
+                    }
+                })
+                .sum::<f64>()
+        });
+        if delta != 0.0 {
+            view.from = (view.from - Time::from_seconds(delta / view.scale)).max(Time::ZERO);
+        }
+        return;
     }
     if !ui.rect_contains_pointer(body.with_min_x(body.left() - HEADS)) {
         return;
@@ -1393,14 +1464,14 @@ fn wheel(ui: &Ui, view: &mut View, rows: &Rows, body: Rect, larger: Hold) {
     if pinch != 1.0 {
         zoom(view, f64::from(pinch), time);
     } else if larger.on(keys) && by.y != 0.0 {
-        let divisor = profile()
+        let divisor = production()
             .measured("timeline.wheel.divisor")
             .unwrap_or(200.0);
         zoom(view, (f64::from(by.y) / divisor).exp(), time);
     } else {
         let half = usize::from(at.is_some_and(|at| at.y > rows.halves[0].bottom()));
-        let sideways = keys.shift && profile().gesture("timeline.wheel.Shift", "scroll-time");
-        let by_y = if !sideways && profile().gesture("timeline.wheel", "scroll-tracks") {
+        let sideways = keys.shift && production().gesture("timeline.wheel.Shift", "scroll-time");
+        let by_y = if !sideways && production().gesture("timeline.wheel", "scroll-tracks") {
             [by.y, -by.y][half]
         } else {
             0.0

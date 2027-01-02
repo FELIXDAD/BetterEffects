@@ -1,6 +1,6 @@
 //! Each face owns its entry chord and optional per-page overrides. Absent
 //! measurements use the host widget behavior and are never calibration data.
-use crate::keymap::{Chord, Keymap};
+use crate::keymap::{Binding, Chord, Keymap};
 use egui::{Context, Event};
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -12,6 +12,40 @@ pub struct Profile {
     bindings: BTreeMap<String, BTreeMap<String, Chord>>,
     pointer: BTreeMap<String, String>,
     measurements: BTreeMap<String, Option<f64>>,
+    #[serde(default)]
+    commands: Vec<CommandKey>,
+}
+
+/// Rows without a confirmed key or without a matching panel remain documentation.
+/// In particular, a key observed on a different page must not become a global shortcut.
+#[derive(Deserialize)]
+struct CommandKey {
+    page: Option<String>,
+    key: Option<Chord>,
+    action: Option<String>,
+    #[serde(default)]
+    params: serde_json::Value,
+    when: Option<String>,
+}
+
+impl CommandKey {
+    fn binding(&self, page: &str) -> Option<Binding> {
+        if self.page.as_deref().is_some_and(|p| p != page) {
+            return None;
+        }
+        let action = self.action.as_ref()?;
+        let params = if action == crate::action::ids::NOTICE {
+            serde_json::json!({"text":crate::tr("Not implemented yet.")})
+        } else {
+            self.params.clone()
+        };
+        Some(Binding {
+            chord: self.key?,
+            action: action.clone(),
+            params,
+            when: self.when.clone(),
+        })
+    }
 }
 
 static PROFILES: LazyLock<[Profile; 6]> = LazyLock::new(|| {
@@ -59,15 +93,37 @@ pub(super) fn destination(ctx: &Context) -> Option<usize> {
 impl Profile {
     pub(in crate::workbench) fn filter(&self, page: &str, base: &str, keys: &mut Keymap) {
         let own = self.bindings.get(page).filter(|_| base == self.base);
+        if base == self.base && !self.commands.is_empty() {
+            let mapped: Vec<_> = self
+                .commands
+                .iter()
+                .filter_map(|row| row.binding(page))
+                .collect();
+            // The base and this workspace may share an editor, but the base key
+            // for a remapped action must not survive alongside the new chord.
+            keys.bindings.retain(|old| {
+                !mapped.iter().any(|b| {
+                    (b.when.is_none() || b.when == old.when)
+                        && (b.chord == old.chord
+                            || (b.action == old.action && b.params == old.params))
+                })
+            });
+            keys.bindings.extend(mapped);
+        }
         keys.bindings.retain(|k| {
             !PROFILES.iter().any(|p| p.switch_to == k.chord)
-                && !own.is_some_and(|b| b.values().any(|c| *c == k.chord))
+                && (k.when.is_some() || !own.is_some_and(|b| b.values().any(|c| *c == k.chord)))
         });
     }
     pub(super) fn uses_alt(&self, page: &str, key: egui::Key) -> bool {
         self.bindings.get(page).is_some_and(|b| {
             b.values()
                 .any(|chord| chord.matches(key, None, egui::Modifiers::ALT))
+        }) || self.commands.iter().any(|row| {
+            row.key
+                .is_some_and(|c| c.matches(key, None, egui::Modifiers::ALT))
+                && row.action.is_some()
+                && row.page.as_deref().is_none_or(|p| p == page)
         })
     }
     pub(super) fn destination_label(&self) -> String {
