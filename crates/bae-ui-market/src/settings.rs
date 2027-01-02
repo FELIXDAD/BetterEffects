@@ -116,10 +116,17 @@ impl Editor {
                 }
             });
         }
-        ui.add_space(10.);
-        if dialog::button(ui, tr("Restore Defaults"), 0.).clicked() {
-            local.change(&values, true);
-        }
+        ui.separator();
+        ui.add_space(6.);
+        dialog::line(ui, 24., |ui| {
+            let width = ui.available_width();
+            if width >= 430. {
+                dialog::at_x(ui, (width - 210.).min(320.) + 18.);
+            }
+            if dialog::button(ui, tr("Restore Defaults"), 0.).clicked() {
+                local.change(&values, true);
+            }
+        });
         if revision != local.revision() {
             // A floating editor also needs to wake the viewer and web panels.
             service.told();
@@ -161,7 +168,7 @@ impl MarketPanel {
                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate())
                     .on_hover_text(name);
             });
-            ui.separator();
+            ui.spacing_mut().item_spacing.y = 1.;
             egui::ScrollArea::vertical()
                 .id_salt(editor.plugin.id())
                 .auto_shrink([false, false])
@@ -194,14 +201,15 @@ fn row(ui: &mut Ui, name: &str, help: &str, control: &mut dyn FnMut(&mut Ui)) {
             ui.add(egui::Label::new(RichText::new(help).color(color::TEXT_DIM)).wrap());
         }
     };
-    ui.add_space(6.);
+    ui.separator();
+    ui.add_space(4.);
     if narrow {
         ui.vertical(labels);
-        dialog::line(ui, 28., control);
+        dialog::line(ui, 24., control);
     } else {
         dialog::line(ui, 48., |ui| {
             ui.allocate_ui_with_layout(
-                vec2((width - 210.).min(320.), 0.),
+                vec2((width - 210.).min(320.), 6.),
                 Layout::top_down(Align::Max),
                 labels,
             );
@@ -209,8 +217,7 @@ fn row(ui: &mut Ui, name: &str, help: &str, control: &mut dyn FnMut(&mut Ui)) {
             control(ui);
         });
     }
-    ui.add_space(4.);
-    ui.separator();
+    ui.add_space(2.);
 }
 
 fn toggle(ui: &mut Ui, name: &str, value: &mut bool) -> bool {
