@@ -624,10 +624,11 @@ class Walk(Desktop):
             self.app.front()
         self.menu("Window", "Plug-in Market..." if MAC else "Plug-in Market")
         self.tap("^Installed$")
+        self.tap("(?i)^BAE extensions$", 0)
         self.shot("installed-list")
-        self.tap(r"^Remove(?:\.\.\.|…) Stagger$")
+        self.tap(r"^Uninstall(?:\.\.\.|…) Stagger$")
         self.shot("confirm-remove")
-        self.tap("^Remove Stagger$")
+        self.tap("^Uninstall Stagger$")
         wait(lambda: not installed(), "plugin removed")
         return f"installed, {initial} → {moved} → {restored}, removed"
 
@@ -681,7 +682,7 @@ class Walk(Desktop):
         self.shot("installed-list")
         self.tap(r"^Remove\.\.\. Stagger$")
         self.shot("confirm-remove")
-        self.tap("^Remove Stagger$")
+        self.tap("^Uninstall Stagger$")
         wait(lambda: not installed(), "plugin removed")
         return f"installed, {initial} → {moved} → {restored}, removed"
 
