@@ -1,0 +1,56 @@
+name: Headless display comparisons
+on: { push: { branches: ['tmp/green019-desktop-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', BAE_GPU_VALIDATION: '0', BAE_REQUIRE_GPU: '1', PYTHONUTF8: '1' }
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - run: |
+          rustup show
+          git rev-parse HEAD^ > version.txt
+          mkdir -p proof
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Parse isolated runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tokens=$null
+          $errors=$null
+          $null=[Management.Automation.Language.Parser]::ParseFile((Resolve-Path tools/ci/media-guard.ps1),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { throw $errors[0] }
+      - name: Sample validity and unmodified viewer against a failed upload
+        if: runner.os == 'Windows'
+        run: |
+          set -eo pipefail
+          cargo test --release --locked -p bae-media -p bae-render --lib --test footage_incomplete -- --test-threads=1 --nocapture only_the_decoder_corruption_flag_rejects_a_sample an_unwritten_plane_never_replaces_the_displayed_frame yuv_on_the_gpu_matches_the_cpu_conversion oversized_stills_cover_the_last_row_and_respect_cropped_alpha 2>&1 | tee proof/upload.log
+      - name: Check platform code
+        if: runner.os == 'Windows' && !cancelled()
+        run: cargo clippy --locked -p bae-media --all-targets -- -D warnings
+      - name: Verify isolation and build only the headless test
+        if: "!cancelled()"
+        run: |
+          set -eo pipefail
+          python tools/ci/observe-frames.py
+          BAE_CHECK_ID=$(cat version.txt) cargo build --release --locked -p bae-render --example frame_watch
+          cp target/release/examples/frame_watch.exe proof/
+      - name: Exercise upload, cache, display and failure fallback
+        if: "!cancelled()"
+        run: |
+          set -eo pipefail
+          mkdir -p "$RUNNER_TEMP/blank"
+          export BAE_HOME="$RUNNER_TEMP/blank"
+          ./proof/frame_watch.exe 2>&1 | tee proof/render.log
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: frame-check-windows-latest
+          path: |
+            proof/
+            version.txt
+          retention-days: 2
