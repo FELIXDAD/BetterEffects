@@ -109,16 +109,15 @@ fn invalid<'a>(item: &'a Value, prior: &[Value]) -> Option<&'a str> {
 
 // Only reparse for source spans on failure. Two tables often have the same
 // field, so the normal manifest diagnostic's unique-key search cannot suffice.
-fn offset(text: &str, index: usize, field: &str) -> Option<usize> {
+fn offset(text: &str, index: Option<usize>, field: &str) -> Option<usize> {
     let tree = DeTable::parse(text).ok()?;
-    let plugin = matches!(field, "host" | "api");
-    let section = if plugin { "plugin" } else { "setting" };
+    let section = if index.is_none() { "plugin" } else { "setting" };
     let (_, root) = tree
         .get_ref()
         .iter()
         .find(|(k, _)| k.get_ref() == section)?;
     let entry = match root.get_ref() {
-        DeValue::Array(items) => items.get(index)?,
+        DeValue::Array(items) => items.get(index?)?,
         _ => root,
     };
     if let DeValue::Table(t) = entry.get_ref()
@@ -140,18 +139,18 @@ pub(super) fn check(m: &PluginManifest, text: &str) -> Result<(), ManifestError>
             .as_ref()
             .is_none_or(|req| (0..19).any(|p| req.matches(&semver::Version::new(0, 2, p))))
         {
-            return Err(error(0, "host", "API 1.3 requires host >=0.2.19"));
+            return Err(error(None, "host", "API 1.3 requires host >=0.2.19"));
         }
     } else if !m.settings.is_empty() {
-        return Err(error(0, "api", "settings require API 1.3"));
+        return Err(error(None, "api", "settings require API 1.3"));
     }
     if m.settings.len() > 40 {
-        return Err(error(40, "", "at most 40 settings per plug-in"));
+        return Err(error(Some(40), "", "at most 40 settings per plug-in"));
     }
     for (i, item) in m.settings.iter().enumerate() {
         if let Some(key) = invalid(item, &m.settings[..i]) {
             return Err(error(
-                i,
+                Some(i),
                 key,
                 &format!("invalid or duplicate setting field `{key}`"),
             ));
