@@ -170,7 +170,10 @@ pub fn canvas_rails(
         };
         if delta != 0. {
             let mut by = egui::Vec2::ZERO;
-            by[axis] = -delta * image.size()[axis] / travel;
+            // A captured pointer can travel well beyond the end of a rail.
+            // Keep the content and thumb in sync so dragging back works.
+            let next = (distance + delta / travel).clamp(-0.5, 0.5);
+            by[axis] = (distance - next) * image.size()[axis];
             look.shift(by);
             ui.ctx().request_repaint();
         }
