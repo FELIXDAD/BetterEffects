@@ -6,8 +6,26 @@ name = "Align positions"
 description = "Align X or Y to the first selected layer."
 version = "1.0.0"
 license = "Apache-2.0"
-api = "1.2"
-host = ">=0.2.18"
+api = "1.3"
+host = ">=0.2.19"
+
+[[setting]]
+key = "offset"
+type = "slider"
+name = { en = "Offset", zh = "偏移" }
+help = { en = "Shift the other layers along the chosen axis.", zh = "沿所选轴移动其余图层。" }
+min = -100
+max = 100
+step = 1
+unit = " px"
+default = 0
+
+[[setting]]
+key = "round"
+type = "toggle"
+name = { en = "Round to pixels", zh = "取整到像素" }
+help = { en = "Round the result to the nearest pixel.", zh = "把结果四舍五入到最近的像素。" }
+default = false
 
 [permissions]
 project = "write"
