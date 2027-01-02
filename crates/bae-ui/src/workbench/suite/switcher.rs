@@ -140,6 +140,63 @@ fn icon(p: &Painter, n: usize, c: Pos2, s: f32, ink: C) {
 }
 
 impl Workbench {
+    pub(super) fn layout_controls(&mut self, ui: &Ui, toolbar: Rect) {
+        let style = Style::of(5, self.active == "blender");
+        for (page, tip, dx) in [
+            ("blend", "AE layout", 86.),
+            ("blender", "Blender layout", 54.),
+        ] {
+            let at = toolbar.right_center() - vec2(dx, 0.);
+            let r = Rect::from_center_size(at, vec2(28., 28.));
+            let hit = ui
+                .interact(r, ui.id().with(("scene.layout", page)), Sense::click())
+                .on_hover_text(tr(tip));
+            let on = self.active == page;
+            let p = ui.painter();
+            if on || hit.hovered() {
+                p.rect_filled(
+                    r,
+                    style.radius,
+                    if on || hit.is_pointer_button_down_on() {
+                        style.press
+                    } else {
+                        style.hover
+                    },
+                );
+            }
+            let ink = if on || hit.hovered() {
+                C::WHITE
+            } else {
+                style.ink
+            };
+            let pen = Stroke::new(1.25, ink);
+            if page == "blend" {
+                for (i, (x, w)) in [(-6., 11.), (-3., 10.), (-6., 7.)].into_iter().enumerate() {
+                    let y = -5. + i as f32 * 5.;
+                    p.rect_stroke(
+                        Rect::from_center_size(at + vec2(x + w * 0.5, y), vec2(w, 2.4)),
+                        0.5,
+                        pen,
+                        StrokeKind::Middle,
+                    );
+                }
+            } else {
+                let x = vec2(7.6, 4.7);
+                let y = vec2(-7.6, 4.7);
+                let start = at - (x + y) * 0.5;
+                for u in [0., 1. / 3., 2. / 3., 1.] {
+                    for (a, b) in [(x, y), (y, x)] {
+                        let origin = start + a * u;
+                        p.line_segment([origin, origin + b], Stroke::new(1.05, ink));
+                    }
+                }
+            }
+            if hit.clicked() {
+                self.switch_workspace(page);
+            }
+        }
+    }
+
     pub(in crate::workbench) fn chooser_open(&self) -> bool {
         self.suite.as_ref().is_some_and(|s| s.chooser.is_some())
     }

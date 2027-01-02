@@ -441,19 +441,9 @@ impl Workbench {
         }
         let mut center = bar.available_rect_before_wrap();
         bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(38.);
+            ui.add_space(if index == 5 { 104. } else { 38. });
             if index == 5 {
-                for (id, name) in [("blender", "Blender layout"), ("blend", "AE layout")] {
-                    if ui
-                        .selectable_label(
-                            self.active == id,
-                            selected_text(tr(name), self.active == id),
-                        )
-                        .clicked()
-                    {
-                        self.switch_workspace(id);
-                    }
-                }
+                self.layout_controls(ui, rect);
             }
             center.max.x = ui.available_rect_before_wrap().right();
         });
