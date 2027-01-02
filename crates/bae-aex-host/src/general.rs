@@ -25,6 +25,8 @@ pub enum Question {
     Tool(Option<u8>),
     /// A change to a host panel outside a custom control's event.
     Panel(crate::windows::Panel),
+    /// Layer, evaluated comp time, scale and source planes. Empty names list the planes.
+    Channels(u32, Option<f64>, f64, Vec<String>),
     /// Progress of a long command in the runner.
     Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
@@ -51,7 +53,10 @@ impl Question {
     pub fn unknown(&self) -> Answer {
         match self {
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
-            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+            Question::Refresh
+            | Question::Channels(..)
+            | Question::Progress(_)
+            | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
             Question::Offered => Answer::Noted,
             Question::Effects { .. } => Answer::Effects(Vec::new()),
@@ -59,11 +64,35 @@ impl Question {
     }
 }
 
+/// The source file's native storage, independent of the requested PF data type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sample {
+    /// 16-bit floating point.
+    Half,
+    /// 32-bit floating point.
+    Float,
+    /// Unsigned 32-bit integer.
+    Uint,
+}
+
+impl Sample {
+    /// Size of one stored sample in bytes.
+    pub fn bytes(self) -> usize {
+        if self == Self::Half { 2 } else { 4 }
+    }
+}
+
+/// Name, native samples and dimensions at the requested resolution.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Channel(pub String, pub Sample, pub [u32; 2]);
+
 /// The answer to a [`Question`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
     /// Active extended tool, if the toolbar was available.
     Tool(Option<u8>),
+    /// Channel descriptions or the requested native planes in a separate mapping.
+    Channels(Vec<Channel>, Option<bae_ipc::shm::ShmSpec>),
     /// The user asked this particular operation to stop.
     Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
@@ -153,7 +182,10 @@ impl General {
     pub fn answer(&self, question: &Question) -> Answer {
         match question {
             Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
-            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
+            Question::Refresh
+            | Question::Channels(..)
+            | Question::Progress(_)
+            | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
             }
