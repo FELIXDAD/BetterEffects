@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::{STUB_SLOTS, Stub, bad, by_name, fresh, ok, script};
+use crate::aeio::{MovieAlpha, MoviePicture, MovieSound, MovieTiming};
 use after_effects_sys as ae;
-use bae_aex_host::ipc::{MovieAlpha, MovieTiming};
 
 fn alpha_label(mode: MovieAlpha) -> ae::AEIO_AlphaLabel {
     let premul = mode != MovieAlpha::Straight;
@@ -34,8 +34,8 @@ struct Sound {
     channels: i16,
 }
 
-impl From<bae_aex_host::ipc::MovieSound> for Sound {
-    fn from(s: bae_aex_host::ipc::MovieSound) -> Self {
+impl From<MovieSound> for Sound {
+    fn from(s: MovieSound) -> Self {
         Self {
             rate: s.rate.into(),
             encoding: s.encoding,
@@ -132,14 +132,14 @@ impl Spec {
         Ok(())
     }
 
-    pub(crate) fn set_sound(&self, s: bae_aex_host::ipc::MovieSound) {
+    pub(crate) fn set_sound(&self, s: MovieSound) {
         live().get_mut(&self.0).unwrap().sound = s.into();
     }
 
-    pub(crate) fn layout(&self) -> Option<bae_aex_host::ipc::MovieSound> {
+    pub(crate) fn layout(&self) -> Option<MovieSound> {
         let specs = live();
         let s = &specs[&self.0].sound;
-        let layout = bae_aex_host::ipc::MovieSound {
+        let layout = MovieSound {
             rate: s.rate as u32,
             bytes: s.bytes as u16,
             channels: s.channels as u16,
@@ -148,7 +148,7 @@ impl Spec {
         (s.rate == f64::from(layout.rate) && layout.len_for(1).is_some()).then_some(layout)
     }
 
-    pub(crate) fn accepts(&self, s: bae_aex_host::ipc::MovieSound) -> bool {
+    pub(crate) fn accepts(&self, s: MovieSound) -> bool {
         live()[&self.0].sound == s.into()
     }
 
@@ -163,10 +163,7 @@ impl Spec {
         Ok(())
     }
 
-    pub(crate) fn set_picture(
-        &self,
-        picture: bae_aex_host::ipc::MoviePicture,
-    ) -> Result<(), String> {
+    pub(crate) fn set_picture(&self, picture: MoviePicture) -> Result<(), String> {
         let [num, den] = picture.aspect.unwrap_or([1, 1]);
         if num == 0 || num > i32::MAX as u32 || den == 0 {
             return Err("invalid AEIO pixel aspect ratio".into());
@@ -632,7 +629,7 @@ mod tests {
             assert_eq!(still(id, &mut flag), 0);
             assert_eq!(flag, 0);
             movie
-                .set_picture(bae_aex_host::ipc::MoviePicture {
+                .set_picture(MoviePicture {
                     aspect: Some([4, 3]),
                     poster: bae_model::Time(bae_model::Time::FLICKS_PER_SECOND * 15),
                     drop_frame: true,
@@ -745,7 +742,7 @@ mod tests {
         };
         let spec = Spec::new("sound.b3o", [64, 34], 24 << 16, timing, null_mut());
         let h = spec.handle();
-        spec.set_sound(bae_aex_host::ipc::MovieSound {
+        spec.set_sound(MovieSound {
             rate: 48000,
             channels: 2,
             encoding: 2,
@@ -803,7 +800,7 @@ mod tests {
             assert_eq!(io.AEGP_SetOutSpecSoundSampleSize.unwrap()(h, 2), 0);
             assert_eq!(io.AEGP_SetOutSpecSoundChannels.unwrap()(h, 2), 0);
             assert_ne!(io.AEGP_SetOutSpecSoundRate.unwrap()(h, f64::NAN), 0);
-            let sound = bae_aex_host::ipc::MovieSound {
+            let sound = MovieSound {
                 encoding: 2,
                 rate: 48000,
                 channels: 2,

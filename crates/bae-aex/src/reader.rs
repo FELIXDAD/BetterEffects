@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use bae_aex_host::ipc::{
-    Depth, FILE_SOUND_BLOCK, FileImport, FileInfo, FileTime, Runner, RunnerError, WORLD_SLACK,
+    Depth, FILE_SOUND_BLOCK, FileInfo, FileTime, Runner, RunnerError, WORLD_SLACK,
 };
 use bae_aex_host::stay::FileFormat;
 use bae_gpu::{GpuContext, wgpu};
@@ -112,43 +112,38 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     let modules = MODULES.get_or_init(|| found);
     let pools = Arc::new(Pools::default());
     let mut readers: Vec<Arc<dyn MediaFormat>> = Vec::new();
-    for still in [false, true] {
-        let mut suffixes: Vec<_> = modules
-            .iter()
-            .filter(|(_, m)| !importer(m) && m.still_input == still)
-            .flat_map(|(_, m)| m.extensions.iter().map(String::as_str))
-            .collect();
-        suffixes.sort_unstable();
-        suffixes.dedup();
-        if suffixes.is_empty()
-            && !modules
-                .iter()
-                .any(|(_, m)| !importer(m) && m.still_input == still)
-        {
+    // Keep movie, still and import-only readers distinct while building
+    // their extension lists in a single implementation.
+    for kind in [Some(false), Some(true), None] {
+        let mut suffixes = Vec::new();
+        let mut present = false;
+        for (_, module) in modules {
+            if (!importer(module)).then_some(module.still_input) == kind {
+                present = true;
+                suffixes.extend(module.extensions.iter().map(String::as_str));
+            }
+        }
+        if !present {
             continue;
         }
-        readers.push(Arc::new(Readers {
-            runner: runner.into(),
-            modules,
-            suffixes,
-            pools: pools.clone(),
-            still,
-            sequence: None,
-        }));
-    }
-    let mut suffixes: Vec<_> = modules
-        .iter()
-        .filter(|(_, m)| importer(m))
-        .flat_map(|(_, m)| m.extensions.iter().map(String::as_str))
-        .collect();
-    suffixes.sort_unstable();
-    suffixes.dedup();
-    if modules.iter().any(|(_, m)| importer(m)) {
-        readers.push(Arc::new(Importers {
-            runner: runner.into(),
-            modules,
-            suffixes,
-        }));
+        suffixes.sort_unstable();
+        suffixes.dedup();
+        let reader: Arc<dyn MediaFormat> = match kind {
+            Some(still) => Arc::new(Readers {
+                runner: runner.into(),
+                modules,
+                suffixes,
+                pools: pools.clone(),
+                still,
+                sequence: None,
+            }),
+            None => Arc::new(Importers {
+                runner: runner.into(),
+                modules,
+                suffixes,
+            }),
+        };
+        readers.push(reader);
     }
     MediaFormats::install_readers(readers);
     bae_gpu::warm_up::request_redraw();
@@ -194,11 +189,10 @@ impl MediaFormat for Importers {
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or_default();
-        let range = options.sequence_range;
-        let sequence = match options.sequence {
-            SequenceMode::Single => None,
-            SequenceMode::Sequence => Some(false),
-            SequenceMode::Alphabetical => Some(true),
+        let mode = match options.sequence {
+            SequenceMode::Single => "single",
+            SequenceMode::Sequence => "sequence",
+            SequenceMode::Alphabetical => "alphabetical",
         };
         let mut failure = None;
         let by_suffix =
@@ -209,16 +203,13 @@ impl MediaFormat for Importers {
             }
             let resolve = || -> Result<PathBuf, RunnerError> {
                 let mut runner = Runner::start_for(&self.runner, plugin)?;
-                if runner.file_formats(plugin)?.get(flavor.index) != Some(flavor) {
-                    return Err(RunnerError::Failed("file registration changed".into()));
-                }
+                runner.check_format(plugin, flavor)?;
+                let path = path
+                    .to_str()
+                    .ok_or_else(|| RunnerError::Failed("invalid file name".into()))?;
                 runner.import_file(
                     flavor,
-                    FileImport {
-                        path: path.into(),
-                        sequence,
-                        range,
-                    },
+                    serde_json::json!(["import", path, mode, options.sequence_range]),
                 )
             };
             match resolve() {
@@ -1448,6 +1439,63 @@ mod tests {
                     assert_eq!(pixel, [a, 0, 0, a], "{x},{y} {mode:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a fresh BAE_EXAMINER folder, BAE_AEX_RUNNER and BAE_AEX_TEST_IMPORT"]
+    fn alternate_import_registration_reaches_both_callbacks_over_the_service() {
+        let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
+        let exe = get("BAE_AEX_RUNNER");
+        let plugin = get("BAE_AEX_TEST_IMPORT");
+        let dir = get("BAE_EXAMINER");
+        let link = dir.join("备选.b3i");
+        let still = link.with_extension("b3s");
+        std::fs::write(&link, b"BAE3s...........").unwrap();
+        std::fs::write(&still, b"BAE3............").unwrap();
+
+        // First compare the recorded rejection and confirm that it leaves
+        // both slots available. The next process registers only flag 2.
+        let scan = |expected| {
+            let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+            let modules = runner.file_formats(&plugin).unwrap();
+            let importer = modules.iter().find(|f| f.name == "BAE Link").unwrap();
+            assert_eq!(importer.import_modes, expected);
+            modules
+        };
+        scan(3);
+        let answers = dir.join("answers.tsv");
+        let log = std::fs::read_to_string(&answers).unwrap();
+        assert!(
+            log.contains("AEGP_RegisterImportFlavorImportCallbacks\tsingle bit 1\t3\t"),
+            "{log}"
+        );
+        assert!(
+            log.contains("AEGP_RegisterImportFlavorImportCallbacks\tcomposition\t0\t"),
+            "{log}"
+        );
+        std::fs::write(dir.join("measure-import-two"), []).unwrap();
+        let modules = scan(1);
+        publish(
+            &exe,
+            modules.into_iter().map(|m| (plugin.clone(), m)).collect(),
+        );
+        let opened = MediaFormats::builtin()
+            .open(&link, &Default::default())
+            .unwrap();
+        assert_eq!(opened.info().path, still.canonicalize().unwrap());
+        let all = std::fs::read_to_string(answers).unwrap();
+        let new = &all[log.len()..];
+        assert!(
+            !new.contains("single bit 1") && !new.contains("\tcomposition\t"),
+            "{new}"
+        );
+        for entry in [
+            "AEGP_RegisterImportFlavorImportCallbacks\tsingle bit 2\t0\t",
+            "AEGP_FileSequenceImportOptionsFromFIMImportOptions\timport\t0\t",
+            "AEGP_SetImportedItem\tfootage\t0\t",
+        ] {
+            assert!(new.contains(entry), "{new}");
         }
     }
 

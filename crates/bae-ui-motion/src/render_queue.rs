@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
-use bae_aex::stay::queue::{Batch, Update};
+use bae_aex::stay::queue::Batch;
 use bae_anim::LayerQuality;
 use bae_app::{Registry, Resources};
 use bae_gpu::GpuContext;
@@ -2282,7 +2282,7 @@ pub(crate) fn render_job(
     for (module, (path, mut settings)) in destinations.into_iter().enumerate() {
         if let Some(batch) = &job.monitor {
             for text in &font_warnings {
-                batch.publish(Update::Warning(module, text.clone()), None);
+                batch.publish(serde_json::json!(["warning", module, text]), None);
             }
         }
         // Preferences > Output: sequences split into folders of N files.
@@ -2355,7 +2355,13 @@ pub(crate) fn render_job(
                 let picture = |frame: &bae_render::ExportedFrame, pixels| {
                     if let Some(batch) = &job.monitor {
                         batch.publish(
-                            Update::Frame(module, frame.frame, frame.width, frame.height),
+                            serde_json::json!([
+                                "frame",
+                                module,
+                                frame.frame,
+                                frame.width,
+                                frame.height
+                            ]),
                             pixels,
                         );
                     }
@@ -2415,7 +2421,7 @@ pub(crate) fn render_job(
                 files += report.stats.files;
                 for w in report_warnings(stage, &report) {
                     if let Some(batch) = &job.monitor {
-                        batch.publish(Update::Warning(module, w.clone()), None);
+                        batch.publish(serde_json::json!(["warning", module, w]), None);
                     }
                     if !warnings.contains(&w) {
                         warnings.push(w);
@@ -3034,47 +3040,38 @@ fn provider_list(registry: &Registry<dyn SourceProvider>) -> Vec<Arc<dyn SourceP
         .collect()
 }
 
-/// Only the selected items in this run, using the same settings as the panel.
-/// Do not publish folder names, private codec state or source paths.
-fn queue_snapshot(q: &RenderQueue) -> Update {
-    fn fields(v: Vec<(&str, String)>) -> Vec<(String, String)> {
-        v.into_iter()
-            .map(|(key, value)| (key.trim_end_matches(':').to_owned(), value))
-            .collect()
+/// Share the same numeric settings as getSettings(NUMBER). Strip all
+/// folder paths before handing the data to the plug-in process.
+fn queue_snapshot(q: &RenderQueue) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let mut items = Vec::new();
+    for item in q.items.iter().filter(|v| q.batch.contains(&v.id)) {
+        let mut modules = Vec::new();
+        for output in &item.outputs {
+            let mut raw = scripting::output_settings(item, output, None);
+            let name = raw["Output File Info"]["File Name"].take();
+            raw["Output File Info"] = Value::Null;
+            modules.push(Value::Array(vec![
+                name,
+                output.format.is_image().into(),
+                output.format.name().into(),
+                raw,
+            ]));
+        }
+        items.push(Value::Array(vec![
+            item.id.into(),
+            item.comp_name.clone().into(),
+            item.start.into(),
+            item.end.into(),
+            scripting::render_settings(item, None),
+            Value::Array(modules),
+        ]));
     }
-    let items = q
-        .items
-        .iter()
-        .filter(|item| q.batch.contains(&item.id))
-        .map(|item| {
-            let mut settings = fields(render_summary(item));
-            settings.push(("Comp Name".into(), item.comp_name.clone()));
-            settings.push(("Start Frame".into(), item.start.to_string()));
-            settings.push(("End Frame".into(), item.end.to_string()));
-            let outputs = item
-                .outputs
-                .iter()
-                .map(|o| {
-                    let name = Path::new(&o.output)
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
-                    let properties = vec![
-                        ("File Name".into(), name),
-                        ("Sequence".into(), o.format.is_image().to_string()),
-                    ];
-                    (fields(output_summary(o)), properties)
-                })
-                .collect();
-            bae_aex::stay::queue::Item {
-                key: item.id,
-                settings,
-                outputs,
-            }
-        })
-        .collect();
-    Update::Begin(q.project_name.clone(), items)
+    Value::Array(vec![
+        json!("begin"),
+        q.project_name.clone().into(),
+        Value::Array(items),
+    ])
 }
 
 /// The worker: renders queued items until none is left.
@@ -3133,7 +3130,7 @@ pub(crate) fn run_worker(
         };
         job.monitor = monitor.clone();
         if let Some(batch) = &monitor {
-            batch.publish(Update::Item(job.id), None);
+            batch.publish(serde_json::json!(["item", job.id]), None);
         }
         let mut log = RenderLog::new(&job);
         if let Some(error) = &log.failed {
@@ -3239,9 +3236,9 @@ pub(crate) fn run_worker(
         let log_file = log.finish(&job, &status, cause.as_deref());
         if let Some(batch) = &monitor {
             let update = match &status {
-                ItemStatus::Done { .. } => Update::Done,
-                ItemStatus::Failed(msg) => Update::Failed(msg.clone()),
-                _ => Update::Stopped,
+                ItemStatus::Done { .. } => serde_json::json!(["done"]),
+                ItemStatus::Failed(msg) => serde_json::json!(["failed", msg]),
+                _ => serde_json::json!(["stopped"]),
             };
             batch.publish(update, None);
         }
@@ -3261,7 +3258,7 @@ pub(crate) fn run_worker(
         q.set_status(job.id, status);
     }
     if let Some(batch) = &monitor {
-        batch.publish(Update::Finish, None);
+        batch.publish(serde_json::json!(["finish"]), None);
     }
     let mut q = queue.lock();
     let finished = succeeded && completed == count;

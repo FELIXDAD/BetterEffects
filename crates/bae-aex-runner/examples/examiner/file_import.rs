@@ -69,43 +69,43 @@ pub unsafe extern "C" fn ImportMain(
         {
             return BAD;
         }
-        // On AE 26.2.1 the first flag returned 3 in headless mode.
-        // Isolate the other registration so the first cannot mask its result.
-        if !log::is_bae()
-            && log::folder()
+        // A stand-alone trial of bit 2 must not repeat the rejected
+        // AE registration. In BAE compare the recorded code as well.
+        let alternate = !log::is_bae()
+            || log::folder()
                 .as_ref()
-                .is_some_and(|p| p.join("measure-import-two").exists())
-        {
-            let code = observed(
+                .is_some_and(|p| p.join("measure-import-two").exists());
+        let set = io.AEGP_RegisterImportFlavorImportCallbacks.unwrap();
+        if !alternate
+            && observed(
                 "AEGP_RegisterImportFlavorImportCallbacks",
-                "single bit 2",
-                io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 2, &calls),
-            );
-            return if code == 0 {
-                register(basic, id, Probe::Still)
-            } else {
-                code
+                "single bit 1",
+                set(flavor, 1, &calls),
+            ) != 3
+        {
+            return BAD;
+        }
+        let code = observed(
+            "AEGP_RegisterImportFlavorImportCallbacks",
+            "single bit 2",
+            set(flavor, 2, &calls),
+        );
+        if code != 0 {
+            return code;
+        }
+        if !alternate {
+            let comp = ae::AE_FIM_ImportCallbacks {
+                import_cb: Some(comp_import),
+                ..calls
             };
-        }
-        if observed(
-            "AEGP_RegisterImportFlavorImportCallbacks",
-            "footage",
-            io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 1, &calls),
-        ) != 0
-        {
-            return BAD;
-        }
-        let comp = ae::AE_FIM_ImportCallbacks {
-            import_cb: Some(comp_import),
-            ..calls
-        };
-        if observed(
-            "AEGP_RegisterImportFlavorImportCallbacks",
-            "composition",
-            io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 2, &comp),
-        ) != 0
-        {
-            return BAD;
+            if observed(
+                "AEGP_RegisterImportFlavorImportCallbacks",
+                "composition",
+                set(flavor, 4, &comp),
+            ) != 0
+            {
+                return BAD;
+            }
         }
         register(basic, id, Probe::Still)
     }

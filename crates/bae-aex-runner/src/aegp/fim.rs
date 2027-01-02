@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{bad, fresh, ok};
+use crate::aeio::FileImport;
 use after_effects_sys as ae;
-use bae_aex_host::ipc::FileImport;
 use bae_aex_host::stay::FileFormat;
 
 type Options = ae::AE_FIM_ImportOptions;
@@ -139,9 +139,12 @@ pub(super) unsafe extern "C" fn flavor_callbacks(
     if calls.import_cb.is_none() {
         return bad();
     }
+    // AE 26.2.1 rejected bit 0 with A_Err_PARAMETER even with a
+    // valid callback. Keep the two separate routes behind single bits;
+    // their bit assignments still need a native comparison.
     let slot = match flag {
-        1 => 0,
-        2 => 1,
+        2 => 0,
+        4 => 1,
         _ => return bad(),
     };
     update(id, |f| {
@@ -359,7 +362,9 @@ mod tests {
             // AE 26.2.1 rejected a zero flag before registration (68 :: 68).
             // Its dialog is not a recorded numerical callback return value.
             assert_ne!(set(id, 0, &calls), 0);
+            assert_eq!(set(id, 1, &calls), 3);
             assert_ne!(set(id, 3, &calls), 0);
+            assert_ne!(set(id, 6, &calls), 0);
             // registered() consumes the startup table. Inspect it in place
             // so the valid follow-up addresses the same flavor.
             STARTING.with_borrow(|entries| {
@@ -367,9 +372,9 @@ mod tests {
                 assert_eq!(f.format.import_modes, 0);
                 assert!(f.callbacks.iter().all(Option::is_none));
             });
-            assert_eq!(set(id, 1, &calls), 0);
-            calls.refcon = std::ptr::dangling_mut();
             assert_eq!(set(id, 2, &calls), 0);
+            calls.refcon = std::ptr::dangling_mut();
+            assert_eq!(set(id, 4, &calls), 0);
             let flavors = registered(4);
             assert_eq!(flavors[0].format.import_modes, 3);
             assert_eq!(flavors[0].format.index, 4);

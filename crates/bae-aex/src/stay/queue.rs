@@ -6,13 +6,12 @@ use std::sync::{Arc, Weak};
 
 use bae_aex_host::ipc::Runner;
 use bae_aex_host::service::{Op, UNAVAILABLE};
-pub use bae_aex_host::stay::queue::{Item, Update};
 use bae_ipc::shm::Shm;
 use bae_media::small::Small;
 use parking_lot::Mutex;
 use serde_json::Value;
 
-struct Event(Update, Option<Small>);
+struct Event(Value, Option<Small>);
 
 #[derive(Default)]
 struct Inbox {
@@ -56,13 +55,17 @@ pub fn attach(runner: &mut Runner, wake: impl Fn() + Send + Sync + 'static) {
             Op::Read => {
                 current = reader.inbox.lock().pending.pop_front();
                 match &current {
-                    Some(event) => serde_json::to_value(&event.0).map_err(|_| UNAVAILABLE)?,
+                    Some(event) => event.0.clone(),
                     None => Value::Null,
                 }
             }
             Op::Frame => {
-                let [w, h]: [u32; 2] =
-                    serde_json::from_value(call.data).map_err(|_| UNAVAILABLE)?;
+                let side = |v: &Value| {
+                    v.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or(UNAVAILABLE)
+                };
+                let (w, h) = (side(&call.data[0])?, side(&call.data[1])?);
                 let picture = current
                     .as_ref()
                     .and_then(|e| e.1.as_ref())
@@ -100,7 +103,7 @@ impl Batch {
 
     /// Publish an event to this batch's observers. Bound the backlog of
     /// pictures even if an observer hangs on the first frame.
-    pub fn publish(&self, update: Update, picture: Option<Small>) {
+    pub fn publish(&self, update: Value, picture: Option<Small>) {
         let event = Arc::new(Event(update, picture));
         for reader in self.0.iter().filter_map(Weak::upgrade) {
             let mut inbox = reader.inbox.lock();
@@ -108,13 +111,9 @@ impl Batch {
                 continue;
             }
             if inbox.pending.len() >= 32 {
-                if let Some(pos) = inbox
-                    .pending
-                    .iter()
-                    .position(|v| matches!(v.0, Update::Frame(..)))
-                {
+                if let Some(pos) = inbox.pending.iter().position(|v| v.0[0] == "frame") {
                     inbox.pending.remove(pos);
-                } else if matches!(event.0, Update::Frame(..)) {
+                } else if event.0[0] == "frame" {
                     continue;
                 } else if inbox.pending.len() >= 1024 {
                     inbox.pending.clear();
@@ -135,6 +134,7 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -151,37 +151,34 @@ mod tests {
             }),
         });
         let batch = Batch(vec![Arc::downgrade(&reader)]);
-        batch.publish(Update::Begin("Live.bae".into(), vec![]), None);
-        batch.publish(Update::Item(9), None);
+        batch.publish(json!(["begin", "Live.bae", []]), None);
+        batch.publish(json!(["item", 9]), None);
         for n in 0..100 {
             batch.publish(
-                Update::Frame(0, Some(n), 1, 1),
+                json!(["frame", 0, n, 1, 1]),
                 Some(Small {
                     size: [1, 1],
                     rgba: vec![n as u8, 0, 0, 255],
                 }),
             );
         }
-        batch.publish(Update::Warning(0, "missing".into()), None);
-        batch.publish(Update::Done, None);
-        batch.publish(Update::Finish, None);
+        batch.publish(json!(["warning", 0, "missing"]), None);
+        batch.publish(json!(["done"]), None);
+        batch.publish(json!(["finish"]), None);
         let mut inbox = reader.inbox.lock();
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
         assert_eq!(inbox.pending.len(), 32);
-        assert!(matches!(inbox.pending[0].0, Update::Begin(..)));
-        assert!(matches!(inbox.pending[1].0, Update::Item(9)));
-        assert!(matches!(
-            inbox.pending[28].0,
-            Update::Frame(0, Some(99), 1, 1)
-        ));
+        assert_eq!(inbox.pending[0].0[0], "begin");
+        assert_eq!(inbox.pending[1].0, json!(["item", 9]));
+        assert_eq!(inbox.pending[28].0, json!(["frame", 0, 99, 1, 1]));
         assert_eq!(inbox.pending[28].1.as_ref().unwrap().rgba[0], 99);
-        assert!(matches!(inbox.pending[29].0, Update::Warning(0, _)));
-        assert!(matches!(inbox.pending[30].0, Update::Done));
-        assert!(matches!(inbox.pending[31].0, Update::Finish));
+        assert_eq!(inbox.pending[29].0, json!(["warning", 0, "missing"]));
+        assert_eq!(inbox.pending[30].0[0], "done");
+        assert_eq!(inbox.pending[31].0[0], "finish");
         inbox.pending.clear();
         inbox.enabled = false;
         drop(inbox);
-        batch.publish(Update::Stopped, None);
+        batch.publish(json!(["stopped"]), None);
         assert!(reader.inbox.lock().pending.is_empty());
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
     }

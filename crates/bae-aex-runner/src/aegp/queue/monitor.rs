@@ -5,7 +5,6 @@ use super::*;
 use crate::aegp::script::{new_block, take_flat};
 use crate::general::service;
 use bae_aex_host::service::Op;
-use bae_aex_host::stay::queue::{Fields, Item as Source, Update};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 
@@ -14,6 +13,117 @@ type Long = ae::A_long;
 type Mem = ae::AEGP_MemHandle;
 
 const PATH: &str = "io/queue";
+type Fields = Vec<(String, String)>;
+
+struct Source {
+    key: u64,
+    settings: Fields,
+    outputs: Vec<(Fields, Fields)>,
+}
+
+enum Update {
+    Begin(String, Vec<Source>),
+    Item(u64),
+    Frame(usize, Option<i64>, u32, u32),
+    Warning(usize, String),
+    Done,
+    Stopped,
+    Failed(String),
+    Finish,
+}
+
+// Keep the queue's numeric settings on the wire. Labels, formatting and
+// the distinction between properties and settings belong to the listener.
+fn fields(raw: &Value) -> Option<Fields> {
+    let mut result = Vec::new();
+    for (name, value) in raw.as_object()? {
+        let label = match (name.as_str(), value.as_i64()) {
+            ("Quality", Some(n)) => match n {
+                -1 => "Current Settings",
+                0 => "Wireframe",
+                1 => "Draft",
+                2 => "Best",
+                _ => return None,
+            }
+            .to_owned(),
+            ("Channels", Some(n)) => match n {
+                0 => "RGB",
+                1 => "RGB + Alpha",
+                2 => "Alpha",
+                _ => return None,
+            }
+            .to_owned(),
+            ("Resolution" | "Resize to", _) => {
+                let x = value["x"].as_u64()?;
+                let y = value["y"].as_u64()?;
+                if name == "Resize to" && !raw["Resize"].as_bool().unwrap_or(false) {
+                    continue;
+                }
+                format!("{x} x {y}")
+            }
+            ("Audio Sample Rate", Some(n)) => format!("{} kHz", n as f64 / 1000.),
+            ("Format" | "Output File Info", _) => continue,
+            _ if value.is_boolean() || value.is_number() => value.to_string(),
+            _ => continue,
+        };
+        result.push((name.clone(), label));
+    }
+    Some(result)
+}
+
+fn source(row: &Value) -> Option<Source> {
+    let mut settings = fields(&row[4])?;
+    settings.extend([
+        ("Comp Name".into(), row[1].as_str()?.into()),
+        ("Start Frame".into(), row[2].as_i64()?.to_string()),
+        ("End Frame".into(), row[3].as_i64()?.to_string()),
+    ]);
+    let mut outputs = Vec::new();
+    for module in row[5].as_array()? {
+        let mut options = fields(&module[3])?;
+        options.push(("Format".into(), module[2].as_str()?.into()));
+        let props = vec![
+            ("File Name".into(), module[0].as_str()?.into()),
+            ("Sequence".into(), module[1].as_bool()?.to_string()),
+        ];
+        outputs.push((options, props));
+    }
+    Some(Source {
+        key: row[0].as_u64()?,
+        settings,
+        outputs,
+    })
+}
+
+fn update_from(raw: &Value) -> Option<Update> {
+    Some(match raw[0].as_str()? {
+        "begin" => Update::Begin(
+            raw[1].as_str()?.into(),
+            raw[2]
+                .as_array()?
+                .iter()
+                .map(source)
+                .collect::<Option<_>>()?,
+        ),
+        "item" => Update::Item(raw[1].as_u64()?),
+        "frame" => Update::Frame(
+            raw[1].as_u64()?.try_into().ok()?,
+            if raw[2].is_null() {
+                None
+            } else {
+                Some(raw[2].as_i64()?)
+            },
+            raw[3].as_u64()?.try_into().ok()?,
+            raw[4].as_u64()?.try_into().ok()?,
+        ),
+        "warning" => Update::Warning(raw[1].as_u64()?.try_into().ok()?, raw[2].as_str()?.into()),
+        "failed" => Update::Failed(raw[1].as_str()?.into()),
+        "stopped" => Update::Stopped,
+        "done" => Update::Done,
+        "finish" => Update::Finish,
+        _ => return None,
+    })
+}
 
 // Registrations belong to the plug-in's main thread. The block is caller-owned
 // only for the duration of RegisterListener. Keep a copy with the opaque refcon.
@@ -291,7 +401,7 @@ pub(crate) fn deliver() -> bool {
         if data.is_null() {
             return false;
         }
-        let Ok(update) = serde_json::from_value(data) else {
+        let Some(update) = update_from(&data) else {
             SESSION.set(None);
             return false;
         };
@@ -572,6 +682,36 @@ mod tests {
             let q = slot.as_ref().unwrap();
             (q.id, q.jobs[0].id)
         })
+    }
+
+    #[test]
+    fn raw_settings_are_formatted_only_for_the_listener() {
+        use serde_json::json;
+        let mut data = json!(["begin","queue.bae",[
+            [9,"A",37,39,{"Quality":2,"Resolution":{"x":2,"y":3}},
+              [["frame.png",true,"PNG",{"Channels":1,"Audio Sample Rate":48000,
+               "Resize":false, "Resize to":{"x":0,"y":0},"Output File Info":null}]]]
+        ]]);
+        let Some(Update::Begin(_, items)) = update_from(&data) else {
+            panic!()
+        };
+        let item = &items[0];
+        let field = |key: &str, s: &str| (key.to_owned(), s.to_owned());
+        assert!(item.settings.contains(&field("Quality", "Best")));
+        assert!(item.settings.contains(&field("Resolution", "2 x 3")));
+        assert!(item.settings.contains(&field("Start Frame", "37")));
+        let (options, props) = &item.outputs[0];
+        assert!(options.contains(&field("Audio Sample Rate", "48 kHz")));
+        assert!(options.contains(&field("Channels", "RGB + Alpha")));
+        assert!(options.contains(&field("Format", "PNG")));
+        assert!(
+            !options
+                .iter()
+                .any(|(key, _)| key == "Resize to" || key == "Output File Info")
+        );
+        assert!(props.contains(&field("File Name", "frame.png")));
+        data[2][0][4]["Quality"] = json!(7);
+        assert!(update_from(&data).is_none());
     }
 
     #[test]

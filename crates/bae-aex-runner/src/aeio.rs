@@ -23,7 +23,9 @@ const FILE: u32 = ae::AEIO_MFlag_FILE as _;
 const STILL: u32 = ae::AEIO_MFlag_STILL as _;
 const NO_TIME: u32 = ae::AEIO_MFlag_NO_TIME as _;
 
+mod settings;
 mod writer;
+pub use settings::{FileImport, MovieAlpha, MoviePicture, MovieSound, MovieSpec, MovieTiming};
 pub use writer::Movie;
 
 #[derive(Clone)]
@@ -236,7 +238,7 @@ impl Formats {
         &self,
         index: usize,
         signature: i32,
-        request: &bae_aex_host::ipc::FileImport,
+        request: &FileImport,
     ) -> Result<std::path::PathBuf, String> {
         let importer = self
             .importers
@@ -252,7 +254,7 @@ impl Formats {
         &self,
         index: usize,
         signature: i32,
-        request: &bae_aex_host::ipc::FileImport,
+        request: &FileImport,
         comp: bool,
     ) -> Result<u32, String> {
         let importer = self

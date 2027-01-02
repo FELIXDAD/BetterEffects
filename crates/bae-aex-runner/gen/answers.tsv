@@ -7,7 +7,7 @@ AEGP Register Suite	AEGP_RegisterInteractiveArtisan	none	正常登记返回 515�
 AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	part	登记独立进程中的导入格式，编号供启动期间关联文件类型和回调
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	part	按类型、创建者及扩展名筛选可用格式，经典文件类型待跨平台核验
-AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	other	BAE 接受标志 1 和 2。AE 无窗口登记标志 1 返回 3，标志 0 弹出 68::68，标志 2 未单测
+AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	part	无窗口登记标志 1 与 AE 一样返回 3。BAE 暂用 2 和 4 分开两种导入，标志含义待 AE 核实
 AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
 AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 正常启动同样返回 20。只为提供套件启动的副本跳过重复登记，返回 0 并记日志

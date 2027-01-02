@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bae_aex_host::ipc::{MovieAlpha, MovieEncoder, MovieSound, MovieSpec, Runner, RunnerError};
+use bae_aex_host::ipc::{MovieEncoder, Runner, RunnerError};
 use bae_aex_host::stay::FileFormat;
 use bae_media::export::{MovieWriter, convert_frame_cow};
 use bae_media::pcm::Pcm;
@@ -67,51 +67,44 @@ struct Writer {
     format: FileFormat,
 }
 
-impl Writer {
-    fn spec(&self, s: &EncodeSettings, fps: i32) -> MovieSpec {
-        MovieSpec {
-            format: self.format.clone(),
-            alpha: match s.alpha {
-                AlphaMode::Straight => MovieAlpha::Straight,
-                AlphaMode::Premultiplied => MovieAlpha::Premultiplied,
-                _ => MovieAlpha::Rgb,
-            },
-            path: s.path.clone(),
-            size: [s.width, s.height],
-            fps,
-            cicp: s.color.coded.then(|| {
-                [
-                    s.color.primaries.to_cicp(),
-                    s.color.transfer.to_cicp(),
-                    s.color.matrix.to_cicp(),
-                    u8::from(s.color.range == bae_media::ColorRange::Full),
-                ]
-            }),
-            icc: s.color.icc_profile.as_deref().unwrap_or_default().to_vec(),
-            picture: bae_aex_host::ipc::MoviePicture {
-                aspect: Some([s.pixel_aspect.num, s.pixel_aspect.den]),
-                poster: s.writer.as_ref().map(|w| w.poster).unwrap_or_default(),
-                drop_frame: s.writer.as_ref().is_some_and(|w| w.drop_frame),
-            },
-            frames: s.frames,
-            timing: bae_aex_host::ipc::MovieTiming {
-                first: s.start_number,
-                rate: s.frame_rate,
-            },
-            sound: s.audio.as_ref().map(|a| MovieSound {
-                rate: a.sample_rate,
-                channels: a.channels,
-                bytes: Pcm::from_codec(&a.codec).unwrap().bytes(),
-                encoding: if a.codec == Pcm::Float32.codec() {
-                    3
-                } else {
-                    2
-                },
-            }),
-            options: s.writer.as_ref().unwrap().options.clone(),
-        }
-    }
+// A single request for either editor or encoder. Native labels, timing
+// and sample encodings are interpreted in aeio/settings.rs in the runner.
+fn setup(mode: &str, s: &EncodeSettings) -> Result<serde_json::Value, RunnerError> {
+    use bae_model::base64_bytes::encode;
+    use serde_json::json;
+    let path = s
+        .path
+        .to_str()
+        .ok_or_else(|| RunnerError::Failed("invalid file name".into()))?;
+    let w = s.writer.as_ref().expect("checked installed writer");
+    let codes = s.color.coded.then(|| {
+        [
+            s.color.primaries.to_cicp(),
+            s.color.transfer.to_cicp(),
+            s.color.matrix.to_cicp(),
+            u8::from(s.color.range == bae_media::ColorRange::Full),
+        ]
+    });
+    Ok(json!([
+        mode,
+        path,
+        [s.width, s.height],
+        [s.frame_rate.num, s.frame_rate.den],
+        s.start_number,
+        s.frames,
+        [s.pixel_aspect.num, s.pixel_aspect.den],
+        w.poster.0,
+        w.drop_frame,
+        s.alpha,
+        codes,
+        encode(s.color.icc_profile.as_deref().unwrap_or_default()),
+        encode(&w.options),
+        s.audio
+            .as_ref()
+            .map(|a| json!([a.sample_rate, a.channels, a.codec]))
+    ]))
 }
+
 impl MovieWriter for Writer {
     fn carries_alpha(&self) -> bool {
         self.format.movie.is_some_and(|m| m.depths)
@@ -125,17 +118,13 @@ impl MovieWriter for Writer {
     }
 
     fn edit_options(&self, s: &EncodeSettings) -> Result<Option<Vec<u8>>, MediaError> {
-        let fps = (s.frame_rate.as_f64() * 65536.0).round();
-        if !self.has_options() || !self.supports(s) || !(1.0..=f64::from(i32::MAX)).contains(&fps) {
+        if !self.has_options() || !self.supports(s) {
             return Err(MediaError::Unsupported(self.id.clone()));
         }
         let edit = || {
             let mut runner = Runner::start_for_user(&self.exe, &self.plugin)?;
-            let modules = runner.file_formats(&self.plugin)?;
-            if modules.get(self.format.index) != Some(&self.format) {
-                return Err(RunnerError::Failed("AEIO registration changed".into()));
-            }
-            runner.movie_options(self.spec(s, fps as i32))
+            runner.check_format(&self.plugin, &self.format)?;
+            runner.movie_options(&self.format, setup("options", s)?)
         };
         edit().map_err(|e| failed(self.name(), e))
     }
@@ -191,26 +180,28 @@ impl EncoderFormat for Writer {
     }
 
     fn create(&self, s: &EncodeSettings) -> Result<Box<dyn Encoder>, MediaError> {
-        let fps = (s.frame_rate.as_f64() * 65536.0).round();
-        if !self.supports(s) || !(1.0..=f64::from(i32::MAX)).contains(&fps) {
+        if !self.supports(s) {
             return Err(MediaError::Unsupported(self.id.clone()));
         }
         let start = || {
             let mut runner = Runner::start_for(&self.exe, &self.plugin)?;
             runner.watch_cpu(bae_platform::process::cpu_time);
-            let modules = runner.file_formats(&self.plugin)?;
-            if modules.get(self.format.index) != Some(&self.format) {
-                return Err(RunnerError::Failed("AEIO registration changed".into()));
-            }
-            runner.begin_movie(self.spec(s, fps as i32))
+            runner.check_format(&self.plugin, &self.format)?;
+            runner.begin_movie(
+                &self.format,
+                [s.width, s.height],
+                s.frame_rate,
+                s.audio.is_some(),
+                setup("write", s)?,
+            )
         };
         let movie = start().map_err(|e| failed(self.name(), e))?;
         let mut settings = s.clone();
         settings.frame_rate = movie.clock;
-        if let (Some(a), Some(sound)) = (&mut settings.audio, movie.layout()) {
-            a.sample_rate = sound.rate;
-            a.channels = sound.channels;
-            a.codec = sound.codec().expect("checked movie layout").into();
+        if let (Some(a), Some((rate, channels, codec))) = (&mut settings.audio, movie.layout()) {
+            a.sample_rate = *rate;
+            a.channels = *channels;
+            a.codec.clone_from(codec);
         }
         Ok(Box::new(Encoding {
             movie,
@@ -294,17 +285,8 @@ impl Encoder for Encoding {
         }) else {
             return Err(MediaError::Unsupported("AEIO audio layout changed".into()));
         };
-        let sound = self.movie.layout().expect("movie with audio");
         for part in audio.samples.chunks(a.sample_rate as usize * channels) {
-            self.movie
-                .sound((part.len() / channels) as u32, |dst| {
-                    if sound.encoding == 3 {
-                        Pcm::Float32.write_into(part, dst);
-                    } else {
-                        bae_media::pcm::write_integers(part, dst, sound.bytes, sound.encoding == 1);
-                    }
-                })
-                .map_err(|e| failed(&self.name, e))?;
+            self.movie.sound(part).map_err(|e| failed(&self.name, e))?;
         }
         Ok(())
     }

@@ -279,6 +279,54 @@ fn check_movie_sound(set: &MediaEncoders, settings: &EncodeSettings, header: &[u
     fs::remove_file(s.path).unwrap();
 }
 
+#[test]
+#[ignore = "needs BAE_AEX_RUNNER, BAE_AEX_TEST_WRITER and a fresh BAE_EXAMINER folder"]
+fn raw_service_restricts_editors_and_roundtrips_opaque_options() {
+    let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
+    let exe = get("BAE_AEX_RUNNER");
+    let plugin = get("BAE_AEX_TEST_WRITER");
+    let folder = get("BAE_EXAMINER");
+    let mut silent = Runner::start_for(&exe, &plugin).unwrap();
+    let module = silent.file_formats(&plugin).unwrap().remove(0);
+    let mut s = EncodeSettings::new(
+        folder.join("cells.b3o"),
+        VideoCodec::Installed,
+        64,
+        34,
+        FrameRate::FPS_24,
+    );
+    s.writer = Some(Box::default());
+    let options = setup("options", &s).unwrap();
+    assert!(
+        matches!(silent.movie_options(&module,options.clone()),Err(RunnerError::Failed(e)) if e.contains("user action"))
+    );
+    // An operation passed to a non-UI entry cannot bypass that restriction.
+    assert!(
+        matches!(silent.import_file(&module,options),Err(RunnerError::Failed(e)) if e.contains("user action"))
+    );
+    drop(silent);
+    let mut editor = Runner::start_for_user(&exe, &plugin).unwrap();
+    editor.check_format(&plugin, &module).unwrap();
+    let first = editor
+        .movie_options(&module, setup("options", &s).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(first, b"BAE3cell\x01\0\0\0\0\0\0\0");
+    s.writer.as_mut().unwrap().options = first;
+    let again = editor
+        .movie_options(&module, setup("options", &s).unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(again[8], 0);
+    assert_eq!(s.writer.as_ref().unwrap().options[8], 1);
+    assert!(!s.path.exists());
+    assert!(
+        !fs::read_to_string(folder.join("answers.tsv"))
+            .unwrap()
+            .contains("StartAdding")
+    );
+}
+
 fn measured_writer() -> (PathBuf, MediaEncoders, EncodeSettings) {
     let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
     let folder = get("BAE_EXAMINER");

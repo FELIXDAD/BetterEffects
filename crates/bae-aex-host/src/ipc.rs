@@ -1754,33 +1754,6 @@ pub struct FileTime {
 /// Stereo pairs per transfer, matching a conformer's read window.
 pub const FILE_SOUND_BLOCK: u32 = 32768;
 
-/// The file process keeps specs and options local. Opening a descriptor
-/// completes immediately, whereas a stream lives through CloseFile.
-#[derive(Debug, Serialize, Deserialize)]
-pub enum FileOpen {
-    /// Open an input with the registered module and signature.
-    Read(usize, i32, PathBuf),
-    /// Resolve a source through a registered import callback.
-    Import(usize, i32, FileImport),
-    /// Start a dedicated movie writer.
-    Write(Box<MovieSpec>),
-    /// Run its options dialog in a user-initiated session.
-    Options(Box<MovieSpec>),
-}
-
-/// Result of opening or resolving a file.
-#[derive(Debug, Serialize, Deserialize)]
-pub enum FileOpened {
-    /// Input ID and source metadata.
-    Read(usize, Box<(FileInfo, FileColor)>),
-    /// Source selected by the importer.
-    Source(PathBuf),
-    /// Negotiated PCM layout (absent for video only) and output clock.
-    Writer(Option<MovieSound>, bae_model::FrameRate),
-    /// Flattened output settings.
-    Options(#[serde(with = "bae_model::base64_bytes")] Vec<u8>),
-}
-
 /// A single block in the same mapping, reused for the entire stream.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum FileRead {
@@ -1803,7 +1776,8 @@ pub enum Request {
     /// Ask one registered reader whether it can open this file.
     VerifyFile(usize, i32, PathBuf),
     /// Open a registered file module in its own process.
-    OpenFile(FileOpen),
+    /// A path opens an input. Otherwise read the one-shot io/file setup.
+    OpenFile(usize, i32, Option<PathBuf>),
     /// Transfer through the same shared mapping as effect renders.
     ReadFile {
         /// Live input in this runner, or zero for its dedicated writer.
@@ -1951,14 +1925,16 @@ pub enum ItemView {
 }
 
 /// The runner's answer.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub enum Reply {
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
     /// The result of file verification, distinct from a failed call.
     Verified(bool),
     /// An opened file. No process-local pointers cross this boundary.
-    OpenedFile(FileOpened),
+    OpenedFile(usize, Box<(FileInfo, FileColor)>),
+    /// Import path, opaque option bytes or agreed clock and audio layout.
+    FileData(serde_json::Value),
     /// [`Request::Describe`]: each effect, or why it could not be set up.
     Described(Vec<Result<EffectInfo, String>>),
     /// [`Request::Load`].
@@ -2033,6 +2009,52 @@ pub enum Reply {
     /// On Windows: this window of the plug-in's (an HWND) is to come before BAE's, which
     /// only the program in front may do. No answer.
     InFront(usize),
+}
+
+// Replies may include private options, entire layers and image data. Error
+// paths need the unexpected message kind, never a dump of those payloads.
+impl std::fmt::Debug for Reply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::FileFormats(..) => "FileFormats",
+            Self::Verified(..) => "Verified",
+            Self::OpenedFile(..) => "OpenedFile",
+            Self::FileData(..) => "FileData",
+            Self::Described(..) => "Described",
+            Self::Loaded(..) => "Loaded",
+            Self::DialogFrame(..) => "DialogFrame",
+            Self::DialogItem(..) => "DialogItem",
+            Self::ScreenArea(..) => "ScreenArea",
+            Self::PickColor { .. } => "PickColor",
+            Self::SoundBefore { .. } => "SoundBefore",
+            Self::Dialog(..) => "Dialog",
+            Self::StateReady => "StateReady",
+            Self::Rendered => "Rendered",
+            Self::RenderedAsking(..) => "RenderedAsking",
+            Self::Bounds(..) => "Bounds",
+            Self::Done => "Done",
+            Self::IdleAgain => "IdleAgain",
+            Self::NeedsLayers(..) => "NeedsLayers",
+            Self::NeedsList => "NeedsList",
+            Self::NeedsTimes => "NeedsTimes",
+            Self::NeedsSounds(..) => "NeedsSounds",
+            Self::Cancelled => "Cancelled",
+            Self::Script(..) => "Script",
+            Self::Asks(..) => "Asks",
+            Self::Stays(..) => "Stays",
+            Self::Commands(..) => "Commands",
+            Self::MenuWindow(..) => "MenuWindow",
+            Self::InFront(..) => "InFront",
+            Self::Failed(reason) => return f.debug_tuple("Failed").field(reason).finish(),
+        })
+    }
+}
+
+impl Reply {
+    #[cold]
+    fn unexpected(&self) -> RunnerError {
+        RunnerError::Failed(format!("unexpected reply {self:?}"))
+    }
 }
 
 /// What a plug-in may ask about the comp's layers besides where they are:
@@ -3333,20 +3355,7 @@ impl Runner {
     pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
         match self.loads(&Request::FileFormats(plugin.to_owned()))? {
             Reply::FileFormats(formats) => Ok(formats),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
-        }
-    }
-
-    /// Resolve the selected source without running the callback in the app.
-    pub fn import_file(
-        &mut self,
-        reader: &FileFormat,
-        request: FileImport,
-    ) -> Result<PathBuf, RunnerError> {
-        let ask = Request::OpenFile(FileOpen::Import(reader.index, reader.signature, request));
-        match self.exchange(&ask, LOAD_TIMEOUT)? {
-            Reply::OpenedFile(FileOpened::Source(path)) => Ok(path),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3355,7 +3364,7 @@ impl Runner {
         let ask = Request::VerifyFile(reader.index, reader.signature, path.to_owned());
         match self.exchange_frame(&ask)? {
             Reply::Verified(yes) => Ok(yes),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3375,17 +3384,13 @@ impl Runner {
         reader: &FileFormat,
         path: &Path,
     ) -> Result<(usize, FileInfo, FileColor), RunnerError> {
-        let ask = Request::OpenFile(FileOpen::Read(
-            reader.index,
-            reader.signature,
-            path.to_owned(),
-        ));
+        let ask = Request::OpenFile(reader.index, reader.signature, Some(path.to_owned()));
         match self.exchange(&ask, LOAD_TIMEOUT)? {
-            Reply::OpenedFile(FileOpened::Read(id, pair)) => {
+            Reply::OpenedFile(id, pair) => {
                 let (info, color) = *pair;
                 Ok((id, info, color))
             }
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3431,7 +3436,7 @@ impl Runner {
                 self.mapped = true;
                 Ok(&self.shm.as_ref().unwrap().map[..len])
             }
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3439,7 +3444,7 @@ impl Runner {
     pub fn close_file(&mut self, id: usize) -> Result<(), RunnerError> {
         match self.exchange(&Request::CloseFile(id), LOAD_TIMEOUT)? {
             Reply::Done => Ok(()),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3453,7 +3458,7 @@ impl Runner {
         };
         match self.loads(&request)? {
             Reply::Described(e) => Ok(e),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3466,7 +3471,7 @@ impl Runner {
         };
         match self.loads(&request)? {
             Reply::Loaded(e) => Ok(e),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -3512,7 +3517,7 @@ impl Runner {
                     continue;
                 }
                 Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
-                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+                other => Err(other.unexpected()),
             };
         }
     }
@@ -3680,7 +3685,7 @@ impl Runner {
                 Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
                 Reply::NeedsTimes => Err(RunnerError::NeedsTimes),
                 Reply::NeedsSounds(asks) => Err(RunnerError::NeedsSounds(asks)),
-                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+                other => Err(other.unexpected()),
             };
         }
     }
@@ -3762,7 +3767,7 @@ impl Runner {
                     reply = self.receive_while(RENDER_TIMEOUT, waits)?;
                 }
                 other => {
-                    return Err(RunnerError::Failed(format!("unexpected reply {other:?}")));
+                    return Err(other.unexpected());
                 }
             }
         }
@@ -3826,7 +3831,7 @@ impl Runner {
                     let (result, stamp) = script(&asked);
                     request = Request::ScriptDone { result, stamp };
                 }
-                other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+                other => return Err(other.unexpected()),
             }
         }
     }

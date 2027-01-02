@@ -1,6 +1,6 @@
 //! The RGB movie sequence recorded with B3ow in AE 26.2.1. All callbacks
 //! here run on the plug-in thread. A frame crosses the process boundary once.
-use bae_aex_host::ipc::{MovieAlpha, MovieSound, MovieSpec};
+use super::{MovieAlpha, MovieSound, MovieSpec};
 use std::ptr::{null, null_mut};
 
 use super::{Depth, Formats, Module, WORLD_SLACK, World, ae, file_name};
@@ -274,16 +274,13 @@ impl Movie {
         Ok(())
     }
 
-    pub fn sound(&mut self, count: u32, map: &[u8]) -> Result<(), String> {
+    pub fn sound(&mut self, count: u32, map: &mut [u8]) -> Result<(), String> {
         if self.frame < 0 {
             return Err("AEIO movie already failed".into());
         }
         let frame = std::mem::replace(&mut self.frame, -1);
         let s = self.sound.ok_or("silent AEIO movie")?;
-        let n = s.len_for(count).ok_or("invalid AEIO sample count")?;
-        if map.len() <= n {
-            return Err("short AEIO sound block".into());
-        }
+        s.pack(count, map)?;
         self.info()?;
         self.sizes()?;
         self.check_sound()?;
@@ -314,7 +311,7 @@ impl Movie {
             .AEIO_AddSoundChunk
             .ok_or("missing AEIO_AddSoundChunk")?;
         let _doing = crate::crash::doing("AEIO_AddSoundChunk");
-        // SAFETY: the live spec describes exactly n bytes starting at the
+        // SAFETY: the live spec describes exactly the packed bytes at the
         // shared base. The sender waits for our reply before reusing them.
         let err = unsafe {
             call(

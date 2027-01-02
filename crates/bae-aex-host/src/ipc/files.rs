@@ -1,165 +1,131 @@
-//! Plain file settings and the lifetime of a single shared output buffer.
+//! The lifetime of the shared output buffer. Only the runner builds AEIO specs.
 use super::*;
-
-/// The interleaved layout agreed with this output module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MovieSound {
-    /// AEIO encoding: 1 unsigned, 2 signed, 3 floating point.
-    pub encoding: i16,
-    /// Samples per second, per channel.
-    pub rate: u32,
-    /// Mono or stereo.
-    pub channels: u16,
-    /// Bytes per channel sample.
-    pub bytes: u16,
-}
-impl MovieSound {
-    /// Exact PCM type accepted by this module.
-    pub fn codec(self) -> Option<&'static str> {
-        Some(match (self.encoding, self.bytes) {
-            (1, 1) => "pcm_u8",
-            (1, 2) => "pcm_u16le",
-            (1, 4) => "pcm_u32le",
-            (2, 1) => "pcm_s8",
-            (2, 2) => "pcm_s16le",
-            (2, 4) => "pcm_s32le",
-            (3, 4) => "pcm_f32le",
-            _ => return None,
-        })
-    }
-
-    /// One second at most (192 kHz, stereo, 32-bit = 1536000 bytes).
-    pub fn len_for(self, samples: u32) -> Option<usize> {
-        ((1..=self.rate).contains(&samples)
-            && (8_000..=192_000).contains(&self.rate)
-            && matches!(self.channels, 1 | 2)
-            && self.codec().is_some())
-        .then(|| samples as usize * usize::from(self.channels) * usize::from(self.bytes))
-    }
-}
-
-/// The RGB representation already produced by the queue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MovieAlpha {
-    /// 24-bit RGB output. The 8bpc world keeps premultiplied color and coverage.
-    Rgb,
-    /// 32-bit ARGB with unassociated color.
-    Straight,
-    /// 32-bit ARGB over black.
-    Premultiplied,
-}
-
-/// Exact output timeline, independent of the legacy 16.16 rate and of
-/// the zero-based frame and sample indices passed to the encoder.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct MovieTiming {
-    /// Number of the first frame requested by the queue.
-    pub first: i64,
-    /// Original rational rate before fixed-point conversion.
-    pub rate: bae_model::FrameRate,
-}
-
-/// Composition picture metadata carried into each output spec.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-pub struct MoviePicture {
-    /// Horizontal scale as a ratio. An absent value means square pixels.
-    pub aspect: Option<[u32; 2]>,
-    /// Composition poster time.
-    pub poster: bae_model::Time,
-    /// Drop-frame numbering.
-    pub drop_frame: bool,
-}
-
-/// Plain settings shared by the separate editor and encoder processes.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MovieSpec {
-    /// Registration to recheck in the new runner.
-    pub format: FileFormat,
-    /// Proposed file in the editor or staging file for the encoder.
-    pub path: PathBuf,
-    /// Size after scaling and crop.
-    pub size: [u32; 2],
-    /// Signed 16.16 frame rate.
-    pub fps: i32,
-    /// Time queries on both the settings and render copies.
-    pub timing: MovieTiming,
-    /// Number of pictures in the current export range, when known.
-    pub frames: Option<u64>,
-    /// Display metadata shared by both specs.
-    #[serde(default)]
-    pub picture: MoviePicture,
-    /// Optional RGB output code points including full-range flag.
-    #[serde(default)]
-    pub cicp: Option<[u8; 4]>,
-    /// ICC bytes for the output plug-in. Never a runner profile handle.
-    #[serde(default, with = "bae_model::base64_bytes")]
-    pub icc: Vec<u8>,
-    /// Same association for the output label and the mapped pixels.
-    pub alpha: MovieAlpha,
-    /// None for a silent movie.
-    pub sound: Option<MovieSound>,
-    /// Private flattened data.
-    #[serde(with = "bae_model::base64_bytes")]
-    pub options: Vec<u8>,
-}
-
-/// One ordinary file import. The runner receives no project handles.
-#[derive(Debug, Serialize, Deserialize)]
-pub struct FileImport {
-    /// File selected by the user.
-    pub path: PathBuf,
-    /// None for a still, otherwise whether members are sorted by name.
-    pub sequence: Option<bool>,
-    /// Inclusive first and last file numbers, when restricted.
-    pub range: Option<(i64, i64)>,
-}
+use crate::service::{Op, UNAVAILABLE};
+use serde_json::Value;
 
 impl Runner {
-    /// Call the options dialog only as a result of an explicit user action.
-    pub fn movie_options(&mut self, spec: MovieSpec) -> Result<Option<Vec<u8>>, RunnerError> {
-        if !self.for_user {
+    /// Check that this runner registered the same module as the initial scan.
+    pub fn check_format(&mut self, plugin: &Path, format: &FileFormat) -> Result<(), RunnerError> {
+        if self.file_formats(plugin)?.get(format.index) != Some(format) {
+            return Err(RunnerError::Failed("file registration changed".into()));
+        }
+        Ok(())
+    }
+
+    fn configure_file(
+        &mut self,
+        format: &FileFormat,
+        mut data: Value,
+    ) -> Result<Reply, RunnerError> {
+        if data[0] == "options" && !self.for_user {
             return Err(RunnerError::Failed(
                 "plug-in dialog requires a user action".into(),
             ));
         }
-        match self.loads(&Request::OpenFile(FileOpen::Options(Box::new(spec))))? {
-            Reply::OpenedFile(FileOpened::Options(data)) => Ok(Some(data)),
-            Reply::Done => Ok(None),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        self.set_service("io", move |call, _| {
+            if call.op == Op::Read && call.path == "io/file" && !data.is_null() {
+                Ok((data.take(), None))
+            } else {
+                Err(UNAVAILABLE)
+            }
+        });
+        self.loads(&Request::OpenFile(format.index, format.signature, None))
+    }
+
+    /// The caller checks that the result is a sibling of the selected file.
+    pub fn import_file(
+        &mut self,
+        format: &FileFormat,
+        data: Value,
+    ) -> Result<PathBuf, RunnerError> {
+        match self.configure_file(format, data)? {
+            Reply::FileData(Value::String(path)) => Ok(path.into()),
+            other => Err(other.unexpected()),
         }
     }
 
-    /// Reserve a single shared world for the whole export. Consuming this
-    /// runner keeps any other requests from swapping out the frame memory.
-    pub fn begin_movie(mut self, spec: MovieSpec) -> Result<MovieEncoder, RunnerError> {
-        let MovieSpec {
-            size, fps, sound, ..
-        } = spec;
-        let len = spec
-            .format
+    /// Call the options dialog only as a result of an explicit user action.
+    pub fn movie_options(
+        &mut self,
+        format: &FileFormat,
+        data: Value,
+    ) -> Result<Option<Vec<u8>>, RunnerError> {
+        match self.configure_file(format, data)? {
+            Reply::FileData(Value::String(bytes)) => bae_model::base64_bytes::decode(&bytes)
+                .map(Some)
+                .map_err(|why| RunnerError::Failed(why.into())),
+            Reply::Done => Ok(None),
+            other => Err(other.unexpected()),
+        }
+    }
+
+    /// Check the runner's returned layout before allocating the shared buffer.
+    pub fn begin_movie(
+        mut self,
+        format: &FileFormat,
+        size: [u32; 2],
+        rate: bae_model::FrameRate,
+        with_audio: bool,
+        data: Value,
+    ) -> Result<MovieEncoder, RunnerError> {
+        let invalid = || RunnerError::Failed("invalid AEIO movie dimensions, rate or audio".into());
+        let len = format
             .movie
             .and_then(|m| m.argb_bytes(size))
-            .filter(|_| fps > 0)
-            .ok_or_else(|| RunnerError::Failed("invalid AEIO movie dimensions or rate".into()))?;
-        let declared = spec.timing.rate.as_f64();
-        let ask = Request::OpenFile(FileOpen::Write(Box::new(spec)));
-        let (sound, clock) = match self.loads(&ask)? {
-            Reply::OpenedFile(FileOpened::Writer(actual, clock))
-                if actual.is_some() == sound.is_some()
-                    && clock.num != 0
-                    && clock.den != 0
-                    && (clock.as_f64() - declared).abs() < 0.001 =>
+            .ok_or_else(invalid)?;
+        let reply = self.configure_file(format, data)?;
+        let Reply::FileData(mut layout) = reply else {
+            return Err(reply.unexpected());
+        };
+        let number = |v: &Value| {
+            v.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or_default()
+        };
+        let clock = bae_model::FrameRate {
+            num: number(&layout[0]),
+            den: number(&layout[1]),
+        };
+        if clock.num == 0
+            || clock.den == 0
+            || rate.num == 0
+            || rate.den == 0
+            || (clock.as_f64() - rate.as_f64()).abs() >= 0.001
+            || layout.get(2).is_none_or(|a| a.is_null() == with_audio)
+        {
+            return Err(invalid());
+        }
+        let sound = if with_audio {
+            let a = &mut layout[2];
+            let rate = number(&a[0]);
+            let channels = number(&a[1]);
+            if !(8000..=192000).contains(&rate)
+                || !matches!(channels, 1 | 2)
+                || !matches!(
+                    a[2].as_str(),
+                    Some(
+                        "pcm_s8"
+                            | "pcm_u8"
+                            | "pcm_s16le"
+                            | "pcm_u16le"
+                            | "pcm_s32le"
+                            | "pcm_u32le"
+                            | "pcm_f32le"
+                    )
+                )
             {
-                (actual, clock)
+                return Err(invalid());
             }
-            other => return Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            let Value::String(codec) = a[2].take() else {
+                return Err(invalid());
+            };
+            Some((rate, channels as u16, codec))
+        } else {
+            None
         };
-        let audio = match sound {
-            Some(s) => s
-                .len_for(s.rate)
-                .ok_or_else(|| RunnerError::Failed("invalid AEIO audio".into()))?,
-            None => 0,
-        };
+        let audio = sound.as_ref().map_or(0, |(rate, channels, _)| {
+            *rate as usize * usize::from(*channels) * 4
+        });
         // Unlike a preview, this process owns only the current staging file.
         // On Stop we can abandon a non-cooperative writer immediately.
         self.patience.min = Duration::ZERO;
@@ -180,7 +146,7 @@ impl Runner {
 pub struct MovieEncoder {
     /// Time base accepted by the writer, including fractional frame rates.
     pub clock: bae_model::FrameRate,
-    sound: Option<MovieSound>,
+    sound: Option<(u32, u16, String)>,
     runner: Runner,
     size: [u32; 2],
     cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -188,8 +154,8 @@ pub struct MovieEncoder {
 
 impl MovieEncoder {
     /// Not necessarily the layout requested before InitOutputSpec.
-    pub fn layout(&self) -> Option<MovieSound> {
-        self.sound
+    pub fn layout(&self) -> Option<&(u32, u16, String)> {
+        self.sound.as_ref()
     }
     /// Share the render queue's stop flag, including while closing the file.
     pub fn set_cancel(&mut self, cancel: Arc<std::sync::atomic::AtomicBool>) {
@@ -215,22 +181,29 @@ impl MovieEncoder {
         self.send_part(None)
     }
 
-    /// Convert a bounded PCM block straight into the shared area. The
-    /// previous frame is no longer borrowed after the synchronous reply.
-    pub fn sound(&mut self, samples: u32, fill: impl FnOnce(&mut [u8])) -> Result<(), RunnerError> {
-        let len = self
-            .sound
-            .and_then(|s| s.len_for(samples))
-            .ok_or_else(|| RunnerError::Failed("invalid AEIO audio block".into()))?;
-        fill(
-            &mut self
-                .runner
-                .shm
-                .as_mut()
-                .expect("reserved by begin_movie")
-                .map[..len],
-        );
-        self.send_part(Some(samples))
+    /// Lend interleaved floats for up to one second. The runner packs the
+    /// negotiated PCM layout in-place before borrowing the block to the plug-in.
+    pub fn sound(&mut self, samples: &[f32]) -> Result<(), RunnerError> {
+        let Some(&(rate, channels, _)) = self.layout() else {
+            return Err(RunnerError::Failed("silent AEIO movie".into()));
+        };
+        let channels = usize::from(channels);
+        if samples.is_empty()
+            || samples.len() > rate as usize * channels
+            || !samples.len().is_multiple_of(channels)
+        {
+            return Err(RunnerError::Failed("invalid AEIO audio block".into()));
+        }
+        let map = &mut self
+            .runner
+            .shm
+            .as_mut()
+            .expect("reserved by begin_movie")
+            .map;
+        for (dst, sample) in map.as_chunks_mut::<4>().0.iter_mut().zip(samples) {
+            *dst = sample.to_ne_bytes();
+        }
+        self.send_part(Some((samples.len() / channels) as u32))
     }
 
     fn send_part(&mut self, samples: Option<u32>) -> Result<(), RunnerError> {
@@ -250,7 +223,7 @@ impl MovieEncoder {
                 self.runner.mapped = true;
                 Ok(())
             }
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 
@@ -272,7 +245,7 @@ impl MovieEncoder {
         self.check_cancel()?;
         match reply? {
             Reply::Done => Ok(()),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            other => Err(other.unexpected()),
         }
     }
 }
