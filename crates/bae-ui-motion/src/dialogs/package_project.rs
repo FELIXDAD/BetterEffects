@@ -249,7 +249,7 @@ impl PackageProjectDialog {
             selected_comps,
             queued_comps,
             reduce: false,
-            trim: true,
+            trim: false,
             handles: 30.0,
             reencode: false,
             fonts: true,
@@ -736,6 +736,7 @@ pub(super) fn warnings(report: &PackageReport) -> Vec<String> {
         .warnings
         .iter()
         .map(|w| match w.code {
+            WarningCode::MissingAssets if report.missing().count()!=report.stats.missing=>w.message.clone(),
             WarningCode::MissingAssets => missing(),
             WarningCode::ExternalProjects => {
                 let projects = report.external_projects.join(", ");
@@ -788,6 +789,8 @@ mod tests {
     fn choices_map_to_pack_options() {
         let comp = PrimPath::new("/comps/A").unwrap();
         let mut d = PackageProjectDialog::new(vec![comp.clone()], Vec::new(), None, "Shot".into());
+        assert!(d.options().unwrap().trim.is_none());
+        d.trim = true;
         d.reduce = true;
         d.handles = 12.0;
         d.reencode = true;

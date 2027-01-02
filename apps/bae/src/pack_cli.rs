@@ -524,6 +524,17 @@ mod tests {
     }
 
     #[test]
+    fn premiere_paths_keep_unknown_xml_and_escape_new_names() {
+        let xml=br#"<PremiereData><Unknown value="&amp;"/><FilePath>x&amp;y.mov</FilePath></PremiereData>"#;
+        let copy = super::premiere_copy(xml, &mut |s| {
+            assert_eq!(s, "x&y.mov");
+            Some("x&y_2.mov".into())
+        })
+        .unwrap();
+        assert_eq!(copy,br#"<PremiereData><Unknown value="&amp;"/><FilePath>x&amp;y_2.mov</FilePath></PremiereData>"#);
+    }
+
+    #[test]
     fn output_names() {
         assert_eq!(
             default_output(Path::new("/p/Film.bae")),

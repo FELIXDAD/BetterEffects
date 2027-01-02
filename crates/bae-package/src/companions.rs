@@ -105,16 +105,22 @@ fn fbx_names(bytes: &[u8]) -> Vec<String> {
 fn read_gltf(path: &Path) -> Option<Json> {
     use std::io::Read;
     let mut input = std::fs::File::open(path).ok()?;
-    let mut header = [0; 20];
-    if path.extension()?.eq_ignore_ascii_case("glb") {
+    let size = if path.extension()?.eq_ignore_ascii_case("glb") {
+        let mut header = [0; 20];
         input.read_exact(&mut header).ok()?;
         if &header[..4] != b"glTF" || &header[16..] != b"JSON" {
             return None;
         }
-        let size = u32::from_le_bytes(header[12..16].try_into().ok()?) as u64;
-        return serde_json::from_reader(input.take(size)).ok();
+        u32::from_le_bytes(header[12..16].try_into().ok()?) as u64
+    } else {
+        input.metadata().ok()?.len()
+    };
+    if size > 128 * 1024 * 1024 {
+        return None;
     }
-    serde_json::from_reader(std::io::BufReader::new(input)).ok()
+    let mut content = vec![0; size as usize];
+    input.read_exact(&mut content).ok()?;
+    bae_model::read_json(&content).ok()
 }
 
 fn gltf_names(doc: &Json) -> Vec<String> {
