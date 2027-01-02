@@ -1,0 +1,94 @@
+name: Check sdk-s4-track3
+on:
+  push:
+    branches: ['tmp/sdk-s4-track3']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Analyze point features through a separate runner
+        run: |
+          set -euo pipefail
+          bash tools/ci/aex_linux.sh
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example tracker_answers 2>&1 |tee results/build.log
+          cargo test --locked --no-fail-fast -p bae-aex-runner --lib --test stays -- --test-threads=1 tracker_options_survive_two_independent_runners a_registered_point_tracker_does_not_need_an_idle_loop tracker_preserves_fractional_bounds_and_ignores_disabled_points point_tracking_uses_the_selected_world_and_keeps_context_between_frames external_tracker_fields_use_matching_rows_at_both_edges the_tracker_observes_the_native_five_frame_sequence unavailable_registrations_do_not_claim_a_hook_or_hand_back_a_flavor 2>&1 |tee results/process.log
+          test "$(grep -cE '^test .* \.\.\. ok' results/process.log)" = 7
+      - name: Real frames from the tracker to the timeline
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_TEST_POINT_TRACKER="$RUNNER_TEMP/fixture/track/tracker_answers.plugin"
+          cat >crates/bae-aex-runner/tests/fixture019.rs <<'RUST'
+          mod install;
+          #[test]
+          fn own_tracker() {
+              let dst = std::path::PathBuf::from(std::env::var_os("BAE_TEST_POINT_TRACKER").unwrap());
+              let dir = dst.parent().unwrap();
+              let plugin = install::install(dir, "tracker_answers", true);
+              assert_eq!(plugin, dst);
+              std::fs::write(dir.join("examiner-folder.txt"), dir.to_str().unwrap()).unwrap();
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/fixture019.rs' EXIT
+          cargo test --locked -p bae-aex-runner --test fixture019
+          cargo test --locked --no-fail-fast -p bae-ui-motion --lib -- --ignored --test-threads=1 a_selected_tracker_records_its_own_points_and_confidence 2>&1 | tee results/timeline.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          s=Path("results/timeline.log").read_text()
+          wanted=set("a_selected_tracker_records_its_own_points_and_confidence".split())
+          passed=set(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (?!ignored)",s,re.M))
+          print(len(wanted & passed), "of", len(wanted), "passed")
+          assert not wanted-passed, sorted(wanted-passed)
+          PY
+      - name: Run the arbitrary effect in a separate worker
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example arbitrary_answers 2>&1 |tee results/arb-build.log
+          cargo test --locked -p bae-aex-runner --lib --test key_column --no-fail-fast -- the_effect_controls_its_text arbitrary_clipboard_converts 2>&1 |tee results/arb.log
+          test "$(grep -cE '^test .* \.\.\. ok' results/arb.log)" = 2
+      - name: Validate the measurement effects and stale result handling
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --example sampling_answers --example arbitrary_answers --example port_answers --no-fail-fast -- clipboard_field_is_bounded the_batch_probe_observes_availability 2>&1 |tee results/probe.log
+          cargo test --locked -p bae-ui-motion -p bae-track --lib -- replacing_a_conversion_discards_the_earlier_result external_tracker_accuracy_is_the_observed_key_value external_tracker_regions_retain_fractional_edges 2>&1 |tee results/discard.log
+      - name: Lint both ends and project storage
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex-host -p bae-aex -p bae-ui-motion -p bae-model -p bae-interop-ae -p bae-motion -p bae-track --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
