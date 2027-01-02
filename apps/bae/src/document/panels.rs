@@ -34,13 +34,16 @@ impl Host for Document {
 /// the revision, so a late cancel can never end someone else's preview.
 pub(crate) struct Drag {
     pub(crate) owner: u64,
+    stage: u64,
     revision: u64,
     last: Option<Batch>,
 }
 
 impl Drag {
     pub(crate) fn current(&self, doc: &Document) -> bool {
-        doc.stage().has_preview() && self.revision == doc.stage().revision()
+        doc.stage().has_preview()
+            && self.stage == doc.stage().instance_id()
+            && self.revision == doc.stage().revision()
     }
 }
 
@@ -139,6 +142,39 @@ impl Document {
             return Err("invalid drag phase or steps".into());
         }
         self.cancel_panel_drag(slot);
+        self.show_panel_drag(slot, owner, batch)
+    }
+
+    /// Script commands enter a guarded transaction even to read a value. It
+    /// rolls back the preview first. Replay only this owner's checked steps,
+    /// only if that rollback was the sole event on the original stage. An
+    /// empty begin has nothing to roll back and publishes no event.
+    pub(crate) fn resume_panel_drag_after_script(&mut self, slot: &mut Option<Drag>, before: u64) {
+        let stage = self.stage();
+        let Some(drag) = slot.as_ref() else { return };
+        if stage.has_preview()
+            || drag.stage != stage.instance_id()
+            || drag.revision != before
+            || self.viewing.is_some()
+            || self.read_only()
+            || !stage.changes_since(before).is_some_and(|mut changes| {
+                changes.next().is_none_or(|event| {
+                    event.origin == bae_model::EventOrigin::Preview && event.author.is_none()
+                }) && changes.next().is_none()
+            })
+        {
+            return;
+        }
+        let drag = slot.take().unwrap();
+        let _ = self.show_panel_drag(slot, drag.owner, drag.last);
+    }
+
+    fn show_panel_drag(
+        &mut self,
+        slot: &mut Option<Drag>,
+        owner: u64,
+        batch: Option<Batch>,
+    ) -> Result<Value, String> {
         let stage = &mut self.project.stage;
         // Every update is absolute against the same base. Retain the checked
         // commands, not the preview document, for the one undoable commit.
@@ -149,6 +185,7 @@ impl Document {
             Ok((output, _)) => {
                 *slot = Some(Drag {
                     owner,
+                    stage: stage.instance_id(),
                     revision: stage.revision(),
                     last: batch,
                 });
@@ -211,6 +248,109 @@ mod tests {
         );
         doc.cancel_panel_drag(&mut held);
         assert!(doc.stage().has_preview());
+    }
+
+    #[test]
+    fn reading_a_project_between_panel_updates_keeps_the_preview_and_one_undo() {
+        let mut doc = Document::new(None);
+        doc.add_module_commands(&crate::app_builder().build());
+        let mut held = None;
+        doc.panel_drag(&mut held, 1, "Move", "begin", None).unwrap();
+        for count in [0, 1] {
+            let before = doc.stage().revision();
+            let _ = doc.stage().changes_since(before);
+            doc.project
+                .stage
+                .transact_guarded(
+                    &doc.author,
+                    "Read",
+                    &|_| true,
+                    |_| Ok::<_, CommandError>(()),
+                )
+                .unwrap();
+            assert!(!doc.stage().has_preview());
+            doc.resume_panel_drag_after_script(&mut held, before);
+            assert!(held.as_ref().unwrap().current(&doc));
+            assert_eq!(bae_motion::query::comps(doc.stage()).len(), count);
+            let steps = bae_script::panel::drag_batch(
+                &doc,
+                ProjectAccess::Write,
+                json!([{"id":"comp.create","params":{"name":"Drag"}}]),
+            )
+            .unwrap();
+            doc.panel_drag(&mut held, 1, "Move", "update", Some(steps))
+                .unwrap();
+        }
+        doc.panel_drag(&mut held, 1, "Move", "end", None).unwrap();
+        assert_eq!(bae_motion::query::comps(doc.stage()).len(), 1);
+        doc.project.stage.undo(&doc.author).unwrap();
+        assert!(bae_motion::query::comps(doc.stage()).is_empty());
+    }
+
+    #[test]
+    fn a_collaborator_edit_cancels_the_drag_and_rejects_late_updates() {
+        let app = crate::app_builder().build();
+        let mut local = Document::new(None);
+        let mut peer = Document::new(None);
+        local.add_module_commands(&app);
+        peer.add_module_commands(&app);
+        let create = |doc: &Document, name: &str| {
+            bae_script::panel::drag_batch(
+                doc,
+                ProjectAccess::Write,
+                json!([{"id":"comp.create","params":{"name":name}}]),
+            )
+            .unwrap()
+        };
+        let root = bae_model::SublayerId::root();
+        local.apply("Initial", create(&local, "Shared")).unwrap();
+        let layer = local.stage().sublayer(&root).unwrap();
+        let since = layer.version();
+        peer.project
+            .stage
+            .import_updates(&root, &layer.export_snapshot().unwrap())
+            .unwrap();
+
+        let mut held = None;
+        local
+            .panel_drag(&mut held, 1, "Move", "begin", None)
+            .unwrap();
+        local
+            .panel_drag(
+                &mut held,
+                1,
+                "Move",
+                "update",
+                Some(create(&local, "Preview")),
+            )
+            .unwrap();
+        assert!(local.stage().has_preview());
+        peer.apply("Other", create(&peer, "Remote")).unwrap();
+        let updates = peer
+            .stage()
+            .sublayer(&root)
+            .unwrap()
+            .export_updates(&since)
+            .unwrap();
+        let before = local.stage().revision();
+        let _ = local.stage().changes_since(before);
+        local.project.stage.import_updates(&root, &updates).unwrap();
+        local.resume_panel_drag_after_script(&mut held, before);
+        for phase in ["update", "end"] {
+            let late = Some(create(&local, "Late"));
+            assert_eq!(
+                local
+                    .panel_drag(&mut held, 1, "Move", phase, late)
+                    .unwrap_err(),
+                "cancelled"
+            );
+        }
+        assert!(!local.stage().has_preview());
+        assert_eq!(
+            bae_motion::query::comps(local.stage()),
+            bae_motion::query::comps(peer.stage())
+        );
+        assert_eq!(local.stage().undo_label(&local.author), Some("Initial"));
     }
 
     #[test]
