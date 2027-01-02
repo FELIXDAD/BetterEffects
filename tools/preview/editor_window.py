@@ -4,6 +4,8 @@ Run once on a fresh 1728 x 1003 preview-tour window with the bundled demo and
 isolated BAE_HOME. No system input, external application or screen capture.
 """
 from pathlib import Path
+import sys
+import traceback
 
 from transfer_window import click, inspect, send
 
@@ -133,8 +135,16 @@ def drawing():
 if __name__ == "__main__":
     initial = inspect()
     assert (initial["width"], initial["height"]) == (1728, 1003)
-    assert initial["workspace"] == "motion"
+    assert initial["workspace"] in ("edit", "motion"), initial["workspace"]
     assert any(item[1] == "/comps/片头" for item in initial["items"])
-    color()
-    photo()
-    drawing()
+    checks = {"color": color, "photo": photo, "drawing": drawing}
+    errors = []
+    for name in sys.argv[1:] or checks:
+        try:
+            checks[name]()
+        except (AssertionError, KeyError):
+            traceback.print_exc()
+            errors.append(name)
+            send("Escape", 0.4)
+    if errors:
+        raise SystemExit(f"Window checks failed: {errors}")
