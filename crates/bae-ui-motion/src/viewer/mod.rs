@@ -1673,7 +1673,17 @@ impl Panel for CompositionViewer {
         // A value drag that ended without a commit (e.g. cancelled) must not leave
         // its preview behind (a committed one stays until its command has run;
         // text being typed stays while its field has focus).
-        if !ui.input(|i| i.pointer.any_down()) && ui.memory(|m| m.focused().is_none()) {
+        // Keyboard-initiated Blender transforms remain live with the mouse
+        // button released until the modal tool confirms or cancels them.
+        let transforming = blend_controls
+            && ui.ctx().data(|d| {
+                d.get_temp::<bool>(egui::Id::new("blend.transform"))
+                    .unwrap_or_default()
+            });
+        if !transforming
+            && !ui.input(|i| i.pointer.any_down())
+            && ui.memory(|m| m.focused().is_none())
+        {
             let mut s = session.lock();
             if s.scrub.as_ref().is_some_and(|s| s.committed.is_none()) {
                 s.scrub = None;
