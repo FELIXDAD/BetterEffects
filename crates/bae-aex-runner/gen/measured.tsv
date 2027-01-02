@@ -345,3 +345,25 @@ arbitrary data function	PF_Arbitrary	PF_Arbitrary_PRINT_FUNC	aex-compat 3.16: AE
 command	PF_Cmd	PF_Cmd_COMPLETELY_GENERAL	aex-compat 3.14: AE 26.2.1, 200% target at 3/2 seconds, clock 76800/51200, step 1024, value 91
 get_platform_data	PF_PlatData	PF_PlatData_RES_REFNUM	tests/examiner/ae-26.2.1.tsv:238 Mac, error 516 and zero first eight bytes
 get_platform_data	PF_PlatData	PF_PlatData_SP_PLUG_REF	tests/examiner/ae-26.2.1.tsv:240 Mac, error 516 and zero first eight bytes
+callback	PF_EventExtra->cbs	info_draw_color	aex-compat 3.16: PF_Event_DO_CLICK, ARGB8 and two lines
+callback	PF_EventExtra->cbs	info_draw_text	aex-compat 3.16: PF_Event_DO_CLICK, ARGB8 and two lines
+callback	in_data->inter	register_ui	aex-compat 3.16: all four ports, flags 15
+callback	in_data->utils	begin_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+callback	in_data->utils	end_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+event	PF_Event	PF_Event_ADJUST_CURSOR	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+event	PF_Event	PF_Event_DO_CLICK	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+event	PF_Event	PF_Event_DRAG	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+event	PF_Event	PF_Event_IDLE	aex-compat 3.16: pointer tags, drag end and first 64 idle times
+field	PF_AdjustCursorEventInfo	modifiers	aex-compat 3.16: mouse in a composition, layer and effect controls
+field	PF_AdjustCursorEventInfo	screen_point	aex-compat 3.16: mouse in a composition, layer and effect controls
+field	PF_DoClickEventInfo	last_time	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	modifiers	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	num_clicks	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	screen_point	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_DoClickEventInfo	when	aex-compat 3.16: mouse click in a composition and a layer, ticks and release
+field	PF_EventExtra	evt_in_flags	aex-compat 3.16: composition drag versus layer click
+suite	PF Batch Sampling Suite	begin_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Batch Sampling Suite	end_sampling	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Batch Sampling Suite	get_batch_func	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Batch Sampling Suite	get_batch_func16	null: tests/examiner/ae-batch-26.2.1.tsv, 8/16 bpc render
+suite	PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	aex-compat 3.16: v7, no view transform, separate zeroed ARGB8 destination

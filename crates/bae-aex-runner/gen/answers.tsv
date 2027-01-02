@@ -45,8 +45,8 @@ AE Plugin Helper Suite	PF_GetCurrentTool	part	自绘按事件取当前工具，�
 AE Plugin Helper Suite2	PF_GetCurrentExtendedTool	part	自绘按事件取当前工具，其他命令查询工具条。AE 已测七组映射，统一摄像机无对应工具
 AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	同次回读并通知工具条。NONE 保持答 0 至下一次选择，界面仍保留最近一次工具
 AE Plugin Helper Suite2	PF_ParseClipboard	none	助手没有立即解析系统剪贴板的入口，返回 515 并记录函数名
-PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
-PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
+PF Batch Sampling Suite	get_batch_func	unused	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。
+PF Batch Sampling Suite	get_batch_func16	unused	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。
 PF AE Channel Suite	PF_GetLayerChannelCount	part	纯色层没有通道。按需枚举平面 EXR，无法解析来源以及 RLA、RPF 返回 9985。
 PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	纯色层按索引 0 读取返回 9985。平面 EXR 按文件顺序列出单通道，再列出组合向量，索引越界返回 9997。
 PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	平面 EXR 可按 DPTH 读取深度。纯色层找不到时清空引用和描述，返回 0。无法读取附加通道时返回 9985。
@@ -56,7 +56,7 @@ PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
-command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
+command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	unused	Premiere 的源设置效果将参数交给导入器，见 aex-compat 3.16。
 command	PF_Cmd_ARBITRARY_CALLBACK	part	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本输出。
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。
 command	PF_Cmd_SMART_RENDER_GPU	part	助手支持 Metal、CUDA、DirectX 12 和 OpenCL。DirectX 需插件声明，设备未接受或本帧不支持时用 CPU。跨平台对照待测。
@@ -79,7 +79,7 @@ arbitrary data function	PF_Arbitrary_PRINT_FUNC	part	按插件给定的长度和
 arbitrary data function	PF_Arbitrary_SCAN_FUNC	part	助手可按名称扫描整列。AE 原生与纯文本粘贴均未观察到扫描，时间轴保留原始键或忽略外部纯文本。
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。保留原始位，按普通图层取样
 parameter flag	PF_ParamFlag_unused1	nothing	
-parameter type	PF_Param_CUSTOM	none	停用的
+parameter type	PF_Param_CUSTOM	unused	旧类型。当前 AE 参数表的自定义数据走 ARBITRARY_DATA，标准控件也排除此类型，见 aex-compat 3.16。
 parameter UI flag	PF_PUI_RADIO_BUTTON	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。照常显示下拉菜单
 change flag	PF_ChangeFlag_SET_TO_VARY	nothing	手册写明没做
 change flag	PF_ChangeFlag_SET_TO_CONSTANT	nothing	手册写明没做
@@ -88,12 +88,12 @@ get_platform_data	PF_PlatData_RES_REFNUM	part	Mac 版 AE 26.2.1 返回 516，输
 get_platform_data	PF_PlatData_SP_PLUG_REF	part	Mac 版 AE 26.2.1 返回 516，输出前八字节仍为零。Windows 待核。
 callback	abort	part	渲染只查本帧的取消信号，命令只查询本线程当前进度条。无可取消操作时继续
 callback	progress	nothing	BAE 没有单帧的进度条
-callback	app	none	报错并写日志
+callback	app	none	AE 26.2.1 在 8 位和 16 位渲染均给地址，未调用可变参数函数。助手仍报错并记日志。
 callback	get_batch_func_is_deprecated	nothing	手册写明停用
-callback	info_draw_color	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
-callback	info_draw_text	part	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对
-callback	begin_sampling	part	空参数也成功，透明边缘同步返回，待核对旧采样表
-callback	end_sampling	part	空参数也成功，透明边缘同步返回，待核对旧采样表
+callback	info_draw_color	part	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。
+callback	info_draw_text	part	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。
+callback	begin_sampling	unused	AE 26.2.1 的 8 位和 16 位渲染均给空地址，普通像素采样仍可用。
+callback	end_sampling	unused	AE 26.2.1 的 8 位和 16 位渲染均给空地址，普通像素采样仍可用。
 callback	checkin_layer_pixels	nothing	
 AEGP Comp Suite	AEGP_SetShowLayerNameOrSourceName	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
 AEGP Comp Suite	AEGP_SetShowBlendModes	part	按合成 ID 打开时间轴并切换相应列，保留其余列及标签页的设置。空闲时读取手动切换，渲染时沿用插件最近一次设置
@@ -116,7 +116,7 @@ out_flags	PF_OutFlag_AUDIO_IIR	nothing	和别的声音效果一样给，AE 也�
 AEGP Camera Suite	AEGP_SetCameraFilmSize	part	插件自己记得住，BAE 的摄像机没有这一项（日志说一次）
 AEGP Camera Suite	AEGP_GetCamera	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
 PF Color Settings Suite	AEGP_GetBlendingTables	nothing	只有三维渲染器问得着，别人问 AE 也拒绝
-PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	BAE 的合成面板照工作空间显示，照抄一份
+PF Color Settings Suite	AEGP_XformWorkingToViewColorSpace	part	视图无变换时返回 0，不复制源像素。AE 26.2.1 已核单像素、独立且初始为零的目标。开启变换待测。
 AEGP Item View Suite	AEGP_GetItemViewPlaybackTime	part	空闲和交互时查询指定预览的播放状态和当前画面时间；渲染回调报告所渲染帧
 AEGP Render Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
 AEGP Item Suite	AEGP_RenderNewItemSoundData	part	画帧时不给
@@ -129,15 +129,15 @@ PF AE App Suite	PF_GetColorAtGlobalPoint	part	自绘事件在所在 BAE 窗口�
 field	offscreen_opengl_contextPV	part	Metal 设备 0 借出独立的离屏 CGL 上下文，查询不改变当前上下文。其他后端待测
 field	offscreen_opengl_devicePV	part	Metal 设备 0 为空。其他后端待测
 field	platformPV	part	Metal 设备 0 为空。OpenCL 提供所选平台，待 AE 对照。
-field	samp_behave	part	公开模式 ZERO 按图外透明采样，未公开值待实测
-field	allow_asynch	part	允许异步时也在调用内算完，参数保持原值，待实测
+field	samp_behave	part	公开模式 ZERO 按图外透明采样。AE 未给批采样入口，其他边界行为未测。
+field	allow_asynch	part	普通采样同步完成，参数保持原值。AE 未给批采样入口，异步路径未测。
 field	preview_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	preview_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	comp_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	comp_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	layer_ui_width	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
 field	layer_ui_height	part	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对
-field	evt_in_flags	part	窗口正常可见时为零，控件滚出窗口后的待处理输入带禁止绘制标志，待核对 AE
+field	evt_in_flags	part	合成内首个拖动标志为 0，移动后直至松开为 1，图层内原地点击保持 0。助手根据控件裁剪设置，视口拖动节奏待核。
 field	horiz_offset	part	新建上下文为零，布局后给出控件相对标题区左侧的偏移，待核对 AE
 out_flags2	PF_OutFlag2_CUSTOM_UI_ASYNC_MANAGER	part	自绘首次请求独立帧时启动后台绘制，回调结束后取图、重绘并缓存，当前编辑器输入不递归画
 Premiere Memory Manager Suite	ReserveMemory		AE 也返回未实现，不预留内存
@@ -177,3 +177,25 @@ PF_ChannelChunk	row_bytesL	part	按平面 EXR 通道填入借用信息，检查�
 PF_ChannelChunk	data_type	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
 PF_ChannelChunk	dataH	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
 PF_ChannelChunk	dataPV	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF Batch Sampling Suite	begin_sampling	unused	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。
+PF Batch Sampling Suite	end_sampling	unused	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。
+PF_SampPB	mask0	none	AE 未给批采样入口，未进入参数块生命周期。助手不读写私有指针。
+PF_SampPB	fcm_table	none	AE 未给批采样入口，未进入参数块生命周期。助手不读写私有指针。
+PF_SampPB	fcd_table	none	AE 未给批采样入口，未进入参数块生命周期。助手不读写私有指针。
+PF_CustomUIInfo	comp_ui_alignment	unused	PF_REGISTER_UI 文档明确忽略 PF_UIAlignment。按窗口实际位置命中，见 aex-compat 3.16。
+PF_CustomUIInfo	layer_ui_alignment	unused	PF_REGISTER_UI 文档明确忽略 PF_UIAlignment。按窗口实际位置命中，见 aex-compat 3.16。
+PF_CustomUIInfo	preview_ui_alignment	unused	PF_REGISTER_UI 文档明确忽略 PF_UIAlignment。按窗口实际位置命中，见 aex-compat 3.16。
+PF_OutData	flat_sdata_size	unused	PF_OutData 文档标为不用。按分配的句柄长度保存，见 aex-compat 3.16。
+PF_TranslateParamsToPrefsExtra	prefsPC	unused	Premiere 源设置效果与导入器之间传递偏好，AE 效果不走此流程，见 aex-compat 3.16。
+PF_TranslateParamsToPrefsExtra	prefs_sizeLu	unused	Premiere 源设置效果与导入器之间传递偏好，AE 效果不走此流程，见 aex-compat 3.16。
+PF_PointerEventInfo	when_secondsF	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_PointerEventInfo	screen_point	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_PointerEventInfo	num_clicksS	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_PointerEventInfo	mod_keysL	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_PointerEventInfo	stylus_tool	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_PointerEventInfo	stylus_extra_dataB	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_PointerEventInfo	stylus_extra_data	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_StylusEventInfo	stylus_tiltxF	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_StylusEventInfo	stylus_tiltyF	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_StylusEventInfo	stylus_pressureF	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。
+PF_StylusEventInfo	stylus_wheelF	none	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。

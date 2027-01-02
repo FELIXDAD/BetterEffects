@@ -5586,14 +5586,14 @@ extern "C" fn unavailable_batch_callback() -> ae::PF_Err {
 }
 
 fn util_callbacks() -> ae::_PF_UtilCallbacks {
-    // SAFETY: an all-null callback table is a valid value; every slot is
-    // filled in below.
+    // SAFETY: an all-null callback table is valid. AE 26.2.1 leaves both
+    // sampling brackets null, including when subpixel sampling is available.
     let mut u: ae::_PF_UtilCallbacks = unsafe { std::mem::zeroed() };
-    u.begin_sampling = Some(crate::sample::bracket);
+    u.begin_sampling = None;
     u.subpixel_sample = Some(subpixel_sample8);
     u.area_sample = Some(area_sample8);
     u.get_batch_func_is_deprecated = unavailable_batch_callback as *mut c_void;
-    u.end_sampling = Some(crate::sample::bracket);
+    u.end_sampling = None;
     u.composite_rect = Some(composite_rect);
     u.blend = Some(blend);
     u.convolve = Some(convolve);
@@ -12323,36 +12323,37 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn both_sampling_interfaces_finish_zero_edge_samples_before_returning() {
+    fn missing_batch_slots_do_not_disable_pixel_sampling() {
         let mut world = asked_picture(5, 4, ARGB32);
-        let table = util_callbacks();
-        let suite = &crate::paths::BATCH_SAMPLING_SUITE;
-        let instance = std::ptr::null_mut();
-        // SAFETY: the sampler only uses the live world and writable block.
-        // Both interfaces accept the same sampling parameters.
+        let normal = normal_callbacks();
+        let suite = given(ae::kPFBatchSamplingSuite, 1).expect("AE supplies the table");
+        // SAFETY: the acquired suite is v1. The source and result are valid
+        // through each synchronous pixel request. No batch pointer is called.
         unsafe {
-            for (begin, end) in [
-                (table.begin_sampling, table.end_sampling),
-                (suite.begin_sampling, suite.end_sampling),
-            ] {
-                let (begin, end) = (begin.unwrap(), end.unwrap());
-                assert_eq!(begin(instance, 1, 0, std::ptr::null_mut()), 0);
-                assert_eq!(end(instance, 1, 0, std::ptr::null_mut()), 0);
+            let suite = &*suite.cast::<ae::PF_BatchSamplingSuite1>();
+            assert!(suite.begin_sampling.is_none() && suite.end_sampling.is_none());
+            assert!(suite.get_batch_func.is_none() && suite.get_batch_func16.is_none());
+            for table in [&normal.real, &draft_callbacks().real] {
+                assert!(table.begin_sampling.is_none() && table.end_sampling.is_none());
                 for allow in [0, 1] {
                     let mut p: ae::PF_SampPB = std::mem::zeroed();
                     p.src = &raw mut world;
                     p.samp_behave = ae::PF_SampleEdgeBehav_ZERO as _;
                     p.allow_asynch = allow;
-                    assert_eq!(begin(instance, 1, 0, &mut p), 0);
                     let mut result: ae::PF_Pixel = std::mem::zeroed();
                     for (x, alpha) in [(0, 255), (-1, 0), (5, 0)] {
                         assert_eq!(
-                            table.subpixel_sample.unwrap()(instance, x * 65536, 0, &p, &mut result),
+                            table.subpixel_sample.unwrap()(
+                                std::ptr::null_mut(),
+                                x * 65536,
+                                0,
+                                &p,
+                                &mut result
+                            ),
                             0
                         );
                         assert_eq!(result.alpha, alpha);
                     }
-                    assert_eq!(end(instance, 1, 0, &mut p), 0);
                     assert_eq!(p.allow_asynch, allow);
                     assert_eq!(p.src, &raw mut world);
                     assert!(p.mask0.is_null() && p.fcm_table.is_null() && p.fcd_table.is_null());

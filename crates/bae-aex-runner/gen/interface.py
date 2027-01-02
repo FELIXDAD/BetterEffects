@@ -89,9 +89,13 @@ PF_GPUDeviceSetdownInput PF_GPUDeviceInfo PF_ExtDependenciesExtra PF_TranslatePa
 PF_SoundWorld PF_SoundFormatInfo PF_ChannelDesc PF_ChannelRef PF_ChannelChunk PF_MaskWorld PF_CompositeMode
 PF_SampPB _PF_CustomUIInfo PF_PathVertex AEGP_LayerTransferMode AEGP_MaskFeather AEGP_KeyframeEase
 AEGP_FootageInterp AEGP_SoundDataFormat""".split()
+# Utility entries explicitly left null have a different ABI from error stubs.
+null_utils = set(re.findall(r"^    u\.(\w+) = None;", (crate / "src/host.rs").read_text(), re.M))
 for struct, owner in CALLBACKS.items():
     for name in fields(struct):
         has = "no" if name in missing or name not in words else "yes"
+        if owner == "in_data->utils" and name in null_utils:
+            has = "null"
         rows.append(("callback", owner, "", name, has))
 # as_given copies the slider union before set_value writes only the numeric
 # member. No string conversion or extra UI state is needed for these fields.
@@ -175,7 +179,9 @@ def compared(group, owner, name):
 
 out = ["group\towner\tversion\tname\tin BAE\tcompared with AE 26.2.1"]
 for group, owner, version, name, has in rows:
-    where = compared(group, owner, name) if has == "yes" else ""
+    where = compared(group, owner, name) if has in ("yes", "null") else ""
+    if where:
+        assert where.startswith("null: ") == (has == "null"), (group, owner, name, has, where)
     out.append("\t".join([group, owner, version, name, has, where]))
 stale = [m for m in measured if m not in used]
 assert not stale, f"in measured.tsv, but not there: {stale}"
@@ -194,8 +200,9 @@ for group, owner, version, name, has in rows:
     if group == "suite" and version != str(newest.get(owner)):
         continue
     kind = "suites (newest version)" if group == "suite" else group
-    count[kind, "same" if has == "yes" and compared(group, owner, name) else has.split()[0]] += 1
-    count["all", "same" if has == "yes" and compared(group, owner, name) else has.split()[0]] += 1
+    state = "same" if has in ("yes", "null") and compared(group, owner, name) else "yes" if has == "yes" else "no"
+    count[kind, state] += 1
+    count["all", state] += 1
 print(f"{len(rows)} rows, {len(newest)} suites")
 print("| | same as AE | there, not compared | not there |")
 print("|---|---|---|---|")

@@ -11,7 +11,7 @@
 use after_effects_sys as ae;
 use bae_aex_host::ipc::MaskPath;
 
-use crate::host::{FrameCall, call, unsupported};
+use crate::host::{FrameCall, call};
 
 pub(crate) fn ok() -> ae::PF_Err {
     ae::PF_Err_NONE as ae::PF_Err
@@ -502,56 +502,13 @@ pub(crate) static PATH_DATA_SUITE: ae::PF_PathDataSuite1 = ae::PF_PathDataSuite1
 
 // ---------------------------------------------------------------- batch sampling
 
-/// get_batch_func / get_batch_func16: AE hands out its own sampler, whose
-/// signature the SDK does not publish; plug-ins without it sample through
-/// the Sampling suites.
-unsafe fn no_batch_sampler(
-    effect_ref: ae::PF_ProgPtr,
-    batch: *mut *mut std::ffi::c_void,
-) -> ae::PF_Err {
-    // SAFETY: the plug-in's out value.
-    if let Some(out) = unsafe { batch.as_mut() } {
-        *out = std::ptr::null_mut();
-    }
-    if effect_ref.is_null() {
-        return bad();
-    }
-    // SAFETY: the running command's call.
-    unsafe {
-        unsupported(
-            call(effect_ref),
-            "AE's batch sampler (its form is not public)",
-        )
-    }
-}
-
-unsafe extern "C" fn batch_func(
-    effect_ref: ae::PF_ProgPtr,
-    _: ae::PF_Quality,
-    _: ae::PF_ModeFlags,
-    _: *const ae::PF_SampPB,
-    batch: *mut ae::PF_BatchSampleFunc,
-) -> ae::PF_Err {
-    // SAFETY: the plug-in's call and out value.
-    unsafe { no_batch_sampler(effect_ref, batch) }
-}
-
-unsafe extern "C" fn batch_func16(
-    effect_ref: ae::PF_ProgPtr,
-    _: ae::PF_Quality,
-    _: ae::PF_ModeFlags,
-    _: *const ae::PF_SampPB,
-    batch: *mut ae::PF_BatchSample16Func,
-) -> ae::PF_Err {
-    // SAFETY: the plug-in's call and out value.
-    unsafe { no_batch_sampler(effect_ref, batch) }
-}
-
+/// AE 26.2.1 returns a table, but its four slots are null on both
+/// 8- and 16-bit frames. A non-null fallback changes plug-in dispatch.
 pub(crate) static BATCH_SAMPLING_SUITE: ae::PF_BatchSamplingSuite1 = ae::PF_BatchSamplingSuite1 {
-    begin_sampling: Some(crate::sample::bracket),
-    end_sampling: Some(crate::sample::bracket),
-    get_batch_func: Some(batch_func),
-    get_batch_func16: Some(batch_func16),
+    begin_sampling: None,
+    end_sampling: None,
+    get_batch_func: None,
+    get_batch_func16: None,
 };
 
 #[cfg(test)]
