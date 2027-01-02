@@ -43,6 +43,10 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
     ui.push_id(window.id, |ui| {
         ui.spacing_mut().interact_size.y = row;
         ui.spacing_mut().item_spacing = vec2(GAP, if row > 20.0 { 8.0 } else { 4.0 });
+        if window.id == "ai.properties" && bae_ui::suite::enabled(ui.ctx()) {
+            ui.spacing_mut().interact_size.y = 21.;
+            ui.spacing_mut().item_spacing.y = 7.;
+        }
         match window.place {
             // (That is the system's.)
             Place::Menus => {}
@@ -551,12 +555,12 @@ impl Draw<'_, '_> {
                 shown = (shown * digits).round() / digits;
             }
         }
+        let boxed = self.window.id == "ai.properties" && bae_ui::suite::enabled(ui.ctx());
         let hot = HotNumber::new(&mut shown)
             .speed(n.by * unit.times)
             .decimals(n.decimals.into())
             .suffix(unit.sign)
             .range(from..=to)
-            .field_width(wide)
             .mixed(mixed)
             .text(&written, &read)
             .keys(self.window.keys)
@@ -566,7 +570,19 @@ impl Draw<'_, '_> {
             NumberKeys::Illustrator => hot.round(Id::new(self.window.id), n.turn),
             NumberKeys::AfterEffects => hot,
         };
-        let field = ui.add(hot);
+        let field = if boxed {
+            let painter = ui.painter().clone();
+            let bg = painter.add(egui::Shape::Noop);
+            let field = ui.add(hot.boxed(wide).tint(color::TEXT_STRONG));
+            let ink = if field.hovered() { 36 } else { 26 };
+            painter.set(
+                bg,
+                egui::Shape::rect_filled(field.rect.expand(1.), 2., Color32::from_gray(ink)),
+            );
+            field
+        } else {
+            ui.add(hot.field_width(wide))
+        };
         going |= field.dragged_by(PointerButton::Primary);
         ends |= field.drag_stopped_by(PointerButton::Primary);
         if n.live {

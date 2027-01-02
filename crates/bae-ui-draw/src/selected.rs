@@ -463,32 +463,45 @@ fn quick(stage: &Stage, selection: &[PrimPath]) -> &'static [&'static [Quick]] {
 impl Selected {
     fn quick_actions(&self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let wide = ((ui.available_width() - 10.0) / 2.0).clamp(80.0, 109.0);
-        for row in quick(cx.stage, &self.seen.selection) {
-            ui.horizontal(|ui| {
-                for (name, does) in *row {
-                    let wide = if row.len() == 1 {
-                        2.0 * wide + 10.0
-                    } else {
-                        wide
-                    };
-                    let button = form::button_enabled(ui, does.is_some(), tr(name), wide);
-                    match does {
-                        None => _ = button.on_disabled_hover_text(tr("Not done yet")),
-                        Some("") => {
-                            _ = egui::Popup::menu(&button).show(|ui| {
-                                for (name, action) in ORDERS {
-                                    if ui.button(tr(name)).clicked() {
-                                        cx.invoke(action);
-                                        ui.close();
+        let single = bae_ui::suite::enabled(ui.ctx());
+        for group in quick(cx.stage, &self.seen.selection) {
+            for row in group.chunks(if single { 1 } else { group.len().max(1) }) {
+                ui.horizontal(|ui| {
+                    for (name, does) in row {
+                        let wide = if row.len() == 1 {
+                            2.0 * wide + 10.0
+                        } else {
+                            wide
+                        };
+                        let button = if single {
+                            let label = egui::RichText::new(tr(name)).size(11.5);
+                            let action = egui::Button::new(label)
+                                .min_size(egui::vec2(wide, 24.))
+                                .corner_radius(2.)
+                                .fill(egui::Color32::TRANSPARENT)
+                                .stroke(egui::Stroke::new(1., egui::Color32::from_gray(115)));
+                            ui.add_enabled(does.is_some(), action)
+                        } else {
+                            form::button_enabled(ui, does.is_some(), tr(name), wide)
+                        };
+                        match does {
+                            None => _ = button.on_disabled_hover_text(tr("Not done yet")),
+                            Some("") => {
+                                _ = egui::Popup::menu(&button).show(|ui| {
+                                    for (name, action) in ORDERS {
+                                        if ui.button(tr(name)).clicked() {
+                                            cx.invoke(action);
+                                            ui.close();
+                                        }
                                     }
-                                }
-                            })
+                                })
+                            }
+                            Some(action) if button.clicked() => cx.invoke(action),
+                            Some(_) => {}
                         }
-                        Some(action) if button.clicked() => cx.invoke(action),
-                        Some(_) => {}
                     }
-                }
-            });
+                });
+            }
         }
     }
 }

@@ -299,6 +299,8 @@ fn keymap() -> Keymap {
 const ZH: &[(&str, &str)] = &[
     (TITLE, "基本功能"),
     ("Canvas", "画布"),
+    ("Basic toolbar", "基本工具栏"),
+    ("Advanced toolbar", "高级工具栏"),
     ("Generative Shape Fill", "生成式形状填充"),
     ("Generative Expand", "生成式扩展"),
     ("Edit Path", "编辑路径"),
