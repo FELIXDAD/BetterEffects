@@ -1441,9 +1441,7 @@ impl Panel for CompositionViewer {
             } else if w.pinch != 1.0 {
                 self.zoom_by(w.pinch, Some(pointer), area, &info, ppp);
             } else {
-                if blender && w.notches != 0.0 {
-                    dolly_notches = w.notches;
-                } else if w.notches != 0.0
+                if w.notches != 0.0
                     && self.prefs.dolly_wheel != 0.0
                     && self.has_3d_layers(cx.stage, &info.path)
                 {
@@ -1456,9 +1454,7 @@ impl Panel for CompositionViewer {
                         self.zoom_by(to / mag, around, area, &info, ppp);
                     }
                 }
-                if !blender {
-                    self.pan += w.pan;
-                }
+                self.pan += w.pan;
             }
         }
         // With a camera tool these drags pan and dolly the camera.
@@ -2057,7 +2053,10 @@ impl Panel for CompositionViewer {
         }
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
-        if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
+        if (!blend_controls && camera_tool.is_camera())
+            || self.camera_drag.is_some()
+            || dolly_notches != 0.0
+        {
             camera_tool::frame(
                 &mut self.camera_drag,
                 &resp,
@@ -2991,7 +2990,12 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        if resp.secondary_clicked() {
+        let cancel_menu = blend_controls
+            && ui.ctx().data(|d| {
+                d.get_temp::<bool>(egui::Id::new("blend.cancel_menu"))
+                    .unwrap_or_default()
+            });
+        if !cancel_menu && resp.secondary_clicked() {
             self.menu_key = resp
                 .interact_pointer_pos()
                 .and_then(|p| self.motion_path.key_at(p));
@@ -3002,7 +3006,7 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        if !tracks {
+        if !tracks && !cancel_menu {
             menu::frame(
                 &mut self.menu_layers,
                 self.menu_key.as_ref(),

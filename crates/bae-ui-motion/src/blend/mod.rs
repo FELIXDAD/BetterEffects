@@ -27,7 +27,7 @@ mod widgets;
 
 use crate::{Tool, common, tools, viewer::view3d::View3d};
 use bae_app::AppBuilder;
-use bae_model::{PrimPath, Time, Value};
+use bae_model::{PrimPath, Time};
 use bae_motion::query;
 use bae_ui::{PanelContext, tr};
 use egui::{Context, Id, Key};
@@ -84,6 +84,14 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Outliner", "大纲视图"),
     ("Properties", "属性"),
     ("User Perspective", "用户透视"),
+    ("Camera Perspective", "摄像机透视"),
+    ("User Orthographic", "用户正交"),
+    ("Front Orthographic", "前视正交"),
+    ("Back Orthographic", "后视正交"),
+    ("Top Orthographic", "顶视正交"),
+    ("Bottom Orthographic", "底视正交"),
+    ("Right Orthographic", "右视正交"),
+    ("Left Orthographic", "左视正交"),
     ("Scene Collection", "场景集合"),
     ("View Layer", "视图层"),
     ("Transform", "变换"),
@@ -231,6 +239,7 @@ struct View {
     saved: Option<(PrimPath, View3d, Tool)>,
     drag: Option<keys::Drag>,
     mesh: Option<PrimPath>,
+    cancelling: bool,
 }
 
 /// Before the AE keymap sees letters used for modal transforms.
@@ -382,7 +391,11 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
             shortcuts(ctx, cx, &session, &comp, layer.as_ref(), t);
         }
     }
+    let secondary = ctx.input(|i| (i.pointer.secondary_pressed(), i.pointer.secondary_down()));
+    let suppress_menu = view.cancelling || (consumed && secondary.0);
+    view.cancelling = suppress_menu && secondary.1;
     ctx.data_mut(|data| {
+        data.insert_temp(Id::new("blend.cancel_menu"), active && suppress_menu);
         data.insert_temp(Id::new("blend.transform"), view.drag.is_some());
         data.insert_temp(Id::new("blend.block_click"), consumed);
         data.insert_temp(Id::new("blend.mesh"), active && view.mesh.is_some());
@@ -461,7 +474,7 @@ fn shortcuts(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn exported_colors_and_axis_lock() {
+    fn exported_colors_and_units() {
         assert_eq!(super::theme::PROPS, egui::Color32::from_rgb(61, 61, 61));
         assert_eq!(super::theme::NUM, egui::Color32::from_rgb(84, 84, 84));
         assert_eq!(super::theme::ORANGE, egui::Color32::from_rgb(237, 87, 0));

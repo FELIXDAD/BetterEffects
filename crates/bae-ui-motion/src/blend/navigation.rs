@@ -149,6 +149,27 @@ impl Default for Navigation {
         }
     }
 }
+pub(super) fn caption(ctx: &Context) -> &'static str {
+    let nav = ctx
+        .data(|d| d.get_temp::<Navigation>(Id::new("blend.orbit")))
+        .unwrap_or_default();
+    if nav.active {
+        return "Camera Perspective";
+    }
+    let Some(rig) = nav.world.filter(|r| r.ortho) else {
+        return "User Perspective";
+    };
+    match rig.aligned {
+        Some(OrthoView::Front) => "Front Orthographic",
+        Some(OrthoView::Back) => "Back Orthographic",
+        Some(OrthoView::Top) => "Top Orthographic",
+        Some(OrthoView::Bottom) => "Bottom Orthographic",
+        Some(OrthoView::Right) => "Right Orthographic",
+        Some(OrthoView::Left) => "Left Orthographic",
+        None => "User Orthographic",
+    }
+}
+
 pub(super) fn enqueue(ctx: &Context, action: Action) {
     ctx.data_mut(|d| {
         d.get_temp_mut_or_default::<Vec<Action>>(Id::new("blend.navigation"))
@@ -161,6 +182,7 @@ pub(super) fn reset(ctx: &Context) {
         d.remove::<Navigation>(Id::new("blend.orbit"));
         d.remove::<Vec<Action>>(Id::new("blend.navigation"));
         d.remove::<View>(Id::new("blend.projection"));
+        d.remove::<Rect>(Id::new("blend.body"));
     });
 }
 
@@ -294,4 +316,36 @@ pub(crate) fn navigate(
         d.insert_temp(id, nav);
     });
     free
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orbit_preserves_pivot_and_projection_preserves_screen_size() {
+        let size = DVec2::new(1920., 1080.);
+        let mut rig = Rig::new(Camera::default_for(1920, 1080, 1.), size);
+        let pivot = rig.pivot;
+        rig.orbit(0.5, 0.28);
+        let point = pivot + rig.rotation.x_axis.truncate() * 105.;
+        let px = rig.camera().project(point, size).unwrap();
+        assert!(
+            rig.camera()
+                .project(pivot, size)
+                .unwrap()
+                .distance(size / 2.)
+                < 1e-8
+        );
+        rig.ortho = true;
+        assert!(rig.camera().project(point, size).unwrap().distance(px) < 1e-8);
+        rig.zoom(1.);
+        assert!(
+            rig.camera()
+                .project(point, size)
+                .unwrap()
+                .distance(size / 2.)
+                > 105.
+        );
+    }
 }

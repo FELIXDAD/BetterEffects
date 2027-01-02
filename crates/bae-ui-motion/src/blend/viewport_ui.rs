@@ -433,13 +433,13 @@ fn caption(ui: &Ui, cx: &PanelContext<'_>, body: Rect) {
     let text = if name.is_empty() {
         format!(
             "{}    {}",
-            text("User Perspective"),
+            text(super::navigation::caption(ui.ctx())),
             text("Scene Collection")
         )
     } else {
         format!(
             "{}    {} | {name}",
-            text("User Perspective"),
+            text(super::navigation::caption(ui.ctx())),
             text("Scene Collection")
         )
     };

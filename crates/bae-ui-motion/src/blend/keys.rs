@@ -313,3 +313,83 @@ impl Drag {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bae_anim::glam::DVec2;
+    use egui::pos2;
+
+    fn drag(attr: &'static str) -> Drag {
+        Drag {
+            layer: PrimPath::new("/layers/Cube").unwrap(),
+            attr,
+            base: if attr == "transform:scale" {
+                DVec3::splat(100.)
+            } else {
+                DVec3::ZERO
+            },
+            constraint: None,
+            start: pos2(700., 300.),
+            time: Time::ZERO,
+            typed: String::new(),
+            projection: View {
+                origin: Pos2::ZERO,
+                scale: 1.,
+                aspect: 1.,
+                point: 1.,
+                camera: Some((
+                    bae_render::Camera::default_for(1000, 600, 1.),
+                    DVec2::new(1000., 600.),
+                )),
+            },
+            target: Target {
+                origin: DVec3::new(500., 300., 0.),
+                world: DMat4::IDENTITY,
+                parent: DMat4::IDENTITY,
+                vertices: None,
+            },
+        }
+    }
+
+    #[test]
+    fn typed_metres_and_locks_use_blender_axes() {
+        let mut d = drag("transform:position");
+        d.input(Action::Lock(2));
+        for c in "-1.255".chars() {
+            d.input(Action::Character(c));
+        }
+        d.input(Action::Erase);
+        assert_eq!(d.value(d.start, false, false), [0., 125., 0.]);
+        d.target.world = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_2);
+        d.input(Action::Lock(2));
+        assert!(d.constraint.unwrap().local);
+        let value = d.value(d.start, false, false);
+        assert!((value[0] + 125.).abs() < 1e-8 && value[1].abs() < 1e-8);
+        d.input(Action::Lock(2));
+        assert_eq!(d.constraint, None);
+    }
+
+    #[test]
+    fn scale_plane_and_rotation_use_the_same_vertical_axis() {
+        let mut d = drag("transform:scale");
+        d.input(Action::Plane(2));
+        d.input(Action::Character('2'));
+        assert_eq!(d.value(d.start, false, false), [200., 100., 200.]);
+        let mut d = drag("transform:orientation");
+        d.input(Action::Lock(2));
+        d.typed = "30".into();
+        assert!((d.value(d.start, false, false)[1] + 30.).abs() < 1e-8);
+    }
+
+    #[test]
+    fn drag_delta_scales_in_view_space_and_respects_parent_scale() {
+        let mut d = drag("transform:position");
+        d.target.parent = DMat4::from_scale(DVec3::splat(2.));
+        let p = d.start + egui::vec2(80., 0.);
+        for (shift, ctrl, expected) in [(false, false, 40.), (true, false, 4.), (false, true, 50.)]
+        {
+            assert!((d.value(p, shift, ctrl)[0] - expected).abs() < 1e-8);
+        }
+    }
+}

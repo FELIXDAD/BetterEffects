@@ -184,3 +184,19 @@ pub(super) fn actions(ctx: &Context, mut modal: bool) -> Vec<Action> {
     });
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keypad_and_number_row_have_distinct_owners() {
+        assert_eq!(binding(F27, Modifiers::NONE, false), Some(Axis(Front)));
+        assert_eq!(binding(F27, Modifiers::CTRL, false), Some(Axis(Back)));
+        assert_eq!(binding(Num1, Modifiers::NONE, false), None);
+        for key in [F27, Num1] {
+            assert_eq!(binding(key, Modifiers::NONE, true), Some(Character('1')));
+        }
+        assert_eq!(binding(Z, Modifiers::SHIFT, true), Some(Plane(2)));
+        assert_eq!(binding(S, Modifiers::COMMAND, false), None);
+    }
+}
