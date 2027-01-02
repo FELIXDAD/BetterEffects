@@ -40,7 +40,7 @@ impl Update {
             "RGBA" => Value::Color([a, b, c, d]),
             "Double2D" | "Integer2D" => Value::Vec2([a, b]),
             "Double3D" | "Integer3D" => Value::Vec3([a, b, c]),
-            "Custom" | "Bytes" => Value::Bytes(bytes(self.text, self.length).into()),
+            "Custom" | "Bytes" | "Parametric" => Value::Bytes(bytes(self.text, self.length).into()),
             "String" | "StrChoice" => Value::String(string(self.text)),
             _ => return None,
         })
@@ -76,7 +76,10 @@ impl Module {
     pub fn edit(&mut self, q: &Edit) -> Result<DialogResult, String> {
         let edited = match q.action {
             DialogAction::Button(i) | DialogAction::Changed(i) => i,
-            DialogAction::Added | DialogAction::Update | DialogAction::New => 0,
+            DialogAction::Event(_)
+            | DialogAction::Added
+            | DialogAction::Update
+            | DialogAction::New => 0,
             _ => return Err("Unsupported OpenFX interaction".to_owned()),
         };
         if q.at.step <= 0 || q.at.scale == 0 {
@@ -99,6 +102,9 @@ impl Module {
         };
         self.prepare(q.instance, &sample, &q.values, &q.context.animation, None)?;
         let mut reply = DialogResult::default();
+        if let DialogAction::Event(event) = q.action {
+            reply.ui = Some(self.interact(q.instance, &sample, event)?);
+        }
         for index in 0..self.d.count {
             let mut u = Update::default();
             // SAFETY: prepare created this instance. The descriptor bounds all indices.

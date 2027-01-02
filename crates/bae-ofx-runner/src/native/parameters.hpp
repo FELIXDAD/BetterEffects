@@ -1,5 +1,6 @@
 #pragma once
 #include "properties.hpp"
+#include "ofxParametricParam.h"
 
 extern "C" int ofx_track_value(const void *, double, double *);
 struct OfxParamStruct : Props {
@@ -24,6 +25,7 @@ struct OfxParamStruct : Props {
     bool integral = false, textual = false;
     std::array<double, 4> values{};
     string value;
+    vector<std::map<double, double>> curves;
     int access(va_list &args, bool write, const double *at = nullptr) {
         auto sampled = values;
         if (!write && at && track && !textual && std::abs(*at - current) > 1e-8) {
@@ -33,7 +35,7 @@ struct OfxParamStruct : Props {
                     sampled[j] = convert(j, numbers[j]);
             }
         }
-        if (!count)
+        if (!count || kind == "Parametric")
             return kOfxStatErrUnsupported;
         if (write)
             dirty = true;
@@ -158,14 +160,19 @@ static int defineParam(OfxParamSetHandle h, const char *type, const char *name, 
     else if (t == "PushButton" || t == "Group" || t == "Page")
         n = 0;
     else if (t != "Double" && t != "Integer" && t != "Boolean" && t != "Choice" && t != "String" &&
-             t != "Custom" && t != "StrChoice" && t != "Bytes")
+             t != "Custom" && t != "StrChoice" && t != "Bytes" && t != "Parametric")
         return kOfxStatErrUnsupported;
     auto &p = h->params.emplace_back();
     p.name = name;
     p.kind = t;
     p.count = n;
     p.integral = t.rfind("Integer", 0) == 0 || t == "Choice" || t == "Boolean";
-    p.textual = t == "String" || t == "Custom" || t == "StrChoice" || t == "Bytes";
+    p.textual =
+        t == "String" || t == "Custom" || t == "StrChoice" || t == "Bytes" || t == "Parametric";
+    if (t == "Parametric") {
+        p.set(kOfxParamPropParametricDimension, 1);
+        p.put(kOfxParamPropParametricRange, {0., 1.});
+    }
     p.set(kOfxPropName, name);
     p.set(kOfxPropLabel, name);
     p.set(kOfxPropType, kOfxTypeParameter);

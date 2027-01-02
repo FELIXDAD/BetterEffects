@@ -1,5 +1,6 @@
 //! Bindings private to the helper. No OFX handle ever crosses IPC.
 mod animation;
+mod draw;
 mod edit;
 use animation::Track;
 use bae_aex_host::caps::EffectCaps;
@@ -28,6 +29,7 @@ struct Description {
     minor: u32,
     count: u32,
     depth: i32,
+    overlay: i32,
 }
 #[derive(Default)]
 #[repr(C)]
@@ -47,6 +49,8 @@ struct Definition {
     enabled: i32,
     hidden: i32,
     animate: i32,
+    width: i32,
+    height: i32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -272,10 +276,12 @@ impl Module {
             "PushButton" => ParamKind::Button {
                 label: label.clone(),
             },
-            "Custom" | "String" | "StrChoice" | "Bytes" => ParamKind::ArbitraryData {
-                arb_type: 0,
-                default_flat: bytes(p.text, p.length),
-            },
+            "Custom" | "String" | "StrChoice" | "Bytes" | "Parametric" => {
+                ParamKind::ArbitraryData {
+                    arb_type: 0,
+                    default_flat: bytes(p.text, p.length),
+                }
+            }
             _ => return Err(format!("Unsupported OpenFX parameter {t}")),
         };
         let mut desc = ParamDescriptor {
@@ -290,6 +296,10 @@ impl Module {
         };
         desc.flags.cannot_time_vary = p.animate == 0;
         desc.flags.supervise = !matches!(t.as_str(), "Group" | "Page" | "GroupEnd" | "Layer");
+        if p.height > 0 {
+            desc.ui.control = true;
+            desc.custom_ui_size = Some((p.width as u16, p.height as u16));
+        }
         desc.ui.invisible = p.hidden != 0;
         desc.ui.disabled = p.enabled == 0;
         let mut def = bae_aex_host::model::param_def(&desc).def;
@@ -349,6 +359,7 @@ impl Module {
             thread_safe: false,
             gpu: false,
         };
+        let custom_ui = d.overlay != 0 || params.iter().any(|p| p.custom_ui_size.is_some());
         Ok(EffectInfo {
             native: Some(Box::new(native)),
             version: None,
@@ -357,6 +368,7 @@ impl Module {
             match_name,
             params,
             caps: EffectCaps {
+                custom_ui,
                 smart_render: true,
                 deep_color: true,
                 float_color: true,

@@ -28,13 +28,15 @@ extern "C" OfxHost *ofx_host() {
          {kOfxImageEffectPropOpenGLRenderSupported, kOfxImageEffectPropCudaRenderSupported,
           kOfxImageEffectPropMetalRenderSupported, kOfxImageEffectPropOpenCLRenderSupported})
         h.set(key, "false");
+    h.set(kOfxImageEffectPropOpenGLRenderSupported, gl.available() ? "true" : "false");
     h.set(kOfxImageEffectPropSupportsTiles, 0);
-    h.set(kOfxImageEffectPropSupportsOverlays, 0);
+    h.set(kOfxImageEffectPropSupportsOverlays, 1);
     h.set(kOfxImageEffectPropSupportsMultiResolution, 1);
     h.set(kOfxImageEffectPropTemporalClipAccess, 1);
     h.set(kOfxImageEffectPropSupportsMultipleClipDepths, 1);
     h.set(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
-    h.set(kOfxParamHostPropSupportsCustomInteract, 0);
+    h.set(kOfxParamHostPropSupportsCustomInteract, int(gl.available()));
+    h.set(kOfxParamHostPropSupportsParametricAnimation, 0);
     h.set(kOfxParamHostPropSupportsStringAnimation, 0);
     h.set(kOfxParamHostPropSupportsCustomAnimation, 0);
     h.set(kOfxParamHostPropSupportsChoiceAnimation, 1);
@@ -61,11 +63,13 @@ struct Module {
     Fx descriptor;
     bool loaded = false;
     std::map<uint64_t, Fx> instances;
+    std::map<uint64_t, std::map<std::pair<uint64_t, unsigned>, OfxInteract>> panels;
     explicit Module(OfxPlugin *p) : plugin(p) {}
     void forget(uint64_t id) {
         auto it = instances.find(id);
         if (it == instances.end())
             return;
+        panels.erase(id);
         if (it->second.created)
             call(plugin, kOfxActionDestroyInstance, &it->second);
         instances.erase(it);
@@ -78,10 +82,12 @@ struct Module {
     }
 };
 
+#include "interact.hpp"
+
 struct Description {
     const char *id, *label, *context, *group;
     unsigned major, minor, count;
-    int depth;
+    int depth, overlay;
 };
 extern "C" const char *ofx_reason() { return diagnostic.c_str(); }
 extern "C" void ofx_close(Module *m) { delete m; }
@@ -114,8 +120,9 @@ extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
     status = call(p, kOfxActionDescribe, &d);
     if (!success(status))
         return fail("OpenFX Describe failed", status);
-    if (!std::strcmp(d.text(kOfxImageEffectPropCPURenderSupported), "false") ||
-        d.has(kOfxImageEffectPropOpenGLRenderSupported, "needed"))
+    bool legacy = d.has(kOfxImageEffectPropOpenGLRenderSupported, "needed");
+    if ((d.has(kOfxImageEffectPropCPURenderSupported, "false") || legacy) &&
+        !((legacy || d.has(kOfxImageEffectPropOpenGLRenderSupported, "true")) && gl.available()))
         return fail("GPU rendering required");
     if (d.has(kOfxImageEffectPropColourManagementStyle, kOfxImageEffectColourManagementFull) ||
         d.has(kOfxImageEffectPropColourManagementStyle, kOfxImageEffectColourManagementOCIO)) {
@@ -137,6 +144,14 @@ extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
     if (!success(status))
         return fail("OpenFX DescribeInContext failed", status);
     for (auto &param : d.controls.params) {
+        if (param.kind == "Parametric") {
+            if (!dimensions(&param))
+                return fail("Invalid parametric curve range or dimension");
+            storeCurves(param);
+            param.dirty = false;
+            param.set(kOfxParamPropAnimates, 0);
+            continue;
+        }
         if (!param.textual)
             continue;
         if (auto value = param.get(kOfxParamPropDefault))
@@ -187,7 +202,9 @@ extern "C" Module *ofx_open(OfxPlugin *p, const char *path, Description *out) {
             p->pluginVersionMajor,
             p->pluginVersionMinor,
             unsigned(d.controls.params.size()),
-            depth};
+            depth,
+            entry(d, kOfxImageEffectPluginPropOverlayInteractV2) ||
+                entry(d, kOfxImageEffectPluginPropOverlayInteractV1)};
     return m.release();
 }
 
@@ -195,7 +212,7 @@ struct Definition {
     const char *name, *label, *kind, *parent, *text, *coord;
     size_t length;
     double values[4], lo, hi, min, max;
-    int enabled, hidden, animate;
+    int enabled, hidden, animate, width, height;
 };
 extern "C" void ofx_param(Module *m, unsigned i, Definition *out) {
     auto &p = m->descriptor.controls.params.at(i);
@@ -220,6 +237,16 @@ extern "C" void ofx_param(Module *m, unsigned i, Definition *out) {
     out->enabled = p.number(kOfxParamPropEnabled, 1);
     out->hidden = p.number(kOfxParamPropSecret, 0);
     out->animate = p.number(kOfxParamPropAnimates, 0);
+    if (p.kind == "Parametric" || entry(p, kOfxParamPropInteractV1)) {
+        auto size = [&](int dim, int fallback) {
+            auto pref = p.get(kOfxParamPropInteractPreferedSize, dim);
+            auto min = p.get(kOfxParamPropInteractMinimumSize, dim);
+            return std::clamp(std::max(pref ? pref->integer : fallback, min ? min->integer : 0), 8,
+                              4096);
+        };
+        out->width = size(0, 200);
+        out->height = size(1, 128);
+    }
 }
 extern "C" const char *ofx_choice(Module *m, unsigned i, int j, int key) {
     auto &p = m->descriptor.controls.params.at(i);
@@ -335,7 +362,9 @@ extern "C" int ofx_prepare(Module *m, uint64_t id, const Sample *sample, const V
             string str =
                 v.text ? string(v.text, v.length) : m->descriptor.controls.params[index].value;
             changed = str != p.value;
-            p.value = str;
+            if (changed && p.kind == "Parametric" && !loadCurves(p, str))
+                return kOfxStatErrValue;
+            p.value = std::move(str);
         } else
             for (int j = 0; j < p.count; ++j) {
                 auto d = p.get(kOfxParamPropDefault, j);
@@ -368,13 +397,16 @@ extern "C" int ofx_prepare(Module *m, uint64_t id, const Sample *sample, const V
         changes = {&f.controls.params[s.edited - 1]};
     }
     if (!changes.empty()) {
+        PendingDialog dialog;
         int status = invoke(kOfxActionBeginInstanceChanged, &in, nullptr);
         if (!success(status))
             return status;
         for (auto p : changes) {
             in.set(kOfxPropType, kOfxTypeParameter);
             in.set(kOfxPropName, p->name.c_str());
+            pending = s.edited ? &dialog : nullptr;
             status = invoke(kOfxActionInstanceChanged, &in, nullptr);
+            pending = nullptr;
             if (!success(status))
                 break;
         }
@@ -383,6 +415,16 @@ extern "C" int ofx_prepare(Module *m, uint64_t id, const Sample *sample, const V
             return status;
         if (!success(end))
             return end;
+        if (dialog.requested) {
+            // The opaque argument is the sole handle for this suite action.
+            try {
+                status = m->plugin->mainEntry(kOfxActionDialog, dialog.data, nullptr, nullptr);
+            } catch (...) {
+                return kOfxStatErrFatal;
+            }
+            if (!success(status))
+                return status;
+        }
     }
     if (s.edited) {
         int sync = invoke(kOfxActionSyncPrivateData, nullptr, nullptr);
@@ -541,6 +583,10 @@ extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned 
     for (auto key : {kOfxImageEffectPropOpenGLEnabled, kOfxImageEffectPropCudaEnabled,
                      kOfxImageEffectPropMetalEnabled, kOfxImageEffectPropOpenCLEnabled})
         in.set(key, 0);
+    Surface surface;
+    bool useGL = gl.available() && (f.has(kOfxImageEffectPropOpenGLRenderSupported, "true") ||
+                                    f.has(kOfxImageEffectPropOpenGLRenderSupported, "needed"));
+    int targetDepth = 0;
     for (auto &clip : f.clips) {
         clip.images.clear();
         for (unsigned i = 0; i < n; ++i) {
@@ -562,12 +608,38 @@ extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned 
                              kOfxImageEffectPropPreMultiplication})
                 im.set(key, clip.text(key));
             int y = height - p.y - p.h;
+            if (useGL) {
+                int depth = 0;
+                if (ofx_channels(m, id, p.port, &depth) != 4 ||
+                    (f.get(kOfxOpenGLPropPixelDepth) &&
+                     !f.has(kOfxOpenGLPropPixelDepth, depths[depth])))
+                    return kOfxStatErrMissingHostFeature;
+                const auto tex =
+                    surface.upload(p.w, p.h, depth, p.port == output ? nullptr : p.data, p.stride);
+                if (!tex)
+                    return kOfxStatGLOutOfMemory;
+                im.set(kOfxImageEffectPropOpenGLTextureIndex, int(tex));
+                im.set(kOfxImageEffectPropOpenGLTextureTarget, int(GL::texture));
+                if (p.port == output) {
+                    const double matrix[] = {1., 0., 0., 0., 1., 0., -double(p.x), -double(y), 1.};
+                    if (!surface.target(tex, p.w, p.h, matrix))
+                        return kOfxStatGLRenderFailed;
+                    targetDepth = depth;
+                }
+            }
             im.put(kOfxImagePropBounds, {p.x, y, p.x + p.w, y + p.h});
             im.put(kOfxImagePropRegionOfDefinition, {p.x, y, p.x + p.w, y + p.h});
             if (p.port == output)
                 in.put(kOfxImageEffectPropRenderWindow, {p.x, y, p.x + p.w, y + p.h});
         }
     }
+    if (useGL) {
+        in.set(kOfxImageEffectPropOpenGLEnabled, 1);
+        int attached = call(m->plugin, kOfxActionOpenGLContextAttached, &f);
+        if (!success(attached))
+            return attached;
+    }
+    bool rendered = false;
     seq = in;
     seq.put(kOfxImageEffectPropFrameRange, {s.time, s.time});
     seq.set(kOfxImageEffectPropFrameStep, 1.);
@@ -577,11 +649,24 @@ extern "C" int ofx_render(Module *m, uint64_t id, const Plane *planes, unsigned 
         status = call(m->plugin, kOfxImageEffectActionIsIdentity, &f, &in, &identity);
         if ((status == kOfxStatOK && !copyIdentity(f, planes, n, identity)) ||
             status == kOfxStatReplyDefault || status == kOfxStatFailed) {
+            rendered = true;
             status = call(m->plugin, kOfxImageEffectActionRender, &f, &in);
         }
         int end = call(m->plugin, kOfxImageEffectActionEndSequenceRender, &f, &seq);
         if (status == kOfxStatOK && !success(end))
             status = end;
+    }
+    if (useGL) {
+        if (status == kOfxStatOK && rendered && n) {
+            auto &dst = planes[n - 1];
+            vector<unsigned char> data(size_t(-dst.stride) * dst.h);
+            surface.read(dst.w, dst.h, targetDepth, data.data());
+            for (int64_t j = 0; j < dst.h; ++j)
+                std::memcpy(dst.data + j * dst.stride, data.data() - j * dst.stride, -dst.stride);
+        }
+        int detached = call(m->plugin, kOfxActionOpenGLContextDetached, &f);
+        if (status == kOfxStatOK && !success(detached))
+            status = detached;
     }
     for (auto &c : f.clips)
         c.images.clear();
@@ -598,6 +683,8 @@ extern "C" void ofx_update(Module *m, uint64_t id, unsigned i, Update *o) {
     auto &p = m->instances.at(id).controls.params.at(i);
     o->label = p.text(kOfxPropLabel);
     o->kind = p.kind.c_str();
+    if (p.dirty && p.kind == "Parametric")
+        storeCurves(p);
     o->text = p.value.c_str();
     o->length = p.value.size();
     o->dirty = p.dirty;

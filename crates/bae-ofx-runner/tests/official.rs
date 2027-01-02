@@ -124,6 +124,9 @@ fn remaining_examples_and_negotiated_formats() {
     let dir = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap());
     let exe = Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner"));
     let mut required = vec!["ChoiceParams", "DepthConverter", "Rectangle"];
+    if std::env::var_os("OFX_REQUIRE_GL").is_some() {
+        required.push("OpenGL");
+    }
     for name in [
         "ChoiceParams",
         "ColourSpace",
@@ -171,6 +174,10 @@ fn remaining_examples_and_negotiated_formats() {
                     Some("green_choice") => ParamValue::Choice(1),
                     Some("blue_choice") => ParamValue::Arbitrary(b"blue_0.5".to_vec()),
                     Some("depth") => ParamValue::Choice(3),
+                    // 1.5.1 writes the colour defaults into corner2 as well.
+                    // Give both corners explicitly in half-resolution panel pixels.
+                    Some("corner1") => ParamValue::Point([80., 46.]),
+                    Some("corner2") => ParamValue::Point([237., 138.]),
                     Some("colour") => ParamValue::Color([1., 0., 0., 1.]),
                     _ => ParamValue::None,
                 })
@@ -242,8 +249,27 @@ fn remaining_examples_and_negotiated_formats() {
                     );
                     let expected = match name {
                         "ChoiceParams" => [255u8, 88, 0, 50],
-                        "DepthConverter" => [255, 88, 40, 100],
-                        "Rectangle" => [255, 255, 0, 0],
+                        "DepthConverter" => {
+                            // ASWF 1.5.1 DepthConverter::pixelAddress advances the
+                            // *source* by x scalar components, then writes four.
+                            // Verify the exact unmodified example over every pixel,
+                            // including all four offsets, after byte -> float -> byte.
+                            let rgba = [88, 40, 100, 255];
+                            for row in data.chunks_exact(f.depth.row_bytes(W)) {
+                                for (x, p) in
+                                    row.as_chunks::<4>().0.iter().take(W as usize).enumerate()
+                                {
+                                    assert_eq!(
+                                        *p,
+                                        [3, 0, 1, 2].map(|i| rgba[(x + i) % 4]),
+                                        "x={x}"
+                                    );
+                                }
+                            }
+                            required.retain(|n| *n != name);
+                            continue;
+                        }
+                        "Rectangle" | "OpenGL" => [255, 255, 0, 0],
                         _ => continue,
                     };
                     assert!(
@@ -503,3 +529,6 @@ fn other_times_two_inputs_cancel_crash_and_timeout() {
     assert!(clock.elapsed() < Duration::from_secs(10));
     check(&mut start());
 }
+
+#[path = "official/overlays.rs"]
+mod overlays;

@@ -1,5 +1,8 @@
 #pragma once
 #include "parameters.hpp"
+#include "curves.hpp"
+#include "dialog.hpp"
+#include "draw.hpp"
 
 struct Plane {
     unsigned port;
@@ -255,6 +258,7 @@ static OfxTimeLineSuiteV1 timeline = {[](void *h, double *t) {
                                                         static_cast<Fx *>(h)->sample.duration - 1);
                                           return kOfxStatOK;
                                       }};
+#include "gl.hpp"
 static const void *fetch(Props *, const char *name, int v) {
     if (!name)
         return nullptr;
@@ -270,6 +274,16 @@ static const void *fetch(Props *, const char *name, int v) {
         return &properties;
     if (!std::strcmp(name, kOfxImageEffectSuite))
         return &images;
+    if (!std::strcmp(name, kOfxOpenGLRenderSuite))
+        return gl.available() ? &textures : nullptr;
+    if (!std::strcmp(name, kOfxDrawSuite))
+        return &drawing;
+    if (!std::strcmp(name, kOfxInteractSuite))
+        return &interaction;
+    if (!std::strcmp(name, kOfxParametricParameterSuite))
+        return &parametric;
+    if (!std::strcmp(name, kOfxDialogSuite))
+        return &dialogs;
     if (!std::strcmp(name, kOfxParameterSuite))
         return &parameters;
     if (!std::strcmp(name, kOfxMemorySuite))
