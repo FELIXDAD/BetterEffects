@@ -8,7 +8,7 @@ AEGP Register Suite	AEGP_RegisterIO	part	第 6 版保存通用插件登记的格
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavor	none	尚不支持这种导入登记，清零输出编号，返回 515 并记录函数名
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorFileTypes	none	未接入这种登记，返回 515 并记录函数名
 AEGP File Import Manager Suite	AEGP_RegisterImportFlavorImportCallbacks	none	未接入这种登记，返回 515 并记录函数名
-AEGP Register Suite	AEGP_RegisterTracker	none	未接入这种登记，返回 515 并记录函数名
+AEGP Register Suite	AEGP_RegisterTracker	part	登记版本 1 的跟踪器、名称和回调，独立进程按需分析。
 AEGP Register Suite	AEGP_RegisterVersionHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
 AEGP Register Suite	AEGP_RegisterAboutStringHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 正常启动同样返回 20。只为提供套件启动的副本跳过重复登记，返回 0 并记日志
 AEGP Register Suite	AEGP_RegisterAboutHook	none	AE 26.2.1 第 6 版返回 20，未调用钩子。BAE 同样返回 20 并记录函数名
@@ -47,16 +47,17 @@ AE Plugin Helper Suite2	PF_SetCurrentExtendedTool	part	同次回读并通知工�
 AE Plugin Helper Suite2	PF_ParseClipboard	none	助手没有立即解析系统剪贴板的入口，返回 515 并记录函数名
 PF Batch Sampling Suite	get_batch_func	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
 PF Batch Sampling Suite	get_batch_func16	none	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件
-PF AE Channel Suite	PF_GetLayerChannelCount	part	纯色层返回 0 个通道。EXR、RLA、RPF 或拿不到来源时清零并返回 9985
-PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	纯色层按索引读取返回 9985，found 为 0。EXR、RLA、RPF 的附加通道尚未接入
-PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	纯色层按类型查询答未找到，清空引用和描述。无法读取附加通道时返回 9985，found 为 0
+PF AE Channel Suite	PF_GetLayerChannelCount	part	纯色层没有通道。按需枚举平面 EXR，无法解析来源以及 RLA、RPF 返回 9985。
+PF AE Channel Suite	PF_GetLayerChannelIndexedRefAndDesc	part	纯色层按索引 0 读取返回 9985。平面 EXR 按文件顺序列出单通道，再列出组合向量，索引越界返回 9997。
+PF AE Channel Suite	PF_GetLayerChannelTypedRefAndDesc	part	平面 EXR 可按 DPTH 读取深度。纯色层找不到时清空引用和描述，返回 0。无法读取附加通道时返回 9985。
+PF AE Channel Suite	PF_CheckoutLayerChannel	part	按宿主求得的帧读取平面 EXR，支持浮点和整数通道。未支持帧混合、RLA、RPF。
 PF GPU Device Suite	PurgeDeviceMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	PurgeHostMemory	nothing	没有要清、要锁的
 PF GPU Device Suite	AcquireExclusiveDeviceAccess	nothing	没有要清、要锁的
 PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁的
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
-command	PF_Cmd_ARBITRARY_CALLBACK	part	新建、复制、释放、压平、还原、插值和比较。没有转文字、读文字
+command	PF_Cmd_ARBITRARY_CALLBACK	part	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本交换。
 command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
 command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
@@ -73,9 +74,9 @@ out_flags2	PF_OutFlag2_PPRO_DO_NOT_CLONE_SEQUENCE_DATA_FOR_RENDER	nothing	停用
 arbitrary data function	PF_Arbitrary_COMPARE_FUNC	part	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑
 arbitrary data function	PF_Arbitrary_COPY_FUNC	part	取流值和编辑默认值时让插件复制，不支持时压平再还原。工程内复制保留原始字节
 arbitrary data function	PF_Arbitrary_NEW_FUNC	part	缺少默认句柄时询问插件新建，已有非空数据沿用原来的还原路径
-arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_PRINT_FUNC	none	不问：复制成文字时没有这个参数
-arbitrary data function	PF_Arbitrary_SCAN_FUNC	none	不问：复制成文字时没有这个参数
+arbitrary data function	PF_Arbitrary_PRINT_SIZE_FUNC	part	复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。
+arbitrary data function	PF_Arbitrary_PRINT_FUNC	part	按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。
+arbitrary data function	PF_Arbitrary_SCAN_FUNC	part	对所选单列参数尝试解析外部文本。任意一行失败则整列不写入。AE 原生粘贴未观察到此调用。
 parameter flag	PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE	unused	PF_ParamDef 文档明确仅适用 Premiere，AE 忽略。保留原始位，按普通图层取样
 parameter flag	PF_ParamFlag_unused1	nothing	
 parameter type	PF_Param_CUSTOM	none	停用的
@@ -147,8 +148,32 @@ Premiere Memory Manager Suite	RemoveBlock	none	没有登记的缓存块，返回
 Premiere Memory Manager Suite	AdjustReservedMemorySize	none	没有预留的内存，返回未实现
 AEGP RenderQueue Monitor Suite	AEGP_RegisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
 AEGP RenderQueue Monitor Suite	AEGP_DeregisterListener	part	按通用插件和用户数据登记、注销。脚本渲染和手动渲染均未观察到 AE 触发监听回调，尚无会话查询依据
-PF_ChannelDesc	name	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
-PF_ChannelDesc	channel_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
-PF_ChannelDesc	data_type	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
-PF_ChannelDesc	dimension	part	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段
-PF_ChannelRef	opaque	part	未找到时清空引用，尚不能借出有效通道的引用
+AEGP Tracker Suite	AEGP_GetNumFeatures	part	只统计启用的跟踪点，按图层顺序连续编号。
+AEGP Tracker Suite	AEGP_GetFeatureRegionByIndex	part	按上一帧返回的位置读取特征框，保留小数边界。
+AEGP Tracker Suite	AEGP_GetSearchRegionByIndex	part	按当前位置和搜索偏移读取搜索框。
+AEGP Tracker Suite	AEGP_GetFeatureWorldByIndex	part	提供参考帧的局部特征像素。越界裁剪规则待核。
+AEGP Tracker Suite	AEGP_GetFrameWorld	part	提供本次分析帧的预乘 ARGB 像素，当前只支持 8 位。
+AEGP Tracker Suite	AEGP_GetTrackerSourceDimensions	part	返回当前分析画面的宽高。
+AEGP Tracker Suite	AEGP_SetFeatureRegionByIndex	part	保存新特征框的中心并传给下一步分析。暂不写回特征尺寸。
+AEGP Tracker Suite	AEGP_SetAccuracyByIndex	part	按插件给出的数值记录置信度，0.875 不乘 100。
+AEGP Tracker Suite	AEGP_ShouldTrackFeature	part	按启用点的连续编号查询，停用点不参与分析。
+AEGP Tracker Utility Suite	AEGP_HasUserCancelled	part	分析时查询共享取消标记。AE 仅测过未取消状态。
+AEGP Tracker Utility Suite	AEGP_GetTrackerFromTrackerInstance	part	仅在当前实例有效时返回其跟踪器。
+AEGP Tracker Utility Suite	AEGP_GetTrackerInstanceFromTrackingContext	part	仅在本次分析期间返回所属实例。
+AEGP Tracker Utility Suite	AEGP_GetGlobalData	part	读取当前跟踪器的全局数据句柄。
+AEGP Tracker Utility Suite	AEGP_GetInstanceData	part	读取当前跟踪器实例的数据句柄。
+AEGP Tracker Utility Suite	AEGP_GetTrackData	part	读取 prepare 后本轮分析的数据句柄。
+PF AE Channel Suite	PF_CheckinLayerChannel	part	归还匹配的通道引用和数据句柄，拒绝错配或二次归还。
+PF_ChannelDesc	channel_type	part	填写平面 EXR 的通道描述，未找到时清空。
+PF_ChannelDesc	name	part	填写平面 EXR 的通道描述，未找到时清空。
+PF_ChannelDesc	data_type	part	填写平面 EXR 的通道描述，未找到时清空。
+PF_ChannelDesc	dimension	part	填写平面 EXR 的通道描述，未找到时清空。
+PF_ChannelRef	opaque	part	记录图层与通道索引，借出与归还使用同一引用。
+PF_ChannelChunk	channel_ref	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF_ChannelChunk	widthL	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF_ChannelChunk	heightL	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF_ChannelChunk	dimensionL	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF_ChannelChunk	row_bytesL	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF_ChannelChunk	data_type	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF_ChannelChunk	dataH	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。
+PF_ChannelChunk	dataPV	part	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。

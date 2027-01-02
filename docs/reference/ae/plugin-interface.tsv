@@ -563,7 +563,7 @@
 接口函数	AEGP Register Suite	6	AEGP_RegisterArtisan	没做	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志	aegp/register.rs:81	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterIO	一半	第 6 版保存通用插件登记的格式和回调，同签名按次序区分，独立进程可核验文件。仅报扩展名的考官在 AE 中未被调用，BAE 仍收。第 7、8 版和无效计数只返回成功并记日志，不发布格式。	aegp/register.rs:80	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterIdleHook	一半	效果自己登记的、常驻的通用插件登记的都会跑；只为借接口而启动的通用插件不跑	aegp/script.rs:191	有	
-接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:109	有	
+接口函数	AEGP Register Suite	6	AEGP_RegisterTracker	一半	登记版本 1 的跟踪器、名称和回调，独立进程按需分析。	aegp/register.rs:120	有	量过
 接口函数	AEGP Register Suite	6	AEGP_RegisterInteractiveArtisan	没做	正常登记返回 515。只为提供套件启动的副本跳过重复登记，返回 0 并记日志	aegp/register.rs:81	有	
 接口函数	AEGP Register Suite	6	AEGP_RegisterPresetLocalizationString	没做	未接入这种登记，返回 515 并记录函数名	aegp/register.rs:124	有	量过
 接口函数	AEGP Render Asyc Manager Suite	1	AEGP_CheckoutOrRender_ItemFrame_AsyncManager	一半	首次取图返回空指针，重绘后交回回执，工程版本或时间改变后重取。独立图在回调期间后台启动，当前输入取自编辑器	aegp/later.rs:116	有	
@@ -670,21 +670,21 @@
 接口函数	AEGP Text Layer Suite	1 2	AEGP_DisposeTextOutlines	做了		aegp/text.rs:188	有	
 接口函数	AEGP Text Layer Suite	1 2	AEGP_GetNumTextOutlines	做了		aegp/text.rs:198	有	
 接口函数	AEGP Text Layer Suite	1 2	AEGP_GetIndexedTextOutline	做了		aegp/text.rs:211	有	
-接口函数	AEGP Tracker Suite	1	AEGP_GetNumFeatures	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureRegionByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_GetSearchRegionByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureWorldByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_GetFrameWorld	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_GetTrackerSourceDimensions	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_SetFeatureRegionByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_SetAccuracyByIndex	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Suite	1	AEGP_ShouldTrackFeature	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Utility Suite	1	AEGP_HasUserCancelled	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerFromTrackerInstance	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerInstanceFromTrackingContext	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetGlobalData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetInstanceData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackData	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	AEGP Tracker Suite	1	AEGP_GetNumFeatures	一半	只统计启用的跟踪点，按图层顺序连续编号。	aegp/tracker.rs:351	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureRegionByIndex	一半	按上一帧返回的位置读取特征框，保留小数边界。	aegp/tracker.rs:352	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetSearchRegionByIndex	一半	按当前位置和搜索偏移读取搜索框。	aegp/tracker.rs:353	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetFeatureWorldByIndex	一半	提供参考帧的局部特征像素。越界裁剪规则待核。	aegp/tracker.rs:354	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetFrameWorld	一半	提供本次分析帧的预乘 ARGB 像素，当前只支持 8 位。	aegp/tracker.rs:355	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_GetTrackerSourceDimensions	一半	返回当前分析画面的宽高。	aegp/tracker.rs:356	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_SetFeatureRegionByIndex	一半	保存新特征框的中心并传给下一步分析。暂不写回特征尺寸。	aegp/tracker.rs:357	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_SetAccuracyByIndex	一半	按插件给出的数值记录置信度，0.875 不乘 100。	aegp/tracker.rs:358	有	量过
+接口函数	AEGP Tracker Suite	1	AEGP_ShouldTrackFeature	一半	按启用点的连续编号查询，停用点不参与分析。	aegp/tracker.rs:359	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_HasUserCancelled	一半	分析时查询共享取消标记。AE 仅测过未取消状态。	aegp/tracker.rs:250	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerFromTrackerInstance	一半	仅在当前实例有效时返回其跟踪器。	aegp/tracker.rs:251	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackerInstanceFromTrackingContext	一半	仅在本次分析期间返回所属实例。	aegp/tracker.rs:252	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetGlobalData	一半	读取当前跟踪器的全局数据句柄。	aegp/tracker.rs:253	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetInstanceData	一半	读取当前跟踪器实例的数据句柄。	aegp/tracker.rs:254	有	量过
+接口函数	AEGP Tracker Utility Suite	1	AEGP_GetTrackData	一半	读取 prepare 后本轮分析的数据句柄。	aegp/tracker.rs:255	有	量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_ReportInfo	做了		aegp/application.rs:35	有	
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverPluginInitFuncVersion	做了		aegp.rs:3303		量过
 接口函数	AEGP Utility Suite	3 5 7 10 11 13	AEGP_GetDriverImplementationVersion	做了		aegp.rs:3303		量过
@@ -975,11 +975,11 @@
 接口函数	SP Basic Suite	4	FreeBlock	做了		host.rs:951		
 接口函数	SP Basic Suite	4	ReallocateBlock	做了		host.rs:957		
 接口函数	SP Basic Suite	4	Undefined	做了		host.rs:1112	有	
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	一半	纯色层返回 0 个通道。EXR、RLA、RPF 或拿不到来源时清零并返回 9985	host.rs:4682	有	量过
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	一半	纯色层按索引读取返回 9985，found 为 0。EXR、RLA、RPF 的附加通道尚未接入	host.rs:4698	有	量过
-接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	一半	纯色层按类型查询答未找到，清空引用和描述。无法读取附加通道时返回 9985，found 为 0	host.rs:4698	有	量过
-接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
-接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	没做	接口给，调用时返回错误，指针清零，日志写函数名			
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelCount	一半	纯色层没有通道。按需枚举平面 EXR，无法解析来源以及 RLA、RPF 返回 9985。	host/channels.rs:201	有	量过
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelIndexedRefAndDesc	一半	纯色层按索引 0 读取返回 9985。平面 EXR 按文件顺序列出单通道，再列出组合向量，索引越界返回 9997。	host/channels.rs:219	有	量过
+接口函数	PF AE Channel Suite	1	PF_GetLayerChannelTypedRefAndDesc	一半	平面 EXR 可按 DPTH 读取深度。纯色层找不到时清空引用和描述，返回 0。无法读取附加通道时返回 9985。	host/channels.rs:219	有	量过
+接口函数	PF AE Channel Suite	1	PF_CheckoutLayerChannel	一半	按宿主求得的帧读取平面 EXR，支持浮点和整数通道。未支持帧混合、RLA、RPF。	host/channels.rs:298	有	量过
+接口函数	PF AE Channel Suite	1	PF_CheckinLayerChannel	一半	归还匹配的通道引用和数据句柄，拒绝错配或二次归还。	host/channels.rs:401	有	量过
 接口函数	PF ANSI Suite	1	atan	做了		host.rs:5306		
 接口函数	PF ANSI Suite	1	atan2	做了		host.rs:5307		
 接口函数	PF ANSI Suite	1	ceil	做了		host.rs:5308	有	
@@ -1103,7 +1103,7 @@
 命令	PF_Cmd		PF_Cmd_AUDIO_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETUP	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETDOWN	做了			有	
-命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	新建、复制、释放、压平、还原、插值和比较。没有转文字、读文字		有	
+命令	PF_Cmd		PF_Cmd_ARBITRARY_CALLBACK	一半	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本交换。	host/arbitrary.rs:124	有	量过
 命令	PF_Cmd		PF_Cmd_SMART_PRE_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
@@ -1231,9 +1231,9 @@
 自定义数据	PF_Arbitrary		PF_Arbitrary_UNFLATTEN_FUNC	做了			有	
 自定义数据	PF_Arbitrary		PF_Arbitrary_INTERP_FUNC	做了			有	量过
 自定义数据	PF_Arbitrary		PF_Arbitrary_COMPARE_FUNC	一半	编辑无动画的值时调用。插件说相同且保存字节也相同才略过，不能比较仍保留编辑		有	
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	没做	不问：复制成文字时没有这个参数			
-自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	没做	不问：复制成文字时没有这个参数			
-自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	没做	不问：复制成文字时没有这个参数			
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_SIZE_FUNC	一半	复制一列私有参数的关键帧时查询各值的文本长度，长度含结尾零字节。	host/arbitrary.rs:152	有	量过
+自定义数据	PF_Arbitrary		PF_Arbitrary_PRINT_FUNC	一半	按插件给定的长度和标志 0 请求文本。项目内部的复制保留原始字节。	host/arbitrary.rs:165	有	量过
+自定义数据	PF_Arbitrary		PF_Arbitrary_SCAN_FUNC	一半	对所选单列参数尝试解析外部文本。任意一行失败则整列不写入。AE 原生粘贴未观察到此调用。	host/arbitrary.rs:185	有	未实测
 回调	PF_Callback		PF_Callback_BEGIN_SAMPLING	做了				
 回调	PF_Callback		PF_Callback_SUBPIXEL_SAMPLE	做了			有	
 回调	PF_Callback		PF_Callback_AREA_SAMPLE	做了			有	
@@ -1628,19 +1628,19 @@
 结构字段	PF_SoundFormatInfo		num_channels	做了				
 结构字段	PF_SoundFormatInfo		format	做了			有	
 结构字段	PF_SoundFormatInfo		sample_size	做了				
-结构字段	PF_ChannelDesc		channel_type	一半	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段		有	量过
-结构字段	PF_ChannelDesc		name	一半	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段		有	
-结构字段	PF_ChannelDesc		data_type	一半	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段		有	量过
-结构字段	PF_ChannelDesc		dimension	一半	未找到时清空描述，尚不能提供 EXR 等素材有效通道的字段		有	量过
-结构字段	PF_ChannelRef		opaque	一半	未找到时清空引用，尚不能借出有效通道的引用		有	量过
-结构字段	PF_ChannelChunk		channel_ref	没做	不填、不读			
-结构字段	PF_ChannelChunk		widthL	没做	不填、不读			
-结构字段	PF_ChannelChunk		heightL	没做	不填、不读			
-结构字段	PF_ChannelChunk		dimensionL	没做	不填、不读			
-结构字段	PF_ChannelChunk		row_bytesL	没做	不填、不读			
-结构字段	PF_ChannelChunk		data_type	没做	不填、不读			
-结构字段	PF_ChannelChunk		dataH	没做	不填、不读			
-结构字段	PF_ChannelChunk		dataPV	没做	不填、不读			
+结构字段	PF_ChannelDesc		channel_type	一半	填写平面 EXR 的通道描述，未找到时清空。	host/channels.rs:219	有	量过
+结构字段	PF_ChannelDesc		name	一半	填写平面 EXR 的通道描述，未找到时清空。	host/channels.rs:219	有	量过
+结构字段	PF_ChannelDesc		data_type	一半	填写平面 EXR 的通道描述，未找到时清空。	host/channels.rs:219	有	量过
+结构字段	PF_ChannelDesc		dimension	一半	填写平面 EXR 的通道描述，未找到时清空。	host/channels.rs:219	有	量过
+结构字段	PF_ChannelRef		opaque	一半	记录图层与通道索引，借出与归还使用同一引用。	host/channels.rs:273	有	量过
+结构字段	PF_ChannelChunk		channel_ref	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
+结构字段	PF_ChannelChunk		widthL	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
+结构字段	PF_ChannelChunk		heightL	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
+结构字段	PF_ChannelChunk		dimensionL	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
+结构字段	PF_ChannelChunk		row_bytesL	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
+结构字段	PF_ChannelChunk		data_type	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
+结构字段	PF_ChannelChunk		dataH	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
+结构字段	PF_ChannelChunk		dataPV	一半	按平面 EXR 通道填入借用信息，检查引用和句柄后归还。	host/channels.rs:388	有	量过
 结构字段	PF_MaskWorld		mask	做了			有	
 结构字段	PF_MaskWorld		offset	做了			有	
 结构字段	PF_MaskWorld		what_is_mask	做了			有	
