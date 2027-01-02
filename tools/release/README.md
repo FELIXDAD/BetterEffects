@@ -28,7 +28,7 @@ aectl lock --lock-timeout 60 -- "${pack[@]}" all "${args[@]}" --sysroot "$JAMMY"
 - Zig 0.17 不接受主程序要求的 `--icf=all`。依赖由 Zig 构建，最终 ELF 由系统 Clang 和 Rust 自带的 LLD 链接。Jammy 目录还须包含 libc6-dev、libgcc-11-dev 及对应运行库，保留 lib64 加载器链接并把指向根目录的软链接改为目录内的相对路径。Linux 符号保存在 `symbols/x86_64-unknown-linux-gnu/bae.dwp`。
 - 输出目录根下放四个包和 `packages-mac-m6.json`。分目标的核验记录包含实际字节数、SHA-256 和用时，生成清单后移到同级 `.receipts/<版本>-<候选号>/`。符号在 `symbols/<目标>/`，同提交的工具和提交号在 `tool/xtask` 和 `tool/commit`。
 
-仅 0.2.18 适用的主程序上限为 Apple 芯片 44 MiB、Intel 和 Windows 各 53 MiB。Linux 仍为 60 MiB。打包及生成清单时均核对主程序字节数。
+仅 0.2.18 和 0.2.19 适用的主程序上限为 Apple 芯片 44 MiB、Intel 和 Windows 各 53 MiB。Linux 仍为 60 MiB。打包及生成清单时均核对主程序字节数。
 
 ## Windows 上的一包
 

@@ -400,7 +400,8 @@ mod tests {
         for (version, arm, win, intel) in [
             ("0.2.17", 42, 52, 50),
             ("0.2.18", 44, 53, 53),
-            ("0.2.19", 42, 52, 50),
+            ("0.2.19", 44, 53, 53),
+            ("0.2.20", 42, 52, 50),
         ] {
             let budgets = Budgets::parse_for_version(REPO_BUDGET, version).unwrap();
             let app = budgets.get("app").unwrap();
@@ -408,6 +409,7 @@ mod tests {
                 ("aarch64-apple-darwin", arm),
                 ("x86_64-pc-windows-msvc", win),
                 ("x86_64-apple-darwin", intel),
+                ("x86_64-unknown-linux-gnu", 60),
             ] {
                 let limit = mib * 1_048_576;
                 let row = |bytes| app.row("bae".into(), bytes, target);

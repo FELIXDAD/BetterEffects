@@ -72,12 +72,13 @@ class LocalChecks(unittest.TestCase):
             self.assertEqual(sorted(f.name for f in path.iterdir()), ["packages-mac-m6.json", "symbols", "tool"])
             self.assertEqual((path.parent / ".receipts" / path.name / "epoch").read_text(), "epoch")
 
-    def test_candidate_budget_changes_only_apply_to_018(self):
-        for version in ("0.2.17", "0.2.18", "0.2.19"):
+    def test_candidate_budget_changes_only_apply_to_018_and_019(self):
+        for version in ("0.2.17", "0.2.18", "0.2.19", "0.2.20"):
+            raised = version in ("0.2.18", "0.2.19")
             apple, intel, tar, image, windows = pack.filenames(version)
-            self.assertEqual(pack.app_limit(version, apple), 46137344 if version == "0.2.18" else 44040192)
-            self.assertEqual(pack.app_limit(version, windows), 55574528 if version == "0.2.18" else 54525952)
-            self.assertEqual(pack.app_limit(version, intel), 55574528 if version == "0.2.18" else 52428800)
+            self.assertEqual(pack.app_limit(version, apple), 46137344 if raised else 44040192)
+            self.assertEqual(pack.app_limit(version, windows), 55574528 if raised else 54525952)
+            self.assertEqual(pack.app_limit(version, intel), 55574528 if raised else 52428800)
             for linux in (tar, image):
                 self.assertEqual(pack.app_limit(version, linux), 60 * pack.MIB)
 
