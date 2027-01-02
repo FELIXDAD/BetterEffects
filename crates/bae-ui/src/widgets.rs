@@ -298,8 +298,14 @@ impl Widget for HotNumber<'_> {
                         for e in &i.events {
                             match e {
                                 // (Pasting what has no text leaves the value.)
-                                egui::Event::Text(s) | egui::Event::Paste(s) => {
-                                    replace |= !s.is_empty();
+                                egui::Event::Text(s)
+                                | egui::Event::Paste(s)
+                                | egui::Event::Ime(
+                                    egui::ImeEvent::Commit(s)
+                                    | egui::ImeEvent::Preedit { text: s, .. },
+                                ) => {
+                                    // A committed sign can arrive before ordinary digit events.
+                                    replace |= !matches!(s.as_str(), "" | "\n" | "\r");
                                 }
                                 egui::Event::Key {
                                     key, pressed: true, ..
@@ -537,6 +543,16 @@ impl Widget for HotNumber<'_> {
 
 /// Evaluate a typed value. Accepts a number or a left-to-right chain such as `950+10*2`.
 pub fn eval(s: &str) -> Option<f64> {
+    eval_number(s, false)
+}
+
+/// AE edits turns and degrees independently and ignores the x inside
+/// either part (e.g. 1x-45 is the expression 1-45, not a combined angle).
+pub fn eval_angle(s: &str) -> Option<f64> {
+    eval_number(s, true)
+}
+
+fn eval_number(s: &str, angle: bool) -> Option<f64> {
     let s = s.trim();
     if let Ok(v) = s.parse::<f64>() {
         // "nan", "inf" and numbers past the end of the range are no values.
@@ -545,10 +561,15 @@ pub fn eval(s: &str) -> Option<f64> {
     let mut acc: Option<f64> = None;
     let mut op = '+';
     let mut num = String::new();
-    let chars: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut i = 0;
-    while i <= chars.len() {
-        let c = chars.get(i).copied();
+    let mut chars = s.chars().filter_map(|c| match c {
+        'x' | 'X' | 'ｘ' | 'Ｘ' if angle => None,
+        '０'..='９' | '＋' | '－' | '．' => char::from_u32(c as u32 - 0xfee0),
+        '−' => Some('-'),
+        _ if c.is_whitespace() => None,
+        _ => Some(c),
+    });
+    loop {
+        let c = chars.next();
         let is_op = matches!(c, Some('+' | '-' | '*' | '/')) && !num.is_empty();
         if c.is_none() || is_op {
             let n: f64 = num.parse().ok()?;
@@ -561,13 +582,11 @@ pub fn eval(s: &str) -> Option<f64> {
                 _ => return None,
             });
             num.clear();
-            if let Some(c) = c {
-                op = c;
-            }
+            let Some(c) = c else { break };
+            op = c;
         } else {
             num.push(c?);
         }
-        i += 1;
     }
     acc.filter(|v| v.is_finite())
 }
@@ -2558,6 +2577,36 @@ mod tests {
             h.run();
             assert_eq!(h.state().0, value, "{pasted:?}");
         }
+    }
+
+    #[test]
+    fn a_committed_sign_is_not_replaced_by_the_next_digit() {
+        for (prefix, rest, expected) in [
+            ("-", "45", -45.),
+            ("－", "４５．５", -45.5),
+            ("＋", "４０", 40.),
+        ] {
+            let mut h = egui_kittest::Harness::new_ui_state(
+                |ui, (value, edit): &mut (f64, bool)| {
+                    // A second event needs a real glyph position after the sign.
+                    if crate::testing::first_pass_installs_fonts(ui.ctx()) {
+                        return;
+                    }
+                    ui.add(HotNumber::new(value).edit_now(std::mem::take(edit)));
+                },
+                (30., true),
+            );
+            h.run();
+            h.event(egui::Event::Ime(egui::ImeEvent::Commit(prefix.into())));
+            h.run();
+            h.event(egui::Event::Text(rest.into()));
+            h.run();
+            h.key_press(Key::Enter);
+            h.run();
+            assert_eq!(h.state().0, expected, "{prefix}{rest}");
+        }
+        assert_eq!(eval("－１２．５＋３"), Some(-9.5));
+        assert_eq!(eval("1x4"), None);
     }
 
     #[test]

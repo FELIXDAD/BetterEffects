@@ -502,10 +502,20 @@ impl TransformValue {
             // AE opens + Degrees edited.
             let a = dialog::row(ui, column, labels[0], |ui| {
                 let label = tr("Revolutions");
-                fields::value(ui, &mut turns, -1e5..=1e5, 0, " x", label, &mut false, 82.0)
+                fields::value_with(
+                    ui,
+                    &mut turns,
+                    -1e5..=1e5,
+                    0,
+                    " x",
+                    label,
+                    &mut false,
+                    82.0,
+                    bae_ui::widgets::eval_angle,
+                )
             });
             let b = dialog::row(ui, column, labels[1], |ui| {
-                fields::value(
+                fields::value_with(
                     ui,
                     &mut degrees,
                     -1e6..=1e6,
@@ -514,6 +524,7 @@ impl TransformValue {
                     tr("Degrees"),
                     first,
                     82.0,
+                    bae_ui::widgets::eval_angle,
                 )
             });
             if a.changed() || b.changed() {

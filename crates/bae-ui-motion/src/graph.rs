@@ -1280,7 +1280,7 @@ pub(crate) fn drag_handle(
 }
 
 /// Rounded to the comp's frame grid.
-fn round_frame(info: &CompInfo, t: Time) -> Time {
+pub(crate) fn round_frame(info: &CompInfo, t: Time) -> Time {
     info.frame_rate.snap(t + Time(info.frame_duration().0 / 2))
 }
 

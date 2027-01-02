@@ -871,6 +871,9 @@ pub(crate) fn number(
     let levels = attr == LEVELS;
     let parse = |t: &str| {
         let t = t.trim_end().trim_end_matches(suffix);
+        if style.angle_part {
+            return widgets::eval_angle(t);
+        }
         if style.share {
             let share = widgets::eval(t.trim_end_matches('%'))?;
             return (share >= 0.0).then(|| 20.0 * (share / 100.0).log10());

@@ -2238,6 +2238,9 @@ fn return_renames_the_effect_whose_row_shows() {
     assert!(tl.rename_group.is_none());
 
     let mut tl = TimelinePanel::default();
+    // The first frame restores the folded tab saved by the previous panel.
+    h.frame(&mut tl, Vec::new(), Modifiers::NONE);
+    assert!(!tl.expanded.contains(layer.as_str()));
     tl.expanded.insert(layer.to_string());
     tl.expanded.insert(format!("{layer}#effects"));
     h.frame(&mut tl, Vec::new(), Modifiers::NONE);
