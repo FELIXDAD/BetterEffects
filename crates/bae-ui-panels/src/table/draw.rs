@@ -78,7 +78,7 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
                     let frame = egui::Frame::new().inner_margin(pad);
                     frame.show(ui, |ui| {
                         if window.id == "ps.tools" && bae_ui::suite::enabled(ui.ctx()) {
-                            ui.add_space(4.);
+                            ui.add_space(9.);
                         }
                         draw.parts(ui, &window.parts, true);
                         if window.id == "ai.tools" && bae_ui::suite::enabled(ui.ctx()) {

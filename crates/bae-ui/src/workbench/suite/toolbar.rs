@@ -102,8 +102,15 @@ impl Workbench {
         if face == 3 && full {
             let help = cell(&mut r, 22.);
             let hit = action(ui, help, "Help");
-            p.circle_stroke(help.center(), 8., line);
-            text(ui, help, "?", color::ICON);
+            let top = help.center() - vec2(0., 2.);
+            p.circle_stroke(top, 4.5, line);
+            for (dy, w) in [(5., 2.5), (7., 2.), (9., 1.)] {
+                p.hline(top.x - w..=top.x + w, top.y + dy, line);
+            }
+            for i in 0..5 {
+                let ray = egui::Vec2::angled(-std::f32::consts::FRAC_PI_4 * i as f32);
+                p.line_segment([top + ray * 6.7, top + ray * 8.6], line);
+            }
             if hit.clicked() {
                 self.unfinished();
             }
@@ -189,7 +196,7 @@ impl Workbench {
             }
         }
         if r.width() > 116. {
-            let share = cell(&mut r, if face != 3 { 29. } else { 56. });
+            let share = cell(&mut r, if face != 3 { 29. } else { 48. });
             let hit = action(ui, share, "Share");
             if face != 3 {
                 icons::paint(
