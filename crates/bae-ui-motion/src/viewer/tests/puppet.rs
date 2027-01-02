@@ -734,3 +734,137 @@ fn selection_tool_drags_visible_puppet_pins_without_moving_layer() {
     let pos = ev.layer(&solid).unwrap().transform.position;
     assert!(close([pos.x, pos.y], [340.0, 180.0]), "{pos:?}");
 }
+
+fn masked_solid() -> (H, PrimPath, PrimPath) {
+    let mut h = H::new();
+    let mut app = bae_app::AppBuilder::new();
+    app.add_module(bae_effects::EffectsModule);
+    let mut app = app.build();
+    bae_motion::effect::register_effect_commands(
+        &mut h.reg,
+        app.registry::<bae_model::EffectDef>(),
+    );
+    let solid = h.solid([320., 180.], [320., 180.]);
+    let mask = path(
+        &h.run(
+            "mask.create",
+            json!({"layer":solid,"kind":"rect","position":[160.,90.],"size":[140.,90.]}),
+        )["mask"],
+    );
+    (h, solid, mask)
+}
+
+#[test]
+fn the_first_pin_binds_the_mask_path_in_one_undo_step() {
+    use bae_anim::puppet::Mask;
+    let (mut h, solid, mask) = masked_solid();
+    h.run(
+        "attr.set",
+        json!({"path":mask,"attr":"feather","value":Value::Vec2([14.,14.])}),
+    );
+    h.run(
+        "attr.set",
+        json!({"path":mask,"attr":"expansion","value":Value::Float(12.)}),
+    );
+    let wipe = h.run(
+        "effect.apply",
+        json!({"layers":[solid],"match_name":"ADBE Linear Wipe"}),
+    );
+    h.run(
+        "attr.set",
+        json!({"path":wipe["effects"][0],"attr":"param:0001","value":Value::Float(40.)}),
+    );
+    h.select(&[&solid]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    h.tools().lock().set(Tool::PuppetPosition);
+    let click = h.click(320., 180., Modifiers::NONE);
+    h.apply(&click);
+    let effect = bae_motion::puppet::effect_on(&h.stage, &solid).unwrap();
+    let captured = h
+        .value(&effect, "param:0006")
+        .expect("outline before any render");
+    let outline = Mask::from_value(&captured).unwrap();
+    assert_eq!(outline.origin, DVec2::new(90., 45.));
+    assert_eq!((outline.cols, outline.rows), (140, 90));
+    assert!(outline.at(DVec2::new(96., 90.)));
+    assert!(!outline.at(DVec2::new(85., 90.)));
+    h.stage.undo(&h.author).unwrap();
+    assert!(!h.stage.has_prim(&effect));
+    assert!(h.stage.has_prim(&mask));
+}
+
+#[test]
+fn the_mesh_stays_at_pin_time_until_reset() {
+    use bae_anim::puppet::Mask;
+    use bae_model::Project;
+    let (mut h, solid, mask) = masked_solid();
+    for (time, dx) in [(0, 0.), (100, 30.)] {
+        let mut shape = h.bezier(&mask);
+        for v in &mut shape.vertices {
+            v[0] += dx;
+        }
+        h.run("key.set",json!({"path":mask,"attr":"path","time":time,"keyframe":{"value":Value::Bezier(shape.into())}}));
+    }
+    let effect = path(
+        &h.run(
+            "puppet.add_pin",
+            json!({"layer":solid,"at":[160.,90.],"time":100}),
+        )["effect"],
+    );
+    let snapshot = h.value(&effect, "param:0006").unwrap();
+    assert_eq!(Mask::from_value(&snapshot).unwrap().origin.x, 120.);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Bound.bae");
+    Project::from_stage(h.stage).save_as(&file).unwrap();
+    h.stage = Project::open(&file).unwrap().stage;
+    h.run(
+        "puppet.add_pin",
+        json!({"layer":solid,"at":[200.,90.],"time":0}),
+    );
+    assert_eq!(h.value(&effect, "param:0006"), Some(snapshot.clone()));
+    h.run("effect.reset", json!({"effects":[effect],"time":0}));
+    let reset = h.value(&effect, "param:0006").unwrap();
+    assert_eq!(Mask::from_value(&reset).unwrap().origin.x, 90.);
+    h.stage.undo(&h.author).unwrap();
+    assert_eq!(h.value(&effect, "param:0006"), Some(snapshot));
+}
+
+#[test]
+fn a_new_mask_does_not_replace_a_mesh_or_an_earlier_pin() {
+    let (mut h, solid, mask) = masked_solid();
+    h.run(
+        "attr.set",
+        json!({"path":mask,"attr":"inverted","value":Value::Bool(true)}),
+    );
+    let effect = path(&h.run("puppet.add_pin", json!({"layer":solid,"at":[20.,30.]}))["effect"]);
+    assert_eq!(h.value(&effect, "param:0006"), None);
+    h.run(
+        "attr.set",
+        json!({"path":mask,"attr":"inverted","value":Value::Bool(false)}),
+    );
+    h.run("puppet.add_pin", json!({"layer":solid,"at":[145.,80.]}));
+    assert_eq!(h.value(&effect, "param:0006"), None);
+    h.run("mask.create",json!({"layer":solid,"kind":"ellipse","position":[160.,90.],"size":[20.,20.],"mode":"subtract"}));
+    h.run("effect.reset", json!({"effects":[effect]}));
+    assert!(matches!(h.value(&effect,"param:0006"),Some(Value::FloatList(v)) if v.is_empty()));
+}
+
+#[test]
+fn mask_curves_use_the_effects_coordinate_space() {
+    let mut h = H::new();
+    let shape = h.layer("shape");
+    h.run(
+        "attr.set",
+        json!({"path":shape,"attr":"transform:position","value":Value::Vec3([320.,180.,0.])}),
+    );
+    h.run(
+        "mask.create",
+        json!({"layer":shape,"kind":"ellipse","position":[0.,0.],"size":[140.,90.]}),
+    );
+    let effect = path(&h.run("puppet.add_pin", json!({"layer":shape,"at":[320.,180.]}))["effect"]);
+    let mask =
+        bae_anim::puppet::Mask::from_value(&h.value(&effect, "param:0006").unwrap()).unwrap();
+    assert!(mask.at(DVec2::new(320., 180.)));
+    assert!(mask.at(DVec2::new(370., 203.)));
+    assert!(!mask.at(DVec2::new(386., 220.)));
+}
