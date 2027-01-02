@@ -62,12 +62,32 @@ pub fn copy_group(stage: &Stage, layer: &PrimPath, group: &str) -> Option<Copied
     if tree.spec.attrs.is_empty() && tree.children.is_empty() {
         return None;
     }
-    let timing = query::key_timing(stage, layer);
-    crate::preset::retime(&mut tree, &|t| timing.comp_time(t));
+    comp_keys(stage, layer, &mut tree);
     Some(CopiedContent {
         path: layer.clone(),
         tree,
     })
+}
+
+fn comp_keys(stage: &Stage, layer: &PrimPath, tree: &mut PrimTree) {
+    let timing = query::key_timing(stage, layer);
+    crate::preset::retime(tree, &|t| timing.comp_time(t));
+}
+
+/// A single mask, as opposed to the layer's whole Masks heading.
+pub fn is_mask(item: &CopiedContent) -> bool {
+    item.tree.spec.prim_type.as_ref() == Some(&PrimType::MASK)
+}
+
+/// Store mask keys in comp time while the source layer still exists.
+pub fn copy_items(stage: &Stage, paths: &[PrimPath]) -> Vec<CopiedContent> {
+    let mut items = copy_content(stage, paths);
+    for item in &mut items {
+        if is_mask(item) {
+            comp_keys(stage, &item.path, &mut item.tree);
+        }
+    }
+    items
 }
 
 fn in_group(group: &str, name: &str) -> bool {
@@ -104,7 +124,9 @@ pub fn groups_at(
     let mut groups = Vec::new();
     let mut first: Option<Time> = None;
     for item in items {
-        if is_group(item) && takes_group(&kind, &item.tree.name) {
+        if (is_group(item) && takes_group(&kind, &item.tree.name))
+            || (is_mask(item) && crate::shape::takes_masks(&kind))
+        {
             first = first
                 .into_iter()
                 .chain(crate::preset::first_key(&item.tree))
@@ -194,14 +216,32 @@ pub(crate) fn base_name(name: &str) -> &str {
 /// AE's name for a copy among `parent`'s children: the same name when it is
 /// free, else the next number of its base ("Rectangle 1" → "Rectangle 2";
 /// an unnumbered "Gaussian Blur" counts as 1 → "Gaussian Blur 2").
-fn copy_name(stage: &Stage, parent: &PrimPath, display: &str) -> String {
+fn copy_name(
+    stage: &Stage,
+    parent: &PrimPath,
+    display: &str,
+    replacing: Option<&PrimPath>,
+) -> String {
     let taken: Vec<String> = stage
         .children(parent)
         .iter()
+        .filter(|p| Some(*p) != replacing)
         .map(|c| query::display_name_of(stage, c))
         .collect();
     if !taken.iter().any(|n| n == display) {
         return display.to_owned();
+    }
+    if parent.name() == "masks" {
+        let base = display.trim_end_matches(|c: char| c.is_ascii_digit());
+        if let Ok(mut n) = display[base.len()..].parse::<u32>() {
+            while let Some(next) = n.checked_add(1) {
+                let name = format!("{base}{next}");
+                if !taken.contains(&name) {
+                    return name;
+                }
+                n = next;
+            }
+        }
     }
     let base = base_name(display);
     let max = taken
@@ -238,7 +278,7 @@ fn insert(
     display: &str,
     index: Option<usize>,
 ) -> Result<PrimPath, CommandError> {
-    let name = copy_name(tx.stage(), parent, display);
+    let name = copy_name(tx.stage(), parent, display, None);
     let path = child(
         parent,
         &query::unique_child_name(tx.stage(), parent, &query::sanitize_name(&name)),
@@ -393,6 +433,40 @@ impl Command for PasteContent {
         p: Self::Params,
     ) -> Result<ContentOutput, CommandError> {
         ensure_unlocked(tx.stage(), [&p.parent])?;
+        // Preserve the mask path and its references in effects and text.
+        if tx
+            .stage()
+            .prim(&p.parent)
+            .is_some_and(|v| v.is_a(&PrimType::MASK))
+        {
+            let [mut item]: [CopiedContent; 1] =
+                p.items.try_into().map_err(|_| fail("expected one mask"))?;
+            let at = &p.parent;
+            if !is_mask(&item) || query::is_locked(tx.stage(), at) {
+                return Err(fail("expected an unlocked mask"));
+            }
+            let parent = at.parent().ok_or_else(|| fail("missing mask folder"))?;
+            keep_from_the_middle(tx.stage(), &mut item, &parent);
+            let mut attrs = item.tree.spec.attrs;
+            let name = attrs
+                .get("name")
+                .and_then(|a| a.value.as_ref()?.as_str())
+                .unwrap_or_else(|| item.path.name());
+            let name = copy_name(tx.stage(), &parent, name, Some(at));
+            attrs.insert(
+                "name".into(),
+                bae_model::AttrSpec::with_value(Value::String(name)),
+            );
+            for attr in tx.stage().require_prim(at)?.attr_names() {
+                attrs.entry(attr.into()).or_default();
+            }
+            for (attr, spec) in attrs {
+                crate::util::write_attr(tx, at, &attr, spec)?;
+            }
+            return Ok(ContentOutput {
+                prims: vec![p.parent],
+            });
+        }
         if p.items.iter().any(is_group) {
             if !query::is_layer(tx.stage(), &p.parent) {
                 return Err(fail("a property group needs a target layer"));

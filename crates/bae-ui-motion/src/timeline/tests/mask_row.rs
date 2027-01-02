@@ -343,3 +343,107 @@ fn the_path_row_opens_the_mask_shape_dialog() {
     );
     assert!(open);
 }
+
+#[test]
+fn mask_feedback_paste_replaces_the_row_or_its_path_and_only_appends_without_a_target() {
+    use crate::actions::ids as edit;
+    for selected in ["mask", "path", "none", "many", "cross"] {
+        let mut m = Masks::new();
+        let other = m.h.layer("solid");
+        let params = json!({"layer": other,"kind":"rect","position":[87.,60.],"size":[35.,20.],"name":"Source 1","inverted":true,"mode":"subtract"});
+        let src = path(&m.h.run("mask.create", params)["mask"]);
+        let another = m.h.layer("solid");
+        let third = path(
+            &m.h.run(
+                "mask.create",
+                json!({"layer":another,"kind":"rect","position":[0.,0.],"size":[30.,40.]}),
+            )["mask"],
+        );
+        m.h.run(
+            "attr.set_animated",
+            json!({"path":src,"attr":"opacity","animated":true,"time":SEC}),
+        );
+        m.h.run(
+            "attr.set_at",
+            json!({"path":src,"attr":"opacity","time":2*SEC,"value":float(48.)}),
+        );
+        let s = m.h.session();
+        {
+            let mut s = s.lock();
+            s.selected_groups = vec![format!("{other}#{src}")];
+            s.selected_layers = vec![other.clone()];
+        }
+        m.command(edit::COPY);
+        let picked: &[usize] = match selected {
+            "mask" => &[1],
+            "many" | "cross" => &[1, 2],
+            _ => &[],
+        };
+        m.select(picked);
+        let info = query::comp_info(&m.h.stage, &m.h.comp).unwrap();
+        {
+            let mut s = s.lock();
+            s.set_time(&info, Time(3 * SEC));
+            if selected == "path" {
+                s.selected_props.push((m.masks[1].clone(), "path".into()));
+            }
+            if selected == "cross" {
+                s.selected_groups.push(format!("{another}#{third}"));
+                s.selected_layers.push(another.clone());
+            }
+        }
+        let dest = m.masks[1].clone();
+        let old = query::attr_spec(&m.h.stage, &dest, "path").unwrap().clone();
+        m.command(edit::PASTE);
+        let after = masks::masks_of(&m.h.stage, &m.h.layer);
+        assert_eq!(&after[..3], m.masks.as_slice(), "{selected}");
+        assert_eq!(
+            after.len(),
+            if selected == "none" { 4 } else { 3 },
+            "{selected}"
+        );
+        let at = if selected == "none" { &after[3] } else { &dest };
+        for a in ["path", "name", "color", "inverted", "mode"] {
+            assert_eq!(
+                query::attr_spec(&m.h.stage, at, a),
+                query::attr_spec(&m.h.stage, &src, a),
+                "{selected} {a}"
+            );
+        }
+        let times = query::attr_spec(&m.h.stage, at, "opacity")
+            .unwrap()
+            .keyframes
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(times, [Time(3 * SEC), Time(4 * SEC)]);
+        assert!(!masks::inverted(&m.h.stage, &after[0]));
+        if picked.len() == 2 {
+            assert_eq!(query::display_name_of(&m.h.stage, &after[2]), "Source 2");
+            assert!(masks::inverted(&m.h.stage, &after[2]));
+        }
+        assert_eq!(masks::inverted(&m.h.stage, &third), selected == "cross");
+        m.undo();
+        assert_eq!(masks::masks_of(&m.h.stage, &m.h.layer), m.masks);
+        assert_eq!(query::attr_spec(&m.h.stage, &dest, "path"), Some(&old));
+        assert!(!masks::inverted(&m.h.stage, &third));
+    }
+}
+
+#[test]
+fn mask_feedback_two_sources_replace_in_order_with_the_excess_at_the_end() {
+    use crate::actions::ids as edit;
+    let mut m = Masks::new();
+    m.select(&[0, 2]);
+    m.command(edit::COPY);
+    m.select(&[1]);
+    m.command(edit::PASTE);
+    let list = masks::masks_of(&m.h.stage, &m.h.layer);
+    assert_eq!(&list[..3], m.masks.as_slice());
+    assert_eq!(list.len(), 4);
+    let path = |i: usize| query::attr_spec(&m.h.stage, &list[i], "path");
+    assert_eq!(path(1), path(0));
+    assert_eq!(path(3), path(2));
+    m.undo();
+    assert_eq!(masks::masks_of(&m.h.stage, &m.h.layer), m.masks);
+}
