@@ -318,6 +318,24 @@ pub(crate) fn select(
         }
         ctx.data_mut(|d| d.insert_temp(Id::new(("blend.target", &layer.path)), target));
     }
+    #[cfg(feature = "preview-tour")]
+    if ctx.data(|d| d.get_temp::<String>(Id::new("tour.inspect")).is_some())
+        && let Some((camera, _)) = view.camera
+        && let Some(layer) = comp.layers.iter().find(|l| l.mesh.is_some())
+    {
+        let origin = view.project(layer.world_matrix.w_axis.truncate(), true);
+        let probe = serde_json::json!({
+            "selected":selected, "edit":edit,
+            "vertices":state.vertices.iter().filter(|v| **v).count(),
+            "mesh":layer.path, "matrix":layer.world_matrix.to_cols_array(),
+            "offsets":layer.mesh.as_ref().map(|m|m.vertex_offsets.len()),
+            "camera":camera.world.to_cols_array(),
+            "ortho":matches!(camera.projection,Projection::Orthographic{..}),
+            "origin":origin.map(|p| [p.x,p.y]),
+            "body":[resp.rect.left(),resp.rect.top(),resp.rect.right(),resp.rect.bottom()]
+        });
+        ctx.data_mut(|d| d.insert_temp(Id::new("blend.probe"), probe));
+    }
     let cursor = state.armed.then_some(egui::CursorIcon::Crosshair);
     ctx.data_mut(|d| d.insert_temp(id, state));
     cursor
