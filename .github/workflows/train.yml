@@ -1,0 +1,44 @@
+name: Shader controls before 4037
+'on':
+  push:
+    branches: [tmp/train-019-glow-control1]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  BAE_BUILD_SHA: '4f9cf2edd948be1d1a32ffedc4cc5a993ddd37b6'
+  BAE_GPU_BACKEND: dx12
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  control:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, ref: '4f9cf2edd948be1d1a32ffedc4cc5a993ddd37b6'}
+    - name: Compare only the discrepancies outside VR Glow on the old revision
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        mkdir out
+        echo "$BAE_BUILD_SHA" > out/revision
+        python -m pip install pillow
+        export BAE_HOME="$RUNNER_TEMP/visit-shaders"
+        cargo build --release --locked -p bae -p bae-aex-runner
+        git diff --exit-code HEAD
+        failed=0
+        python -u tools/windows/shipped_shaders.py target/release/bae.exe out/default --only 'ADBE Lightning' 'ADBE Lightning 2' 'org.bae.flowing-gradient/flowing-gradient' 'ADBE Dust & Scratches' 'APC Radio Waves' 2>&1 | tee out/default.log || failed=1
+        python -u tools/windows/effect_variants.py target/release/bae.exe out/variants --only 'ADBE Median' 'ADBE PS Median' 'ADBE Dust & Scratches' 'ADBE Noise2' 2>&1 | tee out/variants.log || failed=1
+        exit "$failed"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: control
+        path: |
+          out/revision
+          out/*.log
+          out/*/sheet.png
+        retention-days: 7
