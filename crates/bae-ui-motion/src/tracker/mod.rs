@@ -2,6 +2,8 @@
 pub(crate) mod camera;
 mod dialogs;
 use bae_track::gpu;
+#[cfg(windows)]
+pub use bae_track::gpu::prepare_distribution;
 mod menu;
 pub(crate) use menu::{track_this_property, trackable_selection};
 #[cfg(test)]
