@@ -1,0 +1,40 @@
+name: Private commit under a local Windows job limit
+on:
+  push:
+    branches: ['tmp/sdk-019-commit-red*']
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install release in a temporary directory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download v0.2.18 -p BAE-0.2.18-x86_64-windows.zip
+          echo "9405679e0f619a45929f652c21e1f4b72b08591a9c852aaa7bcc24945692a7a8  BAE-0.2.18-x86_64-windows.zip" | sha256sum -c
+          python -m zipfile -e BAE-0.2.18-x86_64-windows.zip old
+          python -m pip install -q pywin32 psutil
+      - name: Build only the synthetic effect
+        run: |
+          set -eu
+          rustup toolchain install || rustup show
+          mkdir fx
+          cd fx
+          printf '[workspace]\n[package]\nname="commit_case"\nversion="0.0.0"\nedition="2024"\n[lib]\npath="effect.rs"\ncrate-type=["cdylib"]\n[dependencies]\nafter-effects-sys="=0.4.0"\nwindows-sys={version="0.61.2",features=["Win32_System_Memory"]}\n' >Cargo.toml
+          cp ../.github/effect.rs .
+          cargo build --quiet
+          mkdir plugins
+          cp target/debug/commit_case.dll plugins/Commit.aex
+      - name: Compare release behavior within a disposable Windows job
+        run: python -u .github/pressure.py
