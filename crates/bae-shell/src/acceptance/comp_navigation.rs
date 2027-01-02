@@ -73,6 +73,73 @@ fn timeline_tab(h: &Ui, name: &str, selected: bool) -> Rect {
     tab.rect()
 }
 
+fn check_active_view(h: &Ui, name: &str) {
+    let active = h.state().active_comp().unwrap();
+    assert_eq!(h.state().name(&active), name);
+    timeline_tab(h, name, true);
+    assert!(timeline_header(h).is_some());
+    let viewer = format!("Composition {name}");
+    assert!(
+        h.query_by(
+            |n| n.label().as_deref() == Some(viewer.as_str()) && n.toggled() == Some(true.into())
+        )
+        .is_some()
+    );
+    assert_eq!(h.state().session().lock().selected_items, [active]);
+}
+
+#[test]
+fn active_view_new_comp_leaves_the_queue_and_layer_tabs() {
+    let mut h = gui();
+    new_comp(&mut h);
+    settle(&mut h);
+    check_active_view(&h, "Comp 1");
+    to_front(&mut h, "layer");
+    to_front(&mut h, "render_queue");
+    new_comp(&mut h);
+    settle(&mut h);
+    check_active_view(&h, "Comp 2");
+}
+
+#[test]
+fn active_view_double_click_keeps_the_locked_viewer() {
+    let mut h = fixture();
+    let lock = h.get_by_label("Composition Parent · Lock").rect().center();
+    click_at(&mut h, lock);
+    settle(&mut h);
+    for name in ["Child", "Other"] {
+        let at = project_row(&h, name);
+        double_click_at(&mut h, at);
+        settle(&mut h);
+        check_active_view(&h, name);
+        let viewers = h.state().workspace.open_panels();
+        assert_eq!(
+            viewers.iter().filter(|p| p.kind() == "composition").count(),
+            2
+        );
+        assert!(h.query_by_label("Composition Parent").is_some());
+    }
+}
+
+#[test]
+fn active_view_no_hit_target_before_regular_panel_titles() {
+    let mut h = fixture();
+    to_front(&mut h, "render_queue");
+    let tab = h
+        .get_by(|n| n.label().as_deref() == Some("Project") && n.toggled().is_some())
+        .rect()
+        .center();
+    send(&mut h, Event::PointerMoved(tab));
+    settle(&mut h);
+    assert!(h.query_by_label("Project · Close Panel").is_none());
+    assert!(h.query_by_label("Project · Panel Menu").is_some());
+    assert!(h.query_by_label("Render Queue · Close Panel").is_some());
+    assert!(
+        h.query_by_label("Composition Parent · Close Panel")
+            .is_some()
+    );
+}
+
 /// #2513: a comp's tab is dragged along the row to another place (AE): before the tab under
 /// the pointer, last on what follows the comps. It is the active one then.
 #[test]
