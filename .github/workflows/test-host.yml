@@ -1,0 +1,85 @@
+name: Check aex-020-s1-registry-linux5
+on:
+  push:
+    branches: ['tmp/aex-020-s1-registry-linux5']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Check that the host finds only installed providers and still refuses bad calls
+        run: |
+          set -euo pipefail
+          bash tools/ci/aex_linux.sh
+          cargo test --locked -p bae-aex-host --lib --no-fail-fast -- who_may_offer_a_suite_is_found_by_its_name service_rejects_bad_routes_and_preserves_real_failures info_messages_cross_the_wire application_services_reject_unsupported_operations_and_argument_types progress_commands_keep_the_owning_handle 2>&1 |tee results/registry.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/registry.log)" = 5
+      - name: Check a real file reader on the fallback and on reopen
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example aeio_reader --bin bae-aex-runner 2>&1 |tee results/reader.log
+          cargo test --locked -p bae-aex-runner -p bae-aex --lib --test aeio_open --no-fail-fast -- only_the_register_io_slot_changes_after_v6 the_file_process_can_negotiate_the_published_register_suite those_that_ask_for_idle_time_are_started 2>&1 |tee results/register.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/register.log)" = 3
+      - name: Test wire compatibility with three newly built plugins
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example window_answers --example offers_suite --example asks_for_suites --example ends_at_start --bin bae-aex-runner 2>&1 |tee results/build.log
+          cargo test --locked -p bae-aex-runner --test suites --test service --no-fail-fast -- the_two_floater_options_cancel_only_the_ordinary_palette_toggle a_plugin_gets_the_suite_another_offers service_transfers_one_frame_and_hands_it_back separate_plugins_see_the_same_live_toolbar_and_four_panel_colors cancelling_an_analysis_leaves_no_window_and_the_next_frame_works 2>&1 |tee results/suites.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/suites.log)" = 5
+      - name: Verify the cached registration, marked expressions and runner failures
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --example stays --bin bae-aex-runner 2>&1 |tee results/startup.log
+          cargo test --locked -p bae-aex-runner -p bae-aex -p bae-interop-ae --lib --test stays --no-fail-fast -- discovery_accepts_the_hook_but_cannot_claim_to_show_a_window preset_names_survive_the_registration_process unavailable_registrations_do_not_claim_a_hook_or_hand_back_a_flavor translations_change_only_marked_names_and_escape_expression_data only_the_tabs_that_mark_names_go frames_given_up_are_not_crashes a_cooperative_stop_keeps_the_runner 2>&1 |tee results/marks.log
+          test "$(grep -hcE '^test .* \.\.\. ok' results/marks.log)" = 7
+      - name: Generate the preset and check both languages
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export S1_RESULT="$PWD/results"
+          cat tools/ci/preset-writer.rs >>crates/bae-motion/tests/ffx.rs
+          cp tools/ci/local-preset.rs crates/bae-interop-ae/tests/registered_names.rs
+          cargo test --locked -p bae-motion --test ffx s1_save_marked_names 2>&1 |tee results/ffx-write.log
+          sha256sum results/marked.ffx
+          cargo test --locked -p bae-interop-ae --test registered_names 2>&1 |tee results/ffx-read.log
+      - name: Check the updated library and the platform independent test driver
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-ui --lib only_floating_palettes_toggle_and_tools_are_optional 2>&1 |tee results/dock.log
+          grep -F 'only_floating_palettes_toggle_and_tools_are_optional ... ok' results/dock.log
+          cargo clippy --locked -p bae-ui -p bae-shell -p bae-aex-host -p bae-aex -p bae-interop-ae --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/clippy.log
+          cargo clippy --locked -p bae-aex-runner --lib --test aeio_open --test service --test stays --example stays --no-deps --message-format short 2>&1 |tee results/runner.log
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
