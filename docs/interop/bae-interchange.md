@@ -44,6 +44,19 @@ BAE Stage ──bae-interop-ae──► 交换文件 ──bridges/ae/bae-import
 | `prims` | PrimTree[] | 是 | 根 `/` 下的 Prim 树，见第 5 节 |
 | `assets` | AssetFile[] | 是 | 素材清单，见第 8 节 |
 | `report` | object | 是 | 导出报告，见第 9 节 |
+| `copied` | object | 否 | 这份文件是复制的几个图层，见 3.1 |
+
+### 3.1 复制的图层（`copied`）
+
+在 AE 里复制、到 BAE 里粘贴时用（`bridges/ae/bae-layers.jsx`）。文件里只有这几个图层需要的东西：它们所在的合成（只带这几个图层，还有它们的各级父级）、它们的来源和来源里用到的合成与素材，没有文件夹。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `comp` | string | 图层所在合成的路径 |
+| `layers` | string[] | 复制的图层的路径，按选择的先后；粘贴时第一个在最上面 |
+| `time` | 整数 flicks | 合成的当前时间。没有一起复制父级的图层，按这一刻父级的位置留在原处 |
+
+读的是 `layer.paste_from_ae` 命令。
 
 ## 4. 编码约定
 

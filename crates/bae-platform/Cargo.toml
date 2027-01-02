@@ -39,8 +39,8 @@ libc.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 security-framework = "3.7.0"
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSSound"] }
-objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSObject", "NSString", "NSUserDefaults"] }
+objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSRunningApplication", "NSSound"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSObject", "NSString", "NSURL", "NSUserDefaults"] }
 
 [dev-dependencies]
 tempfile.workspace = true

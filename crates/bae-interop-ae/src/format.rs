@@ -36,6 +36,22 @@ pub struct Interchange {
     pub assets: Vec<AssetEntry>,
     #[serde(default)]
     pub report: ExportReport,
+    /// These layers were copied in AE (§3.1); the file has only what they need.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied: Option<CopiedInAe>,
+}
+
+/// The layers that were selected in AE when BAE's panel there was asked to copy.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CopiedInAe {
+    /// The comp they are in. The file has it with them and with the layers they
+    /// are children of, not with the others.
+    pub comp: bae_model::PrimPath,
+    /// In the order they were selected.
+    pub layers: Vec<bae_model::PrimPath>,
+    /// The comp's current time.
+    #[serde(default)]
+    pub time: bae_model::Time,
 }
 
 impl Interchange {
@@ -53,6 +69,7 @@ impl Interchange {
             prims: Vec::new(),
             assets: Vec::new(),
             report: ExportReport::default(),
+            copied: None,
         }
     }
 

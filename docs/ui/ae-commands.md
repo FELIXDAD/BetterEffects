@@ -138,6 +138,7 @@
 | Copy with Property Links | 196615 | `motion.edit.copy_with_property_links` |  | Ctrl+Alt+C | Cmd+Opt+C | B | ✅ |
 | Copy with Relative Property Links | 196616 | `motion.edit.copy_with_relative_property_links` |  |  |  | B | ✅ |
 | Copy Expression Only | 196617 | `motion.edit.copy_expression_only` |  |  |  | C | ✅ |
+| Copy to After Effects | 4294967295 | `motion.edit.copy_to_after_effects` |  | Alt+Shift+E | Opt+Shift+E | B | ✅ |
 | Paste | 196618 | `edit.paste` |  | Ctrl+V | Cmd+V | B | ✅ |
 | Paste Reversed Keyframes | 196619 | `motion.edit.paste_reversed_keyframes` |  |  | Cmd+Shift+V | C | ✅ |
 | Paste Text and Match Formatting | 196620 | `motion.edit.paste_text_and_match_formatting` |  | Ctrl+Shift+B | Cmd+Shift+B | E | ✅ |

@@ -78,6 +78,33 @@ pub fn glance() -> (Option<u64>, bool) {
     *last
 }
 
+/// For the interface, as [`glance`]: whether what is on the clipboard are layers that were copied in
+/// After Effects. It keeps the layers to itself; what others get of them is [`ae_exchange`].
+pub fn has_ae_layers() -> bool {
+    static LAST: Mutex<bool> = Mutex::new(false);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let free = match ONE.try_lock() {
+        Ok(alone) => Some(alone),
+        Err(TryLockError::Poisoned(alone)) => Some(alone.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    };
+    if free.is_some() {
+        *last = imp::has_ae_layers();
+    }
+    *last
+}
+
+/// What After Effects copies of layers for Premiere: XML with a clip for each that Premiere could
+/// have (footage, solids, comps; not texts, shapes, cameras and lights).
+pub fn ae_exchange() -> Option<String> {
+    let data = {
+        let _alone = alone();
+        imp::read(Kind::AeExchange)?
+    };
+    let text = String::from_utf8_lossy(&data);
+    Some(text.trim_end_matches('\0').to_owned())
+}
+
 /// What the system does when BAE reads the clipboard and the user did not just paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {
@@ -202,6 +229,26 @@ enum Kind {
     Pdf,
     Illustrator,
     Text,
+    AeExchange,
+}
+
+/// The kinds After Effects copies: that it is the one that did, and what it has for Premiere of
+/// layers. What follows on macOS is how such a name ends as a type of the system
+/// (`UTType(tag:tagClass:)` with `com.apple.nspboard-type`), which programs may give it instead.
+#[cfg(any(windows, target_os = "macos"))]
+const MADE_IN_AE: [&str; 2] = ["AE/Cookie/MadeInAE", "u8ycvmtkr10845mqy1y42peqze06unf"];
+#[cfg(any(windows, target_os = "macos"))]
+const AE_EXCHANGE: [&str; 2] = [
+    "PProAE/Exchange/TrackItem",
+    "u8zaydwr7aynp4ftbv0u2psq7ww8zdwqfv00wpyqz0u",
+];
+
+#[cfg(target_os = "macos")]
+fn is_type(kind: &str, [name, ending]: [&str; 2]) -> bool {
+    kind == name
+        || kind
+            .strip_prefix("dyn.")
+            .is_some_and(|k| k.ends_with(ending))
 }
 
 /// Copies a picture: a PNG and the same picture without transparency, `size` pixels from the top
@@ -582,6 +629,17 @@ mod imp {
         .unwrap_or(false)
     }
 
+    pub fn has_ae_layers() -> bool {
+        let both = |board: &mut Board, _| {
+            let items = board.items();
+            let kinds = items.into_iter().flat_map(|i| board.kinds(i));
+            let kinds: Vec<String> = kinds.map(|k| k.to_string()).collect();
+            let has = |wanted| kinds.iter().any(|k| super::is_type(k, wanted));
+            has(super::MADE_IN_AE) && has(super::AE_EXCHANGE)
+        };
+        watched(both).unwrap_or(false)
+    }
+
     pub fn read(kind: Kind) -> Option<Vec<u8>> {
         let wanted = |k: &str| match kind {
             Kind::Styles => k == super::STYLES,
@@ -589,6 +647,7 @@ mod imp {
             // (`….pgf.14.0`: the number is the format's, the same since Illustrator CS4.)
             Kind::Illustrator => k.starts_with("com.adobe.illustrator.pgf"),
             Kind::Text => k == "public.utf8-plain-text",
+            Kind::AeExchange => super::is_type(k, super::AE_EXCHANGE),
         };
         autoreleasepool(|_| {
             // One of its own: it may wait long for the program that copied.
@@ -759,6 +818,15 @@ mod imp {
     pub fn has_artwork() -> bool {
         // SAFETY: takes a format number only.
         unsafe { IsClipboardFormatAvailable(pdf()) != 0 }
+    }
+
+    pub fn has_ae_layers() -> bool {
+        let has = |[name, _]: [&str; 2]| {
+            let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            // SAFETY: `name` ends in a NUL and lives through the call; the other takes a number.
+            unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name.as_ptr())) != 0 }
+        };
+        has(super::MADE_IN_AE) && has(super::AE_EXCHANGE)
     }
 
     /// The clipboard while nobody else can change it: opened for a window. Windows lets two
@@ -935,6 +1003,7 @@ mod imp {
             Kind::Text => *format == 13,
             // (`Adobe Illustrator PGF 14.0`.)
             Kind::Illustrator => name.starts_with("Adobe Illustrator PGF"),
+            Kind::AeExchange => name == super::AE_EXCHANGE[0],
         };
         match there.iter().find(|k| is_it(k)) {
             Some((format, _)) => open.read(*format).map(Some),
@@ -1001,6 +1070,9 @@ mod imp {
         false
     }
     pub fn has_styles() -> bool {
+        false
+    }
+    pub fn has_ae_layers() -> bool {
         false
     }
     pub fn read(_: super::Kind) -> Option<Vec<u8>> {

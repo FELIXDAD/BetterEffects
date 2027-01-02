@@ -171,6 +171,7 @@ pub fn need(path: &[&str], item: &Item) -> Need {
         | "motion.layer.unlock_all_layers" => return Comp,
         "motion.edit.label" | "motion.edit.select_label_group" => return Layers,
         "motion.edit.copy_expression_only"
+        | "motion.edit.copy_to_after_effects"
         | "motion.edit.copy_with_property_links"
         | "motion.edit.copy_with_relative_property_links" => return Layers,
         "motion.file.reveal_in_explorer" if path[0] == "Layer" => return Layers,

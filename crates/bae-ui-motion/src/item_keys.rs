@@ -179,7 +179,7 @@ pub(crate) fn run(
                 }
             }
         }
-        // (What Illustrator copied goes into the open comp, whichever panel is in front.)
+        // (What other programs copied goes into the open comp, whichever panel is in front.)
         ids::PASTE if session.lock().artwork.external() => {
             return actions::handle(action, cx, session);
         }

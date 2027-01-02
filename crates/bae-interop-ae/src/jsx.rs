@@ -6,14 +6,15 @@
 
 use crate::format::Interchange;
 
-/// `bridges/ae/bae-export.jsx` and `bae-import.jsx`, kept deflated in the
+/// `bridges/ae/bae-export.jsx`, `bae-import.jsx` and `bae-layers.jsx`, kept deflated in the
 /// executable (`build.rs`) and inflated the first time a script is exported.
-fn bridges() -> &'static [String; 2] {
-    static TEXT: std::sync::OnceLock<[String; 2]> = std::sync::OnceLock::new();
+fn bridges() -> &'static [String; 3] {
+    static TEXT: std::sync::OnceLock<[String; 3]> = std::sync::OnceLock::new();
     TEXT.get_or_init(|| {
         [
             include_bytes!(concat!(env!("OUT_DIR"), "/bae-export.jsx.deflate")).as_slice(),
             include_bytes!(concat!(env!("OUT_DIR"), "/bae-import.jsx.deflate")).as_slice(),
+            include_bytes!(concat!(env!("OUT_DIR"), "/bae-layers.jsx.deflate")).as_slice(),
         ]
         .map(|deflated| {
             use std::io::Read as _;
@@ -65,10 +66,17 @@ pub fn left_out(doc: &Interchange) -> Vec<String> {
     out
 }
 
+/// The script After Effects runs to give BAE layers and to take some
+/// (`BAE_LAYERS.answer`).
+pub fn layers_script() -> String {
+    let [export_js, _, layers_js] = bridges();
+    ["var BAE_EXPORT_NO_AUTORUN = true;", export_js, layers_js].join("\n")
+}
+
 /// The .jsx text for `doc`.
 pub fn to_jsx(doc: &Interchange) -> String {
     let json = ascii(&doc.to_json(false));
-    let [export_js, import_js] = bridges();
+    let [export_js, import_js, _] = bridges();
     let mut out = String::with_capacity(export_js.len() + import_js.len() + json.len() + 512);
     out.push_str("#target aftereffects\n");
     out.push_str("// Exported by BAE: run in After Effects (File > Scripts > Run Script File).\n");
@@ -102,6 +110,13 @@ mod tests {
             js.is_ascii(),
             "AE reads a .jsx without a BOM in the system code page"
         );
+    }
+
+    #[test]
+    fn the_script_for_layers_is_whole() {
+        let js = layers_script();
+        assert!(js.contains("global.BAE_EXPORT = BAE") && js.contains("LAYERS.answer = "));
+        assert!(js.is_ascii());
     }
 
     #[test]

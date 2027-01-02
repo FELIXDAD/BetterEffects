@@ -26,6 +26,7 @@ pub(crate) use arguments::args;
 pub mod actions;
 pub mod ae_panels;
 mod ae_shells;
+pub mod after_effects;
 pub mod artwork;
 mod assist;
 mod attr_names;
@@ -269,6 +270,7 @@ impl AppModule for MotionUiModule {
         bae_ui::i18n::register(catalog::menu_zh());
         bae_ui::i18n::register_table!(ae_panels::ZH);
         bae_ui::i18n::register_table!(ae_shells::ZH);
+        bae_ui::i18n::register_table!(after_effects::ZH);
         // The Character panel's font list, scanned before it is first opened.
         ae_panels::character::prewarm();
         effects::register_i18n();

@@ -28,6 +28,7 @@ mod aep_text;
 mod command;
 mod disk;
 mod error;
+mod exchange;
 pub mod export;
 pub mod format;
 mod import;
@@ -43,11 +44,11 @@ pub mod time;
 pub use aep_text::{IllustratorText, TextOnPath, Unread, font_on_axes, illustrator_texts};
 pub use command::{Effects, ImportAe, ImportAeParams, PreparedImport, register_commands};
 pub use error::Error;
-pub use format::{AssetEntry, ExportReport, Interchange, ReportItem};
+pub use format::{AssetEntry, CopiedInAe, ExportReport, Interchange, ReportItem};
 pub use import::{
     COMPARED_SETTINGS, EffectLookup, ImportOptions, ImportPlan, carried_definition,
     is_empty_project, open_document_into, open_project_into, param_value, params_begun_with,
-    plan_import, preview_import,
+    plan_import, preview_import, take_definitions,
 };
 pub use report::{Counts, EntryKind, ImportReport, ReportEntry};
 

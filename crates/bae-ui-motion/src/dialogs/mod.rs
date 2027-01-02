@@ -223,6 +223,24 @@ pub struct Dialogs {
 }
 
 impl Dialogs {
+    pub(crate) fn enqueue_alert(&mut self, title: &str, message: String, diagnostics: bool) {
+        // (The same thing several times is said once.)
+        let said = |d: &Dialog| matches!(d, Dialog::Alert { title: t, message: m, .. } if t == title && *m == message);
+        if self.open.iter().chain(&self.waiting).any(said) {
+            return;
+        }
+        let alert = Dialog::Alert {
+            diagnostics,
+            title: title.to_owned(),
+            message,
+        };
+        if self.open.is_none() {
+            self.open = Some(alert);
+        } else {
+            self.waiting.push_back(alert);
+        }
+    }
+
     /// `dialog` was drawn and stays. Where it raised an alert, that is read first.
     fn goes_on(&mut self, dialog: Dialog) {
         match &self.open {
@@ -445,23 +463,9 @@ pub(crate) fn file_error(cx: &PanelContext<'_>, title: &str, message: String) {
 }
 
 fn enqueue_alert(cx: &PanelContext<'_>, title: &str, message: String, diagnostics: bool) {
-    let dialogs = shared(cx.resources);
-    let mut d = dialogs.lock();
-    // (The same thing several times is said once.)
-    let said = |d: &Dialog| matches!(d, Dialog::Alert { title: t, message: m, .. } if t == title && *m == message);
-    if d.open.iter().chain(&d.waiting).any(said) {
-        return;
-    }
-    let alert = Dialog::Alert {
-        diagnostics,
-        title: title.to_owned(),
-        message,
-    };
-    if d.open.is_none() {
-        d.open = Some(alert);
-    } else {
-        d.waiting.push_back(alert);
-    }
+    shared(cx.resources)
+        .lock()
+        .enqueue_alert(title, message, diagnostics);
 }
 
 /// ScriptUI tabs use the file stem, but their error titles keep the extension.

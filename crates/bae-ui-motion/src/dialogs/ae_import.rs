@@ -361,6 +361,14 @@ pub fn text(report: &ImportReport) -> String {
         out.push_str(tr("Everything in the After Effects project came over."));
         return out;
     }
+    out.push_str("\n\n");
+    out.push_str(&differences(report));
+    out
+}
+
+/// What is not here as it is in After Effects.
+pub(crate) fn differences(report: &ImportReport) -> String {
+    let mut out = String::new();
     for kind in [
         EntryKind::Footage,
         EntryKind::Effect,
@@ -372,7 +380,9 @@ pub fn text(report: &ImportReport) -> String {
         if entries.peek().is_none() {
             continue;
         }
-        out.push_str("\n\n");
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
         out.push_str(tr(section(kind)));
         for e in entries {
             out.push_str("\n• ");

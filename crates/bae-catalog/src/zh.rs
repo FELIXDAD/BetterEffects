@@ -104,6 +104,7 @@ pub(crate) const MENU_ZH: &[(&str, &str)] = &[
     ("Copy with Property Links", "带属性链接复制"),
     ("Copy with Relative Property Links", "带相对属性链接复制"),
     ("Copy Expression Only", "仅复制表达式"),
+    ("Copy to After Effects", "复制到 After Effects"),
     ("Paste Reversed Keyframes", "粘贴反向关键帧"),
     ("Paste Text and Match Formatting", "粘贴文本并匹配格式"),
     ("Paste Text Formatting Only", "仅粘贴文本格式"),

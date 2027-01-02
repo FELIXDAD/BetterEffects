@@ -15,8 +15,10 @@
 //! * [`background`] — whether work goes on that would be lost if the program ended now.
 //! * [`cli`] — the `bae` command line with an extensible subcommand registry.
 //! * [`clipboard`] — vector artwork other programs copied.
+//! * [`after_effects`] — the After Effects that is open, and scripts for it.
 //! * [`console`] — Windows console attachment for the GUI-subsystem binary.
 
+pub mod after_effects;
 pub mod alias;
 mod awake;
 pub mod background;

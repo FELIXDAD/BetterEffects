@@ -15,6 +15,10 @@ const SCRIPTS: &[(&str, &[&str])] = &[
         "bae-import.jsx.deflate",
         &["../../bridges/ae/bae-import.jsx"],
     ),
+    (
+        "bae-layers.jsx.deflate",
+        &["../../bridges/ae/bae-layers.jsx"],
+    ),
 ];
 
 fn main() {

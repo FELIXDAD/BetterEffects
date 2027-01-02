@@ -43,7 +43,8 @@ function lintJsx(file) {
             check(false, file + ": syntax error: " + e);
         }
     }
-    var lines = src.split("\n");
+    // Drop the carriage return too, so end-anchored comment matches work on Windows.
+    var lines = src.split(/\r\n?|\n/);
     var bad = [
         [/\b(let|const|class)\s/, "ES6 declaration"],
         [/=>/, "arrow function"],
@@ -64,7 +65,7 @@ function lintJsx(file) {
     }
 }
 
-var JSX_FILES = ["../bae-export.jsx", "../bae-import.jsx", "../bae-anim-samples.jsx", "ae/run-in-ae.jsx",
+var JSX_FILES = ["../bae-export.jsx", "../bae-import.jsx", "../bae-layers.jsx", "../bae-anim-samples.jsx", "ae/run-in-ae.jsx",
     "ae/roundtrip-import.jsx"];
 for (var jf = 0; jf < JSX_FILES.length; jf++) {
     lintJsx(JSX_FILES[jf]);
@@ -351,7 +352,7 @@ if (UPDATE) {
 } else {
     var golden = "";
     try {
-        golden = readFile(GOLDEN);
+        golden = readFile(GOLDEN).replace(/\r\n/g, "\n");
     } catch (e) {
         golden = "";
     }

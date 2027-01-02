@@ -441,6 +441,47 @@ pub fn save_older_ae(
     Ok(lacks)
 }
 
+/// What is not in an AE project as it is in BAE.
+#[derive(Debug, Default)]
+pub struct Unlike {
+    /// What it has no place for.
+    pub lacks: Vec<String>,
+    /// Fonts BAE does not find on this computer: After Effects may show others.
+    pub fonts: Vec<String>,
+}
+
+/// Writes `stage`, a project of its own, as the new AE project `path`, for After Effects
+/// `version`: 26.
+pub fn write_for(
+    stage: &Stage,
+    base_dir: Option<&Path>,
+    path: &Path,
+    version: u32,
+) -> anyhow::Result<Unlike> {
+    let older = aep::Older::named(&version.to_string());
+    let what = Saving {
+        stage,
+        base_dir,
+        view: None,
+    };
+    let write = |without| match older {
+        Some(to) => write_older_copy(what, None, without, path, to).map(drop),
+        None => write_aep(what, None, without, path).map(drop),
+    };
+    let mut lacks = Vec::new();
+    if let Err(refused) = write(false) {
+        let without = refused.downcast_ref::<AeRefused>();
+        let Some(without) = without.and_then(|r| r.without.clone()) else {
+            return Err(refused);
+        };
+        write(true)?;
+        lacks = grouped_lines(without, REFUSED_LINES, REFUSED_PLACES);
+    }
+    let mut model = export::export(stage, &Default::default());
+    let fonts = name_all_fonts(&mut model, None);
+    Ok(Unlike { lacks, fonts })
+}
+
 /// What came with a later After Effects than a copy is for, in the UI's language.
 fn newer_text(what: aep::Newer) -> String {
     use aep::Newer;
@@ -673,21 +714,7 @@ fn made(
             );
         }
     }
-    let name_fonts = |model: &mut Interchange| {
-        let fonts = bae_text::system_fonts();
-        let mut fonts = fonts.lock();
-        let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
-        name_effects_fonts(&mut model.prims, fonts);
-        name_font_axes(&mut model.prims);
-        name_fonts_for_ae(model, source, fonts)
-    };
-    let mut unknown_fonts = name_fonts(&mut model);
-    if !unknown_fonts.is_empty() && !bae_text::fonts_are_known() {
-        // BAE was opened just now. After Effects finds a font by its name in the file, so it
-        // has to be right: this one waits, in the window, too.
-        bae_text::read_font_names();
-        unknown_fonts = name_fonts(&mut model);
-    }
+    let unknown_fonts = name_all_fonts(&mut model, source);
     let luts = aep::place_luts(&mut model, path);
     let mut notes = Vec::new();
     if !unknown_fonts.is_empty() {
@@ -941,6 +968,26 @@ fn name_font_axes(trees: &mut [bae_model::PrimTree]) {
             }
         }
     }
+}
+
+/// [`name_fonts_for_ae`] of all of `model`; the fonts this computer does not have.
+fn name_all_fonts(model: &mut Interchange, source: Option<&AepSource>) -> Vec<String> {
+    let mut name = || {
+        let fonts = bae_text::system_fonts();
+        let mut fonts = fonts.lock();
+        let fonts = fonts.get_or_insert_with(bae_text::FontSystem::new);
+        name_effects_fonts(&mut model.prims, fonts);
+        name_font_axes(&mut model.prims);
+        name_fonts_for_ae(model, source, fonts)
+    };
+    let unknown = name();
+    if unknown.is_empty() || bae_text::fonts_are_known() {
+        return unknown;
+    }
+    // BAE was opened just now. After Effects finds a font by its name in the file, so it
+    // has to be right: this one waits, in the window, too.
+    bae_text::read_font_names();
+    name()
 }
 
 /// Every text of `model` as After Effects finds its fonts
