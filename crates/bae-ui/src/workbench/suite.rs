@@ -813,13 +813,17 @@ mod tests {
                 repeat: false,
                 modifiers: egui::Modifiers::COMMAND | egui::Modifiers::ALT,
             });
-            let _ = ctx.run_ui(input, |ui| wb.suite_keys(ui.ctx(), &stage));
+            ctx.run_ui(input, |ui| wb.suite_keys(ui.ctx(), &stage))
+                .textures_delta
+                .clear();
             assert_eq!(wb.active_workspace(), one);
             assert_eq!(editor.selection(), expected);
             let views = wb.face_views();
             editor.show(&stage, &editor.open()[1], None);
             wb.restore_face_views(views.as_ref());
-            let _ = ctx.run_ui(Default::default(), |ui| wb.suite_keys(ui.ctx(), &stage));
+            ctx.run_ui(Default::default(), |ui| wb.suite_keys(ui.ctx(), &stage))
+                .textures_delta
+                .clear();
             assert_eq!(editor.selection(), expected);
         }
     }
