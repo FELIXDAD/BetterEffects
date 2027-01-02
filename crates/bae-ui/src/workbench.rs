@@ -193,6 +193,7 @@ pub struct Workbench {
     shortcut_presets_dir: Option<std::path::PathBuf>,
     /// The panel that was opened to look for something, and what ([`Panel::search`]).
     search: Option<(PanelId, String)>,
+    show_composition: bool,
 }
 
 impl Workbench {
@@ -391,6 +392,7 @@ impl Workbench {
             save_requested: false,
             shortcut_presets_dir: None,
             search: None,
+            show_composition: false,
         };
         wb.refresh_registries();
         let active = wb
@@ -928,6 +930,10 @@ impl Workbench {
         if let Some((panel, text)) = self.search.take() {
             host.with_panel(&panel, |p, _| p.search(&text));
         }
+        if std::mem::take(&mut self.show_composition) {
+            self.dock.show_composition(&mut host);
+            host.focused = self.dock.focused_panel().cloned();
+        }
         self.dock.show(&mut child, &mut host);
         self.apply_panel_requests(cx);
         self.module_dialogs(ui.ctx(), cx);
@@ -1272,6 +1278,11 @@ impl Workbench {
         for (id, [dx, dy]) in std::mem::take(&mut self.requests.grow) {
             self.dock.grow_floating(&id, egui::vec2(dx, dy));
         }
+    }
+
+    /// Resolve the viewer's live lock state with the panel host before drawing.
+    pub fn show_composition(&mut self) {
+        self.show_composition = true;
     }
 
     /// Open (or bring to front) a panel: back where it was, else where the

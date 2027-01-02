@@ -2532,9 +2532,7 @@ impl Panel for ProjectPanel {
             cx.invoke_with(bae_ui::action::ids::OPEN_PANEL, args!({"id": "footage"}));
         }
         if let Some(c) = open_comp {
-            session.lock().open_comp(&c);
-            cx.open_panel("timeline");
-            cx.open_panel("composition");
+            session.lock().activate_comp(&c);
         }
         // Files and folders dragged from Finder / Explorer: the panel lights up
         // while they hover over it; a drop imports them into the folder under
@@ -2822,9 +2820,7 @@ impl Panel for ProjectPanel {
                     });
             match item {
                 Some((comp, ItemKind::Comp)) => {
-                    session.lock().open_comp(&comp);
-                    cx.open_panel("timeline");
-                    cx.open_panel("composition");
+                    session.lock().activate_comp(&comp);
                 }
                 Some((footage, _)) => {
                     session.lock().footage_view = Some(footage);

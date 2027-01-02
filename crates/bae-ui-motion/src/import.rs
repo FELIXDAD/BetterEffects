@@ -418,13 +418,11 @@ pub(crate) fn new_comp_from_footage(cx: &mut PanelContext<'_>, session: &SharedS
 }
 
 // The queued import has not run yet. Only open a comp created by that request.
-pub(crate) fn open_imported_comp(cx: &mut PanelContext<'_>, session: &SharedSession) {
+pub(crate) fn open_imported_comp(cx: &PanelContext<'_>, session: &SharedSession) {
     session.lock().expect(crate::session::Pending::NewComps {
         before: query::comps(cx.stage),
         queue: false,
     });
-    cx.open_panel("timeline");
-    cx.open_panel("composition");
 }
 
 /// The open panel, then the chosen files come in; `create_comp` makes a

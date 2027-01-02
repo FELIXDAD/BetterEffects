@@ -1889,7 +1889,7 @@ impl Panel for TimelinePanel {
             .cloned()
         {
             match action {
-                DocumentTabAction::Select => session.open_comp(&comp),
+                DocumentTabAction::Select => session.activate_comp(&comp),
                 DocumentTabAction::Close => session.close_comp(&comp),
                 DocumentTabAction::Move(to) => session.move_comp_tab(&comp, to),
             }
