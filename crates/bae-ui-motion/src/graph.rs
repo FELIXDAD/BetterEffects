@@ -6,7 +6,7 @@
 //! - **Graph type**: Auto-Select (speed graph for spatial properties and paths, value graph for
 //!   the others), Edit Value Graph, Edit Speed Graph; the other type can be drawn
 //!   behind as the reference graph.
-//! - **Editing**: click / Shift-click / marquee selection, Alt-click a segment selects
+//! - **Editing**: click / Shift-click / marquee selection, click a segment selects
 //!   the property's keys; dragging keys (value graph: time and value, speed graph:
 //!   time and speed), Bezier handles (speed and influence; Alt splits a continuous key), the
 //!   transform box around several keys (move, scale about the opposite edge or with
@@ -1913,10 +1913,7 @@ impl GraphEditor {
         if f.selection_box.is_some_and(|r| r.contains(pos)) {
             return Hit::InBox;
         }
-        if mods.alt {
-            return Self::segment(f, pos);
-        }
-        Hit::Nothing
+        Self::segment(f, pos)
     }
 
     fn segment(f: &Frame, pos: Pos2) -> Hit {
@@ -4025,6 +4022,40 @@ mod tests {
 
     /// #552: a linear segment's constant speed draws as a level line, not as its
     /// rounding noise fitted to the full height.
+    #[test]
+    fn click_on_curve_selects_the_property_keys_without_a_modifier() {
+        let p = prop(
+            "transform:rotation",
+            vec![(0.0, Keyframe::linear(0.0)), (1.0, Keyframe::linear(100.0))],
+            false,
+            false,
+        );
+        let va = VAxis::new(
+            (0.0, 100.0),
+            Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)),
+        );
+        let frame = Frame {
+            props: vec![p],
+            vaxes: vec![va],
+            pieces: vec![std::rc::Rc::new(Sampled::new(
+                vec![Piece {
+                    dim: 0,
+                    pts: vec![(0.0, 0.0), (100.0, 100.0)],
+                }],
+                vec![],
+            ))],
+            reference: vec![],
+            keys: vec![],
+            handles: vec![],
+            selection_box: None,
+            box_anchor: Pos2::ZERO,
+        };
+        assert!(matches!(
+            GraphEditor::default().hit(&frame, pos2(50.0, 50.0), egui::Modifiers::NONE),
+            Hit::Segment(0)
+        ));
+    }
+
     #[test]
     fn constant_speed_draws_level() {
         let lin = prop(
