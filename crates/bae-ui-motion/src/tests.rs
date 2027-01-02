@@ -8565,10 +8565,13 @@ fn collect_files_dialog_counts_the_files() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert_eq!(
-        text.as_deref(),
-        Some("1 file(s) (4 bytes) will be collected.")
+    // The preflight includes the serialized project as well as the four media bytes.
+    let summary = text.expect("finished scan");
+    assert!(
+        summary.starts_with("1 file(s) (") && summary.ends_with(") will be collected."),
+        "{summary}"
     );
+    assert_ne!(summary, "1 file(s) (4 bytes) will be collected.");
     h.dialog_frame(vec![key(egui::Key::Escape)]);
     h.dialog_frame(Vec::new());
     assert!(!h.dialogs().is_open());

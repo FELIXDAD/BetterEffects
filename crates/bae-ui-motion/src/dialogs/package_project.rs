@@ -324,6 +324,7 @@ impl PackageProjectDialog {
         }
         let ready = self.summary.as_ref().and_then(|s| s.as_ref().ok());
         let missing = ready.is_some_and(|s| s.missing > 0);
+        let ready = ready.is_some();
         let mut find = false;
         let id = Id::new("bae-ui-motion.package-project");
         let shown = dialog::window(ctx, id, tr(TITLE), |ui| {
@@ -439,7 +440,7 @@ impl PackageProjectDialog {
             } else {
                 dialog::buttons_labeled(
                     ui,
-                    ready.is_some() && self.options() == options,
+                    ready && self.options() == options,
                     tr("Package..."),
                     tr("Cancel"),
                 )
