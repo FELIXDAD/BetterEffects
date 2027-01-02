@@ -171,7 +171,7 @@ impl Mask {
 
     /// AE stores the outline in layer pixels. Rasterizing against the
     /// destination layer would clip a pasted shape or change its resolution.
-    fn from_outline(outline: &[DVec2]) -> Mask {
+    pub fn from_outline(outline: &[DVec2]) -> Mask {
         let (mut min, mut max) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
         for &p in outline {
             min = min.min(p);
