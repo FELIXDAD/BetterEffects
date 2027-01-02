@@ -2201,6 +2201,7 @@ impl Document {
     /// Save a Copy: write the project to `path` without changing its location
     /// or unsaved state. Files embedded in the project go with it.
     pub fn save_a_copy(&mut self, path: &Path) -> anyhow::Result<()> {
+        self.preview_destination(path, false)?;
         if crate::files::is_ae_project(path) {
             anyhow::ensure!(
                 !path.exists(),
@@ -2222,6 +2223,7 @@ impl Document {
     /// folder that is or was shared: its `updates/` holds the others' edits
     /// and versions since its last save (#737 D).
     pub fn save_as_replacing(&mut self, target: &Path) -> anyhow::Result<()> {
+        self.preview_destination(target, false)?;
         anyhow::ensure!(
             !crate::collab::was_shared(target),
             "{}",
@@ -2272,11 +2274,32 @@ impl Document {
         Ok(())
     }
 
+    // A native Save dialog may already have confirmed replacement. In the
+    // preview, only a new document saved by this session can be updated.
+    fn preview_destination(&self, target: &Path, update: bool) -> anyhow::Result<()> {
+        if !bae_platform::is_suite() {
+            return Ok(());
+        }
+        let current = update && self.location().is_some_and(|p| same_path(p, target));
+        let nested = target
+            .ancestors()
+            .skip(1)
+            .any(bae_host::files::is_bae_project_dir);
+        anyhow::ensure!(
+            current || (!target.try_exists()? && !target.is_symlink() && !nested),
+            "{}",
+            tr("“{file}” already exists. Choose another name.")
+                .replace("{file}", &target.display().to_string())
+        );
+        Ok(())
+    }
+
     /// Write the project to `target` and adopt its place. Files embedded in
     /// it stay reachable under the same `assets/…` names. A save that puts a
     /// project edited together somewhere else leaves the old place
     /// ([`Document::leave_if_moved`]).
     fn write(&mut self, target: &Path) -> anyhow::Result<()> {
+        self.preview_destination(target, true)?;
         if !crate::files::is_ae_project(target) {
             self.leave_ae()?;
             return self.begin_save(target, Kind::Project);
