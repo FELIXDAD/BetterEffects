@@ -61,6 +61,7 @@ pub unsafe extern "C" fn EffectMain(
             BASIC.store((*input).pica_basicP, Ordering::Relaxed);
             let util: &ae::AEGP_UtilitySuite6 = suite(c"AEGP Utility Suite", 13);
             let mut id = 0;
+            let mut data = std::ptr::null_mut();
             let err = util.AEGP_RegisterWithAEGP.unwrap()(
                 std::ptr::null_mut(),
                 c"Effect menu".as_ptr(),
@@ -70,10 +71,33 @@ pub unsafe extern "C" fn EffectMain(
                 return err;
             }
             (*out).my_version = 1 << 19;
-            return start((*input).pica_basicP, id, false);
+            return GeneralMain((*input).pica_basicP, 126, 2, id, &mut data);
         }
     }
     0
+}
+
+/// Registers a name without asking to stay in memory.
+///
+/// # Safety
+/// The host passes a live basic suite during general registration.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn PresetMain(
+    basic: *mut ae::SPBasicSuite,
+    _: ae::A_long,
+    _: ae::A_long,
+    _: ae::AEGP_PluginID,
+    _: *mut ae::AEGP_GlobalRefcon,
+) -> ae::A_Err {
+    BASIC.store(basic, Ordering::Relaxed);
+    // SAFETY: the two strings live through the call.
+    unsafe {
+        let reg: &ae::AEGP_RegisterSuite5 = suite(c"AEGP Register Suite", 6);
+        reg.AEGP_RegisterPresetLocalizationString.unwrap()(
+            c"BAE Fade".as_ptr(),
+            c"BAE Translated".as_ptr(),
+        )
+    }
 }
 
 /// # Safety
@@ -86,11 +110,6 @@ pub unsafe extern "C" fn GeneralMain(
     id: ae::AEGP_PluginID,
     _refcon: *mut ae::AEGP_GlobalRefcon,
 ) -> ae::A_Err {
-    // SAFETY: this is the general entry point for the test plug-in.
-    unsafe { start(basic, id, true) }
-}
-
-unsafe fn start(basic: *mut ae::SPBasicSuite, id: ae::AEGP_PluginID, general: bool) -> ae::A_Err {
     BASIC.store(basic, Ordering::Relaxed);
     let program = std::env::current_exe().expect("a file");
     say(&format!("program {}", program.display()));
@@ -106,12 +125,6 @@ unsafe fn start(basic: *mut ae::SPBasicSuite, id: ae::AEGP_PluginID, general: bo
         let commands: &ae::AEGP_CommandSuite1 = suite(c"AEGP Command Suite", 1);
         let mut command = 0;
         let mut e = commands.AEGP_GetUniqueCommand.expect("there")(&mut command);
-        if general {
-            e |= hooks.AEGP_RegisterPresetLocalizationString.expect("there")(
-                c"BAE Fade".as_ptr(),
-                c"BAE Translated".as_ptr(),
-            );
-        }
         COMMAND.store(command as i32, Ordering::Relaxed);
         let at = match only_a_command() {
             true => ae::AEGP_MENU_INSERT_AT_TOP as _,
