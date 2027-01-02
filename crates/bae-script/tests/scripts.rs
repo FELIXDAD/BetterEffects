@@ -6965,3 +6965,53 @@ fn scriptui_custom_controls_work() {
         ]))
     );
 }
+
+#[test]
+fn text_random_seeds_take_numeric_interpolation_and_keep_it_after_save() {
+    let mut fx = Fx::new();
+    fx.ok(r#"
+        var c = app.project.items.addComp("Seeds",640,360,1,2,25);
+        var t = c.layers.addText("Flicker");
+        var a = t.property("ADBE Text Properties").property("ADBE Text Animators")
+            .addProperty("ADBE Text Animator");
+        var selectors = a.property("ADBE Text Selectors");
+        var advance = selectors.addProperty("ADBE Text Selector").property("ADBE Text Range Advanced");
+        advance.property("ADBE Text Randomize Order").setValue(1);
+        var seeds = [advance.property("ADBE Text Random Seed"),
+            selectors.addProperty("ADBE Text Wiggly Selector").property("ADBE Text Wiggly Random Seed")];
+        for (var i = 0; i < seeds.length; ++i) {
+            var p = seeds[i], k = KeyframeInterpolationType;
+            p.setValueAtTime(0, 3);
+            p.setValueAtTime(1, 13);
+            p.setValueAtTime(1.5, 23);
+            p.setInterpolationTypeAtKey(1, k.LINEAR);
+            p.setInterpolationTypeAtKey(2, k.LINEAR, k.BEZIER);
+            p.setInterpolationTypeAtKey(3, k.BEZIER, k.HOLD);
+        }
+        true;
+    "#);
+    let read = r#"
+        var s = app.project.item(1).layer(1).property("ADBE Text Properties")
+            .property("ADBE Text Animators").property(1).property("ADBE Text Selectors");
+        var a = s.property(1).property("ADBE Text Range Advanced");
+        var k = KeyframeInterpolationType;
+        function check(p) {
+            return [p.propertyValueType === PropertyValueType.OneD, p.keyOutInterpolationType(1) === k.LINEAR,
+                p.keyInInterpolationType(2) === k.LINEAR, p.keyOutInterpolationType(2) === k.BEZIER,
+                p.keyOutInterpolationType(3) === k.HOLD, p.valueAtTime(0.5, true), p.valueAtTime(0.5, false)];
+        }
+        [check(a.property("ADBE Text Random Seed")), check(s.property(2).property("ADBE Text Wiggly Random Seed")),
+            a.property("ADBE Text Selector Mode").isInterpolationTypeValid(k.LINEAR),
+            s.property(2).property("ADBE Text Wiggly Lock Dim").isInterpolationTypeValid(k.BEZIER)];
+    "#;
+    let seed = json!([true, true, true, true, true, 8.0, 8.0]);
+    let expected = json!([seed, seed, false, false]);
+    assert_eq!(fx.ok(read), expected);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("seeds.bae");
+    bae_model::Project::from_stage(fx.stage)
+        .save_as(&file)
+        .unwrap();
+    fx.stage = bae_model::Project::open(&file).unwrap().stage;
+    assert_eq!(fx.ok(read), expected);
+}
