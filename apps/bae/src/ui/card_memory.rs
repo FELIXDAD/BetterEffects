@@ -86,10 +86,7 @@ fn plug_ins() -> Vec<u32> {
 }
 
 fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
-    let gb = |name: &str, bytes: u64| {
-        let gb = bytes as f64 / (1_u64 << 30) as f64;
-        format!("{name}: {gb:.1} GB")
-    };
+    let amount = |name: &str, bytes: u64| format!("{name}: {:.1} GB", MemoryBar::gib(0, bytes));
     let Usage {
         used,
         total,
@@ -98,13 +95,18 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
     } = own.unwrap_or_default();
     let mut of_bae = format!(
         "{}\n{}",
-        gb(tr("Drawn layers"), rendered),
-        gb(tr("Decoded footage"), footage)
+        amount(tr("Drawn layers"), rendered),
+        amount(tr("Decoded footage"), footage)
     );
     if total != 0 {
-        let label = tr("Current budget at {n}%").replace("{n}", &percent.to_string());
-        of_bae.push('\n');
-        of_bae.push_str(&gb(&label, limit));
+        let label = tr("BAE budget now ({n}% setting)").replace("{n}", &percent.to_string());
+        let left = MemoryBar::gib(limit, total.saturating_sub(limit));
+        of_bae.push_str(&format!(
+            "\n{}\n{}: {left:.1} GB\n{}",
+            amount(tr("Total reported by the system"), total),
+            tr("Left for the system and other uses"),
+            amount(&label, limit)
+        ));
     }
     let bae = |bytes| (bae_platform::APP_NAME.to_owned(), bytes, of_bae);
     let Some(shares) = shares else {
@@ -119,7 +121,7 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
     };
     let most = shares.most.as_ref();
     let most = most.map_or_else(String::new, |(name, bytes)| {
-        gb(&tr("Most: {program}").replace("{program}", name), *bytes)
+        amount(&tr("Most: {program}").replace("{program}", name), *bytes)
     });
     MemoryBar {
         total,
@@ -135,6 +137,22 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_budget_is_not_the_percentage_of_the_advertised_capacity() {
+        let mib = 1u64 << 20;
+        let usage = Usage {
+            used: 370 * mib,
+            total: 1960 * mib,
+            percent: 95,
+            limit: 1680 * mib / 100 * 92,
+        };
+        let details = bar((Some(usage), None), 0, 0);
+        let text = &details.parts[0].2;
+        for value in ["1.9 GB", "0.4 GB", "1.5 GB", "95%"] {
+            assert!(text.contains(value), "{text}");
+        }
+    }
 
     #[test]
     fn everybody_has_a_part_of_the_bar() {
