@@ -478,3 +478,144 @@ pub(super) fn rows(
     }
     rows
 }
+
+/// A local view is a viewport mask. The source, timeline, selection and
+/// project's undo history remain available when leaving local view.
+#[derive(Clone)]
+struct LocalView {
+    comp: PrimPath,
+    selection: Selection,
+}
+pub(super) fn toggle_local(ctx: &Context, comp: &PrimPath) {
+    let selection = Selection::get(ctx);
+    ctx.data_mut(|d| {
+        let id = Id::new("blend.local");
+        if d.get_temp::<LocalView>(id).is_some() {
+            d.remove::<LocalView>(id);
+        } else if !selection.keys.is_empty() {
+            d.insert_temp(
+                id,
+                LocalView {
+                    comp: comp.clone(),
+                    selection,
+                },
+            );
+        }
+    });
+    ctx.request_repaint();
+}
+
+pub(crate) fn isolate(
+    ctx: &Context,
+    cx: &PanelContext<'_>,
+    comp: &mut Arc<bae_anim::EvaluatedComp>,
+) -> bool {
+    let Some(local) = ctx.data(|d| d.get_temp::<LocalView>(Id::new("blend.local"))) else {
+        return false;
+    };
+    if local.comp != comp.path {
+        return false;
+    }
+    let Some(path) = &local.selection.layer else {
+        return false;
+    };
+    let Some(model) = model(cx, path) else {
+        return false;
+    };
+    let tree = &model.objects;
+    let mut selected = vec![false; tree.nodes.len()];
+    for key in &local.selection.keys {
+        if let Some(i) = tree.resolve(key) {
+            selected[i] = true
+        }
+    }
+    if !selected.contains(&true) {
+        return false;
+    }
+    let mut keep = selected.clone();
+    for (i, node) in tree.nodes.iter().enumerate() {
+        if let Some(p) = node.parent
+            && keep[p]
+        {
+            keep[i] = true;
+        }
+    }
+    for (i, node) in tree.nodes.iter().enumerate().rev() {
+        if let Some(p) = node.parent
+            && keep[i]
+        {
+            keep[p] = true;
+        }
+    }
+    for layer in &mut Arc::make_mut(comp).layers {
+        if &layer.path != path {
+            if layer.camera.is_none() && layer.light.is_none() {
+                layer.visible = false;
+                layer.switches.enabled = false;
+            }
+            continue;
+        }
+        let mut edits = layer.objects.to_vec();
+        let bindings = tree.bindings(&edits);
+        for (i, node) in tree.nodes.iter().enumerate() {
+            if keep[i] || node.parent.is_some_and(|p| !keep[p]) {
+                continue;
+            }
+            if let Some(n) = bindings[i] {
+                edits[n].hidden = true;
+            } else {
+                let mut edit = ObjectState::new(node.key.clone());
+                edit.hidden = true;
+                edits.push(edit);
+            }
+        }
+        layer.objects = edits.into();
+    }
+    true
+}
+
+pub(super) fn visibility(
+    ctx: &Context,
+    cx: &mut PanelContext<'_>,
+    comp: &PrimPath,
+    time: Time,
+    show: bool,
+) {
+    let parts = Selection::get(ctx);
+    let Ok(scene) = common::action_eval(cx.resources).evaluate_comp(cx.stage, comp, time) else {
+        return;
+    };
+    for layer in &scene.layers {
+        let keys = parts.for_layer(&layer.path);
+        if (!show && keys.is_empty()) || query::is_locked(cx.stage, &layer.path) {
+            continue;
+        }
+        let Some(model) = model(cx, &layer.path) else {
+            continue;
+        };
+        let bindings = model.objects.bindings(&layer.objects);
+        let mut edits = Vec::new();
+        for (i, node) in model.objects.nodes.iter().enumerate() {
+            let existing = bindings[i].map(|n| &layer.objects[n]);
+            if if show {
+                existing.is_some_and(|o| o.hidden)
+            } else {
+                keys.contains(&node.key)
+            } {
+                edits.push(Edit {
+                    source: node.key.clone(),
+                    node: existing.and_then(|o| o.node.clone()),
+                    values: vec![("object:hidden".into(), Value::Bool(!show))],
+                });
+            }
+        }
+        commit(cx, &layer.path, time, edits, false);
+    }
+    if !show && let Some(layer) = parts.layer {
+        common::session(cx.resources)
+            .lock()
+            .selected_layers
+            .retain(|p| *p != layer);
+        Selection::default().save(ctx);
+    }
+}

@@ -18,6 +18,7 @@ pub(crate) fn selects(ctx: &egui::Context) -> bool {
         })
 }
 mod objects;
+pub(crate) use objects::isolate;
 mod outliner;
 mod properties;
 mod scene;
@@ -421,6 +422,14 @@ fn shortcuts(
 ) {
     let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
     let shift = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, k));
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, Key::H)) {
+        objects::visibility(ctx, cx, comp, t, true);
+    } else if hit(Key::H) {
+        objects::visibility(ctx, cx, comp, t, false);
+    }
+    if hit(Key::Slash) || hit(Key::F22) {
+        objects::toggle_local(ctx, comp);
+    }
     if shift(Key::D) {
         if let Some(p) = layer {
             let before = query::comp_layers(cx.stage, comp);
@@ -438,6 +447,7 @@ fn shortcuts(
     }
     if hit(Key::X)
         && let Some(p) = layer
+        && objects::Selection::get(ctx).for_layer(p).is_empty()
     {
         cx.invoke_with("layer.delete", json!({"layers": [p], "time": t}));
         session.lock().selected_layers.clear();

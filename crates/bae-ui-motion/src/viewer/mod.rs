@@ -2051,6 +2051,7 @@ impl Panel for CompositionViewer {
         {
             self.last_comp = Some(comp.clone());
         }
+        let isolated = blend_controls && crate::blend::isolate(ui.ctx(), cx, &mut comp);
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
         if (!blend_controls && camera_tool.is_camera())
@@ -2154,6 +2155,7 @@ impl Panel for CompositionViewer {
         };
         let histogram_now = histogram_wanted.map(|effect| (effect, comp.time, cx.stage.revision()));
         let direct = editing
+            || isolated
             || view_camera.is_some()
             || measure
             || self.display.render() != bae_render::Display::default()
