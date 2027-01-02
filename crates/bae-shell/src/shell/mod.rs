@@ -5782,8 +5782,9 @@ impl Shell {
         if self.smoke.is_none()
             && let Some(craft) = self.workspace.craft()
         {
-            bae_ui::motion::preview(craft.playback().playing);
-            let refresh = if craft.playback().every_picture {
+            let playback = craft.playback();
+            bae_ui::motion::preview(playback.playing);
+            let refresh = if playback.every_picture {
                 view.surface
                     .set_present_mode(PresentModePreference::Ordered);
                 if editor_hidden {
@@ -7807,6 +7808,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             deadline = Some(deadline.map_or(at, |d| d.min(at)));
         }
         if let Some(at) = self.workspace.playback().next {
+            let at = self.next_hidden_pass().map_or(at, |next| at.max(next));
             if at <= now {
                 self.request_redraw();
             } else {
