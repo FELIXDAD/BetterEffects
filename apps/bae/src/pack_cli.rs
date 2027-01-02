@@ -220,6 +220,13 @@ impl AppModule for PackCliModule {
                         .help("With --trim: re-encode exactly the used frames instead of copying whole keyframe groups"),
                 )
                 .arg(
+                    Arg::new("record-fonts")
+                        .long("record-fonts")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("embed-fonts")
+                        .help("Record font names only"),
+                )
+                .arg(
                     Arg::new("embed-fonts")
                         .long("embed-fonts")
                         .action(ArgAction::SetTrue)
@@ -243,7 +250,7 @@ impl AppModule for PackCliModule {
                 let options = PackOptions {
                     include_unused: !m.get_flag("used-only"),
                     fail_on_missing: !m.get_flag("allow-missing"),
-                    fonts: if m.get_flag("embed-fonts") {
+                    fonts: if !m.get_flag("record-fonts") {
                         bae_package::FontPolicy::Embed
                     } else {
                         bae_package::FontPolicy::Record

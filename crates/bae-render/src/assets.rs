@@ -90,6 +90,9 @@ impl AssetFiles {
     /// A verification render must still work when the source volumes are offline.
     pub fn restrict_to_package(&mut self) {
         self.locator.restrict_to_package();
+        if let Some(dir) = self.location.as_deref().and_then(Path::parent) {
+            self.cache_dir = dir.join("verified");
+        }
     }
 
     /// The file of the project they are of, if it has one.

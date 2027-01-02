@@ -240,7 +240,14 @@ fn collected_folders_carry_their_fonts() {
 fn recording_fonts_packs_none_but_still_reports_missing_ones() {
     let fx = fixture();
     let source = PackSource::project(&fx.project).with_font_finder(&fx.finder);
-    let report = scan(&source, &PackOptions::default()).unwrap();
+    let report = scan(
+        &source,
+        &PackOptions {
+            fonts: FontPolicy::Record,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(status(&report, "Brand-Bold"), FontStatus::Recorded);
     assert_eq!(status(&report, "Gone-Regular"), FontStatus::Missing);
     assert!(report.fonts.iter().all(|f| f.packaged_as.is_none()));
