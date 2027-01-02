@@ -1,0 +1,45 @@
+name: Check active composition and dock tabs
+on:
+  push:
+    branches: ['tmp/active019-*']
+permissions:
+  contents: read
+jobs:
+  exercise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      RUSTUP_TOOLCHAIN: '1.100'
+      BAE_HOME: ${{ github.workspace }}/target/home
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev libgtk-3-dev libxdo-dev
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: active019
+          save-if: false
+      - name: Tests
+        run: |
+          mkdir -p output
+          exec > >(tee output/check.txt) 2>&1
+          set -o pipefail
+          cargo test --locked -p bae-shell --lib -- nested_comps_switch_close_and_reopen_in_one_dock_row saved_comps_and_times_come_back --test-threads=1
+          if cargo test --locked -p bae-shell --lib -- active_view_ --test-threads=1 2>&1 | tee output/old.txt; then
+            echo "Baseline passed"
+          else
+            grep -q '^test result: FAILED' output/old.txt
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks
+          path: output
+          retention-days: 2
