@@ -360,6 +360,7 @@ impl Command for Precompose {
                     preserve_frame_rate: None,
                     preserve_resolution: None,
                     renderer: None,
+                    renderer_options: None,
                     label: None,
                 },
             )?;
@@ -494,7 +495,17 @@ impl Command for Precompose {
         let solo = query::soloed_groups(tx.stage(), &comp).contains(&SoloGroup::Picture);
         let created = new_comp(tx, info.width, info.height, duration)?;
         keep_settings(tx, &comp, &created.path, KEPT)?;
-        keep_settings(tx, &comp, &created.path, &["renderer"])?;
+        keep_settings(
+            tx,
+            &comp,
+            &created.path,
+            &[
+                "renderer",
+                "renderer_match_name",
+                "renderer_options",
+                "ae:rendererRecord",
+            ],
+        )?;
         // The view 3D layers are seen in without a camera, which the user may have turned:
         // they look the same in there, whether a camera is on in this comp or not (AE 26.2.1).
         let view = tx.stage().prim(&comp);

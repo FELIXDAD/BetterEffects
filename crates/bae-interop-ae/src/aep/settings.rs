@@ -222,6 +222,14 @@ const PULLDOWNS: [&str; 10] = [
 /// Interpret Footage's fields and pulldown, of a footage record (`sspc`).
 pub(super) fn footage(sspc: &Fields<'_>) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
+    // The sample depth immediately after the native 16.16 rate. A
+    // negative value denotes 16-bit grayscale. Solids and audio have none.
+    if let Some(depth) = sspc.u16(62).map(|d| d as i16).filter(|d| *d != 0) {
+        out.push((
+            bae_model::asset::attrs::PIXEL_DEPTH,
+            Value::Int(i64::from(depth)),
+        ));
+    }
     let mut token = |attr, name: &str| out.push((attr, Enum(name.to_owned())));
     if sspc.u8(83) == Some(1) {
         let lower = sspc.u8(87) == Some(1);
@@ -271,6 +279,16 @@ pub(super) fn interpret(t: &PrimTree, movie: bool, sspc: &mut [u8]) {
         fields[1..5].copy_from_slice(&n.to_be_bytes());
         fields[5..].copy_from_slice(&(fps.as_f64().round().max(1.) as u32).to_be_bytes());
     }
+    if let Some(Value::Int(n)) = value(t, bae_model::asset::attrs::PIXEL_DEPTH)
+        && let Ok(depth) = i16::try_from(*n)
+        && depth != 0
+    {
+        sspc[62..64].copy_from_slice(&depth.to_be_bytes());
+    }
+    // Replacing an old record must clear a previous separation too.
+    sspc[83] = 0;
+    sspc[87] = 0;
+    sspc[159] &= !1;
     // (AE's scripts say "off" where an `.aep` says nothing.)
     if let Some(first) = string(t, FIELDS).filter(|first| *first != "off") {
         sspc[83] = 1;
