@@ -1,0 +1,265 @@
+name: Candidate 2 Windows scenes
+'on':
+  push:
+    branches: ['tmp/train-019-verified-scenes2']
+permissions: {contents: write}
+env:
+  PYTHONUTF8: '1'
+  SEAL_LANG: en
+  BAE_GPU_BACKEND: dx12
+  BAE_GPU_ADAPTER: software
+  BAE_GPU_VALIDATION: '0'
+jobs:
+
+  context:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Fetch and verify the frozen package
+      shell: bash
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json targetCommitish,isDraft,isPrerelease --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-x86_64-windows.zip' -D archive
+        printf '%s  %s\n' '950015314f8a36db71d2dc213e61746d6893849bd4263e085e894d36ee93ed3b' 'archive/BAE-0.2.19-x86_64-windows.zip' | sha256sum --check
+    - name: Test the actual program
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python -m pip install --quiet Pillow comtypes
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Expand-Archive -LiteralPath 'archive/BAE-0.2.19-x86_64-windows.zip' -DestinationPath program
+        $exe = (Resolve-Path program/bae.exe).Path
+        $env:BAE_PACKAGE = (Resolve-Path 'archive/BAE-0.2.19-x86_64-windows.zip').Path
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -X utf8 -u tools/windows/desktop4.py "$exe" context 2>&1 | Tee-Object -FilePath report.txt
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: context
+        path: |
+          report.txt
+          shots/*.png
+          settings-shots/*/*.png
+          shots/skin-switch.json
+          shots/Store.bae
+          results/review/*/*.png
+          results/review/*/OutputParent/Delivery/*.gif
+          projects/**/*.bae
+        retention-days: 7
+
+  guides:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Fetch and verify the frozen package
+      shell: bash
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json targetCommitish,isDraft,isPrerelease --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-x86_64-windows.zip' -D archive
+        printf '%s  %s\n' '950015314f8a36db71d2dc213e61746d6893849bd4263e085e894d36ee93ed3b' 'archive/BAE-0.2.19-x86_64-windows.zip' | sha256sum --check
+    - name: Test the actual program
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python -m pip install --quiet Pillow comtypes
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Expand-Archive -LiteralPath 'archive/BAE-0.2.19-x86_64-windows.zip' -DestinationPath program
+        $exe = (Resolve-Path program/bae.exe).Path
+        $env:BAE_PACKAGE = (Resolve-Path 'archive/BAE-0.2.19-x86_64-windows.zip').Path
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -c "import gzip,pathlib;pathlib.Path('eyes.aep').write_bytes(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+        python -X utf8 -u tools/windows/guide_probe.py "$exe" shots eyes.aep 2>&1 | Tee-Object -FilePath report.txt
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: guides
+        path: |
+          report.txt
+          shots/*.png
+          settings-shots/*/*.png
+          shots/skin-switch.json
+          shots/Store.bae
+          results/review/*/*.png
+          results/review/*/OutputParent/Delivery/*.gif
+          projects/**/*.bae
+        retention-days: 7
+
+  timeline:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Fetch and verify the frozen package
+      shell: bash
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json targetCommitish,isDraft,isPrerelease --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-x86_64-windows.zip' -D archive
+        printf '%s  %s\n' '950015314f8a36db71d2dc213e61746d6893849bd4263e085e894d36ee93ed3b' 'archive/BAE-0.2.19-x86_64-windows.zip' | sha256sum --check
+    - name: Test the actual program
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python -m pip install --quiet Pillow comtypes
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Expand-Archive -LiteralPath 'archive/BAE-0.2.19-x86_64-windows.zip' -DestinationPath program
+        $exe = (Resolve-Path program/bae.exe).Path
+        $env:BAE_PACKAGE = (Resolve-Path 'archive/BAE-0.2.19-x86_64-windows.zip').Path
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -X utf8 -u tools/windows/timeline_probe.py "$exe" 2>&1 | Tee-Object -FilePath report.txt
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: timeline
+        path: |
+          report.txt
+          shots/*.png
+          settings-shots/*/*.png
+          shots/skin-switch.json
+          shots/Store.bae
+          results/review/*/*.png
+          results/review/*/OutputParent/Delivery/*.gif
+          projects/**/*.bae
+        retention-days: 7
+
+  preferences-skin:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Fetch and verify the frozen package
+      shell: bash
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json targetCommitish,isDraft,isPrerelease --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-x86_64-windows.zip' -D archive
+        printf '%s  %s\n' '950015314f8a36db71d2dc213e61746d6893849bd4263e085e894d36ee93ed3b' 'archive/BAE-0.2.19-x86_64-windows.zip' | sha256sum --check
+    - name: Test the actual program
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python -m pip install --quiet Pillow comtypes
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Expand-Archive -LiteralPath 'archive/BAE-0.2.19-x86_64-windows.zip' -DestinationPath program
+        $exe = (Resolve-Path program/bae.exe).Path
+        $env:BAE_PACKAGE = (Resolve-Path 'archive/BAE-0.2.19-x86_64-windows.zip').Path
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -X utf8 -u win_skin_switch.py "$exe" shots 2>&1 | Tee-Object -FilePath report.txt
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: preferences-skin
+        path: |
+          report.txt
+          shots/*.png
+          settings-shots/*/*.png
+          shots/skin-switch.json
+          shots/Store.bae
+          results/review/*/*.png
+          results/review/*/OutputParent/Delivery/*.gif
+          projects/**/*.bae
+        retention-days: 7
+
+  queue:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Fetch and verify the frozen package
+      shell: bash
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json targetCommitish,isDraft,isPrerelease --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-x86_64-windows.zip' -D archive
+        printf '%s  %s\n' '950015314f8a36db71d2dc213e61746d6893849bd4263e085e894d36ee93ed3b' 'archive/BAE-0.2.19-x86_64-windows.zip' | sha256sum --check
+    - name: Test the actual program
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python -m pip install --quiet Pillow comtypes
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Expand-Archive -LiteralPath 'archive/BAE-0.2.19-x86_64-windows.zip' -DestinationPath program
+        $exe = (Resolve-Path program/bae.exe).Path
+        $env:BAE_PACKAGE = (Resolve-Path 'archive/BAE-0.2.19-x86_64-windows.zip').Path
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -X utf8 -u tools/ci/review_folder.py "$exe" results/review folder 2>&1 | Tee-Object -FilePath report.txt
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: queue
+        path: |
+          report.txt
+          shots/*.png
+          settings-shots/*/*.png
+          shots/skin-switch.json
+          shots/Store.bae
+          results/review/*/*.png
+          results/review/*/OutputParent/Delivery/*.gif
+          projects/**/*.bae
+        retention-days: 7
+
+  plugin-settings:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Fetch and verify the frozen package
+      shell: bash
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json targetCommitish,isDraft,isPrerelease --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-x86_64-windows.zip' -D archive
+        printf '%s  %s\n' '950015314f8a36db71d2dc213e61746d6893849bd4263e085e894d36ee93ed3b' 'archive/BAE-0.2.19-x86_64-windows.zip' | sha256sum --check
+    - name: Test the actual program
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        python -m pip install --quiet Pillow comtypes
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Expand-Archive -LiteralPath 'archive/BAE-0.2.19-x86_64-windows.zip' -DestinationPath program
+        $exe = (Resolve-Path program/bae.exe).Path
+        $env:BAE_PACKAGE = (Resolve-Path 'archive/BAE-0.2.19-x86_64-windows.zip').Path
+        Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        python -X utf8 -u tools/windows/plugin_settings.py "$exe" settings-shots 2>&1 | Tee-Object -FilePath report.txt
+        exit $LASTEXITCODE
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: plugin-settings
+        path: |
+          report.txt
+          shots/*.png
+          settings-shots/*/*.png
+          shots/skin-switch.json
+          shots/Store.bae
+          results/review/*/*.png
+          results/review/*/OutputParent/Delivery/*.gif
+          projects/**/*.bae
+        retention-days: 7
