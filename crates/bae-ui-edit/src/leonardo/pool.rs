@@ -121,7 +121,7 @@ impl Panel for Pool {
             });
         let mut grid = skin::child(ui, content.shrink(6.), "media.thumbnails");
         let active = s.active.clone();
-        let source = s.source.as_ref().and_then(|v| v.lock().active.clone());
+        let monitor_source = s.source.as_ref().and_then(|v| v.lock().active.clone());
         let shown = s.timeline().and_then(|t| {
             let mut here = t.clips().filter(|(track, c)| {
                 c.enabled
@@ -203,7 +203,7 @@ impl Panel for Pool {
                             .of(ui.ctx(), (stage, cx.resources), path, Time::ZERO)
                             .map(|p| p.id())
                             .or_else(|| {
-                                if active.as_ref() == Some(path) || source.as_ref() == Some(path) {
+                                if active.as_ref() == Some(path) || monitor_source.as_ref() == Some(path) {
                                     frame(ui, path, stage.revision())
                                 } else if shown.as_ref() == Some(path) {
                                     frame(ui, active.as_ref()?, stage.revision())

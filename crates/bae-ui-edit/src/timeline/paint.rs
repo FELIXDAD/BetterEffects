@@ -151,11 +151,12 @@ impl Look<'_> {
         let block = |(rect, on, clip): (Rect, bool, &Clip)| {
             p.rect_filled(rect, 0.0, self.color(clip, kind, on));
         };
+        let landing = bae_ui::suite::Source::Clip.wanted(p.ctx());
         for clip in shown.take_while(|c| c.place.start() < until) {
             let x = |t: Time| self.scale.x(t);
             let (a, b) = (x(clip.place.start()), x(clip.place.end()));
             let rect = Rect::from_x_y_ranges(a..=b.max(a + 1.0), row.y_range());
-            if self.selected.contains(&clip.path) {
+            if landing.as_ref() == Some(&clip.path) {
                 bae_ui::suite::Source::Clip.locate(
                     p.ctx(),
                     &clip.path,
