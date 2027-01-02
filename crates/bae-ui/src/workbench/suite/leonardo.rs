@@ -323,6 +323,14 @@ pub fn glyph(ui: &Ui, c: Pos2, key: &str, ink: C, k: f32) {
             ring(0., -4., 3.);
             path(&[(-7., 7.), (-5., 2.), (0., 0.), (5., 2.), (7., 7.)]);
         }
+        "fullscreen" => {
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    line(3. * x, 7. * y, 7. * x, 7. * y);
+                    line(7. * x, 7. * y, 7. * x, 3. * y);
+                }
+            }
+        }
         "window" => {
             ring(0., 0., 6.);
             for (x, y) in [(0., -6.), (0., 6.), (-6., 0.), (6., 0.)] {
@@ -623,6 +631,47 @@ impl Workbench {
             }
         }
     }
+}
+
+pub type Viewer = bae_actions::viewer::Viewer<egui::TextureId>;
+
+pub fn viewer(ctx: &egui::Context) -> Viewer {
+    ctx.data(|d| d.get_temp(egui::Id::new("program.viewer")))
+        .unwrap_or_default()
+}
+
+pub fn set_viewer(ctx: &egui::Context, state: Viewer) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("program.viewer"), state));
+    ctx.request_repaint();
+}
+
+/// The dock stays mounted. Leaving the presentation restores the previous window mode.
+pub fn present(ctx: &egui::Context) {
+    let mut state = viewer(ctx);
+    state.present(ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)));
+    set_viewer(ctx, state);
+    // An unattended tour must not switch the user's desktop or take focus.
+    if std::env::var_os("BETTER_TOUR").is_none() {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    }
+}
+
+pub(crate) fn presenting(ctx: &egui::Context, modal: bool) -> bool {
+    let mut state = viewer(ctx);
+    if !state.presenting() {
+        return false;
+    }
+    let leave = !active(ctx)
+        || (!modal
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)));
+    if leave && let Some(previous) = state.leave() {
+        set_viewer(ctx, state);
+        if std::env::var_os("BETTER_TOUR").is_none() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(previous));
+        }
+    }
+    state.presenting()
 }
 
 pub fn active(ctx: &egui::Context) -> bool {
