@@ -79,6 +79,7 @@ bae-i18n = { path = "crates/bae-i18n" }
 bae-platform = { path = "crates/bae-platform" }
 bae-prefs = { path = "crates/bae-prefs" }
 bae-gpu = { path = "crates/bae-gpu" }
+bae-ai-bridge = { path = "crates/bae-ai-bridge" }
 bae-interop-ai = { path = "crates/bae-interop-ai" }
 bae-model = { path = "crates/bae-model" }
 bae-anim = { path = "crates/bae-anim" }
@@ -434,6 +435,10 @@ opt-level = "s"
 # bound, never per frame. (bae-plugin stays at 3: it converts native effects'
 # pixels every frame.)
 [profile.release.package.bae-interop-ae]
+opt-level = "s"
+# Only the Illustrator bridge JSON reader. The PDF reader, import planner,
+# footage cache and per-frame drawing keep the normal optimization level.
+[profile.release.package.bae-ai-bridge]
 opt-level = "s"
 [profile.release.package.bae-package]
 opt-level = "z"
