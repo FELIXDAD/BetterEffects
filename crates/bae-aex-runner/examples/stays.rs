@@ -242,6 +242,19 @@ unsafe extern "C" fn idle(
     // As those do that show what is selected: it asks BAE all the time, with a window over
     // BAE's or without one.
     if let Some(asks) = std::env::var_os("BAE_TEST_STAYS_ASKS") {
+        if asks == "stall" {
+            static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            match CALLS.fetch_add(1, Ordering::Relaxed) {
+                0 => {
+                    say("stall begin");
+                    std::thread::sleep(std::time::Duration::from_secs(300));
+                    say("stall end");
+                }
+                1 => say("stall resumed"),
+                _ => {}
+            }
+            return 0;
+        }
         // (Once it is told to.)
         if !file().with_extension("go").exists() {
             return 0;

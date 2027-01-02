@@ -82,6 +82,12 @@ impl Shell {
         if !script_commands::runs_script(inv) {
             return self.run_watched(inv);
         }
+        let _panel = inv.params.get("panel").map(|_| {
+            super::MAIN_STEP.enter(
+                "ScriptUI panel",
+                inv.params["name"].as_str().unwrap_or_default(),
+            )
+        });
         let mut host = ForScript {
             shell: self,
             event_loop,
@@ -100,6 +106,7 @@ impl Shell {
         params: serde_json::Value,
         page: Option<(&bae_ui::PanelId, bool)>,
     ) -> (bool, Result<bae_script::ScriptReport, String>) {
+        let _page = page.map(|(panel, _)| super::MAIN_STEP.enter("CEP script", panel.kind()));
         let mut host = ForScript {
             shell: self,
             event_loop,

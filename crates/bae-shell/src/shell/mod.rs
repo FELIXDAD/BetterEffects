@@ -86,6 +86,27 @@ mod win_memory;
 mod win_stuck;
 mod window_state;
 
+static MAIN_STEP: bae_aex::stay::Activity = bae_aex::stay::Activity::idle();
+
+fn watch_main_thread() {
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| {
+        if let Err(error) = std::thread::Builder::new()
+            .name("bae-main-watch".into())
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    if let Some((phase, name)) = MAIN_STEP.overdue(std::time::Instant::now()) {
+                        tracing::warn!("main thread stalled for 3s in {phase} {name:?}");
+                    }
+                }
+            })
+        {
+            tracing::warn!("cannot watch the main thread: {error}");
+        }
+    });
+}
+
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) use dialogs::in_a_window;
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -4740,6 +4761,7 @@ impl Shell {
     /// moment. Its time limit begins anew after a script.
     #[cfg(any(target_os = "macos", windows))]
     fn run_aex_idle(&mut self, event_loop: &ActiveEventLoop) {
+        let _step = MAIN_STEP.enter("plug-in updates", "");
         // (Before [`Self::finish_for_plug_ins`] could see to it. Its event brings us back here.)
         if menu::on_the_way() {
             return;
@@ -4791,6 +4813,7 @@ impl Shell {
         bae_aex::effect::scripts::set_busy(drags || plays && front);
         let mut changed = false;
         bae_aex::effect::idle(facts.as_ref(), stamp, &mut |plugin, asked| {
+            let _script = MAIN_STEP.enter("plug-in script", plugin);
             if let Some(query) = asked.source.strip_prefix("/*BAE*//*column:") {
                 let mut fields = query.trim_end_matches("*/").split(',');
                 let id = fields.next().and_then(|s| s.parse::<u32>().ok());
@@ -5625,6 +5648,7 @@ impl Shell {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        let _step = MAIN_STEP.enter("redraw", "");
         // Floating windows on: every window asking draws one frame (it draws
         // them all).
         if self
@@ -7080,6 +7104,8 @@ fn with_exe_icon(attributes: winit::window::WindowAttributes) -> winit::window::
 
 impl ApplicationHandler<UserEvent> for Shell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        watch_main_thread();
+        let _step = MAIN_STEP.enter("opening window", "");
         if let Some(view) = &mut self.view {
             view.video.resumed();
             return;
@@ -7155,6 +7181,7 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let _step = MAIN_STEP.enter("window event", "");
         if self.video_event(event_loop, id, &event) {
             return;
         }
@@ -7325,6 +7352,7 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        let _step = MAIN_STEP.enter("user event", "");
         match event {
             UserEvent::Repaint { delay } => self.schedule_repaint(delay),
             #[cfg(any(windows, target_os = "macos"))]
@@ -7599,6 +7627,7 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let _step = MAIN_STEP.enter("before waiting", "");
         self.redrawn = false;
         // Playing counts as busy too (#1110).
         let playing = self.workspace.playback().playing;
