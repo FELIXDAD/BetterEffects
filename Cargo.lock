@@ -666,6 +666,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bae-ai-bridge"
+version = "0.2.19"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bae-anim"
 version = "0.2.19"
 dependencies = [
@@ -922,6 +930,7 @@ dependencies = [
 name = "bae-interop-ai"
 version = "0.2.19"
 dependencies = [
+ "bae-ai-bridge",
  "bae-anim",
  "bae-color",
  "bae-gpu",
