@@ -21,6 +21,7 @@ struct Popup {
     height: i32,
     light: bool,
     details: RefCell<Vec<Detail>>,
+    label: RefCell<Vec<u16>>,
 }
 
 enum Detail {
@@ -82,7 +83,7 @@ impl Drop for Popup {
 pub(super) fn open(
     hwnd: HWND,
     menu: HMENU,
-    kinds: &[MENU_ITEM_TYPE],
+    items: &[(MENU_ITEM_TYPE, u32, bool)],
     starts: &[usize],
     width: i32,
     height: i32,
@@ -115,28 +116,29 @@ pub(super) fn open(
         let mut popup = Popup {
             owner: hwnd,
             details: RefCell::default(),
+            label: RefCell::default(),
             menu,
             previous,
             light,
             height,
             font: CreateFontIndirectW(&metrics.lfMenuFont),
             brush: CreateSolidBrush(gray(if light { 0xf9 } else { 0x2b })),
-            rows: Vec::with_capacity(kinds.len()),
+            rows: Vec::with_capacity(items.len()),
         };
         if popup.font.is_invalid() || popup.brush.is_invalid() {
             return;
         }
-        let dc = GetDC(Some(hwnd));
+        // Measuring text needs the display font, not a DC from the GPU window.
+        let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
             return;
         }
         let old = SelectObject(dc, popup.font.into());
         let mut left = width;
         let mut from = 0;
-        for end in starts.iter().copied().chain([kinds.len()]) {
+        for end in starts.iter().copied().chain([items.len()]) {
             let mut widest = 0;
-            for (i, &kind) in kinds.iter().enumerate().take(end).skip(from) {
-                let n = GetMenuStringW(menu, i as u32, None, MF_BYPOSITION);
+            for (i, &(kind, n, submenu)) in items.iter().enumerate().take(end).skip(from) {
                 let mut text = vec![0; n as usize + 1];
                 let len = GetMenuStringW(menu, i as u32, Some(&mut text), MF_BYPOSITION) as usize;
                 // Measuring a missing CJK glyph makes GDI build its entire
@@ -173,7 +175,7 @@ pub(super) fn open(
                     text,
                     has_divider: from != 0,
                     starts_column: from != 0 && from == i,
-                    submenu: !GetSubMenu(menu, i as i32).is_invalid(),
+                    submenu,
                     kind,
                     width: w,
                     height: if kind.contains(MFT_SEPARATOR) {
@@ -188,7 +190,7 @@ pub(super) fn open(
             from = end;
         }
         SelectObject(dc, old);
-        ReleaseDC(Some(hwnd), dc);
+        let _ = DeleteDC(dc);
         if left < 0 {
             return;
         } // Windows scrolls the original single column.
@@ -379,8 +381,12 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                     }
                     r.left += h + h / 3;
                     r.right -= h / 2;
-                    let mut text = row.text.clone();
-                    let mut parts = text[..row.access.cchWText as usize].split_mut(|c| *c == 9);
+                    // DrawTextW takes a mutable buffer. Keep the published MSAA text
+                    // untouched and reuse a single scratch allocation for the popup.
+                    let mut text = p.label.borrow_mut();
+                    text.clear();
+                    text.extend_from_slice(&row.text[..row.access.cchWText as usize]);
+                    let mut parts = text.split_mut(|c| *c == 9);
                     if let Some(title) = parts.next() {
                         let prefix = if state.0 & ODS_NOACCEL.0 != 0 {
                             DT_HIDEPREFIX

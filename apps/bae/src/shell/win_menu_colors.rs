@@ -79,10 +79,12 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
         }
         let mut item = MENUITEMINFOW {
             cbSize: size_of::<MENUITEMINFOW>() as u32,
-            fMask: MIIM_FTYPE | MIIM_DATA,
+            fMask: MIIM_FTYPE | MIIM_DATA | MIIM_STRING | MIIM_SUBMENU,
             ..Default::default()
         };
-        let mut kinds = Vec::with_capacity(count as usize);
+        // A null text buffer asks Windows for the length. Collect the submenu flag
+        // in the same call so opening a column needs only one more read per label.
+        let mut items = Vec::with_capacity(count as usize);
         for i in 0..count {
             if GetMenuItemInfoW(menu, i as u32, true, &mut item).is_err() {
                 return;
@@ -90,10 +92,10 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
             if item.dwItemData != 0 || item.fType.contains(MFT_OWNERDRAW) {
                 return;
             }
-            kinds.push(item.fType);
+            items.push((item.fType, item.cch, !item.hSubMenu.is_invalid()));
         }
-        let separator = |i: usize| kinds[i].contains(MFT_SEPARATOR);
-        let heights = (0..kinds.len()).map(|i| {
+        let separator = |i: usize| items[i].0.contains(MFT_SEPARATOR);
+        let heights = (0..items.len()).map(|i| {
             let line = separator(i);
             ((if line { row / 3 } else { row }) as f32, line)
         });
@@ -109,8 +111,8 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
                 && info.dwMenuData == BLENDING
                 && let Some(i) = (1..=starts[0])
                     .filter(|i| separator(i - 1))
-                    .min_by_key(|i| i.abs_diff(kinds.len() / 2))
-                && (kinds.len() - i) as i32 * row <= room
+                    .min_by_key(|i| i.abs_diff(items.len() / 2))
+                && (items.len() - i) as i32 * row <= room
             {
                 starts[0] = i;
             }
@@ -119,7 +121,7 @@ fn fit_menu(hwnd: HWND, menu: HMENU) {
             columns::open(
                 hwnd,
                 menu,
-                &kinds,
+                &items,
                 &starts,
                 monitor.rcWork.right - monitor.rcWork.left,
                 row,
