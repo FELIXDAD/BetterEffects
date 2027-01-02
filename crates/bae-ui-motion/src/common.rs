@@ -493,6 +493,7 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "camera:highlight_threshold" => "Highlight Threshold",
         "camera:highlight_saturation" => "Highlight Saturation",
         // AE 26 parametric meshes' Mesh Options.
+        "object:hidden" => "Hidden",
         "mesh:width" => "Width",
         "mesh:height" => "Height",
         "mesh:depth" => "Depth",

@@ -218,7 +218,12 @@ pub struct PlacePoint;
 pub struct PlacePointParams {
     /// The moving mesh or model layer.
     pub parent: PrimPath,
-    /// Hit in layer coordinates, before its transform and its parents.
+    /// Optional source object. The position is then in object coordinates.
+    #[serde(default)]
+    pub object: Option<bae_model::asset::ObjectKey>,
+    #[serde(default)]
+    pub node: Option<PrimPath>,
+    /// Hit in layer coordinates for a plain layer, otherwise object space.
     pub position: [f64; 3],
     #[serde(default)]
     pub name: Option<String>,
@@ -245,6 +250,35 @@ impl Command for PlacePoint {
         });
         let path = create(tx, &comp, "null", &name)?;
         set(tx, &path, "three_d", Value::Bool(true))?;
+        if let Some(key) = p.object {
+            use crate::model_objects::{Edit, EditObjects, Params};
+            let source = key.path.clone();
+            EditObjects.run(
+                tx,
+                Params {
+                    layer: p.parent.clone(),
+                    edits: vec![Edit {
+                        source: key,
+                        node: p.node,
+                        values: Vec::new(),
+                    }],
+                    time: Time::ZERO,
+                    auto_key: false,
+                },
+            )?;
+            let node = tx
+                .stage()
+                .children(&p.parent)
+                .into_iter()
+                .find(|child| {
+                    tx.stage()
+                        .prim(child)
+                        .and_then(|v| bae_model::asset::ObjectKey::read(&v))
+                        .is_some_and(|k| k.path == source)
+                })
+                .ok_or_else(|| fail("Missing model object"))?;
+            set(tx, &path, "scene:object", Value::PrimRef(node))?;
+        }
         set(tx, &path, "parent", Value::PrimRef(p.parent))?;
         set(tx, &path, ANCHOR, Value::Vec3([0.; 3]))?;
         set(tx, &path, POSITION, Value::Vec3(p.position))?;

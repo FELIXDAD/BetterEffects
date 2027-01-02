@@ -72,7 +72,7 @@ pub(super) fn frame(
             if ui.button(tr("Place Tracking Point")).clicked() {
                 cx.invoke_with(
                     "scene.place_point",
-                    serde_json::json!({"parent":hit.layer,"position":hit.position}),
+                    serde_json::json!({"parent":hit.layer,"position":hit.object_position.unwrap_or(hit.position),"object":hit.object.filter(|_|hit.object_position.is_some()),"node":hit.object_node}),
                 );
                 ui.close();
                 return;

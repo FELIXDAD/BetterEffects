@@ -844,6 +844,7 @@ struct ObjectProps {
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledLayer {
     objects: Vec<ObjectProps>,
+    object_parent: Option<(PrimPath, Arc<dyn crate::model_objects::ObjectFrame>)>,
     pub(crate) path: PrimPath,
     /// It names a parent, light source or matte that is no other layer of the
     /// comp: one that comes may be it.
@@ -1856,6 +1857,13 @@ fn compile_layer(
         _ => Vec::new(),
     };
     CompiledLayer {
+        object_parent: setting_ref(v, "scene:object").and_then(|path| {
+            let parent = setting_ref(v, "parent")?;
+            if path.parent().as_ref() != Some(&parent) {
+                return None;
+            }
+            Some((path, crate::model_objects::FRAME.get()?(stage, &parent)?))
+        }),
         name: v
             .value(l::NAME)
             .and_then(|n| n.as_str())
@@ -2500,7 +2508,7 @@ impl CompiledComp {
                     material: None,
                     geometry: None,
                     mesh: None,
-                    objects: Default::default(),
+                    objects: sample_objects(layer, &cx),
                     depends_on: Vec::new(),
                     read_precomps: Vec::new(),
                 }
@@ -2563,36 +2571,6 @@ impl CompiledComp {
                         .find(|(n, _)| *n == attr)
                         .map(|(_, p)| p.sample(&cx))
                 };
-                if let Some(Value::String(live)) = opt("model:preview") {
-                    let mut objects = layer
-                        .objects
-                        .iter()
-                        .map(|o| crate::model_objects::ObjectState {
-                            source: o.key.clone(),
-                            node: Some(o.path.clone()),
-                            position: o.values[0].1.vec3(&cx).to_array(),
-                            orientation: o.values[1].1.vec3(&cx).to_array(),
-                            scale: o.values[2].1.vec3(&cx).to_array(),
-                            hidden: o.values[3].1.sample(&cx).as_bool().unwrap_or(false),
-                        })
-                        .collect::<Vec<_>>();
-                    if !live.is_empty()
-                        && let Ok(edits) =
-                            serde_json::from_str::<Vec<crate::model_objects::ObjectState>>(&live)
-                    {
-                        for edit in edits {
-                            if let Some(old) = objects.iter_mut().find(|old| {
-                                old.source.path == edit.source.path
-                                    || (edit.node.is_some() && edit.node == old.node)
-                            }) {
-                                *old = edit;
-                            } else {
-                                objects.push(edit);
-                            }
-                        }
-                    }
-                    out[i].objects = objects.into();
-                }
                 let percent = |attr: &str, default: f64| {
                     opt(attr).and_then(|v| v.as_f64()).unwrap_or(default)
                 };
@@ -2852,6 +2830,20 @@ impl CompiledComp {
         m.expect("the layer itself is in the chain")
     }
 
+    fn follow_object(
+        &self,
+        i: usize,
+        tf: &mut Transform,
+        edits: &[crate::model_objects::ObjectState],
+        time: Time,
+    ) {
+        if let Some((node, source)) = &self.layers[i].object_parent
+            && let Some(frame) = source.matrix(node, edits, time)
+        {
+            tf.position = frame.transform_point3(tf.position);
+        }
+    }
+
     /// World matrix of layer `i` in its parent, which is at `parent_world`.
     #[allow(clippy::too_many_arguments)]
     fn placed_in(
@@ -2874,6 +2866,12 @@ impl CompiledComp {
         };
         let three_d = out[i].switches.three_d;
         let mut tf = out[i].transform;
+        if let Some(parent) = layer.parent
+            && layer.object_parent.is_some()
+            && let LayerSource::Asset { time, .. } = &out[parent].source
+        {
+            self.follow_object(i, &mut tf, &out[parent].objects, *time);
+        }
         let square = self.square_pixels(i);
         tf.auto_orient = match (layer.auto_orient, layer.kind) {
             (AutoOrient::Off, _) => AutoOrientRotation::None,
@@ -2941,6 +2939,51 @@ fn unsheared(m: DMat4) -> DMat4 {
     let y = across(y, x);
     let z = across(across(z, x), y);
     DMat4::from_cols(m.x_axis, y.extend(0.0), z.extend(0.0), m.w_axis)
+}
+
+fn sample_objects(
+    layer: &CompiledLayer,
+    cx: &Cx<'_, '_>,
+) -> Arc<[crate::model_objects::ObjectState]> {
+    if !matches!(&layer.source,CompiledSource::Asset(_,info) if info.kind=="model") {
+        return Arc::default();
+    }
+    if let Some((_, preview)) = layer
+        .options
+        .iter()
+        .find(|(attr, _)| *attr == "model:preview")
+        && let Value::String(live) = preview.sample(cx)
+    {
+        let mut objects = layer
+            .objects
+            .iter()
+            .map(|o| crate::model_objects::ObjectState {
+                source: o.key.clone(),
+                node: Some(o.path.clone()),
+                position: o.values[0].1.vec3(cx).to_array(),
+                orientation: o.values[1].1.vec3(cx).to_array(),
+                scale: o.values[2].1.vec3(cx).to_array(),
+                hidden: o.values[3].1.sample(cx).as_bool().unwrap_or(false),
+            })
+            .collect::<Vec<_>>();
+        if !live.is_empty()
+            && let Ok(edits) = serde_json::from_str::<Vec<crate::model_objects::ObjectState>>(&live)
+        {
+            for edit in edits {
+                if let Some(old) = objects.iter_mut().find(|old| {
+                    old.source.path == edit.source.path
+                        || (edit.node.is_some() && edit.node == old.node)
+                }) {
+                    *old = edit;
+                } else {
+                    objects.push(edit);
+                }
+            }
+        }
+        return objects.into();
+    }
+
+    Arc::default()
 }
 
 fn sample_transform(layer: &CompiledLayer, cx: &Cx<'_, '_>) -> Transform {
@@ -4863,6 +4906,30 @@ impl CompiledComp {
                 _ => AutoOrientRotation::None,
             };
             let camera = !flat && matches!(layer.kind, LayerKind::Camera | LayerKind::Light);
+            if !flat
+                && let Some(parent) = layer.parent
+                && layer.object_parent.is_some()
+            {
+                let owner = &self.layers[parent];
+                let time = Cx {
+                    layer: parent,
+                    lt: owner.timing.layer_time(ct),
+                    ..cx
+                };
+                crate::expr::note_read(|| {
+                    crate::reads::ExprRead::prim(
+                        owner.path.clone(),
+                        crate::reads::ReadKind::Subtree,
+                        Some(ct),
+                    )
+                });
+                self.follow_object(
+                    i,
+                    &mut tf,
+                    &sample_objects(owner, &time),
+                    source_time(owner, &time),
+                );
+            }
             let local = match layer.kind {
                 _ if flat => tf.matrix(false),
                 _ if camera => tf.camera_matrix(),

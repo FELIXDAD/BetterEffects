@@ -59,3 +59,19 @@ impl Hash for ObjectState {
 pub(crate) fn empty(values: &[ObjectState]) -> bool {
     values.is_empty()
 }
+
+/// A model reader supplies object-space frames. The animation engine only
+/// passes evaluated attributes and source time across this boundary.
+pub trait ObjectFrame: Send + Sync + std::fmt::Debug {
+    fn matrix(
+        &self,
+        node: &PrimPath,
+        edits: &[ObjectState],
+        time: bae_model::Time,
+    ) -> Option<DMat4>;
+}
+type FrameFactory = fn(&bae_model::Stage, &PrimPath) -> Option<std::sync::Arc<dyn ObjectFrame>>;
+pub(crate) static FRAME: std::sync::OnceLock<FrameFactory> = std::sync::OnceLock::new();
+pub fn set_object_frame(factory: FrameFactory) {
+    let _ = FRAME.set(factory);
+}
