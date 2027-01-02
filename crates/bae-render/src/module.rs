@@ -1703,7 +1703,15 @@ mod tests {
             ];
             argv.extend_from_slice(extra);
             assert_eq!(render_cli(&argv).unwrap(), ExitCode::SUCCESS);
-            let expected = serial_frames(&project, 2..=13, *alpha);
+            // The media encoder always stores straight colour in a PNG,
+            // even when premultiplied working pixels were requested. The
+            // standalone PNG writer stores the requested readback directly.
+            let stored = if cfg!(feature = "media") && *alpha == ExportAlpha::Premultiplied {
+                ExportAlpha::Straight
+            } else {
+                *alpha
+            };
+            let expected = serial_frames(&project, 2..=13, stored);
             for (i, want) in expected.iter().enumerate() {
                 let file = frame_file(&out, 2 + i as i64);
                 let (w, h, got) = crate::png_out::read_rgba8(&file).unwrap();
@@ -1711,6 +1719,44 @@ mod tests {
                 assert!(
                     got == *want,
                     "case {case} ({alpha_arg} {extra:?}): {} differs from the serial render",
+                    file.display()
+                );
+            }
+        }
+        // TIFF can carry associated alpha. Check the actual premultiplied
+        // samples independently of the PNG expectation and encoder policy.
+        #[cfg(feature = "media")]
+        {
+            use bae_media::{AlphaMode, FrameRequest, MediaFormats, OpenOptions, PixelFormat};
+            let out = dir.path().join("associated/f_####.tif");
+            assert_eq!(
+                render_cli(&[
+                    project.to_str().unwrap(),
+                    "--comp",
+                    "main",
+                    "--frames",
+                    "2-13",
+                    "-o",
+                    out.to_str().unwrap(),
+                    "--alpha",
+                    "premultiplied",
+                    "--json",
+                ])
+                .unwrap(),
+                ExitCode::SUCCESS
+            );
+            let expected = serial_frames(&project, 2..=13, ExportAlpha::Premultiplied);
+            let formats = MediaFormats::builtin();
+            for (i, want) in expected.iter().enumerate() {
+                let file = frame_file(&out, 2 + i as i64);
+                let mut reader = formats.open(&file, &OpenOptions::default()).unwrap();
+                let got = reader.decode_cpu(&FrameRequest::new(0)).unwrap();
+                assert_eq!((got.width, got.height), (37, 23));
+                assert_eq!(got.format, PixelFormat::Rgba8);
+                assert_eq!(got.alpha, AlphaMode::Premultiplied);
+                assert!(
+                    got.data == *want,
+                    "{} differs from the serial render",
                     file.display()
                 );
             }
