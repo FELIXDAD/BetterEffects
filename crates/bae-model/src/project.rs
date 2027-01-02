@@ -318,16 +318,9 @@ impl Project {
     /// Reopen only the contents of a candidate handoff. No external
     /// reference can silently resolve against a neighbouring source file.
     pub fn open_isolated(package: &Path, key: Option<&str>) -> Result<Project, ProjectError> {
-        let mut project = match key {
-            Some(key) => Self::embedded(package, key)?,
-            None => Self::open_with(
-                package,
-                &OpenOptions {
-                    load_references: false,
-                },
-            )?,
-        };
-        let mut chain = key.into_iter().map(str::to_owned).collect();
+        let key = key.unwrap_or(".");
+        let mut project = local_in_package(package, key)?;
+        let mut chain = vec![key.to_owned()];
         attach_inside(package, &mut project.stage, &mut chain);
         Ok(project)
     }
@@ -912,7 +905,7 @@ fn open_inner(
                 && key.starts_with("assets/")
                 && let Ok(mut child) = Project::embedded(path, &key)
             {
-                attach_inside(path, &mut child.stage, &mut vec![key.clone()]);
+                attach_inside(path, &mut child.stage, &mut vec![".".into(), key.clone()]);
                 project.stage.attach_project(key, child.stage);
                 continue;
             }
@@ -949,16 +942,30 @@ pub fn recover_upgrade(path: &Path) -> bool {
     back
 }
 
+fn local_in_package(package: &Path, key: &str) -> Result<Project, ProjectError> {
+    if key == "." {
+        Project::open_with(
+            package,
+            &OpenOptions {
+                load_references: false,
+            },
+        )
+    } else {
+        Project::embedded(package, key)
+    }
+}
+
 /// Links inside a handoff never fall back to a directory on this machine.
-/// A back edge to the root (".") or another ancestor stays a reference.
+/// When a child is verified on its own, the root can be a dependency too.
+/// Only cut a back edge to a project already on this path.
 fn attach_inside(package: &Path, stage: &mut Stage, chain: &mut Vec<String>) {
     if chain.len() >= crate::compose::MAX_REFERENCE_DEPTH {
         return;
     }
     for key in referenced_projects(stage) {
-        if key.starts_with("assets/")
+        if (key == "." || key.starts_with("assets/"))
             && !chain.contains(&key)
-            && let Ok(mut child) = Project::embedded(package, &key)
+            && let Ok(mut child) = local_in_package(package, &key)
         {
             chain.push(key.clone());
             attach_inside(package, &mut child.stage, chain);
