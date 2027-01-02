@@ -1,0 +1,31 @@
+name: Check project handoff linux6
+on:
+  push:
+    branches: ['tmp/baez-no-loss-linux6']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 24
+      - run: rustup toolchain install || rustup show
+      - name: Handoff
+        run: |
+          set -eo pipefail
+          export BAE_HOME="$RUNNER_TEMP/bae-test"
+          git restore --source=HEAD~2 -- crates/bae-model/src/project.rs
+          if cargo test --locked -p bae-package --test pack verify_from_child_sees_the_root_once; then exit 1; fi
+          git restore --source=HEAD -- crates/bae-model/src/project.rs
+          cargo test --locked -p bae-package --test pack verify_from_child_sees_the_root_once
+          cargo clippy --locked -p bae-model -p bae-package --all-targets --message-format short -- -D warnings
