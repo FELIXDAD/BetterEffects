@@ -1,0 +1,51 @@
+name: Check keyframe maps and mask execution
+on:
+  push:
+    branches: [tmp/size-019-batch-t1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  BAE_GPU_VALIDATION: 0
+jobs:
+  checks:
+    timeout-minutes: 105
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 8 }
+      - run: |
+          rustup show
+          sudo apt-get update -qq
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers libvulkan1 xvfb xauth fonts-noto-cjk dbus-x11 > /dev/null
+          printf '[profile.dev.package."*"]\nopt-level=0\n[profile.dev.package.bae-track]\nopt-level=0\n' > "$RUNNER_TEMP/fast.toml"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+
+      - name: Keyframe and mask checks
+        env: { BAE_REQUIRE_GPU: '1' }
+        run: |
+          set -euxo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          mkdir -m700 -p "$XDG_RUNTIME_DIR"
+          cp tools/ci/{probe.py,keys-probe.rs,masks-probe.rs} "$RUNNER_TEMP/"
+          function targeted_test() { cargo --config "$RUNNER_TEMP/fast.toml" test --locked "$@" --test-threads=1; }
+          targeted_test -p bae-model -p bae-anim --lib -- attr::tests::building_a_track sublayer::stored::tests:: edit::tests::
+          targeted_test -p bae-motion --test commands -- one_keyframe_set_leaves a_keyframe_beside edit_keys_sets_spatial
+          targeted_test -p bae-ui-motion --lib -- path_clipboard_ rove_across_time
+          targeted_test -p bae-render --test masks -- encoding_masks_in_parts moving_masked_layers changed_mask_inputs mask_pages_are_kept exported_frames_with_kept many_masked_layers
+      - name: Validate inputs
+        if: '!cancelled()'
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg"
+          python3 "$RUNNER_TEMP/probe.py" keys check
+          python3 "$RUNNER_TEMP/probe.py" masks check
+      - name: Formatting and Clippy
+        if: '!cancelled()'
+        run: |
+          pkgs=(-p bae-model -p bae-anim -p bae-motion -p bae-ui-motion -p bae-render)
+          cargo fmt "${pkgs[@]}" --check
+          cargo --config "$RUNNER_TEMP/fast.toml" clippy --locked "${pkgs[@]}" --all-targets --no-deps -- -D warnings
