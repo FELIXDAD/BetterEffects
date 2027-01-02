@@ -1,0 +1,85 @@
+name: Windows commit recovery in release builds
+on:
+  push:
+    branches: ['tmp/sdk-019-commit-native*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 28
+          persist-credentials: false
+      - name: Pinned tools
+        run: |
+          rustup toolchain install || rustup show
+          python -m pip install -q pywin32 psutil pillow uiautomation
+          python -c "import uiautomation as a, inspect;print(inspect.signature(a.WalkControl))"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Identical release flags and target for both builds
+        run: |
+          set -euo pipefail
+          base=438b8795fc89c0370b7ed7e9485b4a56f28af887
+          git cat-file -e "$base^{commit}"
+          for kind in base trial; do
+            if [[ "$kind" == base ]]; then
+              git restore --source="$base" -- apps crates
+            else
+              git restore --source=HEAD -- apps crates
+              git diff --exit-code HEAD -- apps crates
+            fi
+            mkdir "$kind"
+            cargo xtask size --no-breakdown --json "$kind/size.json" >"$kind/build.log" 2>&1 || { tail -22 "$kind/build.log"; test -f "$kind/size.json"; }
+            cp target/release/{bae,bae-aex-runner}.exe "$kind/"
+            tail -8 "$kind/build.log"
+            wc -c "$kind"/*.exe
+          done
+          python -c "from pathlib import Path;print('Release delta bytes',[(p.name,p.stat().st_size-(Path('base')/p.name).stat().st_size) for p in Path('trial').glob('*.exe')])"
+      - name: Build only the synthetic effect
+        run: |
+          set -eu
+          mkdir fx
+          cd fx
+          printf '[workspace]\n[package]\nname="commit_case"\nversion="0.0.0"\nedition="2024"\n[lib]\npath="effect.rs"\ncrate-type=["cdylib"]\n[dependencies]\nafter-effects-sys="=0.4.0"\nwindows-sys={version="0.61.2",features=["Win32_System_Memory"]}\n' >Cargo.toml
+          cp ../.github/effect.rs .
+          cargo build --quiet
+          mkdir plugins
+          cp target/debug/commit_case.dll plugins/Commit.aex
+      - name: Same pressure before the fix
+        run: python -u .github/green.py control
+      - name: Constrain only the GUI and two synthetic effect processes and restart after the dialog
+        if: ${{ !cancelled() && hashFiles('trial/bae.exe') != '' }}
+        run: python -u .github/green.py stress
+      - name: One minute of idle footage
+        if: ${{ !cancelled() && hashFiles('trial/bae.exe') != '' }}
+        run: python -u .github/green.py idle
+      - name: Time the steady UI loop in alternating order
+        if: ${{ !cancelled() && hashFiles('trial/bae.exe') != '' }}
+        run: python -u .github/green.py bench
+      - name: Lint the final Windows changes and verify helper lifetime
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          git restore --source=HEAD -- apps crates
+          cargo fmt -p bae-shell -p bae-aex-runner -p bae-aex -p bae-media -p bae-ui-motion -p bae-platform -- --check
+          cargo clippy --locked -p bae-platform -p bae-aex -p bae-aex-runner -p bae-media -p bae-ui-motion -p bae-shell --all-targets -- -D warnings
+          cargo build --locked -p bae-aex-runner --example opens_windows
+          cargo test --locked -p bae-aex-runner --test unseen -- ends_with_bae --test-threads=1
+          cargo test --locked -p bae-platform -p bae-aex -p bae-media -p bae-ui-motion -p bae-shell --lib -- \
+            unseen::tests::a_program_starts_with_its_pipes_and_variables commit_recovers_with_room new_runner_leaves_commit \
+            no_runner_starts_on_a_full_card idle_runners_are_stopped there_is_room_for_as_many_runners \
+            the_ram_budget_shrinks_under_pressure a_missed_scan_does_not_spin crash_repair_options_open_the_recovery_copy \
+            the_recovery_copy_holds_the_project the_recovery_copy_is_on_this_computer --test-threads=1
