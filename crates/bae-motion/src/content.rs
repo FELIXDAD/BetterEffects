@@ -32,6 +32,192 @@ pub fn copy_content(stage: &Stage, prims: &[PrimPath]) -> Vec<CopiedContent> {
         .collect()
 }
 
+/// A whole Timeline heading carries only the properties it owns. The
+/// source layer path is kept for references, never as a layer to insert.
+pub fn copy_group(stage: &Stage, layer: &PrimPath, group: &str) -> Option<CopiedContent> {
+    if !matches!(
+        group,
+        "transform" | "text" | "masks" | "contents" | "effects"
+    ) {
+        return None;
+    }
+    let mut tree = PrimTree {
+        name: group.to_owned(),
+        spec: bae_model::PrimSpec::def(PrimType::LAYER),
+        children: Vec::new(),
+    };
+    if matches!(group, "transform" | "text") {
+        let source = stage.prim(layer)?;
+        for name in source.attr_names() {
+            if in_group(group, name)
+                && let Some(attr) = source.attr(name)
+            {
+                tree.spec.attrs.insert(name.into(), attr.clone());
+            }
+        }
+    }
+    if let Some(folder) = group_folder(group) {
+        for p in stage.children(&layer.child(folder).ok()?) {
+            tree.children.push(composed_tree(stage, &p));
+        }
+    }
+    if tree.spec.attrs.is_empty() && tree.children.is_empty() {
+        return None;
+    }
+    comp_keys(stage, layer, &mut tree);
+    Some(CopiedContent {
+        path: layer.clone(),
+        tree,
+    })
+}
+
+fn comp_keys(stage: &Stage, layer: &PrimPath, tree: &mut PrimTree) {
+    let timing = query::key_timing(stage, layer);
+    crate::preset::retime(tree, &|t| timing.comp_time(t));
+}
+
+/// A single mask, as opposed to the layer's whole Masks heading.
+pub fn is_mask(item: &CopiedContent) -> bool {
+    item.tree.spec.prim_type.as_ref() == Some(&PrimType::MASK)
+}
+
+/// Store mask keys in comp time while the source layer still exists.
+pub fn copy_items(stage: &Stage, paths: &[PrimPath]) -> Vec<CopiedContent> {
+    let mut items = copy_content(stage, paths);
+    for item in &mut items {
+        if is_mask(item) {
+            comp_keys(stage, &item.path, &mut item.tree);
+        }
+    }
+    items
+}
+
+fn in_group(group: &str, name: &str) -> bool {
+    match group {
+        "text" => name.starts_with("text:"),
+        "transform" => name.starts_with("transform:"),
+        _ => false,
+    }
+}
+
+fn group_folder(group: &str) -> Option<&str> {
+    match group {
+        "text" => Some(crate::text_animators::ANIMATORS),
+        "effects" | "masks" | "contents" => Some(group),
+        _ => None,
+    }
+}
+
+/// Whether the clipboard entry represents a heading rather than a child.
+pub fn is_group(item: &CopiedContent) -> bool {
+    item.tree.spec.prim_type.as_ref() == Some(&PrimType::LAYER)
+}
+
+/// A whole group replaces the matching group. The first copied key lands
+/// at the playhead, preserving offsets between groups and layer stretches.
+pub fn groups_at(
+    stage: &Stage,
+    layer: &PrimPath,
+    items: &[CopiedContent],
+    time: Time,
+) -> Vec<CopiedContent> {
+    let timing = query::key_timing(stage, layer);
+    let kind = query::layer_kind(stage, layer).unwrap_or_default();
+    let mut groups = Vec::new();
+    let mut first: Option<Time> = None;
+    for item in items {
+        if (is_group(item) && takes_group(&kind, &item.tree.name))
+            || (is_mask(item) && crate::shape::takes_masks(&kind))
+        {
+            first = first
+                .into_iter()
+                .chain(crate::preset::first_key(&item.tree))
+                .min();
+            groups.push(item.clone());
+        }
+    }
+    if let Some(start) = first {
+        for item in &mut groups {
+            crate::preset::retime(&mut item.tree, &|t| timing.layer_time(time + (t - start)));
+        }
+    }
+    groups
+}
+
+fn takes_group(kind: &str, group: &str) -> bool {
+    match group {
+        "text" => kind == "text",
+        "transform" => kind != "audio",
+        "effects" => !matches!(kind, "camera" | "light"),
+        "masks" => crate::shape::takes_masks(kind),
+        "contents" => kind == "shape",
+        _ => false,
+    }
+}
+
+/// Replace only the selected namespace. Empty specs restore defaults,
+/// including attributes authored solely on the destination. A mask owns
+/// its entire set of attributes and retains its prim and stack position.
+#[inline(never)]
+fn replace_attrs(
+    tx: &mut Transaction<'_>,
+    path: &PrimPath,
+    mut attrs: bae_model::AttrMap,
+    group: Option<&str>,
+) -> Result<(), CommandError> {
+    let owned = |name: &str| group.is_none_or(|g| in_group(g, name));
+    for name in tx.stage().require_prim(path)?.attr_names() {
+        if owned(name) {
+            attrs.entry(name.into()).or_default();
+        }
+    }
+    for (attr, spec) in attrs {
+        if !owned(&attr) {
+            return Err(fail("attribute outside the copied property group"));
+        }
+        crate::util::write_attr(tx, path, &attr, spec)?;
+    }
+    Ok(())
+}
+
+fn paste_groups(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    items: Vec<CopiedContent>,
+) -> Result<ContentOutput, CommandError> {
+    let kind = query::layer_kind(tx.stage(), layer).unwrap_or_default();
+    let mut prims = Vec::new();
+    for CopiedContent { path, mut tree } in items {
+        let group = tree.name.as_str();
+        if tree.spec.prim_type.as_ref() != Some(&PrimType::LAYER) || !takes_group(&kind, group) {
+            return Err(fail("expected a compatible layer property group"));
+        }
+        crate::util::retarget_refs(&mut tree, &path, layer);
+        let group = tree.name.as_str();
+        replace_attrs(tx, layer, tree.spec.attrs, Some(group))?;
+        let Some(folder) = group_folder(group) else {
+            continue;
+        };
+        let parent = child(layer, folder)?;
+        let old = tx.stage().children(&parent);
+        if folder == "masks" && old.iter().any(|m| query::is_locked(tx.stage(), m)) {
+            return Err(fail("cannot replace a locked mask"));
+        }
+        if !old.is_empty() {
+            DeleteContent.run(tx, DeleteContentParams { prims: old })?;
+        }
+        if !tree.children.is_empty() && !tx.stage().has_prim(&parent) {
+            create(tx, &parent, PrimType::FOLDER, None)?;
+        }
+        for item in tree.children {
+            let at = child(&parent, &item.name)?;
+            crate::util::insert(tx, &at, item, None, Place::Last)?;
+            prims.push(at);
+        }
+    }
+    Ok(ContentOutput { prims })
+}
+
 /// "Rectangle 2" → "Rectangle" (AE numbers copies from the base name).
 pub(crate) fn base_name(name: &str) -> &str {
     match name.rsplit_once(' ') {
@@ -43,14 +229,32 @@ pub(crate) fn base_name(name: &str) -> &str {
 /// AE's name for a copy among `parent`'s children: the same name when it is
 /// free, else the next number of its base ("Rectangle 1" → "Rectangle 2";
 /// an unnumbered "Gaussian Blur" counts as 1 → "Gaussian Blur 2").
-fn copy_name(stage: &Stage, parent: &PrimPath, display: &str) -> String {
+fn copy_name(
+    stage: &Stage,
+    parent: &PrimPath,
+    display: &str,
+    replacing: Option<&PrimPath>,
+) -> String {
     let taken: Vec<String> = stage
         .children(parent)
         .iter()
+        .filter(|p| Some(*p) != replacing)
         .map(|c| query::display_name_of(stage, c))
         .collect();
     if !taken.iter().any(|n| n == display) {
         return display.to_owned();
+    }
+    if parent.name() == "masks" {
+        let base = display.trim_end_matches(|c: char| c.is_ascii_digit());
+        if let Ok(mut n) = display[base.len()..].parse::<u32>() {
+            while let Some(next) = n.checked_add(1) {
+                let name = format!("{base}{next}");
+                if !taken.contains(&name) {
+                    return name;
+                }
+                n = next;
+            }
+        }
     }
     let base = base_name(display);
     let max = taken
@@ -87,7 +291,7 @@ fn insert(
     display: &str,
     index: Option<usize>,
 ) -> Result<PrimPath, CommandError> {
-    let name = copy_name(tx.stage(), parent, display);
+    let name = copy_name(tx.stage(), parent, display, None);
     let path = child(
         parent,
         &query::unique_child_name(tx.stage(), parent, &query::sanitize_name(&name)),
@@ -242,6 +446,43 @@ impl Command for PasteContent {
         p: Self::Params,
     ) -> Result<ContentOutput, CommandError> {
         ensure_unlocked(tx.stage(), [&p.parent])?;
+        // Preserve the mask path and its references in effects and text.
+        if tx
+            .stage()
+            .prim(&p.parent)
+            .is_some_and(|v| v.is_a(&PrimType::MASK))
+        {
+            let mut items = p.items;
+            let [item] = items.as_mut_slice() else {
+                return Err(fail("expected one mask"));
+            };
+            let at = &p.parent;
+            if !is_mask(item) || query::is_locked(tx.stage(), at) {
+                return Err(fail("expected an unlocked mask"));
+            }
+            let parent = at.parent().ok_or_else(|| fail("missing mask folder"))?;
+            keep_from_the_middle(tx.stage(), item, &parent);
+            let mut attrs = std::mem::take(&mut item.tree.spec.attrs);
+            let name = attrs
+                .get("name")
+                .and_then(|a| a.value.as_ref()?.as_str())
+                .unwrap_or_else(|| item.path.name());
+            let name = copy_name(tx.stage(), &parent, name, Some(at));
+            attrs.insert(
+                "name".into(),
+                bae_model::AttrSpec::with_value(Value::String(name)),
+            );
+            replace_attrs(tx, at, attrs, None)?;
+            return Ok(ContentOutput {
+                prims: vec![p.parent],
+            });
+        }
+        if p.items.iter().any(is_group) {
+            if !query::is_layer(tx.stage(), &p.parent) {
+                return Err(fail("a property group needs a target layer"));
+            }
+            return paste_groups(tx, &p.parent, p.items);
+        }
         if !tx.stage().has_prim(&p.parent) {
             // A layer's first mask, effect, text animator or shape.
             let folder = p.parent.name();

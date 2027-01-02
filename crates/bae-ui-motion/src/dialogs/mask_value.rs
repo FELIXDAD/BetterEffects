@@ -4,12 +4,12 @@
 //! (Mask Shape: the first) in one undo step, a keyframe where the property is
 //! animated.
 
+use crate::args;
 use bae_model::{BezierPath, PrimPath, Stage, Time, Value};
 use bae_motion::query;
 use bae_ui::dialog::{self, Outcome};
 use bae_ui::{PanelContext, tr};
 use egui::{Id, Ui};
-use serde_json::json;
 
 use super::fields;
 use bae_ui::widgets::menu_dropdown;
@@ -170,7 +170,7 @@ impl MaskValue {
         if edits.is_empty() {
             Vec::new()
         } else {
-            vec![("attr.set_many", json!({ "edits": edits }))]
+            vec![("attr.set_many", args!({ "edits": edits }))]
         }
     }
 
@@ -370,7 +370,7 @@ impl MaskValue {
         };
         self.masks
             .iter()
-            .map(|(m, time)| json!({"path": m, "attr": attr, "time": time, "value": value}))
+            .map(|(m, time)| crate::common::attr_edit(m, attr, *time, &value))
             .collect()
     }
 }

@@ -1334,6 +1334,17 @@ pub(crate) fn apply_edit_beside(
     edit_all(cx, session, path, attr, t, edit, &[], Some(beside));
 }
 
+/// Shared payload for a property edit, including linked mask controls.
+#[inline(never)]
+pub(crate) fn attr_edit(
+    path: &PrimPath,
+    attr: &str,
+    time: Time,
+    value: &Value,
+) -> serde_json::Value {
+    args!({"path": path, "attr": attr, "time": time, "value": value})
+}
+
 #[allow(clippy::too_many_arguments)]
 fn edit_all(
     cx: &mut PanelContext<'_>,
@@ -1345,15 +1356,15 @@ fn edit_all(
     also: &[PrimPath],
     beside: Option<(&str, Value)>,
 ) {
-    let peers_of = |stage: &Stage| {
-        let mut peers = edit_peers(stage, session, path, attr);
-        for p in also {
-            if p != path && !peers.contains(p) {
-                peers.push(p.clone());
-            }
+    if matches!(edit, Edit::None) {
+        return;
+    }
+    let mut peers = edit_peers(cx.stage, session, path, attr);
+    for p in also {
+        if p != path && !peers.contains(p) {
+            peers.push(p.clone());
         }
-        peers
-    };
+    }
     // What is dragged is the number that is shown.
     let live = matches!(edit, Edit::Live(_));
     let dragged = live || {
@@ -1373,14 +1384,12 @@ fn edit_all(
         edit => edit,
     };
     // What others on a shared project see this user editing.
-    if edit != Edit::None {
-        let mut props: Vec<(PrimPath, String)> = peers_of(cx.stage)
-            .into_iter()
-            .map(|p| (p, attr.to_owned()))
-            .collect();
-        props.insert(0, (path.clone(), attr.to_owned()));
-        session.lock().note_editing(props);
+    let mut props = Vec::with_capacity(peers.len() + 1);
+    props.push((path.clone(), attr.to_owned()));
+    for p in &peers {
+        props.push((p.clone(), attr.to_owned()));
     }
+    session.lock().note_editing(props);
     match edit {
         Edit::None | Edit::Typing => {}
         Edit::Cancel => {
@@ -1393,7 +1402,6 @@ fn edit_all(
             }
         }
         Edit::Live(value) => {
-            let peers = peers_of(cx.stage);
             let peers = peer_values(cx.stage, path, attr, t, &value, &peers, true);
             let auto_key = session.lock().auto_key;
             session.lock().scrub = Some(Scrub {
@@ -1408,7 +1416,6 @@ fn edit_all(
         }
         Edit::Commit(value) => {
             // A drag moves the others by as much; a typed value sets them all.
-            let peers = peers_of(cx.stage);
             let peers = peer_values(cx.stage, path, attr, t, &value, &peers, dragged);
             // Shown as committed until the command has run.
             let auto_key = session.lock().auto_key;
@@ -1432,7 +1439,21 @@ fn edit_all(
                 .filter(|k| k.path == *path && k.attr == attr)
                 .map(|k| k.time)
                 .collect();
-            let mut also_keys = Vec::new();
+            let mut edits = Vec::with_capacity(1 + peers.len());
+            for (p, v) in std::iter::once((path, &value)).chain(peers.iter().map(|(p, v)| (p, v))) {
+                let time = query::to_key_time(cx.stage, p, t);
+                edits.push(attr_edit(p, attr, time, v));
+                // Only a menu change follows the default matte level.
+                // Keep explicit levels and direct command writes independent.
+                if attr == "param:0030"
+                    && let Some(prim) = cx.stage.prim(p)
+                    && let Some((from, level)) = bae_model::effect::static_unmult_matte(&prim)
+                    && matches!((from, v), (1, Value::Int(2)) | (2, Value::Int(1)))
+                    && level == (from - 1) as f64
+                {
+                    edits.push(attr_edit(p, "param:0031", time, &Value::Float(1. - level)));
+                }
+            }
             let here = key_here(cx.stage, path, attr, t).unwrap_or(kt);
             if selected.contains(&here) {
                 let from = query::sample_attr(cx.stage, path, attr, kt);
@@ -1442,34 +1463,12 @@ fn edit_all(
                         (Some(from), Some(base)) if dragged => offset(&base, from, &value, range),
                         _ => value.clone(),
                     };
-                    also_keys.push(args!({"path": path, "attr": attr, "time": k, "value": v}));
+                    edits.push(attr_edit(path, attr, k, &v));
                 }
             }
-            let edits: Vec<serde_json::Value> = std::iter::once((path.clone(), value))
-                .chain(peers)
-                .flat_map(|(p, v)| {
-                    let time = query::to_key_time(cx.stage, &p, t);
-                    let edit = args!({"path": p, "attr": attr, "time": time, "value": v});
-                    // Only a menu change follows the default matte level.
-                    // Keep explicit levels and direct command writes independent.
-                    let level = if attr == "param:0030"
-                        && let Some(prim) = cx.stage.prim(&p)
-                        && let Some((from, level)) = bae_model::effect::static_unmult_matte(&prim)
-                        && matches!((from, &v), (1, Value::Int(2)) | (2, Value::Int(1)))
-                        && level == (from - 1) as f64
-                    {
-                        Some(args!({"path": p, "attr": "param:0031", "time": time,
-                                   "value": Value::Float(1. - level)}))
-                    } else {
-                        None
-                    };
-                    std::iter::once(edit).chain(level)
-                })
-                .chain(also_keys)
-                .chain(beside.map(
-                    |(attr, value)| args!({"path": path, "attr": attr, "time": kt, "value": value}),
-                ))
-                .collect();
+            if let Some((attr, value)) = beside {
+                edits.push(attr_edit(path, attr, kt, &value));
+            }
             keep_selected(cx.stage, session, &edits);
             // Timeline ▸ Enable Auto-keyframe keys numbers, vectors and
             // colors; menus, checkboxes and Source Text are not (AE).
@@ -1478,8 +1477,8 @@ fn edit_all(
                     edits[0]["value"]["type"].as_str(),
                     Some("float" | "vec2" | "vec3" | "color")
                 );
-            if let [one] = &edits[..] {
-                let mut one = one.clone();
+            if edits.len() == 1 {
+                let mut one = edits.pop().unwrap();
                 one["auto_key"] = json!(auto_key);
                 cx.invoke_with("attr.set_at", one);
             } else {
@@ -1560,7 +1559,7 @@ pub(crate) fn with_selected_keys(
         for t in times {
             if let (Some(from), Some(base)) = (&from, value(t)) {
                 let v = offset(&base, from, &e.value, range);
-                also.push(args!({"path": e.path, "attr": e.attr, "time": t, "value": v}));
+                also.push(attr_edit(&e.path, &e.attr, t, &v));
             }
         }
     }
@@ -1588,7 +1587,7 @@ pub(crate) fn set_keys_here<'p>(
             Some(key) if !on => keys.push(KeyRef::new(path.clone(), attr, key)),
             None if on => {
                 if let Some(v) = query::sample_attr(stage, path, attr, time) {
-                    edits.push(args!({"path": path, "attr": attr, "time": time, "value": v}));
+                    edits.push(attr_edit(path, attr, time, &v));
                 }
             }
             _ => {}
@@ -1648,7 +1647,27 @@ pub(crate) fn edit_peers(
     let mut out: Vec<PrimPath> = Vec::new();
     {
         let s = session.lock();
-        if s.selected_layers.len() > 1 && s.selected_layers.contains(&layer) {
+        // An explicit choice of masks, effects or shape groups takes
+        // precedence over finding the same ordinal on another layer.
+        let mask = crate::masks::is_mask(stage, path);
+        if !s.selected_groups.is_empty()
+            && (mask
+                || stage
+                    .prim(path)
+                    .is_some_and(|p| p.is_a(&PrimType::EFFECT) || p.is_a(&PrimType::SHAPE_GROUP)))
+        {
+            out.extend(
+                s.selected_groups
+                    .iter()
+                    .filter_map(|row| crate::session::group_prim(row))
+                    .filter(|p| same_owner(stage, path, p)),
+            );
+        }
+        if !out.is_empty() {
+            if !out.contains(path) {
+                out.clear();
+            }
+        } else if s.selected_layers.len() > 1 && s.selected_layers.contains(&layer) {
             out.extend(
                 s.selected_layers
                     .iter()
@@ -1663,6 +1682,9 @@ pub(crate) fn edit_peers(
                     .filter(|(p, a)| a == attr && p != path && same_owner(stage, path, p))
                     .map(|(p, _)| p.clone()),
             );
+        }
+        if mask {
+            out.retain(|p| !crate::masks::locked(stage, p));
         }
     }
     let mut seen = std::collections::HashSet::new();

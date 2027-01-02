@@ -343,3 +343,302 @@ fn the_path_row_opens_the_mask_shape_dialog() {
     );
     assert!(open);
 }
+
+#[test]
+fn mask_feedback_paste_replaces_the_row_or_its_path_and_only_appends_without_a_target() {
+    use crate::actions::ids as edit;
+    for selected in ["mask", "path", "none", "many", "cross"] {
+        let mut m = Masks::new();
+        let other = m.h.layer("solid");
+        let params = json!({"layer": other,"kind":"rect","position":[87.,60.],"size":[35.,20.],"name":"Source 1","inverted":true,"mode":"subtract"});
+        let src = path(&m.h.run("mask.create", params)["mask"]);
+        let another = m.h.layer("solid");
+        let third = path(
+            &m.h.run(
+                "mask.create",
+                json!({"layer":another,"kind":"rect","position":[0.,0.],"size":[30.,40.]}),
+            )["mask"],
+        );
+        m.h.run(
+            "attr.set_animated",
+            json!({"path":src,"attr":"opacity","animated":true,"time":SEC}),
+        );
+        m.h.run(
+            "attr.set_at",
+            json!({"path":src,"attr":"opacity","time":2*SEC,"value":float(48.)}),
+        );
+        let s = m.h.session();
+        {
+            let mut s = s.lock();
+            s.selected_groups = vec![format!("{other}#{src}")];
+            s.selected_layers = vec![other.clone()];
+        }
+        m.command(edit::COPY);
+        let picked: &[usize] = match selected {
+            "mask" => &[1],
+            "many" | "cross" => &[1, 2],
+            _ => &[],
+        };
+        m.select(picked);
+        let info = query::comp_info(&m.h.stage, &m.h.comp).unwrap();
+        {
+            let mut s = s.lock();
+            s.set_time(&info, Time(3 * SEC));
+            if selected == "path" {
+                s.selected_props.push((m.masks[1].clone(), "path".into()));
+            }
+            if selected == "cross" {
+                s.selected_groups.push(format!("{another}#{third}"));
+                s.selected_layers.push(another.clone());
+            }
+        }
+        let dest = m.masks[1].clone();
+        let old = query::attr_spec(&m.h.stage, &dest, "path").unwrap().clone();
+        m.command(edit::PASTE);
+        let after = masks::masks_of(&m.h.stage, &m.h.layer);
+        assert_eq!(&after[..3], m.masks.as_slice(), "{selected}");
+        assert_eq!(
+            after.len(),
+            if selected == "none" { 4 } else { 3 },
+            "{selected}"
+        );
+        let at = if selected == "none" { &after[3] } else { &dest };
+        for a in ["path", "name", "color", "inverted", "mode"] {
+            assert_eq!(
+                query::attr_spec(&m.h.stage, at, a),
+                query::attr_spec(&m.h.stage, &src, a),
+                "{selected} {a}"
+            );
+        }
+        let times = query::attr_spec(&m.h.stage, at, "opacity")
+            .unwrap()
+            .keyframes
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(times, [Time(3 * SEC), Time(4 * SEC)]);
+        assert!(!masks::inverted(&m.h.stage, &after[0]));
+        if picked.len() == 2 {
+            assert_eq!(query::display_name_of(&m.h.stage, &after[2]), "Source 2");
+            assert!(masks::inverted(&m.h.stage, &after[2]));
+        }
+        assert_eq!(masks::inverted(&m.h.stage, &third), selected == "cross");
+        m.undo();
+        assert_eq!(masks::masks_of(&m.h.stage, &m.h.layer), m.masks);
+        assert_eq!(query::attr_spec(&m.h.stage, &dest, "path"), Some(&old));
+        assert!(!masks::inverted(&m.h.stage, &third));
+    }
+}
+
+#[test]
+fn mask_feedback_two_sources_replace_in_order_with_the_excess_at_the_end() {
+    use crate::actions::ids as edit;
+    let mut m = Masks::new();
+    m.select(&[0, 2]);
+    m.command(edit::COPY);
+    m.select(&[1]);
+    m.command(edit::PASTE);
+    let list = masks::masks_of(&m.h.stage, &m.h.layer);
+    assert_eq!(&list[..3], m.masks.as_slice());
+    assert_eq!(list.len(), 4);
+    let path = |i: usize| query::attr_spec(&m.h.stage, &list[i], "path");
+    assert_eq!(path(1), path(0));
+    assert_eq!(path(3), path(2));
+    m.undo();
+    assert_eq!(masks::masks_of(&m.h.stage, &m.h.layer), m.masks);
+}
+
+/// Select two masks of one layer and the second on another, by clicking
+/// the actual names. The first mask of the other layer is not a peer.
+fn across_layers() -> (Masks, PrimPath, PrimPath) {
+    let mut m = Masks::new();
+    let layer = m.h.layer("solid");
+    let [skip, picked] = [8., 50.].map(|x| {
+        let p = json!({"layer":layer, "kind":"rect", "position":[x,10.], "size":[20.,20.]});
+        path(&m.h.run("mask.create", p)["mask"])
+    });
+    m.tl.expanded.insert(layer.to_string());
+    m.tl.expanded.insert(format!("{layer}#masks"));
+    m.redraw();
+    m.redraw();
+    for (p, mods) in [
+        (&m.masks[0], Modifiers::NONE),
+        (&m.masks[1], Modifiers::COMMAND),
+        (&picked, Modifiers::COMMAND),
+    ] {
+        let row = crate::session::group_id(p).unwrap();
+        let at = m.tl.last_groups.iter().find(|(g, ..)| *g == row).unwrap().2;
+        m.h.click(&mut m.tl, at, mods);
+    }
+    assert_eq!(m.h.session().lock().selected_groups.len(), 3);
+    (m, picked, skip)
+}
+
+#[test]
+fn mask_feedback_cross_layer_selection_keeps_the_layers_and_drags_feather_together() {
+    let (mut m, other, skip) = across_layers();
+    assert_eq!(
+        m.h.session().lock().selected_layers,
+        [m.h.layer.clone(), other.layer().unwrap()]
+    );
+    m.open_first();
+    let at = m.beside("Mask Feather")[0].1.center();
+    let r = m.h.drag(&mut m.tl, at, at + vec2(13., 0.), Modifiers::NONE);
+    m.h.apply(&r);
+    let read =
+        |h: &H, p: &PrimPath| query::sample_attr(&h.stage, p, "feather", Time::ZERO).unwrap();
+    let first = read(&m.h, &m.masks[0]);
+    assert_ne!(first, Value::Vec2([0.; 2]));
+    assert_eq!(read(&m.h, &m.masks[1]), first);
+    assert_eq!(read(&m.h, &other), first);
+    assert_eq!(read(&m.h, &skip), Value::Vec2([0.; 2]));
+    m.undo();
+    for p in [&other, &m.masks[0], &m.masks[1]] {
+        assert_eq!(read(&m.h, p), Value::Vec2([0.; 2]));
+    }
+}
+
+#[test]
+fn mask_feedback_scrubbing_is_relative_typing_is_absolute_and_locks_hold() {
+    use crate::common::Edit;
+    let (mut m, other, skip) = across_layers();
+    let h = &mut m.h;
+    let [first, second, locked] = [0, 1, 2].map(|i| m.masks[i].clone());
+    h.session()
+        .lock()
+        .selected_groups
+        .push(crate::session::group_id(&locked).unwrap());
+    h.run(
+        "attr.set",
+        json!({"path":locked, "attr":"locked","value":Value::Bool(true)}),
+    );
+    for (attr, start, delta) in [("opacity", 100., -10.), ("expansion", 0., 12.)] {
+        let values = |h: &H| {
+            [&first, &second, &other, &skip, &locked].map(|p| {
+                query::sample_attr(&h.stage, p, attr, Time::ZERO)
+                    .unwrap()
+                    .as_f64()
+                    .unwrap()
+            })
+        };
+        h.run(
+            "attr.set",
+            json!({"path":other,"attr":attr,"value":float(40.)}),
+        );
+        let old = values(h);
+        let value = Value::Float(start + delta);
+        h.edit(&first, attr, Edit::Live(value.clone()));
+        let scrub = h.session().lock().scrub.clone().unwrap();
+        assert_eq!(
+            scrub.value_for(&other, attr),
+            Some(&Value::Float(40. + delta))
+        );
+        assert_eq!(scrub.value_for(&skip, attr), None);
+        h.apply(&h.edit(&first, attr, Edit::Commit(value)));
+        assert_eq!(
+            values(h),
+            [start + delta, start + delta, 40. + delta, start, start]
+        );
+        h.undo();
+        assert_eq!(values(h), old);
+        h.apply(&h.edit(&first, attr, Edit::Commit(Value::Float(45.))));
+        assert_eq!(values(h), [45., 45., 45., start, start]);
+        h.undo();
+        assert_eq!(values(h), old);
+    }
+}
+
+#[test]
+fn mask_feedback_switches_and_color_change_together_in_one_step() {
+    struct Picker;
+    impl bae_ui::color_picker::SystemPicker for Picker {
+        fn open(&self, _: [f64; 3], _: &str) {}
+        fn poll(&self) -> ([f64; 3], bool) {
+            ([0.75, 0.25, 0.1], false)
+        }
+    }
+    for (attr, value) in [
+        ("mode", Value::Enum("subtract".into())),
+        ("inverted", Value::Bool(true)),
+        ("color", Value::Color([0.75, 0.25, 0.1, 1.])),
+    ] {
+        let (mut m, other, skip) = across_layers();
+        let values = |m: &Masks| {
+            [&m.masks[0], &m.masks[1], &other, &skip, &m.masks[2]]
+                .map(|p| query::sample_attr(&m.h.stage, p, attr, Time::ZERO))
+        };
+        let old = values(&m);
+        match attr {
+            "mode" => {
+                m.click(m.controls(0).0);
+                m.h.painted_text = Some(Vec::new());
+                m.redraw();
+                let menu = m.h.painted_text.take().unwrap();
+                let at = menu
+                    .iter()
+                    .rfind(|(t, _)| t == "Subtract")
+                    .unwrap()
+                    .1
+                    .center();
+                m.click(at);
+            }
+            "inverted" => {
+                m.click_inverted(0);
+            }
+            _ => {
+                bae_ui::color_picker::set_system_picker(
+                    &m.h.ctx,
+                    Some(std::sync::Arc::new(Picker)),
+                );
+                let row = crate::session::group_id(&m.masks[0]).unwrap();
+                let arrow = m.tl.last_groups.iter().find(|(g, ..)| *g == row).unwrap().1;
+                // The swatch is immediately to the right of the disclosure arrow.
+                let at = arrow + vec2(14., 0.);
+                let click = m.h.click(&mut m.tl, at, Modifiers::NONE);
+                m.h.apply(&click);
+                let closed = m.h.frame(&mut m.tl, vec![], Modifiers::NONE);
+                m.h.apply(&closed);
+            }
+        }
+        let after = values(&m);
+        assert_eq!(
+            &after[..3],
+            &[Some(value.clone()), Some(value.clone()), Some(value)]
+        );
+        assert_eq!(&after[3..], &old[3..]);
+        m.undo();
+        assert_eq!(values(&m), old);
+    }
+}
+
+#[test]
+fn mask_feedback_selected_effects_and_shape_groups_also_have_edit_peers() {
+    let mut h = H::new();
+    let a = layers::slider(&mut h);
+    let b = layers::slider(&mut h);
+    h.session()
+        .lock()
+        .select_effects(vec![a.clone(), b.clone()]);
+    assert_eq!(
+        crate::common::edit_peers(&h.stage, &h.session(), &a, "slider"),
+        [b]
+    );
+    let first = h.run(
+        "shape.add",
+        json!({"comp":h.comp, "kind":"rect","position":[0,0],"size":[30,40]}),
+    );
+    let layer = path(&first["layer"]);
+    let a = path(&first["group"]);
+    let b = path(
+        &h.run(
+            "shape.add",
+            json!({"layer":layer,"kind":"rect","position":[60,0],"size":[30,40]}),
+        )["group"],
+    );
+    let s = h.session();
+    s.lock().selected_layers = vec![layer];
+    s.lock().selected_groups = [&a, &b]
+        .map(|p| crate::session::group_id(p).unwrap())
+        .into();
+    assert_eq!(crate::common::edit_peers(&h.stage, &s, &a, ROT), [b]);
+}

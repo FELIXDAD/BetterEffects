@@ -101,7 +101,7 @@ impl TimelinePanel {
                 }
             }
         }
-        self.mask_color(ui, cx, row, now);
+        self.mask_color(ui, cx, session, row, now);
 
         let left = rect.left() + cols.x(Column::Switches) + 4.0;
         let all = modes();
@@ -134,7 +134,7 @@ impl TimelinePanel {
                 session,
                 mask,
                 now,
-                masks::ids::MASK_MODE,
+                "mode",
                 Value::Enum(all[sel].1.clone()),
             );
         }
@@ -171,19 +171,19 @@ impl TimelinePanel {
         }
         ui.painter().galley(at, word, ink);
         if resp.clicked() {
-            masks::set_from_row(
-                cx,
-                session,
-                mask,
-                now,
-                masks::ids::MASK_INVERTED,
-                Value::Bool(!on),
-            );
+            masks::set_from_row(cx, session, mask, now, "inverted", Value::Bool(!on));
         }
     }
 
     /// The mask's color; a click opens the Color Picker on it.
-    fn mask_color(&self, ui: &Ui, cx: &mut PanelContext<'_>, row: &MaskRow<'_>, now: Time) {
+    fn mask_color(
+        &self,
+        ui: &Ui,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        row: &MaskRow<'_>,
+        now: Time,
+    ) {
         let color = crate::viewer::mask_color(cx.stage, row.mask);
         let r = Rect::from_center_size(
             pos2(row.color_x + 6.0, row.rect.center().y),
@@ -202,13 +202,7 @@ impl TimelinePanel {
         if let ColorEdit::Commit(c) =
             color_picker::swatch_picker(ui.ctx(), id, resp.clicked(), label, &mut rgba)
         {
-            masks::set(
-                cx,
-                std::slice::from_ref(row.mask),
-                now,
-                "color",
-                Value::Color(c),
-            );
+            masks::set_from_row(cx, session, row.mask, now, "color", Value::Color(c));
         }
     }
 }

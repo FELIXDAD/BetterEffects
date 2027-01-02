@@ -438,7 +438,10 @@ impl TimelinePanel {
                     if let Some(result) = done {
                         if let Some(new) = result.filter(|n| !n.trim().is_empty() && *n != name) {
                             self.columns.layer_names = true;
-                            cx.invoke_with("layer.set_name", json!({"layer": layer, "name": new}));
+                            cx.invoke_with(
+                                "layer.set_name",
+                                crate::args!({"layer": layer, "name": new}),
+                            );
                         }
                         self.rename = None;
                     }
@@ -749,7 +752,7 @@ impl TimelinePanel {
                             if let Some(text) = result
                                 && text != comment
                             {
-                                cx.invoke_with("attr.set",json!({"path":layer,"attr":"comment","value":{"type":"string","value":text}}));
+                                cx.invoke_with("attr.set",crate::args!({"path":layer,"attr":"comment","value":bae_model::Value::String(text)}));
                             }
                             self.comment_edit = None;
                         }
@@ -1022,7 +1025,7 @@ impl TimelinePanel {
                                 crate::effects::reorder_index(stage, layer, moved, Some(effect));
                             cx.invoke_with(
                                 "effect.reorder",
-                                json!({"effects": moved, "index": index}),
+                                crate::args!({"effects": moved, "index": index}),
                             );
                         }
                     }
@@ -1067,13 +1070,18 @@ impl TimelinePanel {
                     s.selected_groups.extend(styles);
                 } else if name.clicked()
                     && query::locked_layer_of(stage, layer).is_none()
-                    && id.ends_with("#effects")
+                    && row.depth == 1
+                    && !mask_locked
+                    && let Some(cache) = &self.rows
                 {
-                    // The Effects group: all of its effects (Copy, Delete …
-                    // act on them, not on the layer), the group row lit.
-                    let mut s = session.lock();
-                    s.select_effects(bae_motion::effect::effects_of(stage, layer));
-                    s.selected_groups.push(id.clone());
+                    select_headers(
+                        stage,
+                        &mut session.lock(),
+                        &cache.rows,
+                        &layers.paths,
+                        id,
+                        ui.input(|i| i.modifiers),
+                    );
                 } else if name.clicked()
                     && query::locked_layer_of(stage, layer).is_none()
                     && !mask_locked
@@ -1101,8 +1109,10 @@ impl TimelinePanel {
                         s.selected_keys.clear();
                         s.group_anchor = Some(id.clone());
                     }
-                    s.selected_layers = vec![layer.clone()];
-                    s.sync_effects_from_groups();
+                    sync_group_layers(stage, &mut s);
+                    if s.selected_layers.is_empty() {
+                        s.selected_layers.push(layer.clone());
+                    }
                 }
                 // Right-click: AE selects the row; a mask gets the
                 // composition menu (Rename renames the mask), shape contents
@@ -1183,7 +1193,7 @@ impl TimelinePanel {
                         {
                             cx.invoke_with(
                                 "attr.set",
-                                json!({"path": prim, "attr": "name", "value": {"type": "string", "value": new}}),
+                                crate::args!({"path": prim, "attr": "name", "value": bae_model::Value::String(new)}),
                             );
                         }
                         self.rename_group = None;
@@ -1285,7 +1295,7 @@ impl TimelinePanel {
                         if bresp.clicked() {
                             // Twirled open, so what was added shows (AE).
                             self.expanded.insert(id.clone());
-                            cx.invoke_with(command, json!({ "strokes": [stroke] }));
+                            cx.invoke_with(command, crate::args!({ "strokes": [&stroke] }));
                         }
                     }
                 }
@@ -1930,7 +1940,7 @@ impl TimelinePanel {
                     let clip = clip.unwrap_or_default();
                     cx.invoke_with(
                         "layer.set_model_clip",
-                        json!({"layers": [path], "clip": clip}),
+                        crate::args!({"layers": [path], "clip": clip}),
                     );
                 }
                 common::Edit::None
@@ -2184,7 +2194,7 @@ impl TimelinePanel {
             if resp.clicked() {
                 cx.invoke_with(
                     "attr.set_expression",
-                    json!({"path": path, "attr": attr, "source": expr.source, "enabled": !expr.enabled}),
+                    crate::args!({"path": path, "attr": attr, "source": expr.source, "enabled": !expr.enabled}),
                 );
             }
             resp.on_hover_text(tr("Enable Expression"));
@@ -2402,7 +2412,7 @@ fn insert_expression(
     };
     cx.invoke_with(
         "attr.set_expression",
-        json!({"path": path, "attr": attr, "source": source, "enabled": expr.enabled}),
+        crate::args!({"path": path, "attr": attr, "source": source, "enabled": expr.enabled}),
     );
 }
 
@@ -2581,7 +2591,7 @@ pub(super) fn parent_params(
     now: Time,
     mods: egui::Modifiers,
 ) -> serde_json::Value {
-    json!({
+    crate::args!({
         "layers": layers,
         "parent": parent,
         "time": now,
@@ -2669,6 +2679,81 @@ fn paint_layer_type(
             }
         }
         _ => {}
+    }
+}
+
+/// Extend the range in the outline as displayed (including other layers).
+/// Expanding a heading must not also select its children for Copy or Cut.
+fn select_headers(
+    stage: &Stage,
+    s: &mut Session,
+    rows: &[Row],
+    layers: &[PrimPath],
+    id: &str,
+    mods: egui::Modifiers,
+) {
+    let pos = |name: &str| {
+        rows.iter().position(|row| {
+            row.depth == 1 && matches!(&row.kind, RowKind::Group { id, .. } if id == name)
+        })
+    };
+    let range = mods
+        .shift
+        .then(|| {
+            let start = s.group_anchor.as_deref().and_then(pos)?;
+            let end = pos(id)?;
+            Some(start.min(end)..=start.max(end))
+        })
+        .flatten();
+    if let Some(range) = range {
+        if !mods.command {
+            s.selected_groups.clear();
+        }
+        for r in &rows[range] {
+            if r.depth == 1
+                && let RowKind::Group { id, .. } = &r.kind
+                && !query::is_locked(stage, &layers[r.layer_index])
+                && !s.selected_groups.contains(id)
+            {
+                s.selected_groups.push(id.clone());
+            }
+        }
+    } else {
+        if !mods.shift && !mods.command {
+            s.selected_groups.clear();
+        }
+        if let Some(i) = s.selected_groups.iter().position(|g| g == id) {
+            s.selected_groups.remove(i);
+        } else {
+            s.selected_groups.push(id.to_owned());
+        }
+        s.group_anchor = Some(id.to_owned());
+    }
+    s.selected_props.clear();
+    s.selected_keys.clear();
+    sync_group_layers(stage, s);
+}
+
+fn sync_group_layers(stage: &Stage, s: &mut Session) {
+    s.sync_effects_from_groups();
+    s.selected_layers.clear();
+    for row in &s.selected_groups {
+        let Some((owner, group)) = row.split_once('#') else {
+            continue;
+        };
+        let Some(layer) = PrimPath::new(owner).ok().and_then(|p| p.layer()) else {
+            continue;
+        };
+        if !s.selected_layers.contains(&layer) {
+            s.selected_layers.push(layer.clone());
+        }
+        if group == "effects" {
+            for effect in bae_motion::effect::effects_of(stage, &layer) {
+                if !s.selected_effects.contains(&effect) {
+                    s.selected_effects.push(effect);
+                }
+            }
+        }
     }
 }
 
