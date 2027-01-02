@@ -1098,7 +1098,7 @@
 命令	PF_Cmd		PF_Cmd_UPDATE_PARAMS_UI	做了			有	
 命令	PF_Cmd		PF_Cmd_EVENT	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_EXTERNAL_DEPENDENCIES	做了			有	
-命令	PF_Cmd		PF_Cmd_COMPLETELY_GENERAL	一半	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行			
+命令	PF_Cmd		PF_Cmd_COMPLETELY_GENERAL	一半	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。	host/beside.rs	有	量过
 命令	PF_Cmd		PF_Cmd_QUERY_DYNAMIC_FLAGS	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_AUDIO_SETUP	做了			有	

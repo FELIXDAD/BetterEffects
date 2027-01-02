@@ -2076,7 +2076,7 @@ unsafe extern "C" fn new_effect_for_effect(
     }
 }
 
-/// AEGP_EffectCallGeneric: what the plug-in says to another effect on its layer, or to
+/// AEGP_EffectCallGeneric: what the plug-in says to another effect in the comp, or to
 /// itself ([`crate::host::beside`]). Before version 3 of the suite the command was always
 /// PF_Cmd_COMPLETELY_GENERAL.
 unsafe extern "C" fn effect_call(
@@ -2094,12 +2094,11 @@ unsafe extern "C" fn effect_call(
     };
     let frame = caller.frame.as_ref();
     let own = frame.and_then(|f| f.place.map(|place| (f.when.layer.id, place)));
-    match (other.or(own), own) {
-        (Some((layer, place)), Some((here, _))) if layer == here => {
+    match other.or(own) {
+        Some((layer, place)) => {
             // SAFETY: the running call; `extra` is between the two plug-ins.
-            unsafe { crate::host::beside::call(caller, place, time, cmd, extra) }
+            unsafe { crate::host::beside::call(caller, layer, place, time, cmd, extra) }
         }
-        (Some(_), _) => unsupported(caller, "a call of an effect on another layer"),
         _ => bad(),
     }
 }

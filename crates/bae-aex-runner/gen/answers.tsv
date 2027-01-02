@@ -58,7 +58,7 @@ PF GPU Device Suite	ReleaseExclusiveDeviceAccess	nothing	没有要清、要锁�
 AEGP Layer Suite	AEGP_SetLayerFlag	part	22 个开关里能改 20 个；不能把图层变成空对象，“每个子图层分开渲染”BAE 没有
 command	PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	nothing	手册写明停用
 command	PF_Cmd_ARBITRARY_CALLBACK	part	支持新建、复制、释放、压平、还原、插值、比较和单列关键帧文本交换。
-command	PF_Cmd_COMPLETELY_GENERAL	part	同一个图层上的 AE 插件之间能互相叫；别的图层、常驻插件不行
+command	PF_Cmd_COMPLETELY_GENERAL	part	同一合成中的插件可按目标图层的时间与关键帧互调。常驻插件和任意时间的表达式仍有限制。
 command	PF_Cmd_SMART_RENDER_GPU	part	Metal、CUDA、DirectX 12 可用，DirectX 需插件声明。设备未接受或本帧不支持时用处理器，不提供 OpenCL
 event	PF_Event_KEYDOWN_OBSOLETE	nothing	手册写明停用
 out_flags	PF_OutFlag_WORKS_IN_PLACE	nothing	不看也对：BAE 总是按“要压平”处理

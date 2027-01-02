@@ -471,7 +471,7 @@ pub struct FrameContext {
     /// Which of its layer's effects it is, the first one 0.
     #[serde(default)]
     pub place: Option<u32>,
-    /// The effects on its layer, itself among them, for a plug-in that calls the others
+    /// The comp’s effect stacks, each in layer order, for a plug-in that calls others
     /// ([`LayerDetail::Effects`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beside: Vec<BesideEffect>,
@@ -559,9 +559,12 @@ pub struct OcioNames {
     pub working: String,
 }
 
-/// An effect on the layer of the one that renders, which may call it.
+/// An effect available to a plug-in that calls others in this composition.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BesideEffect {
+    /// Target layer and its clock. Older senders only include the caller’s layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<(u32, FrameTime)>,
     /// Its plug-in's file, and which of the file's effects it is; `None` for one of BAE's.
     pub plugin: Option<(PathBuf, u32)>,
     /// Which use of the effect.
@@ -1992,7 +1995,7 @@ pub enum LayerDetail {
     Keys,
     /// Their properties too ([`CompLayer::tree`]), and nested comps.
     Trees,
-    /// All that the effects on its own layer are set to ([`FrameContext::beside`]).
+    /// All that the effects in its comp are set to ([`FrameContext::beside`]).
     Effects,
 }
 

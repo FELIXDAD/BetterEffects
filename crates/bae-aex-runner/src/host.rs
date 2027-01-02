@@ -1536,7 +1536,7 @@ pub(crate) struct FrameCall {
     pub(crate) place: Option<u32>,
     /// The effects on its layer ([`beside`]), and the calls of them it made: what they
     /// handed it goes with the frame.
-    beside: Vec<bae_aex_host::ipc::BesideEffect>,
+    beside: Option<Arc<[bae_aex_host::ipc::BesideEffect]>>,
     called: Vec<(&'static Module, Box<Call>)>,
     /// The comp's layers as BAE sent them, which outlive the frame.
     layers: *const [CompLayer],
@@ -1761,6 +1761,15 @@ impl FrameCall {
         if k.expression.is_some() {
             return Some(self.expression_at(*def, k, t));
         }
+        let value = self.keyed_value(index, k, t, eps)?;
+        let mut copy = *def;
+        set_value(&mut copy, &value);
+        Some(copy)
+    }
+
+    /// The evaluated key value for a checkout or another effect's own clock.
+    fn keyed_value(&self, index: usize, k: &ParamKeys, t: f64, eps: f64) -> Option<ParamValue> {
+        let def = self.defs.get(index)?;
         let value = match &k.curve {
             Some(c) => {
                 let (_, curve) = self.curves().iter().find(|(p, _)| *p == k.param)?;
@@ -1773,9 +1782,7 @@ impl FrameCall {
             }
             None => known_key(&k.keys, t, eps)?.value.clone(),
         };
-        let mut copy = *def;
-        set_value(&mut copy, &value);
-        Some(copy)
+        Some(value)
     }
 
     /// `def`, a parameter driven by an expression, at layer seconds `t`: BAE
@@ -6618,7 +6625,7 @@ impl Module {
                 mixed: None,
                 missed: instance.missed,
                 place: context.place,
-                beside: context.beside.clone(),
+                beside: (!context.beside.is_empty()).then(|| Arc::from(context.beside.as_slice())),
                 called: Vec::new(),
                 layers: comp,
                 sounds: context.sounds.clone(),

@@ -2426,31 +2426,47 @@ impl AexEffect {
         })
     }
 
-    /// The effects on its layer as the plug-ins they are would get them, once the plug-in
-    /// called one ([`LayerDetail::Effects`]).
+    /// Stacks are evaluated only for callers of other effects ([`LayerDetail::Effects`]).
     fn beside(params: &EffectParams<'_>) -> Vec<bae_aex_host::ipc::BesideEffect> {
-        let given = Self::own_place(params).and_then(|(layer, _)| layer.given.as_ref());
-        let given = given.map_or(&[][..], |g| g);
-        let one = |g: &bae_render::effect::GivenEffect| {
-            let Some(other) = dialog::find(&g.effect.effect) else {
-                return Default::default();
-            };
-            let params = EffectParams {
-                effect: &g.effect,
-                parameter_keys: &g.keys,
-                parameter_samples: &[],
-                seed: EffectParams::new(&g.effect).seed,
+        use bae_aex_host::ipc::BesideEffect;
+        let mut stack = Vec::new();
+        for layer in params.comp_layers {
+            let Some(given) = &layer.given else { continue };
+            let id = layer.ae_id.unwrap_or_else(|| layer_id(&layer.path));
+            let seconds = (params.comp_time - layer.start_time).as_seconds() / layer.time_scale;
+            let target = EffectParams {
+                layer_time_scale: layer.time_scale,
+                time: bae_model::Time::from_seconds(seconds),
                 ..*params
             };
-            bae_aex_host::ipc::BesideEffect {
-                plugin: Some((other.plugin.path.clone(), other.plugin.effect)),
-                instance: params.seed,
-                values: other.values(&params, 1.0 / params.scale),
-                params: other.animation(&params).params,
-                kept: Self::kept(&params),
+            let on = Some((id, Self::at(&target)));
+            for g in given.iter() {
+                let Some(other) = dialog::find(&g.effect.effect) else {
+                    // Built-in effects still occupy a slot in the layer's stack.
+                    stack.push(BesideEffect {
+                        on,
+                        ..Default::default()
+                    });
+                    continue;
+                };
+                let params = EffectParams {
+                    effect: &g.effect,
+                    parameter_keys: &g.keys,
+                    parameter_samples: &[],
+                    seed: EffectParams::new(&g.effect).seed,
+                    ..target
+                };
+                stack.push(BesideEffect {
+                    on,
+                    plugin: Some((other.plugin.path.clone(), other.plugin.effect)),
+                    instance: params.seed,
+                    values: other.values(&params, 1.0 / params.scale),
+                    params: other.animation(&params).params,
+                    kept: Self::kept(&params),
+                });
             }
-        };
-        given.iter().map(one).collect()
+        }
+        stack
     }
 
     /// Whether arbitrary data is between two keyframes now: the plug-in says

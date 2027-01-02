@@ -71,7 +71,7 @@ impl FrameCall {
             mixed: None,
             missed: 0,
             place: None,
-            beside: Vec::new(),
+            beside: None,
             called: Vec::new(),
             layers,
             sounds: Vec::new(),

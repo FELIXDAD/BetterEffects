@@ -81,6 +81,13 @@ unsafe fn set_up(cmd: u32, i: &ae::PF_InData, o: &mut ae::PF_OutData) {
     }
 }
 
+#[derive(Default)]
+struct Answer {
+    checked: i32,
+    given: i32,
+    clock: [i64; 3],
+}
+
 /// # Safety
 /// Called by an AE host, with the structs of command `cmd`.
 #[unsafe(no_mangle)]
@@ -88,11 +95,11 @@ pub unsafe extern "C" fn TellsMain(
     cmd: ae::PF_Cmd,
     in_data: *mut ae::PF_InData,
     out_data: *mut ae::PF_OutData,
-    _params: ae::PF_ParamList,
+    params: ae::PF_ParamList,
     _output: *mut ae::PF_LayerDef,
     extra: *mut c_void,
 ) -> ae::PF_Err {
-    // SAFETY: as the caller says; `extra` is `AsksMain`'s number.
+    // SAFETY: as the caller says; the caller owns the answer.
     unsafe {
         let i = &*in_data;
         set_up(cmd as u32, i, &mut *out_data);
@@ -101,7 +108,11 @@ pub unsafe extern "C" fn TellsMain(
             let checkout = i.inter.checkout_param.expect("there");
             let (now, step, scale) = (i.current_time, i.time_step, i.time_scale);
             let err = checkout(i.effect_ref, 1, now, step, scale, &mut slider);
-            *extra.cast::<i32>() = slider.u.sd.value;
+            *extra.cast::<Answer>() = Answer {
+                checked: slider.u.sd.value,
+                given: (**params.add(1)).u.sd.value,
+                clock: [now as i64, step as i64, scale as i64],
+            };
             return err;
         }
     }
@@ -113,7 +124,7 @@ pub unsafe extern "C" fn TellsMain(
 ///
 /// # Safety
 /// In a frame's command.
-unsafe fn ask(i: &ae::PF_InData) -> Result<[i32; 2], ae::A_Err> {
+unsafe fn ask(i: &ae::PF_InData, peer: bool) -> Result<[i32; 2], ae::A_Err> {
     let ok = |err: ae::A_Err| if err == 0 { Ok(()) } else { Err(err) };
     // SAFETY: the host's suites and handles; every out value is a local.
     unsafe {
@@ -153,6 +164,17 @@ unsafe fn ask(i: &ae::PF_InData) -> Result<[i32; 2], ae::A_Err> {
             i.effect_ref,
             &mut layer,
         ))?;
+        if peer {
+            let layers: &ae::AEGP_LayerSuite9 =
+                suite(i, ae::kAEGPLayerSuite, ae::kAEGPLayerSuiteVersion9 as i32);
+            let mut comp = none.cast();
+            ok(layers.AEGP_GetLayerParentComp.expect("there")(
+                layer, &mut comp,
+            ))?;
+            ok(layers.AEGP_GetCompLayerByIndex.expect("there")(
+                comp, 1, &mut layer,
+            ))?;
+        }
         ok(effects.AEGP_GetLayerNumEffects.expect("there")(
             layer, &mut count,
         ))?;
@@ -169,16 +191,26 @@ unsafe fn ask(i: &ae::PF_InData) -> Result<[i32; 2], ae::A_Err> {
                 name.as_mut_ptr(),
             ))?;
             if CStr::from_ptr(name.as_ptr()) == TELLS {
-                let now = ae::A_Time {
-                    value: i.current_time,
-                    scale: i.time_scale,
+                let now = if peer {
+                    ae::A_Time { value: 3, scale: 2 }
+                } else {
+                    ae::A_Time {
+                        value: i.current_time,
+                        scale: i.time_scale,
+                    }
                 };
-                let (mut said, general) = (-1i32, ae::PF_Cmd_COMPLETELY_GENERAL as ae::PF_Cmd);
+                let (mut said, general) = (
+                    Answer::default(),
+                    ae::PF_Cmd_COMPLETELY_GENERAL as ae::PF_Cmd,
+                );
                 let extra = (&raw mut said).cast();
                 ok(effects.AEGP_EffectCallGeneric.expect("there")(
                     0, other, &now, general, extra,
                 ))?;
-                sum += said;
+                if said.checked != said.given || (peer && said.clock != [76800, 1024, 51200]) {
+                    return Err(ae::A_Err_PARAMETER as ae::A_Err);
+                }
+                sum += said.checked;
             }
             effects.AEGP_DisposeEffect.expect("there")(other);
         }
@@ -193,7 +225,7 @@ pub unsafe extern "C" fn AsksMain(
     cmd: ae::PF_Cmd,
     in_data: *mut ae::PF_InData,
     out_data: *mut ae::PF_OutData,
-    _params: ae::PF_ParamList,
+    params: ae::PF_ParamList,
     output: *mut ae::PF_LayerDef,
     _extra: *mut c_void,
 ) -> ae::PF_Err {
@@ -202,7 +234,7 @@ pub unsafe extern "C" fn AsksMain(
         let i = &*in_data;
         set_up(cmd as u32, i, &mut *out_data);
         if cmd as u32 == ae::PF_Cmd_RENDER as u32 {
-            match ask(i) {
+            match ask(i, (**params.add(1)).u.sd.value == 1) {
                 Ok([said, place]) => {
                     let pixel = &mut *(*output).data;
                     (pixel.red, pixel.green) = (said as u8, place as u8);
