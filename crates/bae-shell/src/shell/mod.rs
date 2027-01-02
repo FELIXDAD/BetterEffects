@@ -5416,6 +5416,19 @@ impl ApplicationHandler<UserEvent> for Shell {
             event_loop.set_control_flow(ControlFlow::Poll);
             return;
         }
+        #[cfg(feature = "preview-tour")]
+        if tour::active() {
+            if self
+                .last_present
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(28))
+            {
+                self.redraw(event_loop);
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(15),
+            ));
+            return;
+        }
         // Sleep until the earliest pending deadline (egui repaint, end of live
         // resize); with none pending, sleep until the next event.
         let now = Instant::now();

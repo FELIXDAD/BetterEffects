@@ -850,25 +850,28 @@ impl Workbench {
         // Toolbar strip: tools on the left, workspaces on the right.
         // AE 26: the toolbar right under the title bar's line, 40 pt, then a
         // 2 pt black gap above the panels.
-        let mut top = full.top() + titlebar::height();
-        if self.suite.is_some() {
-            self.suite_bar(
-                ui,
-                cx.stage,
-                Rect::from_min_size(pos2(full.left(), top), vec2(full.width(), 30.)),
-            );
-            top += 30.;
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
-        }
-        let use_tabs = self.suite.is_some() && self.active == "blender";
+        let top = full.top() + titlebar::height();
         let toolbar = Rect::from_min_max(
             pos2(full.left(), top),
             pos2(full.right(), top + metrics::TOOLBAR_H),
         );
         ui.painter().rect_filled(toolbar, 0.0, color::PANEL);
-        if use_tabs {
-            self.suite_pages(ui, toolbar);
+        if self.suite.is_some() {
+            let center = self.suite_bar(ui, cx.stage, toolbar);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
+            if center.width() > 90. {
+                if self.active == "blender" {
+                    self.suite_pages(ui, center);
+                } else {
+                    let key = self.keymap_id();
+                    if let Some(tb) = self.toolbars.get(&key) {
+                        self.module_toolbar(ui, cx, &*tb, &key, center, center.right());
+                    } else if key == "ae" {
+                        self.tools(ui, center, center.right());
+                    }
+                }
+            }
         } else {
             let bar_w = WORKSPACE_BAR_W.min(toolbar.width() * 0.5);
             let ws_rect =

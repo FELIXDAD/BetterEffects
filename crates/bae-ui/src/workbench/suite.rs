@@ -38,6 +38,8 @@ pub fn face_for(path: &Path) -> &'static str {
 pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
     app.insert_resource(suite);
     crate::i18n::register(&[
+        ("BAI Document", "矢量文档"),
+        ("BPS Document", "图像文档"),
         ("Not implemented yet.", "还没做。"),
         (
             "Not implemented yet. Export FCP XML or OTIO.",
@@ -375,7 +377,7 @@ impl Workbench {
         }
     }
 
-    pub(super) fn suite_bar(&mut self, ui: &mut Ui, stage: &Stage, rect: Rect) {
+    pub(super) fn suite_bar(&mut self, ui: &mut Ui, stage: &Stage, rect: Rect) -> Rect {
         ui.painter().rect_filled(rect, 0., color::PANEL);
         let mut bar = ui.new_child(
             egui::UiBuilder::new()
@@ -407,6 +409,7 @@ impl Workbench {
         if index == 2 && bar.button(tr("Color page")).clicked() {
             self.switch_workspace("leonardo_color");
         }
+        let mut center = bar.available_rect_before_wrap();
         bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.menu_button(format!("{}  ▾", FACES[index].1), |ui| {
                 for (n, (_, title, _)) in FACES.iter().enumerate() {
@@ -431,10 +434,12 @@ impl Workbench {
                     }
                 }
             }
+            center.max.x = ui.available_rect_before_wrap().right();
         });
         if let Some(i) = back {
             self.back(stage, i);
         }
+        center
     }
     pub(super) fn suite_pages(&mut self, ui: &mut Ui, rect: Rect) {
         ui.painter().rect_filled(rect, 0., color::PANEL);

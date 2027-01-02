@@ -23,13 +23,7 @@ pub(super) fn scene(doc: &mut Document, workspace: &mut Workspace) {
         json!({"kind":"shape","shape":shape,"name":name,"at":at,"size":size,
             "set":{"fill:kind":{"type":"enum","value":"color"},"fill:color":{"type":"color","value":[color[0],color[1],color[2],1.0]}}})
     };
-    let mut objects = vec![shape(
-        "Midnight",
-        "rectangle",
-        [640., 360.],
-        [1280., 720.],
-        [0.043, 0.076, 0.16],
-    )];
+    let mut objects = Vec::new();
     for i in 0..15 {
         let t = f64::from(i) / 14.;
         let a = t * 3.9 - 2.85;
@@ -48,8 +42,17 @@ pub(super) fn scene(doc: &mut Document, workspace: &mut Workspace) {
     );
     let photo = run(
         "photo.create",
-        json!({"name":"Backdrop","size":[1280,720],"background":{"color":[0.05,0.2,0.4]}}),
+        json!({"name":"Backdrop","size":[1280,720],"background":{"color":[0.03,0.055,0.13]}}),
     );
+    for i in 0..14 {
+        let t = f64::from(i) / 14.;
+        let left = i * 96;
+        let y = 360 + (130. * (t * 6.28).sin()) as i32;
+        run(
+            "photo.fill",
+            json!({"to":photo["layer"],"selection":[{"rectangle":[left,y, (left+92).min(1280),720]}],"color":[0.075+0.07*t,0.17+0.15*t,0.28+0.3*t]}),
+        );
+    }
     let comp = run(
         "comp.create",
         json!({"name":"Orbit","width":1280,"height":720,"fps":25}),
@@ -78,7 +81,7 @@ pub(super) fn scene(doc: &mut Document, workspace: &mut Workspace) {
         ("draw", &drawing["path"]),
         ("photo", &photo["path"]),
         ("edit", &seq["sequence"]),
-        ("edit", &clip["video"]),
+        ("edit", &clip["clips"][0]),
     ] {
         if let Some(craft) = workspace.crafts().get(key)
             && let Ok(p) = serde_json::from_value::<bae_model::PrimPath>(path.clone())
@@ -108,7 +111,9 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         return;
     }
     input.focused = true;
-    input.events.push(Event::ModifiersChanged(Default::default()));
+    input
+        .events
+        .push(Event::ModifiersChanged(Default::default()));
     let mut it = line.split_whitespace().skip(1);
     let Some(word) = it.next() else { return };
     eprintln!("input {line} viewport {:?}", ctx.content_rect());

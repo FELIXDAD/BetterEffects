@@ -574,7 +574,11 @@ pub fn init_from_env() {
 /// Switches to the language Preferences > Appearance > Language picks
 /// (`system`, `zh-CN`, `en`); the UI follows on the next frame.
 pub fn apply_setting(value: &str) {
-    set(i18n::lang_for_setting(value));
+    set(if bae_platform::is_suite() && value == "system" {
+        Lang::Zh
+    } else {
+        i18n::lang_for_setting(value)
+    });
 }
 
 fn set(lang: Lang) {
