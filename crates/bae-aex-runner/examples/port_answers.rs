@@ -8,20 +8,40 @@ use std::time::Instant;
 static OWNER: AtomicI32 = AtomicI32::new(0);
 static START: OnceLock<Instant> = OnceLock::new();
 static TICKS: AtomicU32 = AtomicU32::new(0);
+static EVENTS: AtomicU32 = AtomicU32::new(0);
 
 #[allow(dead_code)]
 #[path = "examiner/log.rs"]
 mod log;
 
 unsafe fn ask(e: &ae::PF_EventExtra) {
-    // SAFETY: contextH is the handle of this event. Only read the active
-    // arm of the window union during a draw.
+    // SAFETY: read only the payload selected by the event tag. Click, drag
+    // and cursor events cannot be reinterpreted as a pen packet.
     unsafe {
         if e.contextH.is_null() || (*e.contextH).is_null() {
+            log::note(
+                "event without context",
+                "none",
+                &e.e_type.to_string(),
+                0,
+                "",
+            );
             return;
         }
         let window = (**e.contextH).w_type;
         let mut row = format!("flags={}", e.evt_in_flags);
+        if e.e_type as i64 == ae::PF_Event_ADJUST_CURSOR as i64 {
+            let cursor = e.u.adjust_cursor;
+            row.push_str(&format!(
+                " cursor={},{} modifiers={}",
+                cursor.screen_point.h, cursor.screen_point.v, cursor.modifiers
+            ));
+        }
+        if e.e_type as i64 != ae::PF_Event_IDLE as i64
+            && e.e_type as i64 != ae::PF_Event_DRAW as i64
+        {
+            row.push_str(&format!(" seq={}", EVENTS.fetch_add(1, Ordering::Relaxed)));
+        }
         if e.e_type as i64 == ae::PF_Event_IDLE as i64 {
             let count = TICKS.fetch_add(1, Ordering::Relaxed);
             if count >= 64 {
@@ -171,6 +191,14 @@ pub unsafe extern "C" fn EffectMain(
                 ),
             );
             return err;
+        } else if cmd as i64 == ae::PF_Cmd_TRANSLATE_PARAMS_TO_PREFS as i64 {
+            log::note(
+                "translate params to prefs",
+                "port",
+                "command",
+                0,
+                if extra.is_null() { "empty" } else { "present" },
+            );
         } else if cmd as i64 == ae::PF_Cmd_EVENT as i64 && !extra.is_null() {
             let event = &mut *extra.cast::<ae::PF_EventExtra>();
             ask(event);
