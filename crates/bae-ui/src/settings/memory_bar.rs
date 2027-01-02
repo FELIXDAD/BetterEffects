@@ -61,7 +61,7 @@ impl MemoryBar {
     pub(super) fn show(&self, ui: &mut Ui, left: f32) {
         let whole = match self.total {
             0 => "—".to_owned(),
-            total => format!("{:.1} GiB", Self::gib(0, total)),
+            total => format!("{:.1} GB", Self::gib(0, total)),
         };
         let row = ui.spacing().interact_size.y;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row), Sense::hover());
@@ -112,7 +112,7 @@ impl MemoryBar {
     /// Part `i` in words.
     fn said(&self, i: usize) -> String {
         let (name, bytes, more) = &self.parts[i];
-        let own = format!("{name}: {:.1} GiB", self.amount(i, *bytes));
+        let own = format!("{name}: {:.1} GB", self.amount(i, *bytes));
         match more.is_empty() {
             true => own,
             false => format!("{own}\n{more}"),
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn amounts_add_up_at_the_precision_shown() {
         let mib = 1u64 << 20;
-        // Independent rounding would show 0.4 + 1.6 for this 1.9 GiB card.
+        // Independent rounding would show 0.4 + 1.6 for this 1.9 GB card.
         let bar = MemoryBar {
             total: 1960 * mib,
             parts: vec![(String::new(), 370 * mib, String::new())],
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(MemoryBar::gib(0, bar.total), 1.9);
         assert_eq!(bar.amount(0, 370 * mib), 0.4);
         assert_eq!(bar.amount(1, 1590 * mib), 1.5);
-        assert!(bar.said(0).contains("0.4 GiB"));
+        assert!(bar.said(0).contains("0.4 GB"));
     }
 
     #[test]

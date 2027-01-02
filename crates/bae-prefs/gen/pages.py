@@ -64,7 +64,7 @@ BAE_ITEMS = {
         'Item::Preview("graphics_memory"), '
         'Item::Fold("Details", &['
         'Item::Row(&[Item::P(int("memory_cpu.max_gpu_memory_percent", "Maximum GPU Memory:", 80, 20, 95).unit("%")'
-        '.hint("The system can report less than the capacity on the card label. Its budget, free graphics memory and the performance level can further limit previews.")), '
+        '.hint("The system reports slightly less than the rated capacity, and its budget and the performance level also limit how much BAE can use.")), '
         'Item::Info("Up to 95% to leave room for the display", "")]), '
         'Item::P(int("memory_cpu.preview_cache_mib", "GPU Preview Cache:", 512, 0, 32768).unit("MB")'
         '.hint("Graphics memory kept for layers that are drawn already")), '
@@ -95,7 +95,7 @@ BAE_ITEMS = {
             "Details": "细项",
             "Maximum GPU Memory:": "最大显存占用:",
             "Up to 95% to leave room for the display": "最高 95%，给屏幕显示留出显存",
-            "The system can report less than the capacity on the card label. Its budget, free graphics memory and the performance level can further limit previews.": "系统报告的总量可能低于显卡的标称容量。预览预算还受系统分配的额度、可用显存和性能档位限制。",
+            "The system reports slightly less than the rated capacity, and its budget and the performance level also limit how much BAE can use.": "系统报告的总量会比标称略少；实际能用多少还受系统额度和性能档位限制。",
             "GPU Preview Cache:": "显存预览缓存:",
             "Graphics memory kept for layers that are drawn already": "显存里至少留多少给画好的图层",
             "Size While Playing:": "播放时画面:",

@@ -86,7 +86,7 @@ fn plug_ins() -> Vec<u32> {
 }
 
 fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
-    let amount = |name: &str, bytes: u64| format!("{name}: {:.1} GiB", MemoryBar::gib(0, bytes));
+    let amount = |name: &str, bytes: u64| format!("{name}: {:.1} GB", MemoryBar::gib(0, bytes));
     let Usage {
         used,
         total,
@@ -102,7 +102,7 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
         let label = tr("BAE budget now ({n}% setting)").replace("{n}", &percent.to_string());
         let left = MemoryBar::gib(limit, total.saturating_sub(limit));
         of_bae.push_str(&format!(
-            "\n{}\n{}: {left:.1} GiB\n{}",
+            "\n{}\n{}: {left:.1} GB\n{}",
             amount(tr("Total reported by the system"), total),
             tr("Left for the system and other uses"),
             amount(&label, limit)
@@ -149,7 +149,7 @@ mod tests {
         };
         let details = bar((Some(usage), None), 0, 0);
         let text = &details.parts[0].2;
-        for value in ["1.9 GiB", "0.4 GiB", "1.5 GiB", "95%"] {
+        for value in ["1.9 GB", "0.4 GB", "1.5 GB", "95%"] {
             assert!(text.contains(value), "{text}");
         }
     }
@@ -176,11 +176,11 @@ mod tests {
         let bytes: Vec<u64> = whole.parts.iter().map(|part| part.1).collect();
         assert_eq!(bytes, [3 * gib, gib / 2, 5 * gib / 2]);
         assert_eq!(whole.free.map(|free| free.1), Some(2 * gib));
-        assert!(whole.parts[0].2.contains("1.0 GiB") && whole.parts[2].2.contains("chrome"));
+        assert!(whole.parts[0].2.contains("1.0 GB") && whole.parts[2].2.contains("chrome"));
         // The configured share and the effective budget are different from
         // the size and occupancy of the card. Only BAE has this setting.
         assert!(whole.parts[0].2.contains("80%"));
-        assert!(whole.parts[0].2.contains("4.5 GiB"));
+        assert!(whole.parts[0].2.contains("4.5 GB"));
         assert!(!whole.parts[2].2.contains('%'));
         // A Mac's graphics memory is the system's; before the first look nothing is known.
         let mac = bar(
@@ -195,7 +195,7 @@ mod tests {
             0,
             0,
         );
-        assert!(mac.parts[0].2.contains("4.5 GiB"));
+        assert!(mac.parts[0].2.contains("4.5 GB"));
         assert_eq!((mac.parts.len(), mac.free), (1, None));
         assert_eq!(bar((None, None), 0, 0), MemoryBar::default());
     }
