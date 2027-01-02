@@ -684,6 +684,84 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Editor(std::sync::Mutex<crate::Selection>);
+
+    impl Craft for Editor {
+        fn workspace(&self) -> &str {
+            "motion"
+        }
+        fn selection(&self) -> crate::Selection {
+            self.0.lock().unwrap().clone()
+        }
+        fn open(&self) -> Vec<PrimPath> {
+            ["/First", "/Second"]
+                .map(|p| PrimPath::new(p).unwrap())
+                .into()
+        }
+        fn show(&self, _: &Stage, path: &PrimPath, time: Option<Time>) -> bool {
+            let mut s = self.0.lock().unwrap();
+            s.open = Some(path.clone());
+            s.time = time;
+            true
+        }
+        fn project_opened(&self, _: &crate::Opened<'_>) {}
+        fn save_view(&self, _: &mut serde_json::Map<String, serde_json::Value>) {}
+        fn name_of(&self, _: &Stage, _: &PrimPath, _: &str) -> Option<(String, String)> {
+            None
+        }
+    }
+
+    #[test]
+    fn shared_editors_keep_the_active_item_of_each_face() {
+        let stage = Stage::new();
+        let ctx = Context::default();
+        for (one, two, key) in [
+            ("motion", "blend", Key::Num1),
+            ("edit", "leonardo", Key::Num3),
+        ] {
+            let presets = Arc::new(Registry::<WorkspacePreset>::new());
+            for name in [one, two] {
+                let preset = WorkspacePreset::new(name, "", Node::tabs(&[])).craft(one);
+                presets
+                    .register(bae_app::Owner::module("test"), name, preset)
+                    .unwrap();
+            }
+            let editor = Arc::new(Editor::default());
+            let crafts = Arc::new(Registry::<dyn Craft>::new());
+            crafts
+                .register_arc(bae_app::Owner::module("test"), one, editor.clone())
+                .unwrap();
+            let mut wb = Workbench::with_registries(
+                Arc::new(Registry::new()),
+                presets,
+                Arc::new(Registry::new()),
+                Arc::new(Registry::new()),
+                Default::default(),
+            )
+            .with_crafts(crafts);
+            wb.suite = Some(Navigator::default());
+            wb.switch_workspace(one);
+            editor.show(&stage, &editor.open()[0], Some(Time(50)));
+            let expected = editor.selection();
+            wb.switch_workspace(two);
+            editor.show(&stage, &editor.open()[1], Some(Time(75)));
+            let mut input = egui::RawInput::default();
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND | egui::Modifiers::ALT,
+            });
+            let _ = ctx.run_ui(input, |ui| wb.suite_keys(ui.ctx(), &stage));
+            assert_eq!(wb.active_workspace(), one);
+            assert_eq!(editor.selection(), expected);
+        }
+    }
+
     #[test]
     fn suite_suffixes() {
         for (face, _, ext) in super::FACES {
