@@ -93,6 +93,44 @@ pub fn triangle(ui: &Ui, center: Pos2, open: bool, color: Color32) {
     p.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
 
+pub fn check_box(ui: &Ui, rect: Rect, on: bool) {
+    let c = if on { theme::TEXT } else { theme::TEXT_DIM };
+    let p = ui.painter();
+    let box_rect = Rect::from_center_size(rect.center(), vec2(9.0, 9.0));
+    p.rect_stroke(
+        box_rect,
+        1.0,
+        Stroke::new(1.0, c),
+        egui::StrokeKind::Inside,
+    );
+    if on {
+        let m = rect.center();
+        p.line_segment(
+            [m + vec2(-2.5, 0.0), m + vec2(-0.6, 2.2)],
+            Stroke::new(1.2, c),
+        );
+        p.line_segment(
+            [m + vec2(-0.6, 2.2), m + vec2(3.0, -2.4)],
+            Stroke::new(1.2, c),
+        );
+    }
+}
+
+/// Uncolored collection box. A fill is drawn only when scene data supplies one.
+pub fn collection_mark(ui: &Ui, rect: Rect, color: Option<Color32>) {
+    let p = ui.painter();
+    let chip = Rect::from_center_size(rect.center(), vec2(11.0, 9.0));
+    if let Some(color) = color {
+        p.rect_filled(chip, 1.5, color);
+    }
+    p.rect_stroke(
+        chip,
+        1.5,
+        Stroke::new(1.0, theme::TEXT_DIM),
+        egui::StrokeKind::Inside,
+    );
+}
+
 pub fn eye(ui: &Ui, rect: Rect, on: bool) {
     let c = if on { theme::TEXT } else { theme::TEXT_DIM };
     let p = ui.painter();
