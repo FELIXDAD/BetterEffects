@@ -52,6 +52,9 @@ const BELOW: f32 = 27.0;
 /// Points a second, at least and at most.
 const LEAST: f64 = 0.01;
 const MOST: f64 = 6000.0;
+/// Fallback for drops and editors without measured snap distances.
+const STICKS: f32 = 8.0;
+
 /// Use the host slop where no movement threshold was measured.
 fn drag_threshold() -> f32 {
     profile().measured("timeline.drag.threshold").unwrap_or(3.0) as f32
@@ -585,7 +588,7 @@ impl TimelinePanel {
         let mut by = scale.time(at.x).max(Time::ZERO);
         let mut edge = None;
         if session.snap {
-            (by, edge) = grip.snapped(session.playhead(), by, scale);
+            (by, edge) = grip.snapped(session.playhead(), by, scale.long(STICKS));
         }
         let held = Held {
             by,
@@ -692,7 +695,11 @@ impl TimelinePanel {
         if stays && own.more.on(keys) {
             by = Time::ZERO;
         } else if session.snap {
-            (by, edge) = grip.snapped(session.playhead(), by, scale);
+            (by, edge) = if bae_ui::suite::leonardo::active(ui.ctx()) {
+                grip.snapped(session.playhead(), by, scale.long(STICKS))
+            } else {
+                grip.production_snap(session.playhead(), by, scale)
+            };
         }
         let mut up = match &grip.drag {
             Drag::Move { track, .. } => tracks_up(t, *track, rows, now.y),

@@ -41,8 +41,8 @@ def check_table():
     print(sum(map(len, bindings.values())), "reference bindings match")
 
 
-check_table()
 if sys.argv[1:] == ["--table"]:
+    check_table()
     sys.exit(0)
 
 tour = Path(sys.argv[1])
@@ -192,6 +192,27 @@ def numeric():
     check("frame step", abs(s["time"] // frame - 151) <= 1, s)
 
 
+def shuttle():
+    # PR-TIMELINE-005..008. Distinguish a tap from an OS repeat and
+    # a release while the stop key remains down.
+    initial = inspect("click 890 579", "keydown K")
+    s = inspect("L")
+    check("K and L step", s["time"] == initial["time"] + frame, s)
+    s = inspect("J")
+    check("K and J step", s["time"] == initial["time"], s)
+    send("keydown L", 0.75)
+    s = inspect("keyup L")
+    check("slow shuttle", frame < s["time"] - initial["time"] < 15 * frame, s)
+    stopped = inspect("keyup K")
+    check("release stops", stopped["time"] == s["time"], stopped)
+    send("L", 0.45)
+    forward = inspect("K")
+    check("L advances", forward["time"] > stopped["time"], forward)
+    send("J", 0.45)
+    reverse = inspect("K")
+    check("J reverses", reverse["time"] < forward["time"], reverse)
+
+
 def project():
     # PR-PROJECT-144..153, 157..164. Hovering the timeline must
     # not redirect subsequent shortcuts away from the focused bin.
@@ -258,7 +279,7 @@ send("3", 0.8)
 start = inspect()
 if (start["workspace"], start["width"], start["height"], len(clips(start))) != ("edit", 1440, 900, 6):
     raise RuntimeError("The test expects the unmodified trial timeline at 1440x900")
-for scenario in (selection, drag, numeric, navigation, project):
+for scenario in (selection, drag, numeric, navigation, project, shuttle):
     if len(sys.argv) == 2 or scenario.__name__ in sys.argv[2:]:
         scenario()
 print(f"{len(passed)} passed, {len(failures)} failed", failures)

@@ -618,6 +618,70 @@ fn keys_go_from_cut_to_cut() {
 }
 
 #[test]
+fn production_shortcuts_respect_focus() {
+    let keys = crate::habits::PREMIERE.keymap();
+    assert!(keys.conflicts().is_empty());
+    let action = |key: &str, panel| {
+        let chord = bae_ui::keymap::Chord::parse(key).unwrap();
+        keys.lookup(&chord, Some(panel)).map(|b| b.action.as_str())
+    };
+    for key in ["Home", "End", "Up", "Down"] {
+        assert_eq!(action(key, "edit_project"), Some("edit.project"));
+        assert_eq!(action(key, "edit_timeline"), Some("edit.go"));
+    }
+    assert_eq!(action("=", "edit_project"), Some("edit.project"));
+    assert_eq!(action("=", "edit_timeline"), Some("edit.zoom_in"));
+    assert_eq!(action("Alt+Right", "edit_timeline"), Some("edit.nudge"));
+    assert_ne!(action("Alt+Right", "edit_project"), Some("edit.nudge"));
+    assert_eq!(
+        action("Cmd+Shift+T", "edit_timeline"),
+        Some("edit.trim_type")
+    );
+    assert_ne!(action("Cmd+T", "edit_timeline"), Some("edit.trim_type"));
+}
+
+#[test]
+fn production_snap_boundaries_are_direction_independent() {
+    // PR-TIMELINE-239/240. Twelve points on the right, strictly less
+    // than twelve on the left. At this scale one frame is four points.
+    for (dx, expected) in [(-12., 1.88), (-11., 2.), (12., 2.), (13., 2.12)] {
+        let mut b = Bench::new();
+        b.film(1., 3.);
+        b.plain();
+        {
+            let mut session = b.session.lock();
+            session.snap = true;
+            session.go_to(s(2.));
+        }
+        let dest = at("V1", 3.) + egui::vec2(dx, 0.);
+        b.drag(at("V1", 2.), dest);
+        let t = b.timeline();
+        let clip = t.tracks.iter().flat_map(|t| t.clips()).next().unwrap();
+        assert_eq!(clip.place.start(), s(expected), "{dx}");
+    }
+}
+
+#[test]
+fn production_zoom_centers_the_playhead_and_clamps_at_zero() {
+    let mut b = Bench::new();
+    b.film(0., 12.);
+    b.plain();
+    b.session.lock().go_to(s(4.));
+    b.action("edit.zoom_in", Value::Null);
+    {
+        let mut session = b.session.lock();
+        let view = session.view().unwrap();
+        assert_eq!(view.scale, 200.);
+        let x = (view.playhead - view.from).as_seconds() * view.scale;
+        assert!((x - f64::from(view.wide) / 2.).abs() < 1e-3);
+    }
+    b.action("edit.zoom_out", Value::Null);
+    let mut session = b.session.lock();
+    let view = session.view().unwrap();
+    assert_eq!((view.scale, view.from), (100., Time::ZERO));
+}
+
+#[test]
 fn zooming_keeps_what_is_looked_at() {
     let mut view = session::View {
         scale: 100.0,
