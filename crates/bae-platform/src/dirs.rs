@@ -95,6 +95,7 @@ pub enum OwnFolder {
 /// What the folders of a program are called.
 struct Names {
     /// Among those of other applications: `BPR`.
+    #[cfg(any(target_os = "macos", windows))]
     name: String,
     /// Under [`HOME_ENV`], and on Linux: `bpr`.
     small: String,
@@ -104,13 +105,10 @@ impl Names {
     /// Those of `product`. A `trial` has others than the program will have: when that is
     /// released, it starts afresh.
     fn of(product: &Product, trial: bool) -> Self {
-        let [name, small] = match trial {
-            true => [" Trial", "-trial"],
-            false => ["", ""],
-        };
         Names {
-            name: format!("{}{name}", product.name),
-            small: format!("{}{small}", product.binary),
+            #[cfg(any(target_os = "macos", windows))]
+            name: format!("{}{}", product.name, if trial { " Trial" } else { "" }),
+            small: format!("{}{}", product.binary, if trial { "-trial" } else { "" }),
         }
     }
 }
