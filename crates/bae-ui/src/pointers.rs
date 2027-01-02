@@ -107,7 +107,19 @@ pub fn size_control(ui: &mut egui::Ui, local: &Arc<Local>, label: &str) {
 
 pub fn preview(ui: &mut egui::Ui, local: &Local, skin: &crate::skin::Skin) {
     let display = Display::new(local);
-    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.), egui::Sense::hover());
+    let Some(actor) = skin.extension.as_ref().and_then(|e| {
+        e.actors
+            .iter()
+            .find(|a| a.who.starts_with("agent:"))
+            .or_else(|| e.actors.first())
+    }) else {
+        return;
+    };
+    let side = f32::from(actor.size);
+    let (area, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), 2. * side + 16.),
+        egui::Sense::hover(),
+    );
     if !ui.is_rect_visible(area) {
         return;
     }
@@ -119,7 +131,11 @@ pub fn preview(ui: &mut egui::Ui, local: &Local, skin: &crate::skin::Skin) {
         alpha: 1.,
         color: theme::color::ACCENT,
         doing: None,
-        pos: area.left_center() + vec2(6., -28. * display.zoom()),
+        pos: area.left_center()
+            + vec2(
+                6.,
+                (f32::from(actor.anchor[1]) - 5. - side * 1.5) * display.zoom(),
+            ),
     };
     let p = ui.painter_at(area);
     let body = actors::preview(&p, skin, &d, display);
