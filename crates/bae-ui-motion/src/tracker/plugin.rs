@@ -202,6 +202,7 @@ impl PointMatcher for Analysis {
                 .map(|r| TrackPoint {
                     reference: index(r.reference.picture_id()),
                     feature: r.feature,
+                    patch_offset: r.patch_offset,
                     search: r.search,
                     enabled: r.enabled,
                 })

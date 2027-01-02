@@ -294,44 +294,47 @@ impl Options {
         if self.settings.failed() {
             ui.label(tr("Could not edit tracker settings."));
         }
-        dialog::group(ui, tr("Channel"), |ui| {
-            ui.spacing_mut().item_spacing.y = 10.;
-            for (key, name) in [
-                ("rgb", "RGB"),
-                ("luminance", "Luminance"),
-                ("saturation", "Saturation"),
-            ] {
-                widgets::radio_value(ui, &mut self.channel, key.into(), tr(name));
-            }
+        let built_in = self.plugin.is_empty();
+        dialog::enabled_ui(ui, built_in, |ui| {
+            dialog::group(ui, tr("Channel"), |ui| {
+                ui.spacing_mut().item_spacing.y = 10.;
+                for (key, name) in [
+                    ("rgb", "RGB"),
+                    ("luminance", "Luminance"),
+                    ("saturation", "Saturation"),
+                ] {
+                    widgets::radio_value(ui, &mut self.channel, key.into(), tr(name));
+                }
+            });
+            dialog::line(ui, dialog::CONTROL_H, |ui| {
+                let mut on = self.enhance != "none";
+                if widgets::checkbox(ui, &mut on, tr("Enhance Before Match")).changed() {
+                    self.enhance = if on { "blur" } else { "none" }.into();
+                }
+                if on {
+                    ui.add_space(12.);
+                    let items = [("blur", "Blur"), ("sharpen", "Sharpen")];
+                    choose(ui, "enhance", &mut self.enhance, &items, 90.);
+                    ui.add_space(8.);
+                    ui.add(
+                        HotNumber::new(&mut self.radius)
+                            .label(tr("Enhance Before Match"))
+                            .range(1.0..=32.0)
+                            .suffix(&format!(" {}", tr("px"))),
+                    );
+                }
+            });
         });
-        dialog::line(ui, dialog::CONTROL_H, |ui| {
-            let mut on = self.enhance != "none";
-            if widgets::checkbox(ui, &mut on, tr("Enhance Before Match")).changed() {
-                self.enhance = if on { "blur" } else { "none" }.into();
-            }
-            if on {
-                ui.add_space(12.);
-                let items = [("blur", "Blur"), ("sharpen", "Sharpen")];
-                choose(ui, "enhance", &mut self.enhance, &items, 90.);
-                ui.add_space(8.);
-                ui.add(
-                    HotNumber::new(&mut self.radius)
-                        .label(tr("Enhance Before Match"))
-                        .range(1.0..=32.0)
-                        .suffix(&format!(" {}", tr("px"))),
-                );
-            }
-        });
-        for (on, name) in [
-            (&mut self.fields, "Track Fields"),
-            (&mut self.subpixel, "Subpixel Positioning"),
-            (&mut self.adapt, "Adapt Feature On Every Frame"),
+        for (on, name, enabled) in [
+            (&mut self.fields, "Track Fields", true),
+            (&mut self.subpixel, "Subpixel Positioning", built_in),
+            (&mut self.adapt, "Adapt Feature On Every Frame", true),
         ] {
             dialog::line(ui, dialog::CONTROL_H, |ui| {
-                widgets::checkbox(ui, on, tr(name));
+                dialog::enabled_ui(ui, enabled, |ui| widgets::checkbox(ui, on, tr(name)));
             });
         }
-        if self.adapt && self.policy == "adapt" {
+        if built_in && self.adapt && self.policy == "adapt" {
             self.policy = "continue".into();
         }
         let policies = [
@@ -340,19 +343,21 @@ impl Options {
             ("extrapolate", "Extrapolate Motion"),
             ("adapt", "Adapt Feature"),
         ];
-        let policies = &policies[..if self.adapt { 3 } else { 4 }];
-        dialog::line(ui, dialog::CONTROL_H, |ui| {
-            choose(ui, "low_confidence", &mut self.policy, policies, 160.);
-            ui.add_space(12.);
-            let below = tr("If Confidence Is Below");
-            ui.label(below);
-            ui.add_space(8.);
-            ui.add(
-                HotNumber::new(&mut self.threshold)
-                    .label(below)
-                    .range(0.0..=100.0)
-                    .suffix(" %"),
-            );
+        let policies = &policies[..if built_in && self.adapt { 3 } else { 4 }];
+        dialog::enabled_ui(ui, built_in, |ui| {
+            dialog::line(ui, dialog::CONTROL_H, |ui| {
+                choose(ui, "low_confidence", &mut self.policy, policies, 160.);
+                ui.add_space(12.);
+                let below = tr("If Confidence Is Below");
+                ui.label(below);
+                ui.add_space(8.);
+                ui.add(
+                    HotNumber::new(&mut self.threshold)
+                        .label(below)
+                        .range(0.0..=100.0)
+                        .suffix(" %"),
+                );
+            })
         });
     }
     fn values(&self) -> BTreeMap<String, Value> {

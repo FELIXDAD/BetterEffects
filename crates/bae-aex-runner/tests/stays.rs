@@ -230,6 +230,7 @@ fn tracker_preserves_fractional_bounds_and_ignores_disabled_points() {
         feature: [-1.25, 1.25, 2.75, 4.25],
         search: [-3., -2., 8., 12.],
         reference: 0,
+        patch_offset: [0.; 2],
         enabled: true,
     };
     let frame = TrackFrame {
@@ -284,6 +285,7 @@ fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
         feature: [2., 4., 6., 8.],
         search: [0., 0., 12., 16.],
         reference: 0,
+        patch_offset: [0.; 2],
         enabled: true,
     };
     for pass in 0..2 {
@@ -323,6 +325,95 @@ fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
     ] {
         assert!(text.contains(row), "{text}");
     }
+}
+
+/// Native 26.2.1 capture: five frames starting at frame two, a disabled
+/// second point, and a 20x20 patch from the original frame in both directions.
+#[test]
+fn the_tracker_observes_the_native_five_frame_sequence() {
+    use bae_aex_host::input::{TrackFrame, TrackPoint, Worker};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut keys = [[0.; 3]; 5];
+    keys[2] = [60., 32., 100.];
+    for order in [[3, 4], [1, 0]] {
+        let mut runner = Worker::start_for(Path::new(RUNNER), &plugin).unwrap();
+        runner
+            .open_tracker(&plugin, "BAE Test Tracker".into())
+            .unwrap();
+        let mut x = 60.;
+        for index in order {
+            let frame = TrackFrame {
+                pictures: vec![[120, 64], [120, 64]],
+                current: 1,
+                points: vec![
+                    TrackPoint {
+                        reference: 0,
+                        patch_offset: [60. - x, 0.],
+                        feature: [x - 10., 22., x + 10., 42.],
+                        search: [x - 20., 12., x + 20., 52.],
+                        enabled: true,
+                    },
+                    TrackPoint {
+                        reference: 0,
+                        patch_offset: [0.; 2],
+                        feature: [100., 22., 120., 42.],
+                        search: [90., 12., 130., 52.],
+                        enabled: false,
+                    },
+                ],
+            };
+            let result = runner
+                .track_pictures(frame, |memory, ranges, reused| {
+                    let mut fresh = Vec::new();
+                    for i in usize::from(reused)..2 {
+                        let picture = &mut memory[ranges[i].clone()];
+                        for row in picture.chunks_exact_mut(120 * 4) {
+                            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                                pixel.copy_from_slice(if x < 60 {
+                                    &[254, 0, 0, 255]
+                                } else {
+                                    &[0, 0, 254, 255]
+                                });
+                            }
+                        }
+                        fresh.push((i, 0));
+                    }
+                    Ok(fresh)
+                })
+                .unwrap();
+            keys[index] = result[0];
+            assert_eq!(result[1], [110., 32., 0.]);
+            x = f64::from(result[0][0]);
+        }
+        runner.close_tracker().unwrap();
+    }
+    assert_eq!(
+        keys,
+        [
+            [62., 32., 0.875],
+            [61., 32., 0.875],
+            [60., 32., 100.],
+            [61., 32., 0.875],
+            [62., 32., 0.875]
+        ]
+    );
+    let log = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    for row in [
+        "source\tsize\ttrack\t0\t1 120 64",
+        "frame\tworld\ttrack\t0\t120 64 Some([255, 254, 0, 0])",
+        "feature\tworld\ttrack\t0\t20 20 Some([255, 254, 0, 0])",
+        "regions\t0\ttrack\t0\tA_FloatRect { left: 51.0, top: 22.0, right: 71.0, bottom: 42.0 } A_FloatRect { left: 41.0, top: 12.0, right: 81.0, bottom: 52.0 }",
+    ] {
+        assert!(log.contains(row), "{log}");
+    }
+    assert!(!log.contains("enabled\t1\ttrack"), "{log}");
 }
 
 /// An effect can offer the same sort of menu item as a general plug-in.

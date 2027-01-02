@@ -370,10 +370,12 @@ impl Overlay {
             let delta = view.to_comp(p) - view.to_comp(d.start);
             let new = d.at(delta);
             let time = query::to_key_time(cx.stage, &d.point, d.time);
+            let external = !token(cx.stage, track, "tracker_plugin").is_empty();
             let edits: Vec<_> = new
                 .edits(d.from, d.handle)
                 .into_iter()
                 .map(|(attr, v)| {
+                    let v=if external && attr=="attach_offset" {-v} else {v};
                     json!({"path": d.point, "attr": attr, "value": Value::Vec2(v.to_array()), "time": time})
                 })
                 .collect();

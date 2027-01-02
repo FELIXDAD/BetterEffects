@@ -87,6 +87,17 @@ fn follow_precomp(plugin: bool) {
         .unwrap()
         .output;
     let track = PrimPath::new(track.as_str().unwrap()).unwrap();
+    if plugin {
+        let point = bae_motion::tracker::points(&stage, &track).remove(0);
+        registry
+            .execute(
+                &mut stage,
+                &author,
+                "attr.set",
+                json!({"path":point,"attr":"attach_offset","value":Value::Vec2([7.5,9.25])}),
+            )
+            .unwrap();
+    }
     let cache = Arc::new(bae_track::gpu::TrackingGpu::default());
     cache.run(&gpu).unwrap();
     let mut resources = bae_app::Resources::new();
@@ -126,10 +137,10 @@ fn follow_precomp(plugin: bool) {
     for (i, f) in frames.iter().enumerate() {
         assert_eq!(f.time, Time(i as i64 * dt.0));
         let p = &f.points[0];
-        if plugin && i > 0 {
-            assert_eq!(p.confidence, 0.875);
-            assert_eq!(p.center[1], 24.);
-            assert!((29.0..=30.0).contains(&p.center[0]), "{p:?}");
+        if plugin {
+            assert_eq!(p.confidence, if i == 0 { 100. } else { 0.875 });
+            assert_eq!(p.center, [28. + i as f64, 24.]);
+            assert_eq!(p.attach, Some([20.5 + i as f64, 14.75]));
         } else {
             assert!(
                 (p.center[0] - 28. - 3. * i as f64).abs() < 0.3 && p.confidence > 99.,

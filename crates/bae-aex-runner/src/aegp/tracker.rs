@@ -384,6 +384,8 @@ pub fn track(frame: TrackFrame, memory: &mut [u8]) -> Result<Vec<[f32; 3]>, Stri
         }
         let [w, h] = frame.pictures[point.reference];
         let [l, t, r, b] = point.feature;
+        let [dx, dy] = point.patch_offset;
+        let (l, t, r, b) = (l + dx, t + dy, r + dx, b + dy);
         let x = l.floor().clamp(0., w as f64) as usize;
         let y = t.floor().clamp(0., h as f64) as usize;
         let right = r.ceil().clamp(0., w as f64) as usize;

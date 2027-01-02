@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 pub struct TrackPoint {
     /// Feature box in layer pixels.
     pub feature: [f64; 4],
+    /// Translation from the moving feature to the reference picture's patch.
+    pub patch_offset: [f64; 2],
     /// Search box in layer pixels.
     pub search: [f64; 4],
     /// Index of the reference picture.
@@ -39,7 +41,11 @@ impl TrackFrame {
             || self.points.len() > i32::MAX as usize
             || self.points.iter().any(|p| {
                 p.reference >= self.pictures.len()
-                    || p.feature.iter().chain(&p.search).any(|x| !x.is_finite())
+                    || p.feature
+                        .iter()
+                        .chain(&p.search)
+                        .chain(&p.patch_offset)
+                        .any(|x| !x.is_finite())
             })
         {
             return None;

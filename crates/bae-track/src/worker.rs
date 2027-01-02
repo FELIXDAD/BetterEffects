@@ -61,6 +61,7 @@ pub enum Mode {
 pub struct PointRegion<'a> {
     pub reference: &'a Image,
     pub feature: [f64; 4],
+    pub patch_offset: [f64; 2],
     pub search: [f64; 4],
     pub enabled: bool,
 }
@@ -404,7 +405,12 @@ impl Analysis<'_> {
         };
         let adapt = get("adapt") == Some(Value::Bool(true));
         let sub = get("subpixel") == Some(Value::Bool(true));
-        let low = token("low_confidence");
+        // The native confidence menu is disabled with an external method.
+        let low = if external.is_some() {
+            String::new()
+        } else {
+            token("low_confidence")
+        };
         let threshold = get("threshold").and_then(|v| v.as_f64()).unwrap_or(80.0);
         let mut t = self.start;
         if t < self.lo || t >= self.hi || t + self.stride < self.lo || t + self.stride >= self.hi {
@@ -416,6 +422,16 @@ impl Analysis<'_> {
                 .map(DVec2::from)
                 .ok_or_else(|| format!("Missing {k}"))
         };
+        // The external API measures attach offset from attachment to feature.
+        // Keep the built-in matcher's original project convention.
+        let from_attach = external.is_some();
+        let attachment = |center: DVec2, offset: DVec2| {
+            if from_attach {
+                center - offset
+            } else {
+                center + offset
+            }
+        };
         let mut pts = Vec::new();
         let mut seed = Vec::new();
         for path in tracker::points(stage, tracker) {
@@ -423,7 +439,7 @@ impl Analysis<'_> {
             seed.push(Sample {
                 center: center.to_array(),
                 confidence: 100.,
-                attach: Some((center + value(&path, "attach_offset", t)?).to_array()),
+                attach: Some(attachment(center, value(&path, "attach_offset", t)?).to_array()),
             });
             pts.push(Point {
                 enabled: external.is_none()
@@ -452,10 +468,11 @@ impl Analysis<'_> {
             let matches = if let Some(plugin) = external.as_mut() {
                 let mut regions = Vec::with_capacity(pts.len());
                 for p in &pts {
-                    let feature = bounds(
-                        p.ref_center - p.reference.origin,
-                        value(&p.path, "feature_size", t)?,
-                    );
+                    // Even when adaptation is off the next callback sees the
+                    // last returned rectangle. Only its sampled patch stays put.
+                    let at = p.center - image.origin;
+                    let feature = bounds(at, value(&p.path, "feature_size", t)?);
+                    let patch_offset = (p.ref_center - p.reference.origin - at).to_array();
                     let search = bounds(
                         p.center + value(&p.path, "search_offset", t)? - image.origin,
                         value(&p.path, "search_size", t)?,
@@ -463,6 +480,7 @@ impl Analysis<'_> {
                     regions.push(PointRegion {
                         reference: &p.reference,
                         feature,
+                        patch_offset,
                         search,
                         enabled: p.enabled,
                     });
@@ -566,7 +584,7 @@ impl Analysis<'_> {
                 let attach = if predicted {
                     None
                 } else {
-                    Some((center + value(&p.path, "attach_offset", next)?).to_array())
+                    Some(attachment(center, value(&p.path, "attach_offset", next)?).to_array())
                 };
                 samples.push(Sample {
                     center: center.to_array(),
@@ -575,7 +593,7 @@ impl Analysis<'_> {
                 });
                 p.velocity = center - p.center;
                 p.center = center;
-                if adapt || (external.is_some() && below && low == "adapt") {
+                if adapt {
                     p.reference = image.clone();
                     p.ref_center = center;
                 }
