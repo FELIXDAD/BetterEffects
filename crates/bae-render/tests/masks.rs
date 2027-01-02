@@ -1346,6 +1346,19 @@ fn masked_layers(offset: [f64; 2]) -> RenderComp {
     comp
 }
 
+#[test]
+fn encoding_masks_in_parts_matches_a_whole_frame_bit_for_bit() {
+    let Some(gpu) = gpu() else { return };
+    let comp = masked_layers([3.5, 1.25]);
+    let (whole, kept) = texels(&mut uncached(&gpu), &comp);
+    let (parts, split) =
+        bae_render::testing::with_frame_budget(0, || texels(&mut uncached(&gpu), &comp));
+    assert!(kept.mask_bytes_kept > 0);
+    assert_eq!(split.mask_bytes_kept, 0);
+    assert_eq!(split.masks_drawn, kept.masks_drawn);
+    assert!(parts == whole);
+}
+
 /// Mask rasters live in layer space: when layers only move, the next frame
 /// draws none of them again, and every frame is the same bit for bit as one
 /// drawn from scratch.
