@@ -1512,7 +1512,7 @@ pub(crate) fn encode(
         let gpu = &p.models[key];
         let matrix = node.models[i].matrix;
         for (part_id, part) in gpu.parts.iter().enumerate() {
-            if gpu.materials[part.material].blend {
+            if node.models[i].model.includes(part_id) && gpu.materials[part.material].blend {
                 let z = (node.camera.view() * matrix)
                     .transform_point3(part.centre)
                     .z;
@@ -1556,11 +1556,14 @@ pub(crate) fn encode(
     pass.set_scissor_rect(0, 0, w.max(1), h.max(1));
     pass.set_pipeline(&p.pipelines[&(format, None, samples)]);
     let mut count = map_draws;
-    for (drawn, frame, env_group) in &draws {
+    for ((drawn, frame, env_group), m) in draws.iter().zip(&node.models) {
         pass.set_bind_group(0, frame, &[]);
         pass.set_bind_group(2, env_group, &[]);
         let gpu = &p.models[&drawn.0];
-        for (part, moving) in p.parts(*drawn) {
+        for (i, (part, moving)) in p.parts(*drawn).enumerate() {
+            if !m.model.includes(i) {
+                continue;
+            }
             let material = &gpu.materials[part.material];
             if !material.blend {
                 draw_part(&mut pass, part, moving, material);
@@ -1687,7 +1690,7 @@ pub(crate) fn encode_shadows(
                     resource: uniform.as_entire_binding(),
                 }],
             });
-            draws.push((slot, *drawn, group));
+            draws.push((slot, *drawn, group, &m.model));
         }
     }
     if draws.is_empty() {
@@ -1712,11 +1715,14 @@ pub(crate) fn encode_shadows(
     pass.set_pipeline(&pipeline);
     let [w, h] = size;
     let mut count = 0;
-    for (slot, drawn, group) in &draws {
+    for (slot, drawn, group, model) in &draws {
         pass.set_viewport((slot * w) as f32, 0.0, w as f32, h as f32, 0.0, 1.0);
         pass.set_scissor_rect(slot * w, 0, w, h);
         pass.set_bind_group(0, group, &[]);
-        for (part, moving) in p.parts(*drawn) {
+        for (i, (part, moving)) in p.parts(*drawn).enumerate() {
+            if !model.includes(i) {
+                continue;
+            }
             let material = &p.models[&drawn.0].materials[part.material];
             draw_part(&mut pass, part, moving, material);
             count += 1;
@@ -1978,9 +1984,12 @@ fn draw_light_maps(
             multiview_mask: None,
         });
         pass.set_pipeline(&pipeline);
-        for (drawn, group) in &groups {
+        for ((drawn, group), (_, caster)) in groups.iter().zip(&casters) {
             pass.set_bind_group(0, group, &[]);
-            for (part, moving) in p.parts(*drawn) {
+            for (i, (part, moving)) in p.parts(*drawn).enumerate() {
+                if !caster.model.includes(i) {
+                    continue;
+                }
                 let material = &p.models[&drawn.0].materials[part.material];
                 draw_part(&mut pass, part, moving, material);
                 draws += 1;

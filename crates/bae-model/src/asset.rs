@@ -29,6 +29,31 @@ mod places;
 pub use look::FolderLook;
 pub use places::{Place, keep_in, known, named, project_is_at, shown};
 
+/// Stable identity of a source node. The project's child prim keeps its
+/// own ID when the source hierarchy changes or is manually relinked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct ObjectKey {
+    pub path: String,
+    pub name: String,
+    pub geometry: String,
+}
+
+impl ObjectKey {
+    pub const TYPE: &'static str = "ModelObjectOverride";
+
+    pub fn read(view: &PrimView<'_>) -> Option<Self> {
+        if view.prim_type()?.as_str() != Self::TYPE {
+            return None;
+        }
+        let string = |attr| Some(view.value(attr)?.as_str()?.to_owned());
+        Some(Self {
+            path: string("source:path")?,
+            name: string("source:name")?,
+            geometry: string("source:geometry")?,
+        })
+    }
+}
+
 /// Attribute names on `Asset` prims.
 pub mod attrs {
     pub const RELATIVE: &str = "file:relative";

@@ -13,6 +13,7 @@ pub(crate) mod fbx;
 mod gltf;
 pub mod motion;
 mod obj;
+pub mod objects;
 pub mod shapes;
 pub mod surface;
 
@@ -29,6 +30,7 @@ pub const UNIT_PIXELS: f64 = 512.0;
 /// A model ready to draw.
 #[derive(Debug)]
 pub struct Model {
+    pub objects: objects::Tree,
     /// Triangle lists, one per material.
     pub parts: Vec<Part>,
     pub materials: Vec<Material>,
@@ -222,6 +224,7 @@ impl Model {
             parts,
             materials,
             textures,
+            objects: Default::default(),
             bounds_cache: Default::default(),
             surface_index: Default::default(),
             centre: [0.0; 3],
@@ -239,6 +242,7 @@ impl Model {
 /// A model as a layer shows it at a moment.
 #[derive(Clone, Debug)]
 pub struct Shown {
+    pub(crate) subset: Option<Arc<[usize]>>,
     pub model: Arc<Model>,
     /// Where a clip has it; none: as the file left it.
     pub pose: Option<Arc<motion::Pose>>,
@@ -246,7 +250,11 @@ pub struct Shown {
 
 impl From<Arc<Model>> for Shown {
     fn from(model: Arc<Model>) -> Self {
-        Self { model, pose: None }
+        Self {
+            model,
+            pose: None,
+            subset: None,
+        }
     }
 }
 
@@ -266,9 +274,13 @@ impl PartialEq for Shown {
 
 impl Shown {
     /// The model in memory and the moment.
-    pub fn key(&self) -> (usize, Option<u64>) {
+    pub fn key(&self) -> (usize, Option<u64>, Option<&[usize]>) {
         let model = Arc::as_ptr(&self.model) as usize;
-        (model, self.pose.as_ref().map(|p| p.key))
+        (
+            model,
+            self.pose.as_ref().map(|p| p.key),
+            self.subset.as_deref(),
+        )
     }
 
     /// The 8 corners of the box around it, in comp space by `matrix`.
@@ -688,12 +700,14 @@ impl Model {
                 *p = [0, 1, 2].map(|k| (p[k] - centre[k]) / size);
             }
         }
+        use glam::{Mat4, Vec3};
+        let to_model = Mat4::from_scale(Vec3::splat(1.0 / size))
+            * Mat4::from_translation(-Vec3::from(centre))
+            * Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0))
+            * back;
+        self.objects.to_model = to_model.as_dmat4();
         if let Some(motion) = &mut self.motion {
-            use glam::{Mat4, Vec3};
-            motion.to_model = Mat4::from_scale(Vec3::splat(1.0 / size))
-                * Mat4::from_translation(-Vec3::from(centre))
-                * Mat4::from_scale(Vec3::new(1.0, -1.0, -1.0))
-                * back;
+            motion.to_model = to_model;
         }
     }
 }

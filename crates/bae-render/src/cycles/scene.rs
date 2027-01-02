@@ -39,7 +39,7 @@ impl Fields {
 
 struct Geometry {
     model: Arc<model::Model>,
-    pose: Option<model::motion::Pose>,
+    pose: Option<Arc<model::motion::Pose>>,
     part: usize,
 }
 
@@ -334,7 +334,24 @@ impl Scene {
                 scene.paint = paint;
             }
             let before = objects;
+            let pose = model
+                .motion
+                .as_ref()
+                .zip(playing.as_ref())
+                .and_then(|(m, c)| c.pose(m))
+                .map(Arc::new);
+            let instances = model
+                .objects
+                .instances(&l.objects, pose.as_ref().map(|p| p.world.as_slice()));
+            if !l.objects.is_empty() {
+                scene.external = None;
+            }
             for (part, p) in model.parts.iter().enumerate() {
+                let item = model.objects.owners.get(part).map(|&i| instances[i]);
+                if item.is_some_and(|v| v.hidden) {
+                    continue;
+                }
+                let matrix = matrix * item.map_or(DMat4::IDENTITY, |v| v.delta);
                 if p.indices.len() < 3
                     || !p.indices.len().is_multiple_of(3)
                     || p.positions.len() != p.normals.len()
@@ -356,14 +373,9 @@ impl Scene {
                     .entry((mesh_key, part, hash(&mat)))
                     .or_insert_with(|| {
                         let id = scene.geometry.len() as u32;
-                        let pose = model
-                            .motion
-                            .as_ref()
-                            .zip(playing.as_ref())
-                            .and_then(|(m, c)| c.pose(m));
                         scene.geometry.push(Geometry {
                             model: model.clone(),
-                            pose,
+                            pose: pose.clone(),
                             part,
                         });
                         scene.materials.0.extend_from_slice(&mat.0);
