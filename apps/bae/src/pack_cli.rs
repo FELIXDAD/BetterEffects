@@ -42,6 +42,104 @@ impl bae_package::EffectFiles for PlugInFiles {
     fn of(&self, stage: &bae_model::Stage, effect: &bae_model::PrimPath) -> Option<String> {
         bae_aex::effect::dialog::files_needed(stage, effect)
     }
+
+    fn plugin(&self, stage: &bae_model::Stage, effect: &bae_model::PrimPath) -> Option<String> {
+        bae_aex::effect::dialog::plugin_name(stage, effect)
+    }
+
+    fn linked_files(
+        &self,
+        name: &str,
+        data: &[u8],
+        place: &mut dyn FnMut(&str, bool, Option<&str>) -> Option<String>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".aep") {
+            return bae_interop_ae::aep::FoundFootage::collected(data, name, place);
+        }
+        if lower.ends_with(".ai") {
+            let doc = bae_interop_ai::read_bytes(name, data).map_err(|e| e.to_string())?;
+            let mut queue = doc
+                .artboards
+                .iter()
+                .flat_map(|b| &b.layers)
+                .flat_map(|l| &l.items)
+                .collect::<Vec<_>>();
+            while let Some(item) = queue.pop() {
+                match item {
+                    bae_interop_ai::AiItem::Group(group) => {
+                        queue.extend(&group.items);
+                        if let Some(mask) = &group.mask {
+                            queue.extend(&mask.items);
+                        }
+                    }
+                    bae_interop_ai::AiItem::Image(image) => {
+                        if let Some(path) = &image.file {
+                            place(&bae_model::asset::to_slash(path), true, None);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(None);
+        }
+        premiere_copy(data, &mut |s| place(s, true, None)).map(Some)
+    }
+}
+
+/// Update only path text, keeping all other XML and the compression choice.
+fn premiere_copy(
+    data: &[u8],
+    place: &mut dyn FnMut(&str) -> Option<String>,
+) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Write};
+    let gz = data.starts_with(&[31, 139]);
+    let mut unzipped = Vec::new();
+    let bytes = if gz {
+        flate2::read::GzDecoder::new(data)
+            .take(512 * 1024 * 1024)
+            .read_to_end(&mut unzipped)
+            .map_err(|e| e.to_string())?;
+        &unzipped[..]
+    } else {
+        data
+    };
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let document = roxmltree::Document::parse(text).map_err(|e| e.to_string())?;
+    let mut copy = String::new();
+    let mut offset = 0;
+    for node in document.descendants().filter(|n| {
+        n.is_element()
+            && matches!(
+                n.tag_name().name(),
+                "FilePath"
+                    | "ActualMediaFilePath"
+                    | "RelativePath"
+                    | "MediaFilePath"
+                    | "ProxyFilePath"
+                    | "AudioFilePath"
+            )
+    }) {
+        let Some(value) = node.first_child().filter(|n| n.is_text()) else {
+            continue;
+        };
+        let Some(path) = value.text().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if let Some(new) = place(path) {
+            let span = value.range();
+            copy.push_str(&text[offset..span.start]);
+            copy.push_str(&new.replace('&', "&amp;").replace('<', "&lt;"));
+            offset = span.end;
+        }
+    }
+    copy.push_str(&text[offset..]);
+    if !gz {
+        return Ok(copy.into_bytes());
+    }
+    let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    zip.write_all(copy.as_bytes()).map_err(|e| e.to_string())?;
+    zip.finish().map_err(|e| e.to_string())
 }
 
 /// Implements the reserved `pack` subcommand.
@@ -57,6 +155,7 @@ impl AppModule for PackCliModule {
         bae_package::install_clip_trimmer(std::sync::Arc::new(MediaClipTrimmer));
         bae_package::install_font_finder(std::sync::Arc::new(SystemFontFinder));
         bae_package::install_effect_files(std::sync::Arc::new(PlugInFiles));
+        crate::agent_render::install_package_check(app);
         let registry = app.registry::<CliSubcommand>();
         let pack = CliSubcommand::new("pack", "Pack a project and its assets into a .baez file")
             .with_args(|cmd| {
@@ -86,6 +185,13 @@ impl AppModule for PackCliModule {
                         .long("used-only")
                         .action(ArgAction::SetTrue)
                         .help("Leave out assets that no composition uses"),
+                )
+                .arg(
+                    Arg::new("allow-missing")
+                        .long("allow-missing")
+                        .conflicts_with("fail-on-missing")
+                        .action(ArgAction::SetTrue)
+                        .help("Export even when the preflight reports missing files"),
                 )
                 .arg(
                     Arg::new("fail-on-missing")
@@ -136,7 +242,7 @@ impl AppModule for PackCliModule {
                     .unwrap_or_else(|| default_output(project));
                 let options = PackOptions {
                     include_unused: !m.get_flag("used-only"),
-                    fail_on_missing: m.get_flag("fail-on-missing"),
+                    fail_on_missing: !m.get_flag("allow-missing"),
                     fonts: if m.get_flag("embed-fonts") {
                         bae_package::FontPolicy::Embed
                     } else {
@@ -205,7 +311,21 @@ pub fn pack(
             .map_err(|error| anyhow::anyhow!(crate::file_error::describe_open(project, &error)))?
             .project
     };
-    bae_package::pack(&PackSource::project(&opened), out, options, write)
+    let source = PackSource {
+        location: Some(opened.location().unwrap_or(project)),
+        ..PackSource::project(&opened)
+    };
+    let scan = bae_package::scan(&source, options)?;
+    eprintln!(
+        "{} {}, {:.1} MiB",
+        scan.stats.files,
+        tr("asset file(s)"),
+        (scan.stats.expected_bytes + scan.stats.project_bytes) as f64 / 1048576.0
+    );
+    for warning in &scan.warnings {
+        eprintln!("{}: {}", tr("warning"), warning.message);
+    }
+    bae_package::pack(&source, out, options, write)
         .map_err(|error| anyhow::anyhow!(describe_pack_error(out, error)))
 }
 

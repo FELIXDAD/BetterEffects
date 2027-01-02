@@ -143,6 +143,14 @@ pub(super) fn tokens(source: &str, mut visit: impl FnMut(std::ops::Range<usize>,
     }
     for (span, kind) in bae_anim::expression_tokens(source) {
         if kind == bae_anim::ExpressionToken::String
+            && !source[..span.start]
+                .trim_end()
+                .strip_suffix('(')
+                .is_some_and(|s| {
+                    ["footage", "comp", "thisProject.item"]
+                        .iter()
+                        .any(|name| s.trim_end().ends_with(name))
+                })
             && let Some(text) = literal(&source[span.clone()])
         {
             visit(span, text);
@@ -336,7 +344,9 @@ impl Plan {
                 }
             }
             for attr in view.attr_names() {
-                if attr.starts_with("file:") || attr == packet::PACKET {
+                if matches!(attr, "file:relative" | "file:original" | "file:hash")
+                    || attr == packet::PACKET
+                {
                     continue;
                 }
                 let Some(spec) = view.attr(attr) else {
@@ -350,8 +360,14 @@ impl Plan {
                     .iter()
                     .chain(spec.keyframes.values().map(|k| &k.value))
                 {
-                    if let Value::String(s) = v {
-                        if s.contains(['/', '\\', '.']) && !stage_path(stage, s) {
+                    if let Value::String(s) = v
+                        && !stage_path(stage, s)
+                        && !s.is_empty()
+                    {
+                        if s.contains(['/', '\\', '.'])
+                            || attr.ends_with("_file")
+                            || attr.ends_with(":file")
+                        {
                             let required = attr.ends_with("_file")
                                 || attr.ends_with(":file")
                                 || attr.ends_with(":path");
@@ -364,7 +380,7 @@ impl Plan {
         }
         let comps = self.inventory.comps.clone();
         let mut manual = Vec::new();
-        crate::effect_files::said(stage, &comps, &mut |path, value| {
+        let names = crate::effect_files::said(stage, &comps, &mut |path, value| {
             self.link(stage, path, value, true);
             if let Some(entry) = self.links.get(value) {
                 let message = format!("{entry} → {value}");
@@ -373,6 +389,7 @@ impl Plan {
                 }
             }
         });
+        manual.extend(names);
         if !manual.is_empty() {
             self.warnings
                 .push(Warning::new(WarningCode::EffectFiles, manual.join("\n")));
@@ -508,6 +525,17 @@ impl Plan {
         if let Some(trim) = &options.trim
             && plan.children.is_empty()
             && plan.links.is_empty()
+            && !source.stage.traverse().iter().any(|p| {
+                source.stage.prim(p).is_some_and(|view| {
+                    view.attr_names().iter().any(|a| {
+                        view.attr(a)
+                            .and_then(|spec| spec.expression.as_ref())
+                            .is_some_and(|e| {
+                                e.source.contains("footage") || e.source.contains("thisProject")
+                            })
+                    })
+                })
+            })
         {
             plan.plan_trims(source.stage, trim);
         }
@@ -544,6 +572,7 @@ impl Plan {
             };
             let mut copy =
                 plan.packaged_project(&PackSource::project(child), &full(options), &from)?;
+            fs::create_dir_all(out.parent().unwrap()).map_err(io_err(&out))?;
             copy.write_baez(&out, &[])?;
             f.size = fs::metadata(&out).map_err(io_err(&out))?.len();
             f.source = FileSource::Disk(out);

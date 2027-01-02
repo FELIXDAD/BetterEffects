@@ -9,7 +9,7 @@ pub trait FrameCheck: Send + Sync {
     fn check(
         &self,
         source: &PackSource<'_>,
-        packed: &Project,
+        packed: &PackSource<'_>,
         comps: &[PrimPath],
     ) -> Result<(), PackageError>;
 }
@@ -66,7 +66,11 @@ impl Plan {
             }
         }
         let elapsed = start.elapsed();
-        let packed = Project::open(path)?;
+        let packed = if folder.is_some() {
+            Project::open(path)?
+        } else {
+            Project::open_isolated(path, None)?
+        };
         let check = CHECK.read().unwrap().clone();
         let test = |plan: &Plan,
                     original: &PackSource<'_>,
@@ -84,8 +88,14 @@ impl Plan {
                     }
                 }
             }
-            if let Some(check) = &check {
-                check.check(original, out, &plan.inventory.comps)?;
+            if let Some(check) = &check
+                && folder.is_none()
+            {
+                let packed = PackSource {
+                    location: Some(path),
+                    ..PackSource::project(out)
+                };
+                check.check(original, &packed, &plan.inventory.comps)?;
             }
             Ok(())
         };
@@ -101,9 +111,16 @@ impl Plan {
             let (out, from) = if let Some(dir) = folder {
                 (Project::open(dir.join(key))?, links::prefix(key))
             } else {
-                (Project::embedded(path, key)?, String::new())
+                (Project::open_isolated(path, Some(key))?, String::new())
             };
-            test(plan, &PackSource::project(child), &out, &from)?;
+            let original = PackSource {
+                location: child
+                    .location()
+                    .or_else(|| plan.locator.package().map(|p| p.path())),
+                cancel: source.cancel,
+                ..PackSource::project(child)
+            };
+            test(plan, &original, &out, &from)?;
         }
         Ok(elapsed)
     }

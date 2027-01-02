@@ -232,6 +232,25 @@ impl Command for Scan {
     }
 }
 
+fn preflight(source: &PackSource<'_>, options: &PackOptions) -> Result<(), CommandError> {
+    if options.fail_on_missing {
+        let report = pack::scan(source, options)?;
+        if report.stats.missing > 0 {
+            let details = report
+                .warnings
+                .iter()
+                .map(|w| w.message.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(CommandError::Failed(format!(
+                "{} bytes\n{details}",
+                report.stats.expected_bytes + report.stats.project_bytes
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// `package.pack`.
 pub struct Pack;
 
@@ -264,6 +283,7 @@ impl Command for Pack {
             manifest: manifest.as_ref(),
             ..PackSource::stage(tx.stage(), p.pack.project.as_deref())
         };
+        preflight(&source, &p.pack.options)?;
         Ok(pack::pack(
             &source,
             &p.output,
@@ -305,6 +325,7 @@ impl Command for Collect {
             manifest: manifest.as_ref(),
             ..PackSource::stage(tx.stage(), p.pack.project.as_deref())
         };
+        preflight(&source, &p.pack.options)?;
         Ok(pack::collect_files(&source, &p.output, &p.pack.options)?)
     }
 }

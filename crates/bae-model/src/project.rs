@@ -315,6 +315,23 @@ impl Project {
         open_inner(path.as_ref(), options, &mut chain)
     }
 
+    /// Reopen only the contents of a candidate handoff. No external
+    /// reference can silently resolve against a neighbouring source file.
+    pub fn open_isolated(package: &Path, key: Option<&str>) -> Result<Project, ProjectError> {
+        let mut project = match key {
+            Some(key) => Self::embedded(package, key)?,
+            None => Self::open_with(
+                package,
+                &OpenOptions {
+                    load_references: false,
+                },
+            )?,
+        };
+        let mut chain = key.into_iter().map(str::to_owned).collect();
+        attach_inside(package, &mut project.stage, &mut chain);
+        Ok(project)
+    }
+
     /// Open just the local layer stack of a stored project, using the outer
     /// package as the namespace for its footage and further project links.
     pub fn embedded(package: &Path, key: &str) -> Result<Project, ProjectError> {

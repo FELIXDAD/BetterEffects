@@ -62,7 +62,7 @@ impl Plan {
             }
         };
         let mut paths = HashMap::new();
-        let mut place = |value: &str, required: bool| -> Option<String> {
+        let mut place = |value: &str, required: bool, pattern: Option<&str>| -> Option<String> {
             if banned(value) || value.is_empty() || value.contains(['\n', '\0']) {
                 return None;
             }
@@ -81,12 +81,81 @@ impl Plan {
             };
             let n = self.files.len();
             self.names.archive = archive.as_deref().map(to_slash).unwrap_or_default();
-            let entry = self.extra(src, &owner);
+            let entry = if let Some(pattern) = pattern {
+                let frames: Vec<FileSource> = match &src {
+                    FileSource::Disk(p) => sequence::members_on_disk(p, Some(pattern))
+                        .ok()?
+                        .into_iter()
+                        .map(FileSource::Disk)
+                        .collect(),
+                    FileSource::Packaged(key) => sequence::members_in(
+                        key,
+                        Some(pattern),
+                        package.as_ref()?.entries().map(|e| e.name.as_str()),
+                    )
+                    .into_iter()
+                    .map(FileSource::Packaged)
+                    .collect(),
+                };
+                if frames.is_empty() {
+                    self.issues
+                        .push((owner.clone(), format!("{name} → {value}")));
+                    return None;
+                }
+                let placed = self.names.place_folder(&src.file_name(), &frames);
+                let mut last = None;
+                let mut target = None;
+                for (member, (dest, fresh)) in frames.into_iter().zip(placed) {
+                    if member == src {
+                        target = Some(dest.clone());
+                    }
+                    if !pattern.starts_with("*.")
+                        && let Some(num) = sequence::parse(&member.file_name())
+                    {
+                        if let Some(prev) = last
+                            && num.number > prev + 1
+                        {
+                            self.issues.push((
+                                owner.clone(),
+                                format!("{name} → {value} [{}…{}]", prev + 1, num.number - 1),
+                            ));
+                        }
+                        last = Some(num.number);
+                    }
+                    if fresh {
+                        let size = match (&member, &package) {
+                            (FileSource::Packaged(key), Some(pkg)) => pkg.entry(key)?.size,
+                            _ => self.locator.size(&member),
+                        };
+                        self.owners.insert(self.files.len(), owner.clone());
+                        self.files.push(PlannedFile {
+                            name: dest,
+                            source: member,
+                            size,
+                            untrimmed: size,
+                            expected: None,
+                            skip: false,
+                            in_place: false,
+                        });
+                    }
+                }
+                target?
+            } else {
+                self.extra(src, &owner)
+            };
+
             if n < self.files.len()
                 && package.is_some()
                 && let Some(path) = &archive
             {
-                self.archives.insert(n, path.clone());
+                for i in n..self.files.len() {
+                    self.archives.insert(i, path.clone());
+                    if let FileSource::Packaged(key) = &self.files[i].source {
+                        let size = package.as_ref()?.entry(key)?.size;
+                        self.files[i].size = size;
+                        self.files[i].untrimmed = size;
+                    }
+                }
             }
             let relative =
                 if let Some(leaf) = entry.strip_prefix(&format!("{}/", name.rsplit_once('/')?.0)) {
@@ -101,7 +170,7 @@ impl Plan {
             if let Ok(s) = std::str::from_utf8(&data) {
                 tokens(s, |_, s| {
                     if s.contains(['.', '/', '\\']) {
-                        place(&s, false);
+                        place(&s, false, None);
                     }
                 });
                 Ok(rewrite(s, &paths, "").map(String::into_bytes))
@@ -112,7 +181,7 @@ impl Plan {
             let preset = kind == "ffx";
             if preset || data.windows(4).any(|s| s == b"lnkE") {
                 for path in binary_paths(&data) {
-                    place(&path, true);
+                    place(&path, true, None);
                 }
                 if paths.is_empty() {
                     Err("Cannot verify external links".into())
