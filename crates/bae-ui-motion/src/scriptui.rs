@@ -381,9 +381,18 @@ impl Panel for Dock {
         if bae_ui::modal_open(ui.ctx()) {
             crate::dialogs::script_warning(ui.ctx(), cx.resources, &self.file);
         }
-        if !self.started {
+        let startup = cx.resources.get::<bae_ui::panel::reopen::Startup>();
+        if !self.started || startup.is_some_and(|s| s.held(&self.panel)) {
+            self.started = false;
+            if startup.is_some_and(|s| !s.ready(ui, &self.panel)) {
+                return;
+            }
             if !self.program.ready() {
                 ui.spinner();
+                return;
+            }
+            if startup.is_some_and(|s| !s.take()) {
+                ui.ctx().request_repaint();
                 return;
             }
             self.started = true;

@@ -1052,6 +1052,13 @@ impl Panel for CepPanel {
                 }
             }
         }
+        if cx
+            .resources
+            .get::<bae_ui::panel::reopen::Startup>()
+            .is_some_and(|s| !s.ready(ui, &self.key))
+        {
+            return;
+        }
         if self.frame.ended.lock().unwrap().contains(cx.panel) {
             ui.add(egui::Label::new(tr(ENDED)).wrap());
             return;

@@ -82,9 +82,15 @@ impl Shell {
         if !script_commands::runs_script(inv) {
             return self.run_watched(inv);
         }
+        let opening = inv
+            .params
+            .get("panel")
+            .and_then(|id| id.as_str())
+            .filter(|_| inv.params.get("file").is_some())
+            .map(|id| (id, std::time::Instant::now()));
         let _panel = inv.params.get("panel").map(|_| {
             super::MAIN_STEP.enter(
-                "ScriptUI panel",
+                "ScriptUI initialization",
                 inv.params["name"].as_str().unwrap_or_default(),
             )
         });
@@ -93,7 +99,18 @@ impl Shell {
             event_loop,
             watched: true,
         };
-        script_commands::run(&mut host, inv.clone(), false)
+        let answer = script_commands::run(&mut host, inv.clone(), false);
+        if let Some((id, began)) = opening
+            && let Some(startup) = self.app.resource::<PanelStartup>()
+        {
+            startup.finished(
+                id,
+                began.elapsed(),
+                matches!(answer.0, Outcome::Unchanged | Outcome::Changed)
+                    && answer.1["error"].is_null(),
+            );
+        }
+        answer
     }
 
     /// Runs a script of an extension's page (`panel`) or an AE plug-in with the menu
