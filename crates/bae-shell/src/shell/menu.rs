@@ -195,10 +195,13 @@ pub fn extra_items() -> Vec<(&'static str, MenuItemSpec)> {
             "shell.file.collaborate.version_history",
             collab_panel("version_history", "Version History", 3),
         ),
-        ("shell.window.history", panel("history", "History", 1)),
+        (
+            "shell.window.history",
+            panel("history", "History", 1).fallback(),
+        ),
         (
             "shell.window.version_history",
-            panel("version_history", "Version History", 5),
+            panel("version_history", "Version History", 5).fallback(),
         ),
         (
             "shell.window.activity_log",

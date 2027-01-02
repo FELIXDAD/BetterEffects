@@ -88,7 +88,7 @@ pub fn menu_items(workspace: &str, title: &str) -> Vec<(String, MenuItemSpec)> {
         ),
         (
             "window.workspace.save",
-            space("Save Changes to this Workspace", ids::SAVE_WORKSPACE, 1, 1),
+            space("Save Changes to This Workspace", ids::SAVE_WORKSPACE, 1, 1),
         ),
         (
             "window.workspace.new",
@@ -135,7 +135,12 @@ pub fn menu_items(workspace: &str, title: &str) -> Vec<(String, MenuItemSpec)> {
     });
     items
         .into_iter()
-        .map(|(id, item)| (format!("{workspace}.{id}"), item.workspace(workspace)))
+        .map(|(id, item)| {
+            (
+                format!("{workspace}.{id}"),
+                item.workspace(workspace).fallback(),
+            )
+        })
         .collect()
 }
 
@@ -172,6 +177,7 @@ const ZH: &[(&str, &str)] = &[
     ("Window", "窗口"),
     ("Help", "帮助"),
     ("Workspace", "工作区"),
+    ("Save Changes to This Workspace", "保存对此工作区所做的更改"),
     ("Open Recent", "打开最近的文件"),
     ("Cut", "剪切"),
     ("Copy", "复制"),

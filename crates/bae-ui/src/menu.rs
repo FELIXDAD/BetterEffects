@@ -231,6 +231,8 @@ pub struct MenuItemSpec {
     pub edits: bool,
     /// Others of its name are no conflict ([`MenuItemSpec::beside_its_namesakes`]).
     pub shares_name: bool,
+    /// Used when the current craft supplies no entry at this location.
+    fallback: bool,
     enabled: Option<Arc<MenuEnabled>>,
     checked: Option<Arc<MenuChecked>>,
     label: Option<Arc<MenuLabel>>,
@@ -282,10 +284,17 @@ impl MenuItemSpec {
             mnemonic: None,
             edits: false,
             shares_name: false,
+            fallback: false,
             enabled: None,
             checked: None,
             label: None,
         }
+    }
+
+    /// A shared command, superseded by a craft's own command at the same path.
+    pub fn fallback(mut self) -> Self {
+        self.fallback = true;
+        self
     }
 
     /// The Windows menu mnemonic (Alt+letter).
@@ -627,7 +636,7 @@ pub fn build_menus_localized(
     craft: &str,
     localize: &dyn Fn(&str) -> String,
 ) -> MenuTree {
-    // Priority: items of the craft first, then registration order.
+    // A craft can replace a shared default, e.g. Save a Copy exports a PSD in Photo.
     let mut ranked: Vec<(usize, &str, Arc<MenuItemSpec>)> = items
         .iter()
         .enumerate()
@@ -635,7 +644,9 @@ pub fn build_menus_localized(
         .filter(|(_, e)| crate::craft::has(e.item().workspace.as_deref(), craft))
         .map(|(i, e)| (i, e.id().as_ref(), e.item().clone()))
         .collect();
-    ranked.cold_sort_by_key(|(i, _, spec)| (spec.workspace.as_deref() != Some(craft), *i));
+    ranked.cold_sort_by_key(|(i, _, spec)| {
+        (spec.workspace.as_deref() != Some(craft), spec.fallback, *i)
+    });
     let mut tree = MenuTree::default();
     let mut seen: HashMap<(&[String], &str), &str> = HashMap::new();
     let mut kept: Vec<(usize, &str, Arc<MenuItemSpec>)> = Vec::new();
@@ -643,6 +654,9 @@ pub fn build_menus_localized(
         if let Some(winner) = seen.get(&(spec.path.as_slice(), spec.title.as_str()))
             && !spec.shares_name
         {
+            if spec.fallback {
+                continue;
+            }
             let message = format!(
                 "menu item `{id}` ({} > {}) conflicts with `{winner}`; `{winner}` is used",
                 spec.path.join(" > "),

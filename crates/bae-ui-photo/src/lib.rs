@@ -35,7 +35,6 @@ use bae_app::{AppBuilder, AppModule};
 use bae_ui::action::{ActionHandler, ActionInfo};
 use bae_ui::craft::Craft;
 use bae_ui::dock::Node;
-use bae_ui::menu::MenuItemSpec;
 use bae_ui::{Invocation, Keymap, PanelContext, PanelKind, WorkspacePreset};
 
 /// Id of the workspace and of the craft ([`bae_ui::Craft`]) it belongs to.
@@ -74,16 +73,6 @@ impl AppModule for PhotoUiModule {
             }
         }
         windows::register(app);
-        // What the program itself has: its menu on macOS, the workspaces.
-        let owner = app.current_owner();
-        app.registry::<MenuItemSpec>().batch(|tx| {
-            for (id, item) in bae_ui::basics::menu_items(WORKSPACE, TITLE) {
-                let path: Vec<&str> = item.path.iter().map(String::as_str).collect();
-                if matches!(path[..], [bae_ui::menu::APP_MENU] | ["Window", "Workspace"]) {
-                    let _ = tx.register(owner.clone(), id, item);
-                }
-            }
-        });
         // (Titles of actions, for the Keyboard Shortcuts window.)
         for (id, item) in windows::menus().items() {
             if !item.is_placeholder && ACTIONS.contains(&item.action.as_str()) {
