@@ -121,6 +121,12 @@ pub fn main(program: Program) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(windows)]
+    if bae_platform::is_suite() {
+        // Set the per-process override before any WebView2 host is created.
+        // SAFETY: this is Windows-only and runs during single-threaded startup.
+        unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dirs.cache.join("WebView2")) };
+    }
     // Where footage is on this computer, which projects do not say. The same project
     // may be open in two of the programs.
     bae_model::asset::keep_in(&dirs.common_state.join("footage-places"));
