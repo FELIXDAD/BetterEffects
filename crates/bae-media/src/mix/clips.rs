@@ -126,8 +126,26 @@ impl AudioMix {
             };
             let track_pan = balance(&track.info.path);
             for h in heard(track) {
-                let Some(input) = input(stage, h.clip, (place, switches), outer) else {
-                    continue;
+                let stack = crate::audio_fx::Stack::read(stage, &h.clip.path);
+                let timing = timing(&h, frame);
+                let input = match input(stage, h.clip, (place, switches), outer) {
+                    _ if stack.rack.generates => Input::Silence,
+                    Some(input) => input,
+                    None if stack.makes_sound => Input::Silence,
+                    None => continue,
+                };
+                let input = if stack.steps.is_empty() {
+                    input
+                } else {
+                    let [a, b] = [timing.in_point, timing.out_point].map(|t| timing.layer_time(t));
+                    let treated = super::Treated::new(
+                        input,
+                        stack.steps,
+                        (a.min(b), a.max(b)),
+                        timing,
+                        stack.content,
+                    );
+                    Input::Treated(Box::new(treated))
                 };
                 let (own, level) = level_of(stage, &h.clip.path, "audio:level");
                 let view = stage.prim(&h.clip.path);
@@ -142,7 +160,7 @@ impl AudioMix {
                 tracks.push(Track {
                     input,
                     kernel: None,
-                    timing: timing(&h, frame),
+                    timing,
                     remap: None,
                     loudness: Loudness {
                         levels: parts.levels(),
@@ -152,7 +170,7 @@ impl AudioMix {
                         ..Loudness::default()
                     },
                     glides: None,
-                    effects: crate::audio_fx::Rack::read(stage, &h.clip.path),
+                    effects: stack.rack,
                     late: true,
                     goes: Default::default(),
                     whose: Some(Whose {

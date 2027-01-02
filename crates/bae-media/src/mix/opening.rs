@@ -153,10 +153,10 @@ impl AudioMix {
     /// Nobody opens what was asked for.
     fn forget(&mut self) {
         for track in &mut self.tracks {
-            match &mut track.input {
-                Input::File(file) => file.asked = false,
-                Input::Comp(nested) => nested.mix.forget(),
-                Input::Silence => {}
+            if let Some(file) = track.input.footage() {
+                file.asked = false;
+            } else if let Some(nested) = track.input.nested() {
+                nested.mix.forget();
             }
         }
     }
@@ -193,7 +193,7 @@ impl AudioMix {
                 return true;
             }
             let inside = track.source_seconds(now);
-            if let Input::Comp(nested) = &mut track.input {
+            if let Some(nested) = track.input.nested() {
                 return nested.mix.is_ready_at(Time::from_seconds(inside));
             }
             track.input.open(files).unwrap_or_else(|error| {
@@ -211,7 +211,7 @@ impl AudioMix {
             if track.late {
                 track.leave(now, &self.opened);
             }
-            if let Input::Comp(nested) = &mut track.input {
+            if let Some(nested) = track.input.nested() {
                 nested.mix.leave_far(Time::from_seconds(inside));
             }
         }
@@ -220,23 +220,19 @@ impl AudioMix {
 
 impl Input {
     fn close(&mut self, opened: &Opened) {
-        match self {
-            Input::File(file) => {
-                // (What is still on its way stays asked for, and is taken when it is wanted again.
-                // Another clip may have the same file: each takes one.)
-                if file.asked && file.file.is_none() && opened.take(&file.path).is_some() {
-                    file.asked = false;
-                }
-                file.file = None;
-                (file.joined, file.picked) = (Vec::new(), Vec::new());
+        if let Some(file) = self.footage() {
+            // (What is still on its way stays asked for, and is taken when it is wanted again.
+            // Another clip may have the same file: each takes one.)
+            if file.asked && file.file.is_none() && opened.take(&file.path).is_some() {
+                file.asked = false;
             }
-            Input::Comp(nested) => {
-                for track in &mut nested.mix.tracks {
-                    track.input.close(opened);
-                    track.goes.heard = false;
-                }
+            file.file = None;
+            (file.joined, file.picked) = (Vec::new(), Vec::new());
+        } else if let Some(nested) = self.nested() {
+            for track in &mut nested.mix.tracks {
+                track.input.close(opened);
+                track.goes.heard = false;
             }
-            Input::Silence => {}
         }
     }
 }
