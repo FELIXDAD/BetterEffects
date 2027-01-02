@@ -5,6 +5,7 @@
 //! BAE says so ([`waiting`]), and once they want to see it ([`show`]) the plug-in starts
 //! again where they do.
 
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 #[cfg(windows)]
@@ -266,7 +267,6 @@ pub(crate) fn suppresses_refresh(call: &crate::service::Call) -> bool {
 /// select another runner's progress window or request an arbitrary command.
 pub(crate) fn apply(pid: u32, call: crate::service::Call) -> crate::service::Response {
     use crate::service::{Op, UNAVAILABLE};
-    use serde_json::Value;
     let result = match (call.op, call.path.as_str()) {
         (Op::Read, "app/tool") if call.data.is_null() => Value::from(tool(None)),
         (Op::Command, "app/tool") => {
@@ -285,16 +285,12 @@ pub(crate) fn apply(pid: u32, call: crate::service::Call) -> crate::service::Res
             let slot = call.data.as_u64().filter(|n| *n < 4).ok_or(UNAVAILABLE)?;
             serde_json::to_value(lock(&PALETTE)[slot as usize]).map_err(|_| UNAVAILABLE)?
         }
-        (Op::Command, "app/panel") => {
-            let change = serde_json::from_value(call.data).map_err(|_| UNAVAILABLE)?;
-            if matches!(change, Panel::Palette(4.., _)) {
-                return Err(UNAVAILABLE);
-            }
-            post(change);
+        (Op::Command, path) if path.starts_with("app/info/") || path == "app/palette" => {
+            post(Panel::from_command(path, call.data).ok_or(UNAVAILABLE)?);
             Value::Null
         }
-        (Op::Command, "app/progress") => {
-            let op = serde_json::from_value(call.data).map_err(|_| UNAVAILABLE)?;
+        (Op::Command, path) if path.starts_with("app/progress/") => {
+            let op = Progress::from_command(path, call.data).ok_or(UNAVAILABLE)?;
             Value::Bool(update(pid, op))
         }
         _ => return Err(UNAVAILABLE),
@@ -309,9 +305,13 @@ fn application_services_reject_unsupported_operations_and_argument_types() {
     for (op, path, data) in [
         (Op::Command, "app/tool", json!(-1)),
         (Op::Read, "app/tool", json!(1)),
-        (Op::Command, "app/panel", json!({"Palette":[4,[0,0,0,0]]})),
+        (Op::Command, "app/palette", json!([4, [0, 0, 0, 0]])),
+        (Op::Command, "app/info/sample", json!([0, 256, 1, 1])),
+        (Op::Command, "app/info/append", json!([])),
+        (Op::Command, "app/progress/tick", json!([6, 256])),
+        (Op::Command, "app/progress/poll", json!(-1)),
         (Op::Command, "app/refresh", json!("ignored")),
-        (Op::Read, "app/progress", json!({"End":5})),
+        (Op::Read, "app/progress/end", json!(5)),
         (Op::Command, "app/run", json!(null)),
     ] {
         let call = Call {
@@ -328,7 +328,7 @@ fn application_services_reject_unsupported_operations_and_argument_types() {
 static PALETTE: Mutex<[Option<[f64; 4]>; 4]> = Mutex::new([None; 4]);
 
 /// Host UI changes. Runners send only the part that changed.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Panel {
     /// Replace the lines in Info.
     Lines(Vec<String>),
@@ -338,6 +338,34 @@ pub enum Panel {
     Sample([u8; 4]),
     /// Paint front/back (0,1), Character fill/stroke (2,3) as RGBA.
     Palette(u8, [f64; 4]),
+}
+
+impl Panel {
+    /// Runner side. Encode the operation in the service path, once.
+    pub fn command(self) -> (&'static str, Value) {
+        match self {
+            Self::Lines(lines) => ("app/info/lines", lines.into()),
+            Self::Append(text) => ("app/info/append", text.into()),
+            Self::Sample(rgba) => ("app/info/sample", rgba.into()),
+            Self::Palette(slot, rgba) => ("app/palette", serde_json::json!([slot, rgba])),
+        }
+    }
+
+    fn from_command(path: &str, data: Value) -> Option<Self> {
+        Some(match (path, data) {
+            ("app/info/lines", value) => Self::Lines(serde_json::from_value(value).ok()?),
+            ("app/info/append", Value::String(text)) => Self::Append(text),
+            ("app/info/sample", value) => Self::Sample(serde_json::from_value(value).ok()?),
+            ("app/palette", value) => {
+                let (slot, rgba) = serde_json::from_value(value).ok()?;
+                if slot > 3 {
+                    return None;
+                }
+                Self::Palette(slot, rgba)
+            }
+            _ => return None,
+        })
+    }
 }
 
 /// Coalesce writes from different callbacks before a panel's next frame.
@@ -411,15 +439,15 @@ fn info_messages_cross_the_wire_in_command_order() {
         Panel::Sample([1, 2, 3, 255]),
         Panel::Append("?".into()),
     ] {
-        let data = serde_json::to_value(change).unwrap();
+        let (path, data) = change.command();
         let wire = serde_json::to_string(&crate::service::Call {
             op: crate::service::Op::Command,
-            path: "app/panel".into(),
+            path: path.into(),
             data,
         })
         .unwrap();
         let call: crate::service::Call = serde_json::from_str(&wire).unwrap();
-        let change = serde_json::from_value(call.data).unwrap();
+        let change = Panel::from_command(&call.path, call.data).unwrap();
         state.record(change);
     }
     assert_eq!(state.lines.unwrap(), ["first", "second"]);
@@ -428,7 +456,7 @@ fn info_messages_cross_the_wire_in_command_order() {
 }
 
 /// One progress dialog. Only its owner may update or dispose it.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
     /// Begin a command with the plug-in's title and optional cancel label.
     Begin(u64, String, String, bool),
@@ -438,6 +466,54 @@ pub enum Progress {
     End(u64),
     /// Poll the cancel button without reporting any progress.
     Poll(u64),
+}
+
+impl Progress {
+    /// Runner side. Polling does not renew the time allowance of a render.
+    pub fn command(self) -> (&'static str, Value) {
+        match self {
+            Self::Begin(id, title, cancel, busy) => (
+                "app/progress/begin",
+                Value::Array(vec![id.into(), title.into(), cancel.into(), busy.into()]),
+            ),
+            Self::Tick(id, percent) => (
+                "app/progress/tick",
+                Value::Array(vec![id.into(), percent.into()]),
+            ),
+            Self::Poll(id) => ("app/progress/poll", id.into()),
+            Self::End(id) => ("app/progress/end", id.into()),
+        }
+    }
+
+    fn from_command(path: &str, data: Value) -> Option<Self> {
+        Some(match path {
+            "app/progress/begin" => {
+                let (id, title, cancel, busy) = serde_json::from_value(data).ok()?;
+                Self::Begin(id, title, cancel, busy)
+            }
+            "app/progress/tick" => {
+                let (id, percent) = serde_json::from_value(data).ok()?;
+                Self::Tick(id, percent)
+            }
+            "app/progress/poll" => Self::Poll(data.as_u64()?),
+            "app/progress/end" => Self::End(data.as_u64()?),
+            _ => return None,
+        })
+    }
+}
+
+#[test]
+fn progress_commands_keep_the_owning_handle_and_the_indeterminate_tick() {
+    for op in [
+        Progress::Begin(u64::MAX, "Shape".into(), "Stop".into(), true),
+        Progress::Tick(2, None),
+        Progress::Tick(3, Some(99)),
+        Progress::Poll(4),
+        Progress::End(5),
+    ] {
+        let (path, data) = op.clone().command();
+        assert_eq!(Progress::from_command(path, data), Some(op));
+    }
 }
 
 /// The most recently opened progress dialog still alive.
