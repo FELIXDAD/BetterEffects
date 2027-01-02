@@ -126,6 +126,11 @@ impl PhotoState {
         self.photo = Some(photo);
     }
 
+    pub fn move_tab(&mut self, document: PrimPath, to: usize) {
+        bae_ui::dock::move_document(&mut self.tabs, &document, to);
+        self.show(document);
+    }
+
     pub fn close(&mut self, photo: PrimPath) {
         self.tabs.retain(|p| *p != photo);
         if self.photo.as_ref() == Some(&photo) {

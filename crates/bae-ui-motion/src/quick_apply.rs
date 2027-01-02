@@ -339,7 +339,7 @@ fn command(id: &str, spec: &bae_ui::MenuItemSpec, mcx: &bae_ui::MenuContext<'_>)
     };
     let path = |tr: &dyn Fn(&str) -> String| {
         let names = spec.path.iter().enumerate().map(|(i, p)| match p.as_str() {
-            "App" => bae_platform::APP_NAME.to_owned(),
+            "App" => bae_platform::product().name.to_owned(),
             p if spec.literal_parent && i + 1 == spec.path.len() => p.to_owned(),
             p => tr(p),
         });

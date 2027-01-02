@@ -21,6 +21,30 @@ use super::{Dialog, fields};
 /// A file being read.
 pub(crate) type Pending = mpsc::Receiver<Result<ImportTimeline, String>>;
 
+pub(crate) type Report = mpsc::Receiver<Result<bae_interop_ae::ImportReport, String>>;
+
+pub(super) fn completed(reports: &mut std::collections::VecDeque<Report>) -> Option<Dialog> {
+    while let Some(pending) = reports.front() {
+        let result = pending.try_recv();
+        if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+            return None;
+        }
+        reports.pop_front();
+        match result {
+            Ok(Ok(report)) => return Some(Dialog::AeImportReport(Box::new(report))),
+            Ok(Err(message)) => {
+                return Some(Dialog::Alert {
+                    diagnostics: true,
+                    title: tr(TITLE).to_owned(),
+                    message,
+                });
+            }
+            Err(_) => continue,
+        }
+    }
+    None
+}
+
 /// The dialog: a timeline that was read, and what of it to import.
 #[derive(Clone, Debug)]
 pub struct ImportTimeline {
@@ -79,7 +103,7 @@ pub(crate) fn import_path(cx: &PanelContext<'_>, file: &Path) {
 pub(super) fn ready(
     pending: &mut std::collections::VecDeque<Pending>,
     cx: &mut PanelContext<'_>,
-) -> (Option<Dialog>, Option<super::ae_import::Pending>) {
+) -> (Option<Dialog>, Option<Report>) {
     let read = match pending.front().map(mpsc::Receiver::try_recv) {
         Some(Ok(read)) => read,
         Some(Err(mpsc::TryRecvError::Empty)) | None => return (None, None),
@@ -94,7 +118,14 @@ pub(super) fn ready(
         Ok(d) => (Some(Dialog::ImportTimeline(Box::new(d))), None),
         Err(message) => {
             let title = tr(TITLE).to_owned();
-            (Some(Dialog::Alert { title, message }), None)
+            (
+                Some(Dialog::Alert {
+                    title,
+                    message,
+                    diagnostics: true,
+                }),
+                None,
+            )
         }
     }
 }
@@ -143,7 +174,7 @@ impl ImportTimeline {
             Some(Outcome::Ok) => {
                 let report = self.run(cx);
                 let mut d = dialogs.lock();
-                d.ae_report = report.or(d.ae_report.take());
+                d.timeline_reports.extend(report);
                 false
             }
             Some(Outcome::Cancel) => false,
@@ -153,7 +184,7 @@ impl ImportTimeline {
     }
 
     /// Imports what is chosen; the report comes when it is worked out.
-    fn run(&self, cx: &mut PanelContext<'_>) -> Option<super::ae_import::Pending> {
+    fn run(&self, cx: &mut PanelContext<'_>) -> Option<Report> {
         let choice = Choice {
             sequences: self.chosen.checked_sub(1).map(|i| vec![i]),
             audio: self.audio,

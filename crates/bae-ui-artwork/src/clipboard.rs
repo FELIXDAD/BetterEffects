@@ -16,6 +16,22 @@ pub trait Source: Send + Sync {
     fn sequence(&self) -> Option<u64>;
     /// That, and whether there is artwork; never waits for another program.
     fn glance(&self) -> (Option<u64>, bool);
+    /// Query image formats without forcing the owner to render them.
+    fn has_picture(&self) -> bool {
+        false
+    }
+    /// Read one representation of the requested clipboard sequence.
+    fn picture(&self, _kind: bae_platform::clipboard::Picture, _number: u64) -> Option<Vec<u8>> {
+        None
+    }
+    /// A private format shared by BAE windows, independent of Illustrator.
+    fn has_styles(&self) -> bool {
+        false
+    }
+    fn read_styles(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn write_styles(&self, _data: Vec<u8>) {}
     /// Illustrator's own data.
     fn native(&self) -> Option<Vec<u8>>;
     fn pdf(&self) -> Option<Vec<u8>>;
@@ -50,6 +66,23 @@ pub trait Source: Send + Sync {
 pub struct System;
 
 impl Source for System {
+    #[cfg(all(windows, not(test)))]
+    fn has_picture(&self) -> bool {
+        bae_platform::clipboard::has_picture()
+    }
+    #[cfg(all(windows, not(test)))]
+    fn picture(&self, kind: bae_platform::clipboard::Picture, number: u64) -> Option<Vec<u8>> {
+        bae_platform::clipboard::picture(kind, number)
+    }
+    fn has_styles(&self) -> bool {
+        bae_platform::clipboard::has_layer_styles()
+    }
+    fn read_styles(&self) -> Option<Vec<u8>> {
+        bae_platform::clipboard::layer_styles()
+    }
+    fn write_styles(&self, data: Vec<u8>) {
+        bae_platform::clipboard::copy_layer_styles(data);
+    }
     fn sequence(&self) -> Option<u64> {
         bae_platform::clipboard::sequence()
     }
@@ -229,6 +262,20 @@ impl Clipboard {
     /// Whether a frame was shown since this was last asked: once for each turn of a paste.
     pub fn frame_since_turn(&mut self) -> bool {
         std::mem::take(&mut self.drawn)
+    }
+
+    pub fn other_styles(&self) -> Option<&dyn Source> {
+        let source = self.source.as_deref()?;
+        let now = source.glance().0?;
+        (self.ahead.own() != Some(now) && source.has_styles()).then_some(source)
+    }
+
+    pub fn external(&self) -> bool {
+        self.is_last()
+            || self
+                .source
+                .as_ref()
+                .is_some_and(|s| s.has_picture() && s.glance().0 != self.ahead.own())
     }
 
     /// Whether Paste pastes another program's artwork.

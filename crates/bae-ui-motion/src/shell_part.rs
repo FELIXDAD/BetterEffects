@@ -78,7 +78,7 @@ impl ShellPart for MotionPart {
             return false;
         };
         crate::import::auto_reload::check_opened(app.resources(), report.changed_footage.clone());
-        dialogs.ae_project_opened(report.clone());
+        dialogs.ae_project_opened(report.clone(), app.resources());
         true
     }
 

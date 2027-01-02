@@ -18,7 +18,7 @@ use bae_model::UndoGroup;
 pub use comps::{COMPS, Comps, InComps, NOTHING_CHANGED, Placement, Target, take_back};
 pub use file::{connect, find};
 pub use job::{CANCELLED, Job, Progress, STACK, on_axes};
-pub use pictures::{Draw, Drawn, Packed, folder, trimmed};
+pub use pictures::{Draw, Drawn, Packed, folder, png, trimmed};
 
 /// Where artwork goes: an open comp, a drawing. Worked out on the project's thread; what
 /// becomes of the artwork there is made on another.

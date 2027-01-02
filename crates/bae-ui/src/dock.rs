@@ -682,6 +682,14 @@ pub enum DocumentTabAction {
     Move(usize),
 }
 
+/// Move a tab before the item at the original drop index.
+pub fn move_document<T: PartialEq>(tabs: &mut Vec<T>, document: &T, to: usize) {
+    if let Some(from) = tabs.iter().position(|tab| tab == document) {
+        let tab = tabs.remove(from);
+        tabs.insert((to - usize::from(from < to)).min(tabs.len()), tab);
+    }
+}
+
 /// One entry in the visible strip. All documents of a panel share its frame index.
 struct FrameTab {
     panel_index: usize,

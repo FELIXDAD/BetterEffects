@@ -339,7 +339,7 @@ impl Properties {
                             ui.small(&label);
                         },
                     );
-                    common::value_editor(ui, id, attr, &value, 1, &label, false, *range)
+                    common::value_editor(ui, id, attr, &value, 1, &label, None, *range)
                 })
                 .inner;
             if *attr == "cycles:enabled"

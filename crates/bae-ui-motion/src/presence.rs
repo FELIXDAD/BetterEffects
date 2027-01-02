@@ -24,7 +24,7 @@ use egui::{Align2, Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::session::{Reveal, SharedSession};
 
-pub(crate) use bae_ui_panels::people::{FOLLOW, ink_on, others};
+pub(crate) use bae_ui_panels::people::{FOLLOW, dots, ink_on, others};
 
 /// Others changing `attr` of `path` right now
 /// ([`Collaborator::changing`]).

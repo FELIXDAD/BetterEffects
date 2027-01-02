@@ -414,7 +414,11 @@ pub(super) fn ui(
 ) -> bool {
     use bae_ui::dialog::{self, Outcome};
     let id = egui::Id::new("bae-ui-motion.ae-import-report");
-    let body = report.text(tr);
+    let body = if report.timeline {
+        report.text(tr)
+    } else {
+        text(report)
+    };
     let title = if report.folder.is_root() {
         "Open Project"
     } else if report.timeline {

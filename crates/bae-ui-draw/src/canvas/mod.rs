@@ -549,6 +549,7 @@ impl Panel for Canvas {
         let mut state = self.state.lock();
         match action {
             DocumentTabAction::Select => state.show(drawing),
+            DocumentTabAction::Move(to) => state.move_tab(drawing, to),
             DocumentTabAction::Close => {
                 state.close(drawing);
                 // (Nothing is asked, for nothing is lost.)

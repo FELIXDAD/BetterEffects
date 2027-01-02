@@ -123,7 +123,7 @@ impl Saved {
         if updates.is_empty() {
             return;
         }
-        FootageStatus::shared(ctx).look_soon();
+        FootageStatus::shared(ctx).look_again();
         let mut reloads = Vec::new();
         for update in updates.into_iter().filter(|_| on) {
             for (item, file) in update.items {

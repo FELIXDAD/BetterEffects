@@ -99,6 +99,7 @@ pub(crate) struct Job {
     item: PrimPath,
     stage: Arc<Stage>,
     files: Arc<HashMap<PrimPath, PathBuf>>,
+    stamps: Arc<bae_render::FileStamps>,
     library: Arc<MediaLibrary>,
     /// `None`: the picture there is still holds, or none is to be shown.
     renderer: Option<Arc<Mutex<Renderer>>>,
@@ -123,6 +124,7 @@ impl Job {
             item: item.clone(),
             stage: cx.stage.shared_reading_copy(),
             files: files.files.clone(),
+            stamps: files.stamps.clone(),
             library: crate::media_library::shared(cx.resources)?,
             renderer: match drawn {
                 true => Some(crate::vision_bake::renderer(cx).ok()?),
@@ -174,7 +176,7 @@ pub(super) fn comp(
         renderer.sync_effects(&effects.0);
     }
     let mut evaluator = AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview);
-    evaluator.set_preview_files(job.files.clone());
+    evaluator.set_preview_files(job.files.clone(), job.stamps.clone());
     let drawn = frame(
         &mut renderer,
         &mut evaluator,
@@ -513,7 +515,7 @@ fn make_it(job: Job, wanted: &dyn Fn() -> bool) -> Option<Made> {
                 renderer.sync_effects(&effects.0);
             }
             let mut evaluator = AnimEvaluator::new(None).with_purpose(RenderPurpose::Preview);
-            evaluator.set_preview_files(job.files.clone());
+            evaluator.set_preview_files(job.files.clone(), job.stamps.clone());
             let drawn = comp.map(|comp| {
                 let evaluator = &mut evaluator;
                 frame(&mut renderer, evaluator, stage, &comp, job.size, wanted)
@@ -789,6 +791,7 @@ mod tests {
             item: item.clone(),
             stage: Arc::new(stage.reading_copy()),
             files: Arc::default(),
+            stamps: Arc::default(),
             library: bae_import::own_library(),
             renderer,
             sources: None,
@@ -866,6 +869,7 @@ mod tests {
                 item: item.clone(),
                 stage: Arc::new(stage.reading_copy()),
                 files: Arc::new([(item, at(name))].into()),
+                stamps: Arc::default(),
                 library: library.clone(),
                 renderer: None,
                 sources: None,

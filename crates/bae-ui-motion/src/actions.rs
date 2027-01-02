@@ -3981,7 +3981,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::MANAGE_EFFECTS => {
-            crate::effects::open_manager(cx);
+            crate::effects::manager::open(cx);
             return true;
         }
         ids::BROWSE_PRESETS => {

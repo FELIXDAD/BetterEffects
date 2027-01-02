@@ -224,6 +224,7 @@ pub struct Dialogs {
     pub(crate) ae_report: Option<Box<bae_interop_ae::ImportReport>>,
     pub(crate) ae_import: Option<ae_import::Batch>,
     pub(crate) timelines: std::collections::VecDeque<timeline_import::Pending>,
+    timeline_reports: std::collections::VecDeque<timeline_import::Report>,
     /// The paint tools' warning was shown this session (AE: Once Per Session).
     pub(crate) layer_panel_tools_warned: bool,
     /// Its Never Again (remembered across runs).
@@ -1033,9 +1034,10 @@ impl bae_ui::DialogHost for MotionDialogs {
                 .or_else(|| project_fonts::warning(&mut d.pending_fonts))
                 .or_else(|| missing_footage::warning(&mut d.pending_footage, ctx, cx))
                 .or_else(|| d.ae_report.take().map(Dialog::AeImportReport))
+                .or_else(|| timeline_import::completed(&mut d.timeline_reports))
                 .or_else(|| {
                     let (dialog, report) = timeline_import::ready(&mut d.timelines, cx);
-                    d.ae_report = report.or(d.ae_report.take());
+                    d.timeline_reports.extend(report);
                     dialog
                 })
                 .or_else(|| {

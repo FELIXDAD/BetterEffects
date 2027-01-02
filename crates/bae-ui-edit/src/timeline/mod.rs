@@ -190,6 +190,10 @@ impl Panel for TimelinePanel {
         match action {
             DocumentTabAction::Select => session.show(&p),
             DocumentTabAction::Close => session.close(&p),
+            DocumentTabAction::Move(to) => {
+                bae_ui::dock::move_document(&mut session.open, &p, to);
+                session.show(&p);
+            }
         }
     }
 

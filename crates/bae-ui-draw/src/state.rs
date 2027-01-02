@@ -191,10 +191,13 @@ pub fn of(resources: &Resources) -> SharedDraw {
 }
 
 impl DrawState {
-    /// The drawings with a tab, in the order of the project.
+    /// Existing tabs keep their order. New drawings follow in project order.
     pub fn open(&self, stage: &Stage) -> Vec<PrimPath> {
         let mut all = query::drawings(stage);
         all.retain(|d| !self.closed.contains(d));
+        let positions: std::collections::HashMap<_, _> =
+            self.tabs.iter().enumerate().map(|(i, p)| (p, i)).collect();
+        all.sort_by_key(|p| positions.get(p).copied().unwrap_or(usize::MAX));
         all
     }
 
@@ -229,6 +232,11 @@ impl DrawState {
             self.held.clear();
             self.drawing = Some(drawing);
         }
+    }
+
+    pub fn move_tab(&mut self, document: PrimPath, to: usize) {
+        bae_ui::dock::move_document(&mut self.tabs, &document, to);
+        self.show(document);
     }
 
     pub fn close(&mut self, drawing: PrimPath) {

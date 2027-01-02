@@ -6,6 +6,8 @@
 //! common to BAE and BAI (`bae-ui-artwork`), what becomes of it in a comp needs no window
 //! (`bae-artwork`); here is what is the session's.
 
+#[cfg(any(test, windows))]
+mod bitmap;
 pub(crate) mod follow;
 mod out;
 
@@ -192,7 +194,28 @@ pub(crate) fn paste(cx: &PanelContext<'_>, session: &SharedSession) -> bool {
     }
     let copy = session.lock().artwork.last();
     let Some(copy) = copy else {
-        let (artwork, now, own) = session.lock().artwork.state();
+        let s = session.lock();
+        let (artwork, now, own) = s.artwork.state();
+        #[cfg(any(test, windows))]
+        if now != own
+            && let (Some(source), Some(number)) = (s.artwork.source.clone(), now)
+            && !source.has_styles()
+        {
+            let comp = s.active_comp.clone();
+            drop(s);
+            if let Some(image) = bitmap::read(|kind| source.picture(kind, number)) {
+                crate::footage_data::import_copy(
+                    cx,
+                    bae_ui::tr("Pasted Image").to_owned(),
+                    None,
+                    comp,
+                    false,
+                    move |dir| image.keep(dir),
+                );
+                return true;
+            }
+        }
+
         tracing::info!(
             "Paste: artwork on the clipboard: {artwork}, its number {now:?}, at BAE's copy {own:?}"
         );

@@ -19,7 +19,7 @@ impl Image {
             Self::Encoded(ext, bytes) => (ext, bytes),
             Self::Pixels(size, pixels) => (
                 ".png",
-                super::pictures::png(size, &pixels).map_err(|e| e.to_string())?,
+                bae_artwork::png(size, &pixels).map_err(|e| e.to_string())?,
             ),
         };
         let mut file = tempfile::Builder::new()
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn paste_image_png_browser_and_html() {
-        let png = super::super::pictures::png([1, 1], &[44, 33, 22, 121]).unwrap();
+        let png = bae_artwork::png([1, 1], &[44, 33, 22, 121]).unwrap();
         let html = format!(
             "Version:1.0\r\n<img SRC=\"data:image/png;base64,{}\">",
             bae_model::base64_bytes::encode(&png)

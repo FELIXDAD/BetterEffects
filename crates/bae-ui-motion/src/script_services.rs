@@ -704,7 +704,6 @@ impl Desktop {
                     engine.renderer.wait_samples(&samples)?;
                     rc = look(&mut engine.anim)?;
                 }
-                change(&mut rc);
                 let request = bae_render::RenderRequest {
                     purpose: bae_render::RenderPurpose::Final,
                     depth: crate::project::render_depth(stage),
