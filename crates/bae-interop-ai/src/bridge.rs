@@ -17,6 +17,10 @@
 //! - point text keeps its first style run; area and path text become point text
 //!   at the frame's corner, or outlines with [`BridgeOptions::text_outlines`].
 
+use bae_ai_bridge::{
+    FileDto, GradientDto, GroupDto, ItemDto, LayerDto, PaintDto, PathDto, StopDto, SubpathDto,
+    TextDto,
+};
 use bae_model::BezierPath;
 use bae_model::ColdSort as _;
 use bae_vector::{
@@ -24,7 +28,6 @@ use bae_vector::{
     Paint, PaintKind, StrokeStyle, paint::paint_color,
 };
 use kurbo::{Affine, Point};
-use serde::Deserialize;
 
 use crate::Error;
 use crate::doc::{AiDocument, AiGroup, AiItem, AiLayer, AiPath, AiText, Artboard, SourceFormat};
@@ -57,8 +60,8 @@ pub fn read_bridge_with(
     let text = std::str::from_utf8(bytes)
         .map_err(|e| Error::Malformed(format!("bridge file is not UTF-8: {e}")))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let file: FileDto =
-        serde_json::from_str(text).map_err(|e| Error::Malformed(format!("bridge file: {e}")))?;
+    let file =
+        bae_ai_bridge::read(text).map_err(|e| Error::Malformed(format!("bridge file: {e}")))?;
     if file.format != BRIDGE_FORMAT {
         return Err(Error::Malformed(format!(
             "format is {:?}, expected {BRIDGE_FORMAT:?}",
@@ -79,267 +82,6 @@ pub fn read_bridge_with(
         )));
     }
     Ok(Reader::new(options).document(name, file))
-}
-
-// ---------------------------------------------------------------- file model
-// Mirrors bridges/ai/FORMAT.md. Unknown fields are ignored so newer exporters
-// can add information without breaking this reader.
-
-#[derive(Deserialize)]
-struct FileDto {
-    format: String,
-    format_version: String,
-    #[serde(default)]
-    document: DocumentDto,
-    #[serde(default)]
-    artboards: Vec<ArtboardDto>,
-    #[serde(default)]
-    layers: Vec<ItemDto>,
-    #[serde(default)]
-    report: ReportDto,
-}
-
-#[derive(Deserialize, Default)]
-struct DocumentDto {
-    #[serde(default)]
-    name: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ArtboardDto {
-    #[serde(default)]
-    name: String,
-    /// `[left, top, right, bottom]`, document space, y down.
-    rect: [f64; 4],
-}
-
-#[derive(Deserialize, Default)]
-struct ReportDto {
-    #[serde(default)]
-    warnings: Vec<String>,
-}
-
-fn one() -> f64 {
-    1.0
-}
-fn yes() -> bool {
-    true
-}
-fn normal() -> String {
-    "normal".to_owned()
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum ItemDto {
-    Layer(LayerDto),
-    Group(GroupDto),
-    Path(PathDto),
-    Text(TextDto),
-    Image(OtherDto),
-    Other(OtherDto),
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Deserialize)]
-struct LayerDto {
-    #[serde(default)]
-    name: String,
-    #[serde(default = "yes")]
-    visible: bool,
-    #[serde(default)]
-    locked: bool,
-    #[serde(default = "yes")]
-    printable: bool,
-    #[serde(default = "one")]
-    opacity: f64,
-    #[serde(default = "normal")]
-    blend: String,
-    #[serde(default)]
-    items: Vec<ItemDto>,
-}
-
-#[derive(Deserialize)]
-struct GroupDto {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    hidden: bool,
-    #[serde(default = "one")]
-    opacity: f64,
-    #[serde(default = "normal")]
-    blend: String,
-    #[serde(default)]
-    bounds: Option<[f64; 4]>,
-    #[serde(default)]
-    clipped: bool,
-    #[serde(default)]
-    clip: Option<Vec<SubpathDto>>,
-    #[serde(default)]
-    items: Vec<ItemDto>,
-}
-
-#[derive(Deserialize)]
-struct SubpathDto {
-    #[serde(default)]
-    closed: bool,
-    /// `[x, y, in_x, in_y, out_x, out_y]`, absolute handles.
-    points: Vec<[f64; 6]>,
-}
-
-#[derive(Deserialize)]
-struct PathDto {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    hidden: bool,
-    #[serde(default = "one")]
-    opacity: f64,
-    #[serde(default = "normal")]
-    blend: String,
-    #[serde(default)]
-    bounds: Option<[f64; 4]>,
-    subpaths: Vec<SubpathDto>,
-    #[serde(default)]
-    fill_rule: Option<String>,
-    #[serde(default)]
-    fill: Option<PaintDto>,
-    #[serde(default)]
-    stroke: Option<StrokeDto>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum PaintDto {
-    Color {
-        color: [f64; 4],
-    },
-    Gradient(GradientDto),
-    Pattern {
-        #[serde(default)]
-        name: String,
-    },
-    #[serde(other)]
-    Unknown,
-}
-
-#[derive(Deserialize)]
-struct GradientDto {
-    gradient: String,
-    stops: Vec<StopDto>,
-    start: [f64; 2],
-    end: [f64; 2],
-    #[serde(default)]
-    focal: Option<[f64; 2]>,
-    /// Gradient space → document, `[a, b, c, d, tx, ty]`, y down.
-    #[serde(default)]
-    matrix: Option<[f64; 6]>,
-}
-
-#[derive(Deserialize)]
-struct StopDto {
-    offset: f64,
-    #[serde(default = "half")]
-    midpoint: f64,
-    color: [f64; 4],
-}
-
-fn half() -> f64 {
-    0.5
-}
-
-#[derive(Deserialize)]
-struct StrokeDto {
-    paint: PaintDto,
-    width: f64,
-    #[serde(default)]
-    cap: String,
-    #[serde(default)]
-    join: String,
-    #[serde(default = "ten")]
-    miter_limit: f64,
-    #[serde(default)]
-    dashes: Vec<f64>,
-    #[serde(default)]
-    dash_offset: f64,
-}
-
-fn ten() -> f64 {
-    10.0
-}
-
-#[derive(Deserialize)]
-struct TextDto {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    hidden: bool,
-    #[serde(default = "one")]
-    opacity: f64,
-    #[serde(default = "normal")]
-    blend: String,
-    #[serde(default)]
-    bounds: Option<[f64; 4]>,
-    #[serde(default)]
-    text_kind: String,
-    #[serde(default)]
-    contents: String,
-    #[serde(default)]
-    anchor: Option<[f64; 2]>,
-    /// Linear part `[a, b, c, d]`, y down.
-    #[serde(default)]
-    matrix: Option<[f64; 4]>,
-    #[serde(default)]
-    orientation: String,
-    #[serde(default)]
-    paragraphs: Vec<ParagraphDto>,
-    #[serde(default)]
-    runs: Vec<RunDto>,
-    #[serde(default)]
-    frame: Option<SubpathDto>,
-    #[serde(default)]
-    outline: Option<GroupDto>,
-}
-
-#[derive(Deserialize)]
-struct ParagraphDto {
-    #[serde(default)]
-    justification: String,
-}
-
-#[derive(Deserialize)]
-struct RunDto {
-    #[serde(default)]
-    font: String,
-    #[serde(default)]
-    size: f64,
-    #[serde(default = "hundred")]
-    h_scale: f64,
-    #[serde(default = "hundred")]
-    v_scale: f64,
-    #[serde(default)]
-    fill: Option<PaintDto>,
-    #[serde(default)]
-    stroke: Option<PaintDto>,
-    #[serde(default)]
-    stroke_width: Option<f64>,
-}
-
-fn hundred() -> f64 {
-    100.0
-}
-
-#[derive(Deserialize)]
-struct OtherDto {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    item_type: Option<String>,
-    #[serde(default)]
-    image_kind: Option<String>,
-    #[serde(default)]
-    bounds: Option<[f64; 4]>,
 }
 
 // ---------------------------------------------------------------- geometry

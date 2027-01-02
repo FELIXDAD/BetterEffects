@@ -1205,13 +1205,24 @@ impl<'s, 'o> Planner<'s, 'o> {
         clips: impl IntoIterator<Item = &'c [BezierPath]>,
         to_layer: kurbo::Affine,
     ) -> Result<(), Error> {
+        let clips = clips.into_iter().filter(|c| !c.is_empty());
+        let steps = clips.map(crate::clip::steps).collect();
+        self.add_masks(layer, steps, to_layer)
+    }
+
+    fn add_masks(
+        &mut self,
+        layer: &PrimPath,
+        mut clips: Vec<Vec<(BezierPath, bool)>>,
+        to_layer: kurbo::Affine,
+    ) -> Result<(), Error> {
         let mut folder = None;
         let mut count = 0;
         // Masks count one after the other: only the first clip can have parts beside each other.
-        let clips = clips.into_iter().filter(|c| !c.is_empty());
-        let mut clips: Vec<_> = clips.map(crate::clip::steps).collect();
         let parts = |steps: &[(_, bool)]| steps.iter().filter(|step| step.1).count() > 1;
-        clips.cold_sort_by_key(|steps| !parts(steps));
+        if clips.len() > 1 {
+            clips.cold_sort_by_key(|steps| !parts(steps));
+        }
         if clips.iter().skip(1).any(|steps| parts(steps)) {
             self.warn(format!(
                 "{layer}: clipping paths of several parts inside one another show too much"
