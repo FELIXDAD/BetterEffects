@@ -2094,3 +2094,124 @@ fn extension_file_links_follow_collect_unpack_and_repack() {
         assert_eq!(pkg.read_entry("assets/fill.cache").unwrap(), b"generated");
     }
 }
+
+#[test]
+fn combined_cyclic_handoff_keeps_models_reached_only_through_effects() {
+    let mut fx = Fixture::empty();
+    let dir = fx.root.join("原始");
+    fs::create_dir_all(&dir).unwrap();
+    let text = |s: &str| json!({"type":"string","value":s});
+    for (id, next) in [("A", "B"), ("B", "C"), ("C", "A")] {
+        fx.project = Project::new();
+        fx.project.save_as(dir.join(format!("{id}.bae"))).unwrap();
+        fx.create("/main", "Comp");
+        fx.create("/main/ref", "Folder");
+        fx.run("prim.set_references",json!({"path":"/main/ref","references":[{"project":format!("../{next}.bae"),"prim":"/main"}]}));
+        let clip = dir.join(id).join("乐器.wav");
+        write(&clip, id.as_bytes());
+        fx.asset("/clip", "footage", Some(&clip));
+        fx.layer("/main/sound", "audio", Some(("asset_ref", "/clip")));
+        if id == "A" {
+            for (p, file) in [
+                ("/clip/proxy", "proxy.wav"),
+                ("/data", "表格.csv"),
+                ("/dynamic", "day.json"),
+            ] {
+                let input = dir.join(file);
+                write(&input, b"1");
+                fx.asset(p, "footage", Some(&input));
+                fx.set(p, "name", text(file));
+            }
+            fx.run("attr.set_expression",json!({"path":"/main/sound","attr":"opacity","source":r#"footage("表格.csv").width + footage("day" + ext).height"#}));
+            for n in [1, 3] {
+                write(&dir.join(format!("fill_{n:04}.png")), b"fill");
+            }
+            fx.asset("/fill", "sequence", Some(&dir.join("fill_0001.png")));
+            fx.set("/fill", "sequence:pattern", text("fill_####.png"));
+            fx.layer("/main/fill", "footage", Some(("asset_ref", "/fill")));
+            fx.set(
+                "/main/fill",
+                "roto:path",
+                text("//offline.invalid/data/roto.bin"),
+            );
+        }
+        if id == "C" {
+            fx.create("/main/sound/fx", "Effect");
+            let model = dir.join("scene.gltf");
+            write(
+                &model,
+                br#"{"images":[{"uri":"tex/a.png"}],"buffers":[{"uri":"motion.bin"}]}"#,
+            );
+            write(&dir.join("tex/a.png"), b"pixels");
+            write(&dir.join("motion.bin"), b"cache");
+            write(&dir.join("色彩.cube"), b"lut");
+            for (attr, file) in [("model_file", model), ("lut_file", dir.join("色彩.cube"))] {
+                fx.set(
+                    "/main/sound/fx",
+                    attr,
+                    text(&bae_model::asset::to_slash(&file)),
+                );
+            }
+        }
+        fx.project.save().unwrap();
+    }
+    let project = Project::open(dir.join("A.bae")).unwrap();
+    let input = PackSource::project(&project);
+    let output = fx.root.join("all.baez");
+    let opts = PackOptions {
+        fail_on_missing: false,
+        ..use_only()
+    };
+    let report = scan(&input, &opts).unwrap();
+    let warnings = serde_json::to_string(&report.warnings).unwrap();
+    assert!(
+        warnings.contains("fill_0002.png") && warnings.contains("offline.invalid"),
+        "{warnings}"
+    );
+    assert!(pack(&input, &output, &use_only(), Default::default()).is_err());
+    pack(&input, &output, &opts, Default::default()).unwrap();
+    fs::rename(&dir, fx.root.join("offline")).unwrap();
+    let check = |file: &Path| {
+        let reader = PackageReader::open(file).unwrap();
+        for suffix in [
+            "tex/a.png",
+            "motion.bin",
+            "scene.gltf",
+            "色彩.cube",
+            "表格.csv",
+            "day.json",
+            "fill_0001.png",
+            "fill_0003.png",
+            "proxy.wav",
+            "B.bae",
+            "C.bae",
+        ] {
+            assert_eq!(
+                reader
+                    .entries()
+                    .filter(|e| e.name.ends_with(suffix))
+                    .count(),
+                1,
+                "{suffix}"
+            );
+        }
+        assert_eq!(
+            reader
+                .entries()
+                .filter(|e| e.name.ends_with(".wav"))
+                .count(),
+            4
+        );
+    };
+    check(&output);
+    let again = fx.root.join("again.baez");
+    let moved = Project::open(&output).unwrap();
+    pack(
+        &PackSource::project(&moved),
+        &again,
+        &partial(),
+        Default::default(),
+    )
+    .unwrap();
+    check(&again);
+}
