@@ -182,6 +182,49 @@ fn remaining_examples_and_negotiated_formats() {
                 scale: 24,
             };
             let (comp, ctx) = (Default::default(), Default::default());
+            if name == "ChoiceParams" {
+                use bae_aex_host::ipc::{Dialog, DialogAction};
+                use bae_model::Value;
+                let mut editor = Runner::start_for(exe, &path).unwrap();
+                let dialog = Dialog {
+                    action: DialogAction::Added,
+                    disabled: false,
+                    instance: 1,
+                    owner: 0,
+                    at,
+                    layer: f.layer,
+                    values: values.clone(),
+                    controls: Default::default(),
+                    comp: vec![],
+                    context: Default::default(),
+                };
+                let result = editor
+                    .dialog(
+                        path.clone(),
+                        index as u32,
+                        dialog,
+                        |_, _| None,
+                        &mut |_, _| None,
+                        &mut |_| unreachable!(),
+                    )
+                    .unwrap();
+                let choice = |name| {
+                    let slot = 1 + def
+                        .params
+                        .iter()
+                        .position(|p| p.match_name.as_deref() == Some(name))
+                        .unwrap() as u32;
+                    result.controls[&slot].keyed_choices.as_ref().unwrap()
+                };
+                assert_eq!(
+                    choice("green_choice")[1],
+                    ("Green: some".into(), Value::Int(3))
+                );
+                assert_eq!(
+                    choice("blue_choice")[1],
+                    ("Blue: some".into(), Value::String("blue_0.5".into()))
+                );
+            }
             let mut run = || -> Result<Vec<u8>, bae_aex_host::ipc::RunnerError> {
                 runner.load(&path, index as u32)?;
                 runner.bounds(1, at, &values, f, &comp, &ctx)?;

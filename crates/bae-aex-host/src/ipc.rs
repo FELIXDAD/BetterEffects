@@ -1542,6 +1542,9 @@ pub struct ParamUi {
     pub hidden: bool,
     /// Popup entries, including separators.
     pub choices: Option<Vec<String>>,
+    /// A menu with a presentation order distinct from its stored keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyed_choices: Option<Vec<(String, bae_model::Value)>>,
     /// Button caption, distinct from the row label.
     pub caption: Option<String>,
 }

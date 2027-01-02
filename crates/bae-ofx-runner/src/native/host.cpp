@@ -225,6 +225,14 @@ extern "C" const char *ofx_choice(Module *m, unsigned i, int j, int key) {
     auto &p = m->descriptor.controls.params.at(i);
     return p.text(key ? kOfxParamPropChoiceEnum : kOfxParamPropChoiceOption, j, nullptr);
 }
+extern "C" const char *ofx_menu_item(Module *m, uint64_t id, unsigned i, int j, int *order,
+                                     const char **key) {
+    auto &p = m->instances.at(id).controls.params.at(i);
+    auto position = p.get(kOfxParamPropChoiceOrder, j);
+    *order = position ? position->integer : j;
+    *key = p.kind == "StrChoice" ? p.text(kOfxParamPropChoiceEnum, j, nullptr) : nullptr;
+    return p.text(kOfxParamPropChoiceOption, j, nullptr);
+}
 struct Value {
     double numbers[4];
     const char *text;

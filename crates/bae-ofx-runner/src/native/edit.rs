@@ -18,6 +18,14 @@ struct Update {
 }
 unsafe extern "C" {
     fn ofx_update(module: Handle, id: u64, index: u32, update: *mut Update);
+    fn ofx_menu_item(
+        module: Handle,
+        id: u64,
+        index: u32,
+        item: i32,
+        order: *mut i32,
+        key: *mut Text,
+    ) -> Text;
 }
 
 impl Update {
@@ -40,6 +48,31 @@ impl Update {
 }
 
 impl Module {
+    fn menu(&self, id: u64, index: u32, kind: &str) -> Option<Vec<(String, Value)>> {
+        if !matches!(kind, "Choice" | "StrChoice") {
+            return None;
+        }
+        let mut menu = Vec::new();
+        for item in 0..65536 {
+            let mut order = item;
+            let mut key = ptr::null();
+            // SAFETY: prepare created the instance. Its option strings live until the next action.
+            let label =
+                unsafe { ofx_menu_item(self.handle, id, index, item, &mut order, &mut key) };
+            if label.is_null() {
+                break;
+            }
+            let value = if kind == "StrChoice" {
+                Value::String(string(if key.is_null() { label } else { key }))
+            } else {
+                Value::Int(i64::from(item) + 1)
+            };
+            menu.push((order, (string(label), value)));
+        }
+        menu.sort_by_key(|(order, _)| *order);
+        Some(menu.into_iter().map(|(_, item)| item).collect())
+    }
+
     pub fn edit(&mut self, q: &Edit) -> Result<DialogResult, String> {
         let edited = match q.action {
             DialogAction::Button(i) | DialogAction::Changed(i) => i,
@@ -76,6 +109,7 @@ impl Module {
                 hidden: u.hidden != 0,
                 size: None,
                 choices: None,
+                keyed_choices: self.menu(q.instance, index, &string(u.kind)),
                 caption: None,
             };
             let slot = index + 1;
