@@ -185,6 +185,7 @@ fn text_align(doc: &bae_model::TextDocument) -> egui::Align {
 /// Start editing an existing text layer.
 fn edit_layer(
     comp: &EvaluatedComp,
+    view: &View,
     info: &CompInfo,
     layer: &PrimPath,
     caret_at: Option<Pos2>,
@@ -198,7 +199,7 @@ fn edit_layer(
     Some(Editing {
         comp: info.path.clone(),
         layer: Some(layer.clone()),
-        to_comp: l.world_matrix,
+        to_comp: super::overlay::mask_matrix(comp, l, Some(view)),
         text_box,
         buffer: doc.text.clone(),
         original: doc.text.clone(),
@@ -263,12 +264,12 @@ fn new_text(
 impl Editing {
     /// Points per layer pixel on screen.
     fn scale(&self, view: &View) -> f32 {
-        let x = self.to_comp.transform_vector3(DVec3::X);
+        let x = self.to_comp.project_point3(DVec3::X) - self.to_comp.project_point3(DVec3::ZERO);
         (x.length() as f32) * view.scale
     }
 
     fn screen(&self, view: &View, p: [f64; 2]) -> Pos2 {
-        let w = self.to_comp.transform_point3(DVec3::new(p[0], p[1], 0.0));
+        let w = self.to_comp.project_point3(DVec3::new(p[0], p[1], 0.0));
         view.to_screen(DVec2::new(w.x, w.y))
     }
 
@@ -286,29 +287,16 @@ impl Editing {
         let p = self
             .to_comp
             .inverse()
-            .transform_point3(view.to_comp(pos).extend(0.0));
+            .project_point3(view.to_comp(pos).extend(0.0));
         [p.x, p.y]
     }
 
     /// The text on screen: its box, else its laid out characters (with a
     /// little room); the Type tool moves the layer away from it (AE).
     fn bounds(&self, view: &View) -> Option<Rect> {
-        if let Some((pos, b)) = self.text_box {
-            return Some(Rect::from_two_pos(
-                self.screen(view, pos),
-                self.screen(view, [pos[0] + b[0], pos[1] + b[1]]),
-            ));
-        }
-        let layout = &self.preview.as_ref()?.layout;
-        let points = layout.chars.iter().flat_map(|c| {
-            let [a, b] = layout.caret_edge(c, false);
-            let [d, e] = layout.caret_edge(c, true);
-            [a, b, d, e]
-        });
-        let r = points
-            .map(|p| self.screen(view, [p.x, p.y]))
-            .fold(Rect::NOTHING, |r, p| r.union(Rect::from_pos(p)));
-        r.is_positive().then(|| r.expand(4.0))
+        let b = self.preview.as_ref()?.layout.editing_bounds()?;
+        let corners = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
+        Some(Rect::from_points(&corners.map(|p| self.screen(view, p))).expand(4.))
     }
 
     /// Where the text field goes on screen.
@@ -417,42 +405,59 @@ impl Editing {
     }
 }
 
-/// The text layer under `pos`: on one of its laid out lines (any of its
-/// characters, wide CJK ones too, [`on_line`]), else, while the fonts are
-/// busy, the topmost layer there if it is text.
+/// Search selected text first, then other text in stacking order. An
+/// unselected paragraph still requires a line hit, as in AE.
 fn hit_text(
     stage: &bae_model::Stage,
     comp: &EvaluatedComp,
     view: &View,
     pos: Pos2,
+    selection: &[PrimPath],
     hit_layout: &mut Option<bae_text::TextLayout>,
 ) -> Option<PrimPath> {
-    let top = super::select_tool::hit_layer(stage, comp, view, pos);
-    let comp_point = view.to_comp(pos).extend(0.);
-    for l in comp.layers.iter() {
-        if let Some(doc) = l.text.as_deref()
-            && l.visible
-            && !query::is_locked(stage, &l.path)
-            && let Some(layout) = crate::ae_panels::character::hit_layout(doc)
-        {
-            let p = l.world_matrix.inverse().transform_point3(comp_point);
-            if layout
-                .lines
-                .iter()
-                .any(|line| on_line(doc, &layout, line, [p.x, p.y]))
+    for selected in [true, false] {
+        for l in comp.layers.iter() {
+            let Some(doc) = l.text.as_deref() else {
+                continue;
+            };
+            if !l.visible
+                || selection.contains(&l.path) != selected
+                || query::is_locked(stage, &l.path)
+            {
+                continue;
+            }
+            let Some(layout) = crate::ae_panels::character::edit_layout(doc, Some(l)) else {
+                // While fonts load, fall back to the layer picker.
+                if super::select_tool::hit_layer(stage, comp, view, pos).as_ref() == Some(&l.path) {
+                    return Some(l.path.clone());
+                }
+                continue;
+            };
+            let inverse = super::overlay::mask_matrix(comp, l, Some(view)).inverse();
+            let local = |p| inverse.project_point3(view.to_comp(p).extend(0.));
+            let p = local(pos);
+            if !p.is_finite() {
+                continue;
+            }
+            // Convert the screen margin at the point of contact, including
+            // parent, pixel aspect and camera projection.
+            let placed = !layout.styles.is_empty();
+            if ((selected || placed)
+                && layout.editing_bounds().is_some_and(|r| {
+                    let dx = local(pos + vec2(4., 0.)) - p;
+                    let dy = local(pos + vec2(0., 4.)) - p;
+                    r.inflate(dx.x.hypot(dy.x), dx.y.hypot(dy.y))
+                        .contains((p.x, p.y))
+                }))
+                || (!placed
+                    && layout
+                        .lines
+                        .iter()
+                        .any(|line| on_line(doc, &layout, line, [p.x, p.y])))
             {
                 *hit_layout = Some(layout);
                 return Some(l.path.clone());
             }
-            // AE: off its lines (in its paragraph box too) the click starts
-            // new text, unless the layer hides those below.
-            if top.as_ref() == Some(&l.path) {
-                return None;
-            }
-            continue;
-        }
-        if top.as_ref() == Some(&l.path) {
-            return l.text.is_some().then(|| l.path.clone());
         }
     }
     None
@@ -641,7 +646,7 @@ pub(super) fn frame(
         } else {
             Tool::TypeHorizontal
         };
-        if let Some(mut e) = edit_layer(comp, info, &layer, None, requested_tool) {
+        if let Some(mut e) = edit_layer(comp, view, info, &layer, None, requested_tool) {
             if select_all {
                 e.source_cursors = Some((0, e.buffer.chars().count()));
             }
@@ -726,7 +731,14 @@ pub(super) fn frame(
                 let hit = if ui.input(|i| i.modifiers.shift) {
                     None
                 } else {
-                    hit_text(cx.stage, comp, view, pos, &mut state.hit_layout)
+                    hit_text(
+                        cx.stage,
+                        comp,
+                        view,
+                        pos,
+                        &session.lock().selected_layers,
+                        &mut state.hit_layout,
+                    )
                 };
                 state.press = Some((pos, hit));
             }
@@ -755,13 +767,12 @@ pub(super) fn frame(
             state.editing = match hit {
                 Some(layer) => {
                     session.lock().selected_layers = vec![layer.clone()];
-                    edit_layer(comp, info, &layer, Some(origin), tool).map(|mut e| {
+                    edit_layer(comp, view, info, &layer, Some(origin), tool).map(|mut e| {
                         e.drag_end = pointer.filter(|p| p.distance(origin) > 3.);
                         if let Some(layout) = hit_layout {
-                            let inverse = e.to_comp.inverse();
                             let at = |pos| {
-                                let p = inverse.transform_point3(view.to_comp(pos).extend(0.));
-                                layout.cursor_at(p.x, p.y)
+                                let [x, y] = e.to_layer(view, pos);
+                                layout.cursor_at(x, y)
                             };
                             e.source_cursors = at(origin).zip(at(e.drag_end.unwrap_or(origin)));
                         }
@@ -974,6 +985,7 @@ pub(super) fn frame(
         painter,
         session,
         screen_scale,
+        comp,
     );
     e.navigation(ui);
     // The field only takes the keys and the input method: it draws nothing.
@@ -1005,12 +1017,12 @@ pub(super) fn frame(
         .desired_rows(1)
         .margin(egui::Margin::ZERO)
         .min_size(rect.size());
-    let shown = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            ui.set_opacity(0.);
-            edit.show(ui)
-        })
-        .inner;
+    // This invisible IME surface must not participate in dock layout:
+    // an unwrapped line can be much wider than the Composition panel.
+    let mut input = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    input.shrink_clip_rect(area);
+    input.set_opacity(0.);
+    let shown = edit.show(&mut input);
     let out = shown.response.response.clone();
     if !e.focused_once {
         out.request_focus();
@@ -1072,6 +1084,7 @@ pub(super) fn frame(
             painter,
             session,
             screen_scale,
+            comp,
         );
     }
     // New text becomes a text layer: AE's red label.

@@ -186,7 +186,14 @@ pub fn waiting() -> bool {
 /// Runs the scripts that wait: `script` gets the plug-in's name and what it asked for.
 pub(super) fn serve(script: &mut dyn FnMut(&str, &PluginScript) -> ScriptOutcome) {
     MISSED.store(false, Ordering::Relaxed);
-    loop {
+    // A resident can send its next script immediately after receiving a reply.
+    // Always return to the event loop, even if the queue never empties.
+    let pending = ASKED.lock().len();
+    if pending == 0 {
+        return;
+    }
+    let started = Instant::now();
+    for _ in 0..pending {
         // (Without the lock while one runs.)
         let Some(asked) = ({
             let mut all = ASKED.lock();
@@ -196,6 +203,12 @@ pub(super) fn serve(script: &mut dyn FnMut(&str, &PluginScript) -> ScriptOutcome
             return;
         };
         let _ = asked.answer.send(script(&asked.plugin, &asked.script));
+        if started.elapsed() >= Duration::from_millis(6) {
+            break;
+        }
+    }
+    if waiting() {
+        wake();
     }
 }
 
@@ -223,6 +236,37 @@ mod tests {
 
     /// (They share what waits.)
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn resident_resubmitting_a_script_yields_to_the_window() {
+        let _one = ONE_AT_A_TIME.lock();
+        let submit = || {
+            ASKED.lock().push(Asked {
+                number: u64::MAX,
+                plugin: "Busy".into(),
+                script: PluginScript {
+                    source: "app.version".into(),
+                    step: None,
+                    can_wait: false,
+                },
+                answer: channel().0,
+            })
+        };
+        submit();
+        let mut count = 0;
+        serve(&mut |_, _| {
+            count += 1;
+            if count == 1 {
+                submit();
+            }
+            (Ok(String::new()), 1)
+        });
+        let left = waiting();
+        serve(&mut |_, _| (Ok(String::new()), 1));
+        assert_eq!(count, 1);
+        assert!(left);
+        assert!(!waiting());
+    }
 
     #[test]
     fn startup_scripts_stop_waiting_when_the_ui_is_absent_or_closes() {

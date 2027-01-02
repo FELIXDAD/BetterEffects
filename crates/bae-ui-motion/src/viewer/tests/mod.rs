@@ -25,6 +25,7 @@ struct H {
     /// Modifiers egui last heard of.
     mods: Modifiers,
     shapes: Vec<egui::epaint::ClippedShape>,
+    extent: Rect,
     #[cfg(target_os = "linux")]
     ime_cursor: Option<Rect>,
     /// The accessibility tree of the last frame (menus are found by label).
@@ -64,6 +65,7 @@ impl H {
             #[cfg(target_os = "linux")]
             ime_cursor: None,
             shapes: Vec::new(),
+            extent: Rect::NOTHING,
             side: None,
             side_first: false,
         };
@@ -116,6 +118,7 @@ impl H {
             ..Default::default()
         };
         let (stage, author, resources) = (&self.stage, &self.author, &self.resources);
+        let extent = &mut self.extent;
         let viewer = &mut self.viewer;
         let side = &mut self.side;
         let side_first = self.side_first;
@@ -145,6 +148,7 @@ impl H {
                     PanelContext::new(&id, "Composition", stage, author, resources, &mut requests);
                 cx.focused = true;
                 viewer.ui(&mut left, &mut cx);
+                *extent = left.min_rect();
             }
             if !side_first {
                 draw_side(ui, &mut requests);
