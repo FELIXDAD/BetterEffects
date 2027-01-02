@@ -875,7 +875,13 @@ impl ProjectPanel {
             }
             side.select(cx, selected.clone());
         }
-        if bae_ui::clicks::double_clicked(resp) {
+        let thumbnail = outline.0.intersect(ui.clip_rect());
+        if selected.contains(&row.path) {
+            bae_ui::suite::Source::Project.locate(ui.ctx(), &row.path, thumbnail);
+        }
+        if bae_ui::clicks::double_clicked(resp)
+            && !bae_ui::suite::Source::open_project_item(ui.ctx(), cx, &row.path, thumbnail)
+        {
             done.opened = Some((row.path.clone(), row.kind.clone()));
         }
         // A drag takes the selected items (this one when it is not

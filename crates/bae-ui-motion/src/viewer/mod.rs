@@ -1637,6 +1637,7 @@ impl Panel for CompositionViewer {
             .intersect(comp_rect),
             None => comp_rect,
         };
+        let picture_start = bae_ui::suite::mark(ui);
         if blender {
             // The scene view continues through the composition bounds.
         } else if self.checker {
@@ -1894,6 +1895,9 @@ impl Panel for CompositionViewer {
             self.on_gpu = completed.is_some();
             if let Some(image) = completed {
                 paint_image(&clip, &view, image, cx.resources, true);
+            }
+            if face.is_some() {
+                bae_ui::suite::canvas(ui, picture_start, clip.clip_rect(), self.on_gpu);
             }
             if fullscreen {
                 return;
@@ -2375,6 +2379,14 @@ impl Panel for CompositionViewer {
         }
         if fullscreen {
             return;
+        }
+        if face.is_some() {
+            bae_ui::suite::canvas(
+                ui,
+                picture_start,
+                clip.clip_rect(),
+                self.on_gpu || !(preparing || awaited),
+            );
         }
         crate::tracker::stabilizer::points(cx, ui, &clip, &comp, &view);
         crate::tracker::stabilizer::banner(cx, &info.path, &painter, comp_rect.intersect(area));
