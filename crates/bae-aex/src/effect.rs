@@ -1331,24 +1331,29 @@ impl Plugin {
         }
         let runner = state.runner.as_ref();
         self.note_memory(runner);
-        match result {
-            Ok(v) => Ok(v),
-            Err(RunnerError::Failed(why)) if why == idle::BUSY => Err(why),
+        result.map_err(|error| self.runner_failure(state, error))
+    }
+
+    /// Keep crash accounting and retries in one place for every result type.
+    #[cold]
+    fn runner_failure(&self, state: &mut State, error: RunnerError) -> String {
+        match error {
+            RunnerError::Failed(why) if why == idle::BUSY => why,
             // Not the plug-in's fault: no crash counted, nobody told.
-            Err(e @ (RunnerError::Abandoned | RunnerError::CudaCrashed | RunnerError::Unseen)) => {
+            e @ (RunnerError::Abandoned | RunnerError::CudaCrashed | RunnerError::Unseen) => {
                 tracing::debug!("{}: {e}", self.name);
                 state.runner = None;
                 state.memory = None;
-                Err(e.to_string())
+                e.to_string()
             }
             // Once more would be the same: not even with what others give back.
-            Err(e @ RunnerError::TooMuchMemory(bytes)) => {
+            e @ RunnerError::TooMuchMemory(bytes) => {
                 state.runner = None;
                 state.memory = None;
                 self.say_excess(&bae_aex_host::memory::gigabytes(bytes));
-                Err(e.to_string())
+                e.to_string()
             }
-            Err(RunnerError::Crashed(why)) => {
+            RunnerError::Crashed(why) => {
                 state.runner = None;
                 state.memory = None;
                 let now = Instant::now();
@@ -1358,7 +1363,7 @@ impl Plugin {
                 state.crashes.push(now);
                 if state.crashes.len() == 1 && make_room(self) {
                     tracing::info!("{}: {why}; the frame once more", self.name);
-                    return Err(ONCE_MORE.into());
+                    return ONCE_MORE.into();
                 }
                 let hung = RunnerError::Crashed(why.clone()).timed_out();
                 if self.own_blur.crashed(hung) {
@@ -1369,7 +1374,7 @@ impl Plugin {
                         false => "",
                     };
                     tracing::info!("{}: {why}; once more{how}", self.name);
-                    return Err(ONCE_MORE.into());
+                    return ONCE_MORE.into();
                 }
                 if state.crashes.len() >= MAX_CRASHES {
                     state.disabled = true;
@@ -1377,20 +1382,20 @@ impl Plugin {
                 } else {
                     self.notice(NoticeKind::Crashed, why.clone());
                 }
-                Err(why)
+                why
             }
             // Effect caches key on the trees: the frame renders again
             // with them when asked for next.
-            Err(RunnerError::NeedsLayers(what)) => {
+            RunnerError::NeedsLayers(what) => {
                 self.asks_for(what);
-                Err(RunnerError::NeedsLayers(what).to_string())
+                RunnerError::NeedsLayers(what).to_string()
             }
             // Nor is this one: its runner knows of them now.
-            Err(e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_))) => Err(e.to_string()),
+            e @ (RunnerError::NeedsTimes | RunnerError::NeedsSounds(_)) => e.to_string(),
             // No fault: FMT Metallic Paint does until its idle hook has made
             // the layer it needs. The frame is without the effect all the same.
-            Err(e @ (RunnerError::Cancelled | RunnerError::Superseded)) => Err(e.to_string()),
-            Err(e) => {
+            e @ (RunnerError::Cancelled | RunnerError::Superseded) => e.to_string(),
+            e => {
                 let now = Instant::now();
                 let lately = |t: Instant| now.duration_since(t) < CRASH_WINDOW;
                 if !state.once_more.is_some_and(lately) && make_room(self) {
@@ -1398,10 +1403,10 @@ impl Plugin {
                     state.once_more = Some(now);
                     state.runner = None;
                     state.memory = None;
-                    return Err(ONCE_MORE.into());
+                    return ONCE_MORE.into();
                 }
                 self.notice(NoticeKind::RenderFailed, e.to_string());
-                Err(e.to_string())
+                e.to_string()
             }
         }
     }
