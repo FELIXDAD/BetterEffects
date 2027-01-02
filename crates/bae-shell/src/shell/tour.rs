@@ -46,6 +46,14 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("tour.inspect"), line.clone()));
         return;
     }
+    if word == "text" {
+        if let Some((_, text)) = line.split_once(" text ") {
+            input
+                .events
+                .push(Event::Text(text.trim_end_matches(['\r', '\n']).to_owned()));
+        }
+        return;
+    }
     if word == "open" {
         if let Some((_, path)) = line.split_once(" open ") {
             ctx.data_mut(|d| {
@@ -122,6 +130,15 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         }
         return;
     }
+    let transition = match word {
+        "keydown" => Some(true),
+        "keyup" => Some(false),
+        _ => None,
+    };
+    if transition.is_some() {
+        let Some(name) = it.next() else { return };
+        word = name;
+    }
     let key = if let Some(key) = Key::from_name(word) {
         key
     } else if let Ok(chord) = bae_ui::keymap::Chord::parse(word) {
@@ -134,12 +151,15 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     } else {
         return;
     };
-    if !plain && word.len() == 1 && word.as_bytes()[0].is_ascii_digit() {
+    if !plain && transition.is_none() && word.len() == 1 && word.as_bytes()[0].is_ascii_digit() {
         modifiers = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
         modifiers.mac_cmd = cfg!(target_os = "macos");
     }
     input.events.push(Event::ModifiersChanged(modifiers));
     for pressed in [true, false] {
+        if transition.is_some_and(|down| down != pressed) {
+            continue;
+        }
         input.events.push(Event::Key {
             key,
             physical_key: Some(key),
@@ -210,6 +230,7 @@ pub(super) fn inspect(
         }
     }
     let mut items = Vec::new();
+    let mut values = serde_json::Map::new();
     for kind in [
         PrimType::COMP,
         PrimType::ASSET,
@@ -217,6 +238,7 @@ pub(super) fn inspect(
         PrimType::PHOTO,
         PrimType::LAYER,
         PrimType::CLIP,
+        PrimType::EFFECT,
         PrimType::SEQUENCE,
         PrimType::ART_LAYER,
         PrimType::ARTBOARD,
@@ -225,6 +247,21 @@ pub(super) fn inspect(
     ] {
         for path in stage.prims_of(&kind).iter() {
             if let Some(v) = stage.prim(path) {
+                if v.is_a(&PrimType::CLIP) || v.is_a(&PrimType::EFFECT) {
+                    let attrs = [
+                        "enabled",
+                        "anchor",
+                        "head",
+                        "tail",
+                        "param:1003",
+                        "param:1004",
+                    ];
+                    let read: serde_json::Map<_, _> = attrs
+                        .into_iter()
+                        .filter_map(|attr| Some((attr.to_owned(), json!(v.value(attr)?))))
+                        .collect();
+                    values.insert(path.to_string(), serde_json::Value::Object(read));
+                }
                 items.push(json!([
                     kind.as_str(),
                     path,
@@ -238,7 +275,7 @@ pub(super) fn inspect(
     let selected = craft.map(|c| c.selection()).unwrap_or_default();
     let parts: Vec<_> = selected.parts.iter().map(|p| p.prim()).collect();
     let blend = ctx.data_mut(|d| d.remove_temp::<serde_json::Value>(egui::Id::new("blend.probe")));
-    let status = json!({"blend":blend,"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
+    let status = json!({"blend":blend,"values":values,"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
     "down":ctx.input(|i|i.pointer.primary_down()),"hover":ctx.pointer_latest_pos().map(|p|[p.x,p.y]),
     "width":ctx.content_rect().width(),"height":ctx.content_rect().height(),"revision":stage.revision()});
     if let Some(file) = std::env::var_os("BETTER_TOUR") {

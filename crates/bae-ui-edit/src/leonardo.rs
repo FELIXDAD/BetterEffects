@@ -239,6 +239,9 @@ fn nodes_ui(
     let input = bae_ui::suite::input::profile(4);
     let insert = input.pressed(ui.ctx(), "node.after");
     let toggle = input.pressed(ui.ctx(), "node.toggle");
+    let remove = cx.focused
+        && (input.pressed(ui.ctx(), "node.remove")
+            || input.pressed(ui.ctx(), "node.ripple_delete"));
     let rect = ui.max_rect();
     let body = skin::title(ui, rect, "Nodes");
     let row = Rect::from_min_max(
@@ -294,7 +297,7 @@ fn nodes_ui(
                     cx.invoke_with("effect.reorder", json!({"effects":[node],"index":to}));
                 }
             }
-            if ui.button("×").on_hover_text(tr("Remove node")).clicked() {
+            if ui.button("×").on_hover_text(tr("Remove node")).clicked() || remove {
                 cx.invoke_with("effect.remove", json!({"effects":[node]}));
             }
         }

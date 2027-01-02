@@ -50,6 +50,64 @@ const COLORS: [C; 4] = [
     C::from_rgb(133, 208, 122),
     C::from_rgb(113, 169, 231),
 ];
+// Axis responses are independent. Gamma has a horizontal observation only;
+// the unmeasured vertical axis retains the widget's existing sensitivity.
+struct WheelResponse {
+    gain: f64,
+    right_blue: f64,
+    right_green: f64,
+    up: Option<(f64, f64)>,
+}
+
+fn response(index: usize) -> Option<WheelResponse> {
+    let get = |key| bae_ui::suite::input::profile(4).measured(key);
+    let gain = get("wheel_gain")?;
+    let (right_blue, right_green, up) = match index {
+        0 => (
+            get("lift_right_blue")?,
+            get("lift_right_green")?,
+            Some((get("lift_up_red")?, get("lift_up_green")?)),
+        ),
+        1 => (get("gamma_right_blue")?, 0., None),
+        _ => return None,
+    };
+    Some(WheelResponse {
+        gain,
+        right_blue,
+        right_green,
+        up,
+    })
+}
+
+impl WheelResponse {
+    fn point(&self, v: [f64; 4], radius: f32) -> egui::Vec2 {
+        let x = (v[2] - 0.5 + if self.up.is_none() { v[1] - 0.5 } else { 0.0 }) / self.right_blue
+            * self.gain;
+        let y = match self.up {
+            Some((red, _)) => (0.5 - v[0]) / red * self.gain,
+            None => (v[1] - 0.5) * f64::from(radius) / 0.4330127,
+        };
+        vec2(x as f32, y as f32)
+    }
+
+    fn drag(&self, base: [f64; 4], delta: egui::Vec2, radius: f32) -> [f64; 4] {
+        let dx = f64::from(delta.x);
+        let dy = -f64::from(delta.y);
+        let [mut r, mut g, mut b, _] = base;
+        g += dx * self.right_green;
+        b += dx * self.right_blue;
+        if let Some((red, green)) = self.up {
+            r += dy * red;
+            g += dy * green;
+        } else {
+            let vertical = dy * 0.4330127 / f64::from(radius);
+            g -= vertical;
+            b += vertical;
+        }
+        [r.clamp(0., 1.), g.clamp(0., 1.), b.clamp(0., 1.), 1.]
+    }
+}
+
 fn read(e: &GradeEdit<'_, '_>, n: usize) -> [f64; 4] {
     if n < 3 {
         return match e.get(1003 + n as u32) {
@@ -390,7 +448,12 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
             ((2. * v[0] - v[1] - v[2]) / 1.5) as f32,
             ((v[1] - v[2]) / 0.8660254) as f32,
         );
-        let cursor = center + offset * inner;
+        let calibrated = response(n);
+        let point = match &calibrated {
+            Some(m) => m.point(v, inner),
+            None => offset * inner,
+        };
+        let cursor = center + point * (inner / point.length().max(inner));
         p.circle_filled(cursor, 3.2, skin::TEXT);
         p.circle_stroke(cursor, 3.3, Stroke::new(0.8, skin::BAR));
         let caption_hit = ui.interact(
@@ -399,18 +462,44 @@ pub(super) fn show(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
             Sense::click(),
         );
         if clear.clicked()
-            || hit.double_clicked()
+            || (bae_ui::clicks::double_clicked(&hit)
+                && profile.gesture("wheel_reset", "double_click"))
             || (caption_hit.double_clicked() && profile.gesture("reset_label", "double_click"))
         {
             adjust(e, n, NEUTRAL, true);
         } else if (hit.dragged() || hit.drag_stopped()) && profile.gesture("wheel", "drag_point") {
-            let gain = profile
-                .measured("wheel_gain")
-                .map_or(1. / inner, |v| v as f32);
-            let d = offset + hit.drag_delta() * gain;
-            let [a, b, c] =
-                rgb(d.y.atan2(d.x)).map(|v| f64::from(0.5 + (v - 0.5) * d.length().min(1.)));
-            adjust(e, n, [a, b, c, 1.], !hit.dragged());
+            // Anchor to the press, not the previous display pass. A coalesced
+            // pointer event and many short moves must commit the same color.
+            let origin = id.with(("press", &e.path));
+            let (start, pos) = ui
+                .data_mut(|d| {
+                    let initial = d.get_temp::<([f64; 4], egui::Pos2)>(origin);
+                    if hit.drag_stopped() {
+                        d.remove::<([f64; 4], egui::Pos2)>(origin);
+                    }
+                    initial
+                })
+                .unwrap_or_else(|| {
+                    let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(center);
+                    if !hit.drag_stopped() {
+                        ui.data_mut(|d| d.insert_temp(origin, (v, press)));
+                    }
+                    (v, press)
+                });
+            let delta = ui.input(|i| i.pointer.interact_pos()).unwrap_or(pos) - pos;
+            let next = if let Some(m) = calibrated {
+                m.drag(start, delta, inner)
+            } else {
+                let base = vec2(
+                    ((2. * start[0] - start[1] - start[2]) / 1.5) as f32,
+                    ((start[1] - start[2]) / 0.8660254) as f32,
+                );
+                let d = base + delta / inner;
+                let [a, b, c] =
+                    rgb(d.y.atan2(d.x)).map(|c| f64::from(0.5 + (c - 0.5) * d.length().min(1.)));
+                [a, b, c, 1.]
+            };
+            adjust(e, n, next, hit.drag_stopped());
         }
         let light = [1013, 1014, 1015, 11][n];
         let lum = e.get(light).and_then(|v| v.as_f64()).unwrap_or(0.);

@@ -84,6 +84,8 @@ pub(crate) struct Held {
 pub(crate) struct Grip {
     pub drag: Drag,
     pub start: Pos2,
+    pub moved: bool,
+    pub view_shift: f32,
     /// What it is linked with goes along.
     pub linked: bool,
     /// The times of it that stick to edges, as they were, and the edges of the clips that
@@ -151,6 +153,8 @@ impl Grip {
         Grip {
             drag,
             start,
+            moved: false,
+            view_shift: 0.,
             linked: false,
             own,
             edges,
