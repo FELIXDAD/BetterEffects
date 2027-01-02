@@ -96,7 +96,7 @@ class Walk(Desktop):
 
     def capture(self, name):
         self.shot(name)
-        return shutil.copyfile(self.out / (name + ".png"), self.results / (name + ".png"))
+        return shutil.copyfile(self.out / (self.prefix + name + ".png"), self.results / (name + ".png"))
 
     def read(self):
         return json.loads(self.app.tool("selection_get"))
@@ -107,7 +107,10 @@ class Walk(Desktop):
         pic = self.capture(case)
         labels = [r[0] for r in self.rows()]
         if MAC:
-            title = next((s for s in labels if "BetterEffects " in s and " - " in s), "")
+            title = next((s for s in labels if s.startswith(("BetterEffects ", "BAE ")) and " - " in s), "")
+            if not title:
+                from seal_ui import apple
+                title = apple.osa(f'tell application "System Events" to tell (first process whose unix id is {self.app.process.pid}) to get name of window 1', "AppleScript")
         else:
             import ctypes
             from seal_ui import U
@@ -115,11 +118,15 @@ class Walk(Desktop):
             U.GetWindowTextW(self.app.window, buf, len(buf))
             title = buf.value
         viewers = [s[12:-7] for s in labels if s.startswith("Composition ") and s.endswith(" · Lock")]
-        tabs = [s[9:] for s in labels if s.startswith("Timeline ") and " · " not in s]
+        tabs = [s[9:] for s in labels if s.startswith("Timeline ") and " · " not in s
+                and s not in ("Timeline Layer Pane Width", "Timeline Columns", "Timeline Layer List")]
+        # A document tab alone can sit behind the Render Queue. The active
+        # timeline also has a named panel and a visible ruler.
+        front = tabs[-1] if tabs and "Time Ruler" in labels else None
         actual = state["comp"]
         picked = state["project_items"]
         magnification = [s for s in labels if re.fullmatch(r"\(?\d+(?:\.\d+)?%\)?", s)]
-        row = dict(case=case, title=title, viewer=viewers, timeline=tabs, ruler="Time Ruler" in labels,
+        row = dict(case=case, title=title, viewer=viewers, timeline=front, tabs=list(dict.fromkeys(tabs)),
                    active=actual, selected=picked, time=state["time_seconds"], zoom=magnification)
         if want in COLORS:
             # The large pure colour in the composition is distinct from the project thumbnail.
@@ -127,7 +134,7 @@ class Walk(Desktop):
                 counts = screen.convert("RGB").getcolors(maxcolors=1 << 22)
                 row["pixels"] = [sum(n for n, rgb in counts if rgb[i] > 220 and sum(rgb)-rgb[i] < 60)
                                  for i in range(3)]
-        row["ok"] = (want in viewers and want in tabs and row["ruler"] and actual is not None
+        row["ok"] = (want in viewers and want == front and actual is not None
                      and actual in picked and (at is None or abs(row["time"] - at) < .02)
                      and (zoom is None or zoom in magnification)
                      and (want not in COLORS or row["pixels"][COLORS[want]] > 5000))
@@ -153,7 +160,10 @@ class Walk(Desktop):
             self.key("Enter")
             self.observe("create-" + str(index), "Comp " + str(index))
         self.footage()
-        self.drag(self.row("Picture"), mid(self.box("^New Composition$")))
+        # The Type column begins a marquee selection. Drag the name itself.
+        left, top, right, bottom = self.box("^Picture$")
+        self.drag((min(left + 54, (left + right) // 2), (top + bottom) // 2),
+                  mid(self.box("^New Composition$")))
         time.sleep(1)
         self.observe("drop", "Picture")
 
@@ -231,12 +241,7 @@ class Walk(Desktop):
 
     def controls(self):
         self.scene()
-        for tab in ["Project", "Properties", "Effect Controls", "Align", "Render Queue"]:
-            self.tap("^" + tab + "$")
-            self.hover(mid(self.box("^" + tab + "$")))
-            self.capture("hover-" + tab.replace(" ", "-"))
-            if bool(self.find("^" + tab + " · Close Panel$")) != (tab == "Render Queue"):
-                self.failed.append("hover-" + tab)
+        self.check_tabs("hover")
         self.tap("^Project · Panel Menu$")
         self.tap("^Close Panel$")
         check(not self.find("^Project$"), "menu did not close the panel")
@@ -244,12 +249,34 @@ class Walk(Desktop):
         self.key("Ctrl+W")
         check(not self.find("^Align$"), "shortcut did not close the panel")
 
+    def check_tabs(self, prefix, extension=False):
+        labels = ["Project", "Properties", "Effect Controls", "Align", "Render Queue"]
+        names = ["项目", "属性", "效果控件", "对齐", "渲染队列"] if self.zh else labels
+        close = "关闭面板" if self.zh else "Close Panel"
+        menu = "面板菜单" if self.zh else "Panel Menu"
+        for label, name in zip(labels, names):
+            pattern = "^" + name + r"(?:[:： ].*)?$"
+            candidates = [(text, box) for text, *box in self.rows() if re.match(pattern, text)
+                          and " · " not in text and box[2] > box[0] and box[3] > box[1]]
+            if not candidates:
+                self.failed.append(prefix + "-" + label)
+                continue
+            title, rect = min(candidates, key=lambda it: it[1][1])
+            self.click(mid(rect))
+            self.hover(mid(rect))
+            self.capture(prefix + "-" + label.replace(" ", "-"))
+            tab = "^" + re.escape(title) + " · "
+            if bool(self.find(tab + close + "$")) != (label == "Render Queue") or not self.find(tab + menu + "$"):
+                self.failed.append(prefix + "-" + label)
+        if extension:
+            title = "Align positions"
+            self.hover(mid(self.box("^" + title + "$")))
+            self.capture("skin-extension")
+            check(self.find("^" + title + " · Panel Menu$"), title)
+            check(not self.find("^" + title + " · Close Panel$"), title)
+
     def extension(self):
-        for name in ["Project", "Properties", "Align positions"]:
-            self.hover(mid(self.box("^" + name + "$")))
-            self.capture("skin-" + name.replace(" ", "-"))
-            check(self.find("^" + name + " · Panel Menu$"), name)
-            check(not self.find("^" + name + " · Close Panel$"), name)
+        self.check_tabs("skin", True)
 
     def save(self, path):
         self.js("app.project.save(new File(" + project(path) + "));1;")
@@ -294,9 +321,11 @@ class Walk(Desktop):
         self.observe("second-project-aep", "Changed")
 
     def missing(self):
-        self.scene()
-        self.item("Child")
-        self.item("Other")
+        self.js('var a=app.project.items.addComp("First",320,180,1,6,25);'
+                'var b=app.project.items.addComp("Second",320,180,1,6,25);1;')
+        self.box("^First$")
+        self.item("First")
+        self.item("Second")
         source = self.out / "Source.bae"
         self.save(source)
         self.stop(graceful=True)
@@ -310,8 +339,8 @@ class Walk(Desktop):
                     data = json.dumps(manifest).encode()
                 dst.writestr(entry, data)
         self.open(project=target)
-        self.box("^Parent$")
-        self.observe("missing-active", "Parent")
+        self.box("^First$")
+        self.observe("missing-active", "First")
 
     def recovery(self):
         self.scene()
@@ -332,7 +361,8 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--before", type=Path)
     parser.add_argument("--cases", nargs="+", default=["create", "precompose", "navigate", "locked",
-                        "closed", "floating", "controls", "extension", "reopen", "missing", "recovery"])
+                        "closed", "floating", "controls", "extension", "reopen", "missing", "recovery",
+                        "en150", "zh100", "zh150"])
     args = parser.parse_args()
     check(os.environ.get("GITHUB_ACTIONS") == "true" and sys.platform in ("win32", "darwin"),
           "Run on an isolated CI desktop")
@@ -353,12 +383,11 @@ def main():
         failed = []
         for case in args.cases:
             print(case, flush=True)
+            os.environ["SEAL_LANG"] = "zh" if case.startswith("zh") else "en"
             desk = Walk(args.exe.resolve(), root / case)
             desk.results, desk.failed = results, failed
-            if case == "extension":
-                subprocess.run([desk.exe, "plugin", "install", ROOT / "plugins/examples/panel-align", "--json"],
-                               check=True, stdout=subprocess.DEVNULL, timeout=60)
-            prefs = {"appearance.language": "en", "updates.check_automatically": False,
+            prefs = {"appearance.language": "zh-CN" if desk.zh else "en", "updates.check_automatically": False,
+                     "appearance.interface_size": "150" if case.endswith("150") else "100",
                      "appearance.skin": "bae-slate" if case == "extension" else "adobe",
                      "updates.install_automatically": False, "startup_repair.enable_home_screen": False,
                      "previews.cache_frames_when_idle": False, "appearance.show_coachmarks": False,
@@ -367,8 +396,20 @@ def main():
                 "kind": "bae-preferences", "version": 1, "data": prefs}))
             layout(desk, floating=case == "floating", extension=case == "extension")
             try:
+                if case == "extension":
+                    # This fixture only needs to draw an extension tab, with no project permissions.
+                    panel = root / "panel"
+                    panel.mkdir()
+                    manifest = (ROOT / "plugins/examples/panel-align/bae-plugin.toml").read_text(encoding="utf-8")
+                    (panel / "bae-plugin.toml").write_text(manifest.split("[[setting]]")[0]
+                        + "[[panel]]" + manifest.split("[[panel]]")[1], encoding="utf-8")
+                    (panel / "index.html").write_text("<p>Test panel</p>")
+                    subprocess.run([desk.exe, "plugin", "install", panel, "--json"], check=True, timeout=60)
                 desk.open(exe=args.before.resolve() if args.before and case == "reopen" else None)
-                getattr(desk, case)()
+                if case in ("en150", "zh100", "zh150"):
+                    desk.check_tabs(case)
+                else:
+                    getattr(desk, case)()
             except Exception:
                 traceback.print_exc()
                 failed.append(case)
