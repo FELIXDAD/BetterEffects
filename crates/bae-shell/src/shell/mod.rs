@@ -1437,7 +1437,10 @@ impl Shell {
         if matches!(outcome, Outcome::Changed) {
             if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output["show"].clone())
             {
-                self.workspace.show(self.document.stage(), &path, None);
+                self.pending.push(Invocation::with_params(
+                    ids::SHOW,
+                    serde_json::json!({"path":path}),
+                ));
             }
             if let Some(monitor) = self.app.resource::<bae_ui::suite::SourceMonitor>()
                 && let Ok(path) =
