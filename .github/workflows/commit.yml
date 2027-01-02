@@ -1,0 +1,46 @@
+name: Compare pipelined and serial exports on the same software adapter
+on:
+  push:
+    branches: ['tmp/sdk-019-commit-pipeline*']
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 195
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 28
+          persist-credentials: false
+      - name: Pinned tools
+        run: |
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+
+      - name: Compare all alpha modes with the serial path
+        env:
+          BAE_GPU_VALIDATION: "0"
+          BAE_REQUIRE_GPU: "1"
+        run: |
+          set -eu
+          failed=0
+          for rev in 18a3ac043ff HEAD; do
+            git restore --source="$rev" -- crates
+            git apply .github/diagnose.patch
+            echo "Testing $rev"
+            cargo test --locked -p bae-render --lib -- module::tests::pipelined_export_matches_serial_render --exact --nocapture > "$rev.log" 2>&1 || failed=1
+            grep -E '^checked|^test result|^mismatch|^error' "$rev.log" || true
+            tail -10 "$rev.log"
+          done
+          exit "$failed"

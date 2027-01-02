@@ -1,0 +1,16 @@
+--- a/crates/bae-render/src/module.rs
++++ b/crates/bae-render/src/module.rs
+@@ -1708,6 +1708,13 @@
+                 let file = frame_file(&out, 2 + i as i64);
+                 let (w, h, got) = crate::png_out::read_rgba8(&file).unwrap();
+                 assert_eq!((w, h), (37, 23));
++                if got != *want {
++                    let errors: Vec<_> = got.iter().zip(want).enumerate().filter(|(_, (a,b))| a != b).take(6).collect();
++                    eprintln!("mismatch {case} {i} {errors:?}");
++                }
++                if i == 11 {
++                    eprintln!("checked {case} 12 frames {alpha_arg} {extra:?} {:?}", bae_media::memory::preview_limit());
++                }
+                 assert!(
+                     got == *want,
+                     "case {case} ({alpha_arg} {extra:?}): {} differs from the serial render",
