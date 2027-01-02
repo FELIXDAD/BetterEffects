@@ -18,7 +18,7 @@ use crate::markers;
 use crate::monitor::cut_of;
 use crate::project;
 use crate::session::{Deck, EditSession, Points, SharedEdit, Tool};
-use crate::timeline::{HIGH, LARGE, LOW, ROW, fit, zoom};
+use crate::timeline::{HIGH, LARGE, LOW, ROW, fit, look_at, zoom};
 
 pub(crate) const TOOL: &str = "edit.tool";
 pub(crate) const GO: &str = "edit.go";
@@ -185,6 +185,17 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 session.tool = tool;
             }
         }
+        GO if matches!(word("to"), Some("previous_page" | "next_page")) => {
+            if let Some(view) = session.view() {
+                let width = Time::from_seconds(f64::from(view.wide) / view.scale);
+                let delta = if word("to") == Some("next_page") {
+                    width
+                } else {
+                    -width
+                };
+                view.from = (view.from + delta).max(Time::ZERO);
+            }
+        }
         GO => {
             let end = session.timeline().map(|t| t.duration());
             let every = params.get("all").and_then(Value::as_bool) == Some(true);
@@ -236,6 +247,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             None => session.play(1.0),
         },
         // (A key that is held comes again and again: only the first time counts.)
+        SHUTTLE if session.shuttle_repeat(number("by")) => {}
         SHUTTLE if word("rate") == Some("slow") => session.play(habits.creep),
         SHUTTLE if word("rate") == Some("fast") => {
             let forward = number("by") > 0;
@@ -251,8 +263,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 session.play(speed * sign);
             }
         }
-        SHUTTLE if session.held[(number("by").signum() + 1) as usize] => {}
-        SHUTTLE if session.held[1] => session.creep(number("by") > 0),
+        SHUTTLE if session.held[1] && number("by") != 0 => session.creep(number("by") > 0),
         SHUTTLE => {
             // Each press one step further that way; back through once against it.
             let (forwards, back) = habits.shuttle;
@@ -320,9 +331,21 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             cx.invoke_with("sequence.mark", params);
         }
         ZOOM_IN | ZOOM_OUT => {
-            let times = if action.id == ZOOM_IN { 1.5 } else { 1.0 / 1.5 };
+            let profile = crate::habits::profile();
+            let step = profile
+                .measured("timeline.keyboard.zoomFactor")
+                .unwrap_or(1.5);
+            let times = if action.id == ZOOM_IN {
+                step
+            } else {
+                step.recip()
+            };
             if let Some(view) = session.view() {
-                zoom(view, times, view.playhead);
+                if profile.gesture("timeline.keyboard.zoom", "center-playhead") {
+                    look_at(view, view.scale * times, view.playhead);
+                } else {
+                    zoom(view, times, view.playhead);
+                }
             }
         }
         ZOOM_FIT => {
@@ -539,6 +562,20 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             cx.open_panel("edit_project");
         }
         NUDGE if chosen.is_empty() => cx.notice("No clip is selected."),
+        NUDGE if word("mode") == Some("slip") => {
+            let by = Time(-frame.map_or(0, |f| f.0) * number("frames"));
+            cx.invoke_with(
+                "clip.slip",
+                json!({"clips": chosen, "by": by, "linked":session.linked}),
+            );
+        }
+        NUDGE if word("mode") == Some("slide") => {
+            let by = Time(frame.map_or(0, |f| f.0) * number("frames"));
+            cx.invoke_with(
+                "clip.slide",
+                json!({"clip": chosen[0], "by": by, "linked":session.linked}),
+            );
+        }
         NUDGE if number("up") == 0 => {
             // (Only what is selected: PR-TIMELINE-185.)
             let by = Time(frame.map_or(0, |f| f.0) * number("frames"));

@@ -435,6 +435,59 @@ impl ProjectSide for EditSide {
         cx: &mut PanelContext<'_>,
     ) -> bool {
         match action.id.as_str() {
+            "edit.project" => {
+                let to = word(action, "to").unwrap_or_default();
+                match to {
+                    "source" => {
+                        if let Some(path) = self.selected(cx).first() {
+                            self.look_at(cx, path);
+                        }
+                    }
+                    "bin" => self.new_folder(cx, folder(&self.program, cx).as_ref()),
+                    "list" => panel.set_view(View::List),
+                    "icon" => panel.set_view(View::Icons),
+                    "toggle" => panel.set_view(match panel.view() {
+                        View::List => View::Icons,
+                        View::Icons => View::List,
+                    }),
+                    "larger" | "smaller" => {
+                        let step = crate::habits::profile()
+                            .measured("project.zoomFactor")
+                            .unwrap_or(1.25) as f32;
+                        panel.zoom_icons(if to == "larger" { step } else { step.recip() });
+                    }
+                    _ => {
+                        // PR-PROJECT-144..153, 157..164. Keep the anchor first
+                        // and the moving end last so reversing Shift shrinks the range.
+                        let rows = panel.shown(cx.stage, &|_| None);
+                        let Some(last) = rows.len().checked_sub(1) else {
+                            return true;
+                        };
+                        let selected = self.selected(cx);
+                        let index = |item: &PrimPath| rows.iter().position(|row| row == item);
+                        let at = selected.last().and_then(index);
+                        let target = match to {
+                            "start" => 0,
+                            "end" => last,
+                            "previous" => at.map_or(last, |i| i.saturating_sub(1)),
+                            "next" => at.map_or(0, |i| (i + 1).min(last)),
+                            _ => return false,
+                        };
+                        let extend = action.params["extend"] == true;
+                        let anchor = selected
+                            .first()
+                            .filter(|_| extend)
+                            .and_then(index)
+                            .unwrap_or(target);
+                        let mut range = rows[anchor.min(target)..=anchor.max(target)].to_vec();
+                        if target < anchor {
+                            range.reverse();
+                        }
+                        self.select(cx, range);
+                        panel.scroll_to_item(rows[target].clone());
+                    }
+                }
+            }
             actions::CLEAR => panel.delete_selected(cx, true),
             actions::SELECT_ALL => {
                 let all = panel.shown(cx.stage, &|_| None);

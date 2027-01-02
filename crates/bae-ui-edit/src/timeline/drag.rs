@@ -11,6 +11,8 @@ use egui::Pos2;
 use serde_json::{Value, json};
 
 use super::lines::Bending;
+use super::scale::Scale;
+use crate::habits::profile;
 use crate::monitor::Pair;
 
 /// Something held.
@@ -169,13 +171,37 @@ impl Grip {
     }
 
     /// `by` so that something of it lies on an edge of another clip, on the playhead or at
-    /// the beginning, if one comes within `near`: and where that is.
+    /// the beginning. Keep the snap distance constant on screen when zooming.
     pub fn snapped(&self, playhead: Time, by: Time, near: Time) -> (Time, Option<Time>) {
+        self.nearest(playhead, by, near, None)
+    }
+
+    pub fn production_snap(&self, playhead: Time, by: Time, scale: &Scale) -> (Time, Option<Time>) {
+        let near = scale.long(profile().measured("timeline.snap.other").unwrap_or(8.0) as f32);
+        let radius = matches!(self.drag, Drag::Move { .. }).then(|| {
+            scale.long(profile().measured("timeline.snap.playhead").unwrap_or(8.0) as f32)
+        });
+        self.nearest(playhead, by, near, radius)
+    }
+
+    fn nearest(
+        &self,
+        playhead: Time,
+        by: Time,
+        near: Time,
+        radius: Option<Time>,
+    ) -> (Time, Option<Time>) {
         let mut best: Option<(i64, Time, Time)> = None;
         let mut look = |edge: Time, own: Time| {
             let off = edge - (own + by);
             let far = off.0.abs();
-            if far <= near.0 && best.is_none_or(|b| far < b.0) {
+            // PR-TIMELINE-239/240: the right boundary is inclusive in both directions.
+            let close = if let Some(radius) = radius.filter(|_| edge == playhead) {
+                -radius.0 <= off.0 && off.0 < radius.0
+            } else {
+                far <= near.0
+            };
+            if close && best.is_none_or(|b| far < b.0) {
                 best = Some((far, by + off, edge));
             }
         };

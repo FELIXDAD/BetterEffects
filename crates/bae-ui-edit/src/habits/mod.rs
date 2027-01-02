@@ -6,6 +6,9 @@
 mod premiere;
 
 pub use premiere::PREMIERE;
+pub(crate) fn profile() -> &'static bae_ui::suite::input::Profile {
+    bae_ui::suite::input::profile(2)
+}
 
 use bae_ui::dock::Node;
 use bae_ui::icons::Icon;
@@ -37,7 +40,8 @@ pub struct Habits {
     pub actions: &'static [(&'static str, &'static str)],
     /// Of those that do several things: which, and what that is called.
     pub variants: &'static [(Doing, &'static str)],
-    pub keys: &'static [(&'static str, Doing)],
+    /// Reference scope, command and local invocation.
+    pub keys: &'static [(&'static str, &'static str, Doing)],
     pub zh: &'static [(&'static str, &'static str)],
     /// What the lines of the menus do, by their names in `windows/*.txt`; `timeline.…` is only of
     /// that panel.
@@ -59,13 +63,13 @@ pub struct Habits {
     pub fades: [&'static str; 2],
     /// The colours of markers and what they are called, by their number.
     pub markers: [(Color32, &'static str); 8],
-    pub ends: Ends,
-    pub held: Held,
+    pub ends: std::sync::LazyLock<Ends>,
+    pub held: std::sync::LazyLock<Held>,
     /// The speeds the shuttle goes through, forwards and backwards.
     pub shuttle: (&'static [f64], &'static [f64]),
     /// The keys of it: backwards, stop, forwards. While that in the middle is held the others
     /// go one frame, and on as slowly as `creep` until they are let go.
-    pub shuttle_keys: [Key; 3],
+    pub shuttle_keys: std::sync::LazyLock<[Key; 3]>,
     pub creep: f64,
     /// Dragged up or down the picture alone changes its track, not its sound (and the other way
     /// round).
@@ -192,6 +196,17 @@ pub enum Hold {
 }
 
 impl Hold {
+    fn for_gesture(control: &str, action: &str) -> Self {
+        [
+            ("Cmd", Self::Command),
+            ("Alt", Self::Alt),
+            ("Shift", Self::Shift),
+        ]
+        .into_iter()
+        .find(|(modifier, _)| profile().gesture(&format!("{control}.{modifier}"), action))
+        .unwrap_or_else(|| panic!("missing {control}/{action}"))
+        .1
+    }
     pub fn on(self, keys: Modifiers) -> bool {
         match self {
             Hold::Command => keys.command,
@@ -216,7 +231,9 @@ pub struct Held {
     pub alone: Hold,
     /// A rectangle takes cuts instead of clips.
     pub cuts: Hold,
-    /// With the wheel: larger and smaller; with that tool: smaller.
+    /// With the wheel: larger and smaller.
+    pub wheel: Hold,
+    /// With the zoom tool: smaller.
     pub zoom: Hold,
 }
 
@@ -271,14 +288,26 @@ impl Habits {
     }
 
     pub(crate) fn keymap(&self) -> Keymap {
-        let mut keys = bae_ui::basics::bindings();
-        keys.extend(self.keys.iter().map(|(chord, (id, json))| {
-            let key = Binding::new(chord, id);
-            match params(json) {
-                Value::Null => key,
-                params => key.params(params),
-            }
-        }));
+        let mut keys: Vec<Binding> = self
+            .keys
+            .iter()
+            .map(|&(scope, command, (id, json))| {
+                let chord = profile()
+                    .binding(scope, command)
+                    .unwrap_or_else(|| panic!("missing {scope}/{command}"));
+                Binding {
+                    chord,
+                    action: id.to_owned(),
+                    params: params(json),
+                    when: match scope {
+                        "edit.application" => None,
+                        "edit.timeline" => Some("edit_timeline".into()),
+                        "edit.project" => Some("edit_project".into()),
+                        _ => unreachable!("unknown scope {scope}"),
+                    },
+                }
+            })
+            .collect();
         // (What is still to be made has its key already, and the menus show it.)
         let own = crate::windows::bindings(self);
         let free = |own: &Binding| !keys.iter().any(|k: &Binding| k.chord == own.chord);

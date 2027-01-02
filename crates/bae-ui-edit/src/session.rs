@@ -337,6 +337,8 @@ pub struct EditSession {
     pub repeat: bool,
     /// Which of the shuttle's keys were down when a panel was drawn last.
     pub(crate) held: [bool; 3],
+    /// A physical down edge not yet consumed by the corresponding command.
+    shuttle_pressed: [bool; 3],
     /// It plays slowly until this one of them, or that in the middle, is let go.
     creeps: Option<usize>,
     pub(crate) transport: Transport,
@@ -383,6 +385,7 @@ impl Default for EditSession {
             fade_long: Time::from_seconds(1.0),
             repeat: false,
             held: [false; 3],
+            shuttle_pressed: [false; 3],
             creeps: None,
             transport: Transport::default(),
             views: HashMap::new(),
@@ -576,6 +579,15 @@ impl EditSession {
         self.transport.stop();
     }
 
+    /// Panels tick before shortcut dispatch, sometimes several times in one
+    /// pass. The first command on a down edge is still a press, not a repeat.
+    /// A down/up pair in one pass is always an independent tap.
+    pub(crate) fn shuttle_repeat(&mut self, by: i64) -> bool {
+        let i = (by.signum() + 1) as usize;
+        let first = std::mem::take(&mut self.shuttle_pressed[i]);
+        self.held[i] && (!first || self.creeps == Some(i))
+    }
+
     /// One frame on, or back, and slowly further while the keys are held.
     pub(crate) fn creep(&mut self, on: bool) {
         let way = if on { 1 } else { -1 };
@@ -652,7 +664,13 @@ impl EditSession {
             (self.bent, self.bent_sent) = (None, None);
         }
         self.sync(stage);
-        self.held = ctx.input(|i| self.habits.shuttle_keys.map(|key| i.key_down(key)));
+        let down = ctx.input(|i| self.habits.shuttle_keys.map(|key| i.key_down(key)));
+        for (i, pressed) in down.into_iter().enumerate() {
+            if self.held[i] != pressed {
+                self.shuttle_pressed[i] = pressed;
+            }
+        }
+        self.held = down;
         if self
             .creeps
             .is_some_and(|key| !(self.held[1] && self.held[key]))
