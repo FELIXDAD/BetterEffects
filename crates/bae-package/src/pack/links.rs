@@ -342,6 +342,26 @@ impl Plan {
         }
     }
 
+    fn extension_files(&mut self, stage: &Stage, value: &serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for v in map.values() {
+                    self.extension_files(stage, v);
+                }
+            }
+            serde_json::Value::Array(list) => {
+                for v in list {
+                    self.extension_files(stage, v);
+                }
+            }
+            serde_json::Value::String(text) if text.contains(['/', '\\', '.']) => {
+                self.link(stage, &PrimPath::root(), text, false);
+                tokens(text, |_, s| self.link(stage, &PrimPath::root(), &s, false));
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn dependencies(
         &mut self,
         source: &PackSource<'_>,
@@ -351,6 +371,13 @@ impl Plan {
             return Ok(());
         }
         let stage = source.stage;
+        if let Some(manifest) = source.manifest {
+            for (key, value) in &manifest.extra {
+                if key != MANIFEST_KEY && key != "view" {
+                    self.extension_files(stage, value);
+                }
+            }
+        }
         for i in &self.items {
             for &file in &i.files {
                 self.owners
@@ -658,7 +685,7 @@ pub(super) fn prefix(entry: &str) -> String {
 }
 
 pub(super) fn unpack_projects(
-    root: &mut Stage,
+    root: &mut Project,
     output: &Path,
     folder: &Path,
     files: &[String],
@@ -676,7 +703,7 @@ pub(super) fn unpack_projects(
             continue;
         };
         if child.manifest.extra.contains_key(MANIFEST_KEY) {
-            rebase(&mut child.stage, &links, &prefix(name))?;
+            rebase(&mut child, &links, &prefix(name))?;
             child.save()?;
         }
     }
@@ -684,11 +711,15 @@ pub(super) fn unpack_projects(
 }
 
 fn rebase(
-    stage: &mut Stage,
+    project: &mut Project,
     links: &HashMap<String, String>,
     from: &str,
 ) -> Result<(), PackageError> {
     use bae_model::Op;
+    for value in project.manifest.extra.values_mut() {
+        drop_json_paths(value, &|text| rewrite(text, links, from));
+    }
+    let stage = &mut project.stage;
     let mut ops = Vec::new();
     for layer in stage.sublayers() {
         for path in layer.paths() {

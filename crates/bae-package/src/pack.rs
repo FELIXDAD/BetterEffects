@@ -1863,12 +1863,7 @@ pub fn unpack(package: &Path, output: &Path) -> Result<UnpackReport, PackageErro
             .fold(collected.folder.clone(), |p, s| p.join(s));
         reader.extract_entry(name, &dest)?;
     }
-    links::unpack_projects(
-        &mut opened.project.stage,
-        output,
-        &collected.folder,
-        &footage,
-    )?;
+    links::unpack_projects(&mut opened.project, output, &collected.folder, &footage)?;
     opened
         .project
         .contents()
