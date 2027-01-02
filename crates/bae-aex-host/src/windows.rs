@@ -255,6 +255,70 @@ fn startup_remembers_the_question_after_the_window_is_gone() {
     assert!(!asked(Path::new("other/Question.aex")));
 }
 
+pub(crate) fn suppresses_refresh(call: &crate::service::Call) -> bool {
+    call.op == crate::service::Op::Command
+        && call.path == "app/refresh"
+        && call.data.is_null()
+        && CONTROL_INPUT.get()
+}
+
+/// The application exposes only its own UI operations. A caller cannot
+/// select another runner's progress window or request an arbitrary command.
+pub(crate) fn apply(pid: u32, call: crate::service::Call) -> crate::service::Response {
+    use crate::service::{Op, UNAVAILABLE};
+    use serde_json::Value;
+    let result = match (call.op, call.path.as_str()) {
+        (Op::Read, "app/tool") if call.data.is_null() => Value::from(tool(None)),
+        (Op::Command, "app/tool") => {
+            let id = call
+                .data
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or(UNAVAILABLE)?;
+            Value::from(tool(Some(id)))
+        }
+        (Op::Command, "app/refresh") if call.data.is_null() => {
+            request_refresh();
+            Value::Null
+        }
+        (Op::Command, "app/panel") => {
+            let change = serde_json::from_value(call.data).map_err(|_| UNAVAILABLE)?;
+            if matches!(change, Panel::Palette(4.., _)) {
+                return Err(UNAVAILABLE);
+            }
+            post(change);
+            Value::Null
+        }
+        (Op::Command, "app/progress") => {
+            let op = serde_json::from_value(call.data).map_err(|_| UNAVAILABLE)?;
+            Value::Bool(update(pid, op) == crate::general::Answer::Cancelled)
+        }
+        _ => return Err(UNAVAILABLE),
+    };
+    Ok((result, None))
+}
+
+#[test]
+fn application_services_reject_unsupported_operations_and_argument_types() {
+    use crate::service::{Call, Op, UNAVAILABLE};
+    use serde_json::json;
+    for (op, path, data) in [
+        (Op::Command, "app/tool", json!(-1)),
+        (Op::Read, "app/tool", json!(1)),
+        (Op::Command, "app/panel", json!({"Palette":[4,[0,0,0,0]]})),
+        (Op::Command, "app/refresh", json!("ignored")),
+        (Op::Read, "app/progress", json!({"End":5})),
+        (Op::Command, "app/run", json!(null)),
+    ] {
+        let call = Call {
+            op,
+            path: path.into(),
+            data,
+        };
+        assert!(matches!(apply(7, call), Err(UNAVAILABLE)));
+    }
+}
+
 /// Host UI changes. Runners send only the part that changed.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Panel {
@@ -332,10 +396,18 @@ fn info_messages_cross_the_wire_in_command_order() {
         Panel::Sample([1, 2, 3, 255]),
         Panel::Append("?".into()),
     ] {
-        let wire = serde_json::to_string(&crate::general::Question::Panel(change)).unwrap();
-        let crate::general::Question::Panel(change) = serde_json::from_str(&wire).unwrap() else {
+        let data = serde_json::to_value(change).unwrap();
+        let wire =
+            serde_json::to_string(&crate::general::Question::Service(crate::service::Call {
+                op: crate::service::Op::Command,
+                path: "app/panel".into(),
+                data,
+            }))
+            .unwrap();
+        let crate::general::Question::Service(call) = serde_json::from_str(&wire).unwrap() else {
             panic!("not a panel update")
         };
+        let change = serde_json::from_value(call.data).unwrap();
         state.record(change);
     }
     assert_eq!(state.lines.unwrap(), ["first", "second"]);
@@ -481,16 +553,31 @@ fn repainting_a_control_that_fetches_frames_stops_on_an_idle_project() {
     // Every render asks for another draw, including the frame that the
     // control checks out during DRAW. Stop a regression at a finite bound.
     let mut draws = 0;
+    let mut services = crate::service::Services::default();
+    let refresh = || crate::service::Call {
+        op: crate::service::Op::Command,
+        path: "app/refresh".into(),
+        data: serde_json::Value::Null,
+    };
     while draws < 8 && take_refresh() {
         draws += 1;
         control_input(|| {
             control_input(request_refresh);
             request_refresh();
+            assert!(matches!(
+                services.for_runner(1, refresh()),
+                crate::general::Answer::Service(0, _, None)
+            ));
         });
     }
     assert_eq!(draws, 1);
     assert!(!take_refresh());
 
+    assert!(matches!(
+        services.for_runner(1, refresh()),
+        crate::general::Answer::Service(0, _, None)
+    ));
+    assert!(take_refresh());
     control_input(|| std::thread::spawn(request_refresh).join().unwrap());
     assert!(take_refresh());
     request_refresh();

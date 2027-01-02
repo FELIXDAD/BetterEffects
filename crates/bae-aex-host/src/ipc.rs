@@ -2418,10 +2418,8 @@ impl Runner {
         drop(without);
         let mut set = vec![
             ("BAE_AEX_PROGRESS", "2"),
-            ("BAE_AEX_PANELS", "1"),
-            ("BAE_AEX_RENDER_UI", "1"),
+            ("BAE_AEX_SERVICES", "1"),
             ("BAE_AEX_ITEM_VIEW", "1"),
-            ("BAE_AEX_TOOLS", "1"),
             ("BAE_AEX_AREAS", "1"),
         ];
         if plugin.is_some() && cuda.is_none() {
@@ -3059,24 +3057,14 @@ impl Runner {
             return Ok(Some(message));
         };
         if let Asked::Service(call) = question {
-            let reply = self.services.answer(call);
-            self.send(&Request::Answer(reply))?;
-            return Ok(None);
-        }
-        if let Asked::Panel(update) = question {
-            crate::windows::post(update);
-            self.send(&Request::Answer(Answer::Noted))?;
-            return Ok(None);
-        }
-        if matches!(question, Asked::Refresh) {
-            crate::windows::request_refresh();
-            self.send(&Request::Answer(Answer::Noted))?;
-            return Ok(None);
-        }
-        if let Asked::Progress(progress) = question {
-            let tick = matches!(progress, crate::windows::Progress::Tick(..));
-            let reply = crate::windows::update(self.pid(), progress);
-            if tick && reply != Answer::Cancelled {
+            let tick = call.path == "app/progress" && call.data.get("Tick").is_some();
+            let reply = self.services.for_runner(self.pid(), call);
+            if tick
+                && matches!(
+                    &reply,
+                    Answer::Service(0, serde_json::Value::Bool(false), None)
+                )
+            {
                 self.progress_at = Some(std::time::Instant::now());
             }
             self.send(&Request::Answer(reply))?;

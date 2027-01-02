@@ -104,6 +104,23 @@ impl Services {
         self.routes.push((domain, bounded(domain, handle)));
     }
 
+    pub(crate) fn for_runner(&mut self, pid: u32, call: Call) -> Answer {
+        if call.path.starts_with("app/") {
+            // The input-render guard belongs to this IPC thread. Checking it
+            // on a service thread would cause a control to repaint forever.
+            if crate::windows::suppresses_refresh(&call) {
+                return Answer::Service(0, Value::Null, None);
+            }
+            if !self.routes.iter().any(|(key, _)| *key == "app") {
+                self.set(
+                    "app",
+                    Box::new(move |call, _| crate::windows::apply(pid, call)),
+                );
+            }
+        }
+        self.answer(call)
+    }
+
     pub(crate) fn answer(&mut self, call: Call) -> Answer {
         self.try_call(call).unwrap_or_else(|code| {
             Answer::Service(

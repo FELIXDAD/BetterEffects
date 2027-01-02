@@ -236,43 +236,37 @@ pub fn service(op: Op, path: &str, data: Value) -> Result<(Value, Option<Lease>)
     Ok((data, lease))
 }
 
-fn render_ui() -> bool {
+/// A runner paired with an older host must not send a new question.
+fn app(op: Op, path: &str, data: Value) -> Option<Value> {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_RENDER_UI").is_some())
+    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_SERVICES").is_some()) {
+        return None;
+    }
+    service(op, path, data).ok().map(|(value, _)| value)
 }
 
 pub(crate) fn request_refresh() -> bool {
-    render_ui() && matches!(ask(Question::Refresh), Some(Answer::Noted))
+    app(Op::Command, "app/refresh", Value::Null).is_some()
 }
 
-/// Older hosts do not know about panel updates. Do not send an
-/// unrecognized question or enter a nested host call.
 pub(crate) fn panel(update: bae_aex_host::windows::Panel) -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PANELS").is_some())
-        && matches!(ask(Question::Panel(update)), Some(Answer::Noted))
+    serde_json::to_value(update)
+        .ok()
+        .and_then(|data| app(Op::Command, "app/panel", data))
+        .is_some()
 }
 
-/// Outside a custom control's event, go directly to the live toolbar.
 pub(crate) fn tool(id: Option<u8>) -> Option<u8> {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_TOOLS").is_some()) {
-        return None;
-    }
-    match ask(Question::Tool(id))? {
-        Answer::Tool(current) => current,
-        _ => None,
-    }
+    let op = if id.is_some() { Op::Command } else { Op::Read };
+    let value = app(op, "app/tool", Value::from(id))?;
+    u8::try_from(value.as_u64()?).ok()
 }
 
-/// Only a host that advertises progress understands this question.
 pub(crate) fn progress(op: bae_aex_host::windows::Progress) -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_PROGRESS").is_some()) {
-        crate::gaps::not_yet("progress windows");
-        return false;
-    }
-    matches!(ask(Question::Progress(op)), Some(Answer::Cancelled))
+    serde_json::to_value(op)
+        .ok()
+        .and_then(|data| app(Op::Command, "app/progress", data))
+        .is_some_and(|value| value == Value::Bool(true))
 }
 
 /// Every effect BAE has: match name, name and category, and whether it is its own.
