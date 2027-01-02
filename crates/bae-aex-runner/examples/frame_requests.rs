@@ -29,7 +29,50 @@ fn note(call: &str, rc: i32, what: &str) {
     );
 }
 
-unsafe fn inspect(render: &Render, receipt: ae::AEGP_FrameReceiptH) -> Option<()> {
+unsafe fn sample(basic: &Basic, world: ae::AEGP_WorldH, index: usize) -> Option<()> {
+    // SAFETY: a retained 8-bit world; use its stride and never read padding.
+    unsafe {
+        let w = acquire::<ae::AEGP_WorldSuite3>(basic, c"AEGP World Suite", 3)?;
+        let mut pixels: ae::PF_EffectWorld = std::mem::zeroed();
+        if w.table.AEGP_FillOutPFEffectWorld?(world, &mut pixels) != 0
+            || pixels.data.is_null()
+            || pixels.world_flags as u32 & ae::PF_WorldFlag_DEEP as u32 != 0
+        {
+            return None;
+        }
+        let (x, y) = (pixels.width, pixels.height);
+        if !(1..=512).contains(&x)
+            || !(1..=512).contains(&y)
+            || !(x * 4..=65536).contains(&pixels.rowbytes)
+        {
+            return None;
+        }
+        let argb = [
+            (0, 0),
+            (x - 1, 0),
+            (0, y - 1),
+            (x - 1, y - 1),
+            (x / 2, y / 2),
+        ]
+        .map(|(u, v)| {
+            pixels
+                .data
+                .cast::<u8>()
+                .add((v * pixels.rowbytes + 4 * u) as usize)
+                .cast::<[u8; 4]>()
+                .read_unaligned()
+        });
+        note("pixels", 0, &format!("n={index} {x}x{y} argb={argb:?}"));
+        Some(())
+    }
+}
+
+unsafe fn inspect(
+    basic: &Basic,
+    index: usize,
+    render: &Render,
+    receipt: ae::AEGP_FrameReceiptH,
+) -> Option<()> {
     if receipt.is_null() {
         return Some(());
     }
@@ -37,13 +80,14 @@ unsafe fn inspect(render: &Render, receipt: ae::AEGP_FrameReceiptH) -> Option<()
     // SAFETY: this is the one receipt returned to this call. Always return it.
     unsafe {
         let rc = render.AEGP_GetReceiptWorld?(receipt, &mut world);
+        let sampled = rc == 0 && !world.is_null() && sample(basic, world, index).is_some();
         let back = render.AEGP_CheckinFrame?(receipt);
         note(
             "world",
             rc,
             &format!("present={} checkin={back}", !world.is_null()),
         );
-        (rc == 0 && !world.is_null() && back == 0).then_some(())
+        (sampled && back == 0).then_some(())
     }
 }
 
@@ -84,7 +128,7 @@ unsafe fn submits(basic: &Basic, render: &Render, h: ae::AEGP_LayerRenderOptions
         let mut frame = null_mut();
         let rc = render.AEGP_RenderAndCheckoutLayerFrame?(h, None, null_mut(), &mut frame);
         note("synchronous", rc, &format!("present={}", !frame.is_null()));
-        inspect(render, frame)?;
+        inspect(basic, 0, render, frame)?;
         for cancel in [false, true] {
             let mut id = 0;
             let rc = render.AEGP_RenderAndCheckoutLayerFrame_Async?(
@@ -213,7 +257,7 @@ unsafe fn draw(input: *mut ae::PF_InData, event: *mut ae::PF_EventExtra) -> Opti
                         rc,
                         &format!("n={index} purpose={purpose} present={}", !receipt.is_null()),
                     );
-                    inspect(render.table, receipt)
+                    inspect(basic, index, render.table, receipt)
                 })();
                 o.AEGP_Dispose?(h);
                 result?;
@@ -258,7 +302,7 @@ unsafe fn draw(input: *mut ae::PF_InData, event: *mut ae::PF_EventExtra) -> Opti
                         rc,
                         &format!("n={index} purpose={purpose} present={}", !receipt.is_null()),
                     );
-                    inspect(render.table, receipt)?;
+                    inspect(basic, index, render.table, receipt)?;
                 }
                 Some(())
             })();

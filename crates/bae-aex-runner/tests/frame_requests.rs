@@ -8,13 +8,13 @@ use bae_aex_host::ui::{Interface, UiEvent, UiEventKind};
 use std::fs;
 use std::path::Path;
 
-fn request(revision: u64) -> Dialog {
+fn request(revision: u64, [width, height]: [u32; 2]) -> Dialog {
     let mut context = FrameContext {
         comp: Some(CompInfo {
             id: 13,
             name: "Frame checks".into(),
-            width: 12,
-            height: 9,
+            width,
+            height,
             frame_rate: [25, 1],
             duration: 1.,
             pixel_aspect: 1.,
@@ -57,7 +57,7 @@ fn request(revision: u64) -> Dialog {
             adjustment: false,
             three_d: false,
             solid: true,
-            bounds: [0., 0., 12., 9.],
+            bounds: [0., 0., f64::from(width), f64::from(height)],
             comp_background: [0.; 3],
             to_world: None,
             kind: LayerKind::Av,
@@ -83,23 +83,30 @@ fn probe(mode: &str, revisions: &[u64]) -> String {
     });
     let mut runner = Runner::start_for(Path::new(install::RUNNER), &file).unwrap();
     let mut reads = Vec::new();
+    let size = match mode {
+        "item" => [240, 144],
+        "layer" => [120, 72],
+        _ => [12, 9],
+    };
+    let [width, height] = size.map(|n| n as usize);
     for &revision in revisions {
         let result = runner.dialog_with_frames(
             file.clone(),
             0,
-            request(revision),
+            request(revision, size),
             |_, _, view| {
-                let mut pixels = [255_u8, 0, 0, 255].repeat(12 * 9);
+                let mut pixels = [255_u8, 0, 0, 255].repeat(width * height);
                 if let Some(ItemView::Composition { draft, guides }) = view {
                     reads.push((draft, guides));
                     if guides {
-                        for p in pixels[..12 * 4].chunks_exact_mut(4) {
+                        for p in pixels[..width * 4].as_chunks_mut::<4>().0 {
                             p.copy_from_slice(&[255, 255, 0, 0]);
                         }
                     }
+                    pixels[4 * (width * (height / 2) + width / 2)..][..4]
+                        .copy_from_slice(&[255, 0, 255, 0]);
                 }
-                pixels[4 * (12 * 4 + 6)..][..4].copy_from_slice(&[255, 0, 255, 0]);
-                Some(([12, 9], pixels))
+                Some((size, pixels))
             },
             &mut |_, _| None,
             &mut |_| (Err("unexpected script".into()), 0),
@@ -149,6 +156,29 @@ fn redraws(mode: &str) -> String {
         }
     }
     assert_eq!(calls, expected, "{log}");
+    let samples = log
+        .lines()
+        .filter(|l| l.starts_with("frame\tpixels\t"))
+        .collect::<Vec<_>>();
+    let mut expected = Vec::new();
+    for draw in [2, 3, 5] {
+        for n in 0..6 {
+            let mut pixels = [[255, 0, 0, 255]; 5];
+            let size = if mode == "item" {
+                pixels[4] = [255, 0, 255, 0];
+                if matches!(n, 3 | 5) {
+                    pixels[..2].fill([255, 255, 0, 0]);
+                }
+                "240x144"
+            } else {
+                "120x72"
+            };
+            expected.push(format!(
+                "frame\tpixels\t{draw}\t0\tn={n} {size} argb={pixels:?}"
+            ));
+        }
+    }
+    assert_eq!(samples, expected, "{log}");
     assert!(
         log.lines()
             .filter(|l| l.starts_with("frame\tworld\t"))
@@ -190,6 +220,7 @@ fn disposing_options_before_delivery_keeps_both_receipts_in_order() {
     };
     assert_eq!(next("frame\tmanager\t1\t0\t"), "present=true");
     assert_eq!(next("frame\tsynchronous\t1\t0\t"), "present=true");
+    assert!(next("frame\tpixels\t1\t0\t").starts_with("n=0 12x9 argb="));
     assert_eq!(next("frame\tworld\t1\t0\t"), "present=true checkin=0");
     let a = next("frame\tsubmitted\t1\t0\tid=");
     let b = next("frame\tsubmitted\t1\t0\tid=");
