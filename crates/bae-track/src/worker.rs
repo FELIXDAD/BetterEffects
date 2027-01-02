@@ -94,7 +94,7 @@ pub fn launch(
     mode: Mode,
     wake: impl Fn() + Send + 'static,
 ) -> Result<Job, String> {
-    launch_with_matcher(stage, input, tracker, mode, wake, None)
+    launch_with_matcher(stage, input, tracker, mode, Box::new(wake), None)
 }
 
 /// Start an analysis with the selected external point matcher, if any.
@@ -103,7 +103,9 @@ pub fn launch_with_matcher(
     input: Input,
     tracker: &PrimPath,
     mode: Mode,
-    wake: impl Fn() + Send + 'static,
+    // One dispatch at the end of each frame shares the analysis worker
+    // between the editor and non-interactive callers.
+    wake: Box<dyn Fn() + Send>,
     matcher: Option<Box<dyn PointMatcher>>,
 ) -> Result<Job, String> {
     let source = query::owning_layer(stage, tracker).ok_or("Missing motion source")?;

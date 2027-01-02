@@ -31,7 +31,7 @@ pub(super) fn show(plugin: &Path, trackers: &[Tracker]) {
         name: t.name.clone(),
         match_name: t.match_name.clone(),
     }));
-    all.sort_by(|a, b| {
+    all.sort_unstable_by(|a, b| {
         (&a.name, &a.plugin, &a.match_name).cmp(&(&b.name, &b.plugin, &b.match_name))
     });
     *methods = all.into();

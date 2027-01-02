@@ -69,7 +69,7 @@ fn with_method(
             input,
             tracker,
             mode,
-            wake,
+            Box::new(wake),
             method.map(|method| {
                 super::plugin::matcher(method, super::plugin::saved(cx.stage, tracker))
             }),

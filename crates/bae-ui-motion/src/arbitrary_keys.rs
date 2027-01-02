@@ -7,7 +7,7 @@ use bae_motion::query;
 use bae_ui::{Actions, Invocation, PanelContext};
 use parking_lot::Mutex;
 use serde_json::{Value as Json, json};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 
 pub(crate) const READY: &str = "motion.effect.key_column_ready";
 
@@ -16,10 +16,12 @@ struct ResultColumn {
     value: Option<Json>,
 }
 
-// Only the most recent request may publish a result. Discarding a receiver
-// never waits for a plug-in or the teardown of its process.
+// A conversion returns one result at most. Only the current request
+// owns its slot, and cancelling it never waits on the plug-in.
+type Slot = Mutex<Option<ResultColumn>>;
+
 #[derive(Default)]
-pub(crate) struct Exchange(Mutex<Option<Receiver<ResultColumn>>>);
+pub(crate) struct Exchange(Mutex<Option<Arc<Slot>>>);
 
 impl Exchange {
     pub(crate) fn cancel(&self) {
@@ -36,10 +38,13 @@ impl Exchange {
         let Some(actions) = cx.resources.get::<Actions>().cloned() else {
             return false;
         };
-        let (tx, rx) = mpsc::channel();
+        let result = Arc::new(Slot::default());
+        let target = Arc::downgrade(&result);
+        *self.0.lock() = Some(result);
         let run = move || {
             let value = column.convert(data);
-            if tx.send(ResultColumn { sequence, value }).is_ok() {
+            if let Some(slot) = target.upgrade() {
+                *slot.lock() = Some(ResultColumn { sequence, value });
                 actions.send(Invocation::new(READY));
             }
         };
@@ -48,15 +53,15 @@ impl Exchange {
             .spawn(run)
             .is_err()
         {
+            self.cancel();
             return false;
         }
-        *self.0.lock() = Some(rx);
         true
     }
 
     fn take(&self) -> Option<ResultColumn> {
         let mut locked = self.0.lock();
-        let result = locked.as_ref()?.try_recv().ok()?;
+        let result = locked.as_ref()?.lock().take()?;
         *locked = None;
         Some(result)
     }
@@ -90,7 +95,7 @@ pub(crate) fn copy(cx: &PanelContext<'_>, s: &Session) -> Option<()> {
             data,
         ));
     }
-    keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    keys.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let data = json!([
         info.frame_rate.as_f64(),
         info.width,
@@ -143,15 +148,20 @@ pub(crate) fn finish(session: &SharedSession) {
 #[test]
 fn replacing_a_conversion_discards_the_earlier_result() {
     let exchange = Exchange::default();
-    let (tx, rx) = mpsc::channel();
-    *exchange.0.lock() = Some(rx);
+    let old = Arc::new(Slot::default());
+    *exchange.0.lock() = Some(old.clone());
     exchange.cancel();
-    assert!(
-        tx.send(ResultColumn {
-            sequence: 1,
-            value: None
-        })
-        .is_err()
-    );
+    let next = Arc::new(Slot::default());
+    *exchange.0.lock() = Some(next.clone());
+    *old.lock() = Some(ResultColumn {
+        sequence: 1,
+        value: None,
+    });
+    assert!(exchange.take().is_none());
+    *next.lock() = Some(ResultColumn {
+        sequence: 2,
+        value: None,
+    });
+    assert_eq!(exchange.take().unwrap().sequence, 2);
     assert!(exchange.take().is_none());
 }
