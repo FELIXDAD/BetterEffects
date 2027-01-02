@@ -175,7 +175,8 @@ fn ends_with_bae() {
     // SAFETY: a process or none; its handle stays open until this one ends.
     let bae = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, bae) } as usize;
     if bae == 0 {
-        return;
+        // The host may have died before we opened it.
+        end(1);
     }
     let wait = move || {
         // SAFETY: the handle above.
@@ -183,9 +184,14 @@ fn ends_with_bae() {
         std::thread::sleep(TIME);
         end(1)
     };
-    let _ = std::thread::Builder::new()
+    if std::thread::Builder::new()
         .name("bae-aex-ends".into())
-        .spawn(wait);
+        .spawn(wait)
+        .is_err()
+    {
+        // Never load a plug-in that could block forever without a watcher.
+        end(1);
+    }
 }
 
 /// AE's plug-ins may link to libraries next to AfterFX.exe (Intel's
