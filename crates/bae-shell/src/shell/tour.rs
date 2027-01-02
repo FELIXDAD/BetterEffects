@@ -67,6 +67,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     }
     let mut modifiers = egui::Modifiers::NONE;
     let mut button = egui::PointerButton::Primary;
+    let mut plain = false;
     let mut word = word;
     while let Some((prefix, rest)) = word.split_once('-') {
         match prefix {
@@ -75,6 +76,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
                 modifiers.mac_cmd = cfg!(target_os = "macos");
                 modifiers.ctrl = !modifiers.mac_cmd;
             }
+            "key" => plain = true,
             "ctrl" => modifiers.ctrl = true,
             "shift" => modifiers.shift = true,
             "alt" => modifiers.alt = true,
@@ -149,7 +151,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     } else {
         return;
     };
-    if transition.is_none() && word.len() == 1 && word.as_bytes()[0].is_ascii_digit() {
+    if !plain && transition.is_none() && word.len() == 1 && word.as_bytes()[0].is_ascii_digit() {
         modifiers = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
         modifiers.mac_cmd = cfg!(target_os = "macos");
     }
@@ -274,7 +276,8 @@ pub(super) fn inspect(
     let drag = egui::DragAndDrop::payload::<bae_ui::drag::ItemDrag>(ctx);
     let selected = craft.map(|c| c.selection()).unwrap_or_default();
     let parts: Vec<_> = selected.parts.iter().map(|p| p.prim()).collect();
-    let status = json!({"values":values,"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
+    let blend = ctx.data_mut(|d| d.remove_temp::<serde_json::Value>(egui::Id::new("blend.probe")));
+    let status = json!({"blend":blend,"values":values,"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
     "down":ctx.input(|i|i.pointer.primary_down()),"hover":ctx.pointer_latest_pos().map(|p|[p.x,p.y]),
     "width":ctx.content_rect().width(),"height":ctx.content_rect().height(),"revision":stage.revision()});
     if let Some(file) = std::env::var_os("BETTER_TOUR") {

@@ -276,14 +276,31 @@ impl Panel for Properties {
         if !open {
             return;
         }
+        let Some(comp) = session.lock().active_comp.clone() else {
+            return;
+        };
+        let units = super::units::Units::of(cx.stage, &comp);
         for (label, attr, speed) in [
-            ("Location", "transform:position", 0.5),
+            ("Location", "transform:position", 0.005),
             ("Rotation", "transform:orientation", 0.25),
-            ("Scale", "transform:scale", 0.25),
+            ("Scale", "transform:scale", 0.0025),
         ] {
             let value = read_vec3(&mut self.eval, cx, &layer, attr, time);
-            let mut values = value.unwrap_or([0.0, 0.0, 0.0]);
-            if let Some(edit) = vec3_row(&mut col, &text(label), &mut values, speed) {
+            let mut values = units.display(
+                attr,
+                value.unwrap_or(if attr == "transform:scale" {
+                    [100.; 3]
+                } else {
+                    [0.; 3]
+                }),
+            );
+            if let Some(live) = vec3_row(&mut col, &text(label), &mut values, speed) {
+                let v = Value::Vec3(units.stored(attr, values));
+                let edit = if live {
+                    common::Edit::Live(v)
+                } else {
+                    common::Edit::Commit(v)
+                };
                 common::apply_edit(cx, &session, &layer, attr, time, edit);
             }
         }
@@ -458,7 +475,7 @@ fn read_vec3(
     }
 }
 
-fn vec3_row(ui: &mut Ui, label: &str, values: &mut [f64; 3], speed: f64) -> Option<common::Edit> {
+fn vec3_row(ui: &mut Ui, label: &str, values: &mut [f64; 3], speed: f64) -> Option<bool> {
     ui.add_space(4.0);
     widgets::text_at(
         ui,
@@ -478,12 +495,7 @@ fn vec3_row(ui: &mut Ui, label: &str, values: &mut [f64; 3], speed: f64) -> Opti
             if let Some(live) =
                 widgets::num_cell(ui, &mut values[i], letters[i], colors[i], width, speed, 3)
             {
-                let v = Value::Vec3(*values);
-                edit = Some(if live {
-                    common::Edit::Live(v)
-                } else {
-                    common::Edit::Commit(v)
-                });
+                edit = Some(live);
             }
         }
         edit

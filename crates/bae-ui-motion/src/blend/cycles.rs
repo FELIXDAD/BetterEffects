@@ -43,8 +43,8 @@ impl Viewport {
     }
 
     pub fn controls(
-        &mut self,
-        ui: &mut Ui,
+        &self,
+        ui: &Ui,
         cx: &mut PanelContext<'_>,
         area: Rect,
         blender: bool,

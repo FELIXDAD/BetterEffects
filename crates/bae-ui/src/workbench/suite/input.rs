@@ -102,7 +102,13 @@ pub(super) fn destination(ctx: &Context) -> Option<usize> {
 }
 impl Profile {
     pub(in crate::workbench) fn filter(&self, page: &str, base: &str, keys: &mut Keymap) {
-        let own = self.bindings.get(page).filter(|_| base == self.base);
+        // A viewport shortcut is also reserved outside its panel. Otherwise
+        // hovering Properties and pressing G would activate the AE pen tool.
+        let own = self
+            .bindings
+            .get(page)
+            .or_else(|| self.bindings.get("viewport"))
+            .filter(|_| base == self.base);
         if base == self.base && !self.commands.is_empty() {
             let mapped: Vec<_> = self
                 .commands
@@ -173,6 +179,27 @@ impl Profile {
             });
         chord.is_some_and(|c| take(ctx, &c))
     }
+    /// A modal tool consumes events in their original order, before global
+    /// bindings. Its own context can be narrower than a workspace or page.
+    pub fn tool_binding(
+        &self,
+        context: &str,
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    ) -> Option<&str> {
+        self.bindings
+            .get(context)?
+            .iter()
+            .find_map(|(name, chord)| {
+                (chord.key == key
+                    && chord.shift == modifiers.shift
+                    && chord.alt == modifiers.alt
+                    && (chord.command || chord.mac_ctrl)
+                        == (modifiers.command || modifiers.ctrl || modifiers.mac_cmd))
+                    .then_some(name.as_str())
+            })
+    }
+
     /// Resolve a shortcut without consuming the event. Standard keymaps
     /// retain focus rules, command parameters and user overrides.
     pub fn binding(&self, page: &str, action: &str) -> Option<Chord> {

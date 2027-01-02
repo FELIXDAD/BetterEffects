@@ -680,6 +680,7 @@ fn an_environment_light_keeps_what_is_above_white() {
     let mut ball = RenderLayer::new(
         PrimPath::new("/comps/main/layers/ball").unwrap(),
         LayerContent::Mesh(Box::new(bae_anim::MeshState {
+            vertex_offsets: Vec::new(),
             shape: "sphere".into(),
             width: 200.0,
             height: 200.0,

@@ -1313,6 +1313,8 @@ impl Panel for CompositionViewer {
         let full = ui.available_rect_before_wrap();
         let fullscreen = session.lock().fullscreen_preview();
         let blender = bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("blender");
+        let blend_controls =
+            blender || bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("blend");
         if blender {
             crate::blend::note_region(ui.ctx(), "composition", full);
         }
@@ -1417,12 +1419,13 @@ impl Panel for CompositionViewer {
         // around the view's center; Shift: scrolls sideways); trackpad scrolling
         // pans (AE 25.3+ on macOS); pinch and Cmd/Ctrl+scroll zoom.
         let mut dolly_notches = 0.0;
-        let pinch = touch_pinch(&resp);
+        let pinch = (!blend_controls).then(|| touch_pinch(&resp)).flatten();
         if let Some(touch) = pinch {
             if touch.zoom_delta != 1.0 {
                 self.zoom_by(touch.zoom_delta, Some(touch.center_pos), area, &info, ppp);
             }
-        } else if let Some(pointer) = wheel_pos(ui, &resp, area)
+        } else if !blend_controls
+            && let Some(pointer) = wheel_pos(ui, &resp, area)
             && self.shape.is_none()
         {
             let m = Magnification::of(cx.resources);
@@ -1438,9 +1441,7 @@ impl Panel for CompositionViewer {
             } else if w.pinch != 1.0 {
                 self.zoom_by(w.pinch, Some(pointer), area, &info, ppp);
             } else {
-                if blender && w.notches != 0.0 {
-                    dolly_notches = w.notches;
-                } else if w.notches != 0.0
+                if w.notches != 0.0
                     && self.prefs.dolly_wheel != 0.0
                     && self.has_3d_layers(cx.stage, &info.path)
                 {
@@ -1453,31 +1454,23 @@ impl Panel for CompositionViewer {
                         self.zoom_by(to / mag, around, area, &info, ppp);
                     }
                 }
-                if !blender {
-                    self.pan += w.pan;
-                }
+                self.pan += w.pan;
             }
         }
         // With a camera tool these drags pan and dolly the camera.
         let selected_tool = crate::tools::shared(cx.resources).lock().current();
-        let alt_drag = self.prefs.alt_camera_navigation
+        let alt_drag = !blend_controls
+            && self.prefs.alt_camera_navigation
             && resp.dragged()
             && ui.input(|i| i.modifiers.alt && !i.key_down(egui::Key::Space))
             && self.has_3d_layers(cx.stage, &info.path);
         let navigating = alt_drag || self.camera_drag.is_some();
-        let blend_middle = blender && resp.dragged_by(egui::PointerButton::Middle);
-        let camera_tool = if blend_middle {
-            if ui.input(|i| i.modifiers.shift) {
-                Tool::PanCursor
-            } else {
-                Tool::OrbitScene
-            }
-        } else if alt_drag || (navigating && !selected_tool.is_camera()) {
+        let camera_tool = if alt_drag || (navigating && !selected_tool.is_camera()) {
             Tool::OrbitCursor
         } else {
             selected_tool
         };
-        if !blender
+        if !blend_controls
             && (resp.dragged_by(egui::PointerButton::Middle)
                 || resp.dragged_by(egui::PointerButton::Secondary))
             && !camera_tool.is_camera()
@@ -1622,7 +1615,7 @@ impl Panel for CompositionViewer {
             }
         }
         let face = bae_ui::suite::workspace(ui.ctx());
-        let blend_view = blender || face.as_deref() == Some("blend");
+        let blend_view = blend_controls;
         let rendered = blend_view
             && bae_render::cycles::enabled(cx.stage, &info.path)
             && bae_render::cycles::program().is_some();
@@ -2060,7 +2053,10 @@ impl Panel for CompositionViewer {
         }
         // The 3D view: 3D layers are seen through its camera.
         let size = DVec2::new(f64::from(info.width), f64::from(info.height));
-        if camera_tool.is_camera() || self.camera_drag.is_some() || dolly_notches != 0.0 {
+        if (!blend_controls && camera_tool.is_camera())
+            || self.camera_drag.is_some()
+            || dolly_notches != 0.0
+        {
             camera_tool::frame(
                 &mut self.camera_drag,
                 &resp,
@@ -2078,7 +2074,18 @@ impl Panel for CompositionViewer {
             );
         }
         let layer_camera = self.camera_drag.as_ref().and_then(|d| d.layer_camera());
-        let view_camera = layer_camera.or_else(|| {
+        let free = if blend_controls {
+            let focus = session
+                .lock()
+                .selected_layers
+                .first()
+                .and_then(|p| comp.layer(p))
+                .map(|l| l.world_matrix.w_axis.truncate());
+            crate::blend::navigate(ui.ctx(), &comp, &view, size, area, focus)
+        } else {
+            None
+        };
+        let view_camera = free.or(layer_camera).or_else(|| {
             session
                 .lock()
                 .views3d
@@ -2386,7 +2393,13 @@ impl Panel for CompositionViewer {
                 session.lock().drew_preview(time);
             }
         }
-        if rendered && let Some((camera, _)) = view.camera {
+        if rendered
+            && let Some((camera, _)) = view.camera
+            && matches!(
+                camera.projection,
+                bae_render::camera::Projection::Perspective
+            )
+        {
             self.cycles
                 .paint(ui, cx, &comp, camera, &clip, comp_rect, editing);
         }
@@ -2885,29 +2898,32 @@ impl Panel for CompositionViewer {
             &opts,
             effective == Tool::Selection && !path.owns && !points.owns && !tracks,
         );
-        let select_cursor = if puppet.owns {
-            puppet.cursor
-        } else if tracks {
-            Some(egui::CursorIcon::Crosshair)
-        } else if points.owns {
-            points.cursor
-        } else if path.owns || sketching || guide_busy {
-            path.cursor
-        } else {
-            points.cursor.or(path.cursor).or(select_tool::frame(
-                &mut self.select,
-                ui,
-                &resp,
-                cx,
-                &session,
-                &info,
-                &comp,
-                &view,
-                effective,
-                &painter,
-                &mut self.eval,
-            ))
-        };
+        let select_cursor =
+            if blend_controls && effective == Tool::Selection && crate::blend::selects(ui.ctx()) {
+                crate::blend::select(ui, &resp, cx, &comp, &view)
+            } else if puppet.owns {
+                puppet.cursor
+            } else if tracks {
+                Some(egui::CursorIcon::Crosshair)
+            } else if points.owns {
+                points.cursor
+            } else if path.owns || sketching || guide_busy {
+                path.cursor
+            } else {
+                points.cursor.or(path.cursor).or(select_tool::frame(
+                    &mut self.select,
+                    ui,
+                    &resp,
+                    cx,
+                    &session,
+                    &info,
+                    &comp,
+                    &view,
+                    effective,
+                    &painter,
+                    &mut self.eval,
+                ))
+            };
         // `BAE_LOG=bae::viewer::input=debug`: what a press or release in the
         // viewer reached (clicks that select nothing on some systems).
         if tracing::enabled!(target: "bae::viewer::input", tracing::Level::DEBUG) {
@@ -2974,7 +2990,12 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        if resp.secondary_clicked() {
+        let cancel_menu = blend_controls
+            && ui.ctx().data(|d| {
+                d.get_temp::<bool>(egui::Id::new("blend.cancel_menu"))
+                    .unwrap_or_default()
+            });
+        if !cancel_menu && resp.secondary_clicked() {
             self.menu_key = resp
                 .interact_pointer_pos()
                 .and_then(|p| self.motion_path.key_at(p));
@@ -2985,7 +3006,7 @@ impl Panel for CompositionViewer {
                 }
             }
         }
-        if !tracks {
+        if !tracks && !cancel_menu {
             menu::frame(
                 &mut self.menu_layers,
                 self.menu_key.as_ref(),
