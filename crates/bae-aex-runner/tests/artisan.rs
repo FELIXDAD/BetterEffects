@@ -15,6 +15,7 @@ fn install_artisan_for_the_compositor() {
     let plugin = install(&dir, "artisan", true);
     std::fs::write(dir.join("examiner-folder.txt"), dir.to_str().unwrap()).unwrap();
     std::fs::write(dir.join("textures"), b"1").unwrap();
+    std::fs::write(dir.join("pair-view"), b"1").unwrap();
     std::fs::write(dir.join("plugin"), plugin.to_str().unwrap()).unwrap();
 }
 
@@ -22,8 +23,33 @@ fn install_artisan_for_the_compositor() {
 fn discovery_reports_both_renderers_without_menu_or_idle_hooks() {
     let dir = tempfile::tempdir().unwrap();
     let plugin = install(dir.path(), "artisan", true);
+    std::fs::write(
+        dir.path().join("examiner-folder.txt"),
+        dir.path().to_str().unwrap(),
+    )
+    .unwrap();
     let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
     let found = runner.stay(&plugin, 0).unwrap();
+    let log = std::fs::read_to_string(dir.path().join("answers.tsv")).unwrap();
+    let order: Vec<_> = log
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let role = fields.next().unwrap();
+            let event = fields.next().unwrap();
+            assert_eq!(fields.nth(1), Some("0"));
+            (role, event)
+        })
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("scene", "GlobalSetup"),
+            ("scene", "Register"),
+            ("view", "GlobalSetup"),
+            ("view", "Register"),
+        ]
+    );
     assert!(found.commands.is_empty());
     assert!(!found.idle);
     // Inspect the public cache record: returning success alone is not discovery.
@@ -242,7 +268,7 @@ fn renderer_writes_the_shared_destination_in_each_depth() {
     scene.comp.frame_rate = [24000, 1001];
     let mut matrix = [[0.; 4]; 4];
     matrix[3] = [32., -4., 1., 1.];
-    // The test renderer reads and returns the original matrix.
+    // No answer from the renderer keeps the caller's own transform.
     assert_eq!(
         child
             .artisan_transform(Transform {
@@ -308,6 +334,7 @@ fn scene_probe_observes_bin_geometry_receipts_and_the_two_source_pixels() {
     )
     .unwrap();
     std::fs::write(dir.path().join("textures"), b"1").unwrap();
+    std::fs::write(dir.path().join("identity"), b"1").unwrap();
     let entries = Runner::start(Path::new(RUNNER))
         .unwrap()
         .stay(&plugin, 0)
@@ -392,7 +419,8 @@ fn scene_probe_observes_bin_geometry_receipts_and_the_two_source_pixels() {
             matrix: world,
         })
         .unwrap();
-    assert_eq!(matrix, world);
+    assert_ne!(world, IDENTITY);
+    assert_eq!(matrix, IDENTITY);
     scene.time = 5120;
     let output = Picture {
         index: 0,
@@ -441,7 +469,10 @@ fn scene_probe_observes_bin_geometry_receipts_and_the_two_source_pixels() {
             "value: 6144, scale: 24576",
         ),
         ("AEGP_QueryXformGetViewTime", "value: 6144, scale: 24576"),
-        ("Transform", "err=0,0"),
+        (
+            "Transform",
+            "err=0,0 A_Matrix4 { mat: [[0.0, 0.0, 0.0, 0.0]",
+        ),
         ("ReturnTransform", ""),
         ("FrameSetup", ""),
         ("AEGP_GetGlobalContextFromInstanceContext", ""),

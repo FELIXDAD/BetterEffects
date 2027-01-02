@@ -129,7 +129,6 @@ unsafe extern "C" fn message(error: i32, text: *const ae::A_char) {
 /// leave this thread, even when unloading after a failed setup.
 pub struct Session {
     renderer: Renderer,
-    input: ae::PR_InData,
     context: Context,
     window: Option<crate::stay::Window>,
     previous: Option<canvas::Previous>,
@@ -145,26 +144,9 @@ impl Session {
 
     fn start(renderer: Renderer, flat: Vec<u8>) -> Result<Self, i32> {
         let _doing = crate::crash::doing("renderer setup");
-        let input = ae::PR_InData {
-            msg_func: Some(message),
-            pica_basicP: crate::host::suites(),
-            aegp_plug_id: renderer.owner,
-            aegp_refconPV: renderer.refcon,
-        };
-        let mut c = Context {
-            g: token(),
-            ..Context::default()
-        };
-        if let Some(setup) = renderer.calls.global_setup_func0 {
-            // SAFETY: local output owned by this renderer after success.
-            let code = c.enter(|| unsafe { setup(&input, c.g, &mut c.global) });
-            if code != 0 {
-                return Err(code);
-            }
-        }
+        let mut c = renderer.global;
         let mut session = Self {
             renderer,
-            input,
             context: c,
             window: None,
             previous: None,
@@ -185,7 +167,7 @@ impl Session {
             // during setup unless the renderer uses it as its instance.
             let code = c.enter(|| unsafe {
                 setup(
-                    &session.input,
+                    &session.renderer.input,
                     c.g,
                     c.i,
                     c.global,
@@ -210,7 +192,7 @@ impl Session {
     pub fn dialog(&mut self, about: bool) -> Result<Option<Vec<u8>>, String> {
         let c = self.context;
         let calls = self.renderer.calls;
-        let input = &self.input;
+        let input = &self.renderer.input;
         let check = |code| {
             if code == 0 {
                 Ok(())
@@ -269,7 +251,17 @@ impl Session {
             ..self.context
         };
         // SAFETY: the query context is published only for this invocation.
-        c.enter(|| unsafe { ask(&self.input, c.g, c.i, c.q, kind, c.global, c.instance) })
+        c.enter(|| unsafe {
+            ask(
+                &self.renderer.input,
+                c.g,
+                c.i,
+                c.q,
+                kind,
+                c.global,
+                c.instance,
+            )
+        })
     }
 
     /// The caller decides which drawing operations belong to this frame.
@@ -331,7 +323,7 @@ impl Session {
             // SAFETY: both parents are live and render data is an output.
             let code = c.enter(|| unsafe {
                 begin(
-                    &self.input,
+                    &self.renderer.input,
                     c.g,
                     c.i,
                     c.r,
@@ -356,7 +348,15 @@ impl Session {
         if let Some(end) = self.renderer.calls.frame_setdown_func0 {
             // SAFETY: set down this frame's data while both parents live.
             let code = c.enter(|| unsafe {
-                end(&self.input, c.g, c.i, c.r, c.global, c.instance, c.render)
+                end(
+                    &self.renderer.input,
+                    c.g,
+                    c.i,
+                    c.r,
+                    c.global,
+                    c.instance,
+                    c.render,
+                )
             });
             if result == 0 {
                 return code;
@@ -383,7 +383,7 @@ impl Frame<'_> {
         // and all three private handles are owned by this renderer.
         c.enter(|| unsafe {
             draw(
-                &self.session.input,
+                &self.session.renderer.input,
                 c.g,
                 c.i,
                 c.r,
@@ -398,7 +398,7 @@ impl Frame<'_> {
 impl Drop for Session {
     fn drop(&mut self) {
         let _doing = crate::crash::doing("renderer teardown");
-        let mut c = self.context;
+        let c = self.context;
         if let Some(window) = self.window
             && self.renderer.description.query
         {
@@ -409,18 +409,13 @@ impl Drop for Session {
             && let Some(stop) = self.renderer.calls.setdown_instance_func0
         {
             // SAFETY: only a fully initialized instance has a context.
-            c.enter(|| unsafe { stop(&self.input, c.g, c.i, c.global, c.instance) });
+            c.enter(|| unsafe { stop(&self.renderer.input, c.g, c.i, c.global, c.instance) });
         }
         if let Some(window) = self.window.take() {
             window.retire();
         }
         canvas::receipts::retire(c.i);
-        c.i = null_mut();
-        c.instance = null_mut();
-        if let Some(stop) = self.renderer.calls.global_setdown_func0 {
-            // SAFETY: global setup succeeded even if instance setup failed.
-            c.enter(|| unsafe { stop(&self.input, c.g, c.global) });
-        }
+        self.renderer.setdown();
     }
 }
 
@@ -512,27 +507,69 @@ mod tests {
         43
     }
 
+    fn test_renderer() -> Artisan {
+        Artisan {
+            name: "Test".into(),
+            match_name: "Test".into(),
+            interactive: false,
+            api: [1, 0],
+            version: [1, 0],
+            query: false,
+            options: false,
+            about: false,
+        }
+    }
+
+    #[test]
+    fn registration_owns_global_data_until_setdown_even_without_an_instance() {
+        thread_local! {
+            static EVENTS: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+        }
+
+        unsafe extern "C" fn setup(_: *const ae::PR_InData, g: Global, out: *mut Data) -> i32 {
+            let (started, stopped) = EVENTS.get();
+            EVENTS.set((started + 1, stopped));
+            if started != 0 {
+                return 42;
+            }
+            // SAFETY: the host passes a local writable handle.
+            unsafe { *out = g.cast() };
+            ok()
+        }
+
+        unsafe extern "C" fn stop(_: *const ae::PR_InData, g: Global, data: Data) -> i32 {
+            let (started, stopped) = EVENTS.get();
+            if !g.is_null() && data == g.cast() && ACTIVE.get().g == g {
+                EVENTS.set((started, stopped + 1));
+            }
+            ok()
+        }
+
+        // SAFETY: all entries are optional function pointers.
+        let mut calls: ae::PR_ArtisanEntryPoints = unsafe { std::mem::zeroed() };
+        calls.global_setup_func0 = Some(setup);
+        calls.global_setdown_func0 = Some(stop);
+        let renderer = Renderer::setup(test_renderer(), calls, 1, null_mut()).unwrap();
+        assert_eq!(EVENTS.get(), (1, 0));
+        // Flat options require an instance setup callback. Its absence
+        // must retire the successful registration exactly once.
+        assert!(matches!(Session::start(renderer, vec![1]), Err(code) if code == bad()));
+        assert_eq!(EVENTS.get(), (1, 1));
+        assert!(matches!(
+            Renderer::setup(test_renderer(), calls, 1, null_mut()),
+            Err(42)
+        ));
+        assert_eq!(EVENTS.get(), (2, 1));
+        assert!(ACTIVE.get().g.is_null());
+    }
+
     #[test]
     fn failed_draw_keeps_its_error_and_retires_the_frame() {
         // SAFETY: every field of the entry table is an optional function.
         let mut calls: ae::PR_ArtisanEntryPoints = unsafe { std::mem::zeroed() };
         calls.render_func = Some(fail);
         calls.frame_setdown_func0 = Some(finish);
-        let renderer = Renderer {
-            description: Artisan {
-                name: "Test".into(),
-                match_name: "Test".into(),
-                interactive: false,
-                api: [1, 0],
-                version: [1, 0],
-                query: false,
-                options: false,
-                about: false,
-            },
-            owner: 1,
-            refcon: null_mut(),
-            calls,
-        };
+        let renderer = Renderer::setup(test_renderer(), calls, 1, null_mut()).unwrap();
         let mut session = Session::start(renderer, Vec::new()).unwrap();
         let scene = || bae_aex_host::canvas::Scene {
             bins: vec![bae_aex_host::canvas::Bin {

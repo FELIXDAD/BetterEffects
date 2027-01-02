@@ -43,7 +43,7 @@ pub(crate) fn view_key(key: &str, onscreen: bool) -> Result<Option<u64>, RenderE
 /// stack. A flattened 3D precomposition can be a group all by itself.
 pub fn scene(segments: &[Segment], first_layer: usize, current: usize) -> Option<Scene> {
     segments.get(current)?;
-    let bins = segments
+    let bins: Vec<_> = segments
         .iter()
         .map(|segment| {
             let layers = match segment {
@@ -57,6 +57,9 @@ pub fn scene(segments: &[Segment], first_layer: usize, current: usize) -> Option
         })
         .collect();
     Some(Scene {
+        // AE reports a populated 3D canvas as nonblank even when its
+        // destination starts transparent. A view can also have no layers.
+        blank: bins.iter().all(|bin| bin.layers.is_empty()),
         bins,
         current,
         ..Scene::default()
@@ -71,7 +74,6 @@ pub fn set_target(
     roi: bae_render::IRect,
     scale: f64,
     field: bae_aex_host::canvas::Field,
-    blank: bool,
 ) -> Option<()> {
     if !scale.is_finite() || scale <= 0.0 {
         return None;
@@ -81,7 +83,6 @@ pub fn set_target(
     scene.time = crate::effect::comp_ticks(comp.time, comp.frame_rate, info.frame_rate[1]);
     scene.comp = info;
     scene.field = field;
-    scene.blank = blank;
     scene.roi = bae_aex_host::ipc::Rect {
         left: roi.x0,
         top: roi.y0,
@@ -100,6 +101,8 @@ fn bins_follow_the_existing_partial_stack_including_single_layer_groups() {
     ];
     let input = scene(&source, 4, 2).unwrap();
     assert_eq!(input.current, 2);
+    assert!(!input.blank);
+    assert!(scene(&[Segment::Group(Vec::new())], 0, 0).unwrap().blank);
     assert_eq!(input.bins[0].layers, [9, 7]);
     assert!(!input.bins[1].three_d);
     assert_eq!(input.bins[1].layers, [6]);
@@ -220,7 +223,6 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
             group.region,
             1. / group.scale,
             Field::Frame,
-            true,
         )
         .ok_or_else(wrong)?;
     } else {
@@ -242,7 +244,6 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
             right: group.region.x1,
             bottom: group.region.y1,
         };
-        scene.blank = true;
     }
     set_layers(&mut scene, comp, group.frames);
     scene.bits = group.bits;

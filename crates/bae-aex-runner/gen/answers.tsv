@@ -164,7 +164,7 @@ AEGP Canvas Suite	AEGP_GetCompRenderTime	part	按当前组和合成读层数、�
 AEGP Canvas Suite	AEGP_GetROI	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
 AEGP Canvas Suite	AEGP_GetFieldRender	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
 AEGP Canvas Suite	AEGP_GetRenderDownsampleFactor	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
-AEGP Canvas Suite	AEGP_IsBlankCanvas	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
+AEGP Canvas Suite	AEGP_IsBlankCanvas	part	按画布分组检查是否有图层。AE 的实测三维组返回非空，空组待核对。
 AEGP Canvas Suite	AEGP_SetRenderDownsampleFactor	part	本帧可改降采样系数，申请纹理时须与已生成的输入一致。
 AEGP Canvas Suite	AEGP_GetCompShutterTime	part	按当前组和合成读层数、帧时刻、快门、区域、场和底图状态，本帧可改降采样。已接绘制。
 AEGP Canvas Suite	AEGP_GetNthLayerContextToRender	part	从合成器当前采样取层和遮罩、变换、范围、透明度、素材时刻等。其他采样和折叠子层待补。
@@ -196,8 +196,8 @@ AEGP QueryXform Suite	AEGP_QueryXformGetComp	part	后台脚本的三维坐标换
 AEGP QueryXform Suite	AEGP_QueryXformGetTransformTime	part	后台脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
 AEGP QueryXform Suite	AEGP_QueryXformGetViewTime	part	后台脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
 AEGP QueryXform Suite	AEGP_QueryXformGetCamera	part	后台脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
-AEGP QueryXform Suite	AEGP_QueryXformGetXform	part	后台脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
-AEGP QueryXform Suite	AEGP_QueryXformSetXform	part	后台脚本的三维坐标换算可经渲染器读取图层、相机、两种时间和空间，写回矩阵，非有限值拒绝。
+AEGP QueryXform Suite	AEGP_QueryXformGetXform	part	首次读取给全零矩阵，此后返回插件写入的矩阵。插件未写入时，宿主保留自身变换。
+AEGP QueryXform Suite	AEGP_QueryXformSetXform	part	在查询内复制矩阵，拒绝非有限值。零矩阵写入返回 0，使用前报错。
 AEGP Canvas Suite	AEGP_GetPlatformWindowRef	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
 AEGP Canvas Suite	AEGP_GetViewportScale	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。
 AEGP Canvas Suite	AEGP_GetViewportOrigin	part	交互渲染使用独立窗口，传入查看器像素比例、原点、范围和底色。待平台及 AE 对照。

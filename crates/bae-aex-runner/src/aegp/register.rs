@@ -19,6 +19,8 @@ static DEATHS: Mutex<Vec<(ae::AEGP_PluginID, usize, usize)>> = Mutex::new(Vec::n
 
 /// The plug-ins' hooks for AE's end: this process ends.
 pub fn over() {
+    // Renderer callbacks can still use the general plug-in's private data.
+    super::artisan::clear();
     let hooks = std::mem::take(&mut *DEATHS.lock().unwrap_or_else(PoisonError::into_inner));
     let _doing = crate::crash::doing("a hook for the end");
     for (id, hook, refcon) in hooks {
@@ -30,7 +32,6 @@ pub fn over() {
             }
         }
     }
-    super::artisan::clear();
     super::script::report_leaks();
 }
 

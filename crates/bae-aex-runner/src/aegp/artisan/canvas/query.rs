@@ -67,14 +67,21 @@ impl Session {
         if result != 0 {
             return Err(result);
         }
-        CURRENT.with_borrow(|state| {
-            state
-                .as_ref()
-                .and_then(|c| c.query.as_ref())
-                .map(|x| x.matrix)
-                .ok_or_else(bad)
-        })
+        result_matrix()
     }
+}
+
+pub(super) fn result_matrix() -> Result<[[f64; 4]; 4], i32> {
+    CURRENT.with_borrow(|state| {
+        let c = state.as_ref().ok_or_else(bad)?;
+        let matrix = c.query.as_ref().ok_or_else(bad)?.matrix;
+        // AE accepts an explicit zero matrix at SetXform, then fails
+        // when using it. Never feed that result into projection.
+        if c.query_written && matrix == [[0.; 4]; 4] {
+            return Err(bad());
+        }
+        Ok(matrix)
+    })
 }
 
 fn is_query(kind: ae::PR_QueryType) -> bool {
@@ -149,7 +156,18 @@ unsafe extern "C" fn query_time<const VIEW: bool>(q: Query, out: *mut Time) -> i
 
 unsafe extern "C" fn query_matrix(q: Query, out: *mut Matrix) -> i32 {
     // SAFETY: the suite's matrix output.
-    unsafe { get(q, out, |_, t| Some(Matrix { mat: t.matrix })) }
+    // The host transform is a fallback. AE starts the plug-in's output at zero.
+    unsafe {
+        get(q, out, |c, t| {
+            Some(Matrix {
+                mat: if c.query_written {
+                    t.matrix
+                } else {
+                    [[0.; 4]; 4]
+                },
+            })
+        })
+    }
 }
 
 unsafe extern "C" fn set_matrix(q: Query, matrix: *mut Matrix) -> i32 {
@@ -166,6 +184,7 @@ unsafe extern "C" fn set_matrix(q: Query, matrix: *mut Matrix) -> i32 {
             return bad();
         }
         t.matrix = values;
+        c.query_written = true;
         ok()
     })
 }

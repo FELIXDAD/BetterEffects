@@ -32,6 +32,7 @@ struct Canvas {
     keys: Vec<ae::AEGP_RenderLayerContextH>,
     pictures: Option<Pictures>,
     query: Option<Box<bae_aex_host::canvas::Transform>>,
+    query_written: bool,
     scene: Scene,
     progress: Progress,
     sent: Option<Instant>,
@@ -54,6 +55,7 @@ impl Scope {
             keys: (0..scene.layers.len()).map(|_| super::token()).collect(),
             pictures,
             query: None,
+            query_written: false,
             scene,
             progress: Progress::default(),
             sent: None,
@@ -1005,13 +1007,19 @@ mod tests {
                 assert_eq!(io.AEGP_QueryXformGetViewTime.unwrap()(q, &mut at), 0);
                 assert_eq!(at.value, 41);
                 assert_eq!(io.AEGP_QueryXformGetXform.unwrap()(q, &mut matrix), 0);
-                assert_eq!(matrix.mat[2][1], 2.);
+                let initial = matrix.mat;
+                assert_eq!(initial, [[0.; 4]; 4]);
+                assert_eq!(query::result_matrix().unwrap(), [[2.; 4]; 4]);
+                // A zero result is accepted by the suite, but cannot be projected.
+                assert_eq!(io.AEGP_QueryXformSetXform.unwrap()(q, &mut matrix), 0);
+                assert_eq!(query::result_matrix(), Err(bad()));
                 matrix.mat[2][1] = 5.;
                 assert_eq!(io.AEGP_QueryXformSetXform.unwrap()(q, &mut matrix), 0);
                 matrix.mat[2][1] = f64::NAN;
                 assert_ne!(io.AEGP_QueryXformSetXform.unwrap()(q, &mut matrix), 0);
                 assert_eq!(io.AEGP_QueryXformGetXform.unwrap()(q, &mut matrix), 0);
                 assert_eq!(matrix.mat[2][1], 5.);
+                assert_eq!(query::result_matrix().unwrap()[2][1], 5.);
                 ok()
             });
             assert_ne!(io.AEGP_QueryXformGetXform.unwrap()(q, &mut matrix), 0);

@@ -1,5 +1,5 @@
 //! Callback tables and plug-in data stay on the owning thread.
-use super::{ae, bad, ok};
+use super::{Context, ae, bad, message, ok, token};
 use crate::general;
 use bae_aex_host::stay::Artisan;
 use std::cell::RefCell;
@@ -10,9 +10,53 @@ use std::ffi::{CStr, c_char, c_void};
 // the caller's table pointer. The library stays loaded until process exit.
 pub(super) struct Renderer {
     pub(super) description: Artisan,
-    pub(super) owner: ae::AEGP_PluginID,
-    pub(super) refcon: *mut c_void,
+    pub(super) input: ae::PR_InData,
     pub(super) calls: ae::PR_ArtisanEntryPoints,
+    pub(super) global: Context,
+}
+
+impl Renderer {
+    // AE calls global setup before returning from each registration, even
+    // when the renderer is never selected. Do not hold the registry borrow.
+    pub(super) fn setup(
+        description: Artisan,
+        calls: ae::PR_ArtisanEntryPoints,
+        id: ae::AEGP_PluginID,
+        refcon: *mut c_void,
+    ) -> Result<Self, i32> {
+        let input = ae::PR_InData {
+            msg_func: Some(message),
+            pica_basicP: crate::host::suites(),
+            aegp_plug_id: id,
+            aegp_refconPV: refcon,
+        };
+        let mut c = Context {
+            g: token(),
+            ..Context::default()
+        };
+        if let Some(setup) = calls.global_setup_func0 {
+            // SAFETY: the renderer owns the returned handle after success.
+            let code = c.enter(|| unsafe { setup(&input, c.g, &mut c.global) });
+            if code != 0 {
+                return Err(code);
+            }
+        }
+        Ok(Self {
+            description,
+            input,
+            calls,
+            global: c,
+        })
+    }
+
+    // Explicit shutdown keeps foreign code out of thread-local destructors.
+    pub(super) fn setdown(&self) {
+        if let Some(stop) = self.calls.global_setdown_func0 {
+            let c = self.global;
+            // SAFETY: setup succeeded and every instance has been closed.
+            c.enter(|| unsafe { stop(&self.input, c.g, c.global) });
+        }
+    }
 }
 
 thread_local! {
@@ -26,17 +70,21 @@ pub(crate) fn registered() -> Vec<Artisan> {
 
 /// Revalidate the cached key and version in a fresh renderer process.
 pub(super) fn load_renderer(path: &std::path::Path, expected: &[u8]) -> Result<Renderer, String> {
-    RENDERERS.with_borrow_mut(Vec::clear);
-    let result = general::started_as(path, false);
-    let registered = RENDERERS.with_borrow_mut(std::mem::take);
-    result?;
-    let mut matching = registered
-        .into_iter()
-        .filter(|r| r.description.identity() == expected);
-    match (matching.next(), matching.next()) {
-        (Some(entry), None) => Ok(entry),
-        _ => Err("renderer missing, ambiguous or changed".into()),
-    }
+    clear();
+    general::started_as(path, false)?;
+    RENDERERS.with_borrow_mut(|all| {
+        let mut matching = all
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.description.identity() == expected);
+        let index = match (matching.next(), matching.next()) {
+            (Some((index, _)), None) => index,
+            _ => return Err("renderer missing, ambiguous or changed".into()),
+        };
+        // Its session owns the selected entry. The other registrations
+        // live until plug-in shutdown, just as they do during discovery.
+        Ok(all.remove(index))
+    })
 }
 
 pub(in crate::aegp) unsafe extern "C" fn register<const INTERACTIVE: bool>(
@@ -119,17 +167,16 @@ unsafe fn register_renderer(
         options: dialog.is_some() && flatten.is_some(),
         about: about.is_some(),
     };
-    RENDERERS.with_borrow_mut(|all| {
-        all.push(Renderer {
-            description,
-            owner: id,
-            refcon,
-            calls,
-        })
-    });
+    let renderer = match Renderer::setup(description, calls, id, refcon) {
+        Ok(renderer) => renderer,
+        Err(code) => return code,
+    };
+    RENDERERS.with_borrow_mut(|all| all.push(renderer));
     ok()
 }
 
 pub(in crate::aegp) fn clear() {
-    RENDERERS.with_borrow_mut(Vec::clear);
+    for renderer in RENDERERS.with_borrow_mut(std::mem::take) {
+        renderer.setdown();
+    }
 }

@@ -24,7 +24,7 @@ pub struct Scene {
     pub roi: crate::ipc::Rect,
     /// Field of the current render.
     pub field: Field,
-    /// The destination has no underlying image.
+    /// No layer is present in any canvas bin.
     pub blank: bool,
     /// Horizontal and vertical reduction factors for texture requests.
     pub downsample: [i16; 2],
@@ -206,6 +206,6 @@ pub struct Transform {
     pub camera: Option<usize>,
     /// View time in the composition's units.
     pub view_time: i32,
-    /// The caller's initial transform in AE matrix order.
+    /// Fallback in AE matrix order if the renderer leaves the query unanswered.
     pub matrix: [[f64; 4]; 4],
 }

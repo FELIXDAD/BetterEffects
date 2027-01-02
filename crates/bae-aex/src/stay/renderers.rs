@@ -14,10 +14,7 @@ impl Renderers {
         about: bool,
         flat: bae_model::Bytes,
     ) -> Result<Option<Vec<u8>>, String> {
-        let (plugin, renderer) = self
-            .resolve(key, false)
-            .or_else(|| self.interactive(key))
-            .ok_or_else(|| key.to_owned())?;
+        let (plugin, renderer) = self.resolve(key, false).ok_or_else(|| key.to_owned())?;
         let exe = crate::runner_exe().ok_or_else(|| crate::no_runner().why)?;
         let edit = || {
             let mut runner = Runner::start_for_user(&exe, plugin)?;
@@ -32,44 +29,25 @@ impl Renderers {
         &self.0
     }
 
-    /// Prefer the ordinary entry when a file registers both modes.
+    /// AE lists ordinary renderers in the composition's renderer choices.
     /// Built-in keys must never be shadowed by third-party registrations.
     pub fn choices(&self) -> impl Iterator<Item = &Artisan> {
-        self.0.iter().filter_map(|(file, r)| {
-            ((!r.interactive
-                || !self.0.iter().any(|(path, other)| {
-                    !other.interactive && (other.match_name == r.match_name || path == file)
-                }))
+        self.0.iter().filter_map(|(_, r)| {
+            (!r.interactive
                 && !matches!(
                     r.match_name.as_str(),
                     "ADBE Advanced 3d" | "ADBE Escher" | "ADBE Calder" | "ADBE Ernst"
                 )
-                && self.resolve(&r.match_name, r.interactive).is_some())
+                && self.resolve(&r.match_name, false).is_some())
             .then_some(r)
         })
     }
 
-    /// A companion must come from the selected file. Some plug-ins use
-    /// separate names for the two entries. Never guess between two views.
+    /// Require the same registration key and provider. Sharing a binary
+    /// alone doesn't identify which renderer owns a view.
     pub fn interactive(&self, key: &str) -> Option<(&Path, &Artisan)> {
-        let Some((file, _)) = self.resolve(key, false) else {
-            if self
-                .0
-                .iter()
-                .any(|(_, r)| !r.interactive && r.match_name == key)
-            {
-                return None;
-            }
-            return self.resolve(key, true);
-        };
-        let mut views = self.0.iter().filter(|(p, r)| p == file && r.interactive);
-        if let Some((_, entry)) = views.clone().find(|(_, r)| r.match_name == key) {
-            return self
-                .resolve(&entry.match_name, true)
-                .filter(|(p, _)| *p == file);
-        }
-        let (_, candidate) = views.next()?;
-        views.next().is_none().then_some((file, candidate))
+        let (file, _) = self.resolve(key, false)?;
+        self.resolve(key, true).filter(|(p, _)| *p == file)
     }
 
     /// A saved renderer key is usable only with one unambiguous provider.
@@ -196,11 +174,13 @@ mod tests {
             assert!(!frame.incomplete && frame.effect_failures.is_empty());
             let rgba = renderer.read_rgba8(&frame, OutputAlpha::Straight).unwrap();
             assert_eq!((rgba.width, rgba.height), (65, 33));
-            assert!(
-                rgba.data.chunks_exact(4).all(|p| p == expected),
-                "{:?}",
-                &rgba.data[..4]
-            );
+            let (pixels, tail) = rgba.data.as_chunks::<4>();
+            assert!(tail.is_empty());
+            assert_eq!(pixels.len(), 65 * 33);
+            if let Some((index, actual)) = pixels.iter().enumerate().find(|(_, p)| **p != expected)
+            {
+                panic!("pixel {index}: {actual:?}, expected {expected:?}");
+            }
         };
         let view = Arc::new(Viewport {
             scale: [1f32.to_bits(); 2],
@@ -216,6 +196,11 @@ mod tests {
         });
         draw(RenderPurpose::Preview, green);
         let events = std::fs::read_to_string(dir.join("answers.tsv")).unwrap();
+        let mut blank = events
+            .lines()
+            .filter(|e| e.starts_with("scene\tBlank\t"))
+            .peekable();
+        assert!(blank.peek().is_some() && blank.all(|e| e.ends_with("\t0\t0")));
         assert!(
             events
                 .lines()
@@ -257,15 +242,15 @@ mod tests {
             registration("b", "view", true),
         ]);
         assert!(entries.interactive("ordinary").is_none());
-        assert_eq!(entries.choices().count(), 2);
+        assert_eq!(entries.choices().count(), 1);
+        assert!(entries.interactive("view").is_none());
         entries.0.push(registration("a", "local", true));
-        assert_eq!(
-            entries.interactive("ordinary").unwrap().1.match_name,
-            "local"
-        );
-        entries.0.push(registration("a", "alternate", true));
         assert!(entries.interactive("ordinary").is_none());
+        entries.0.push(registration("b", "ordinary", true));
+        assert!(entries.interactive("ordinary").is_none());
+        entries.0.pop();
         entries.0.push(registration("a", "ordinary", true));
+        assert_eq!(entries.choices().count(), 1);
         assert_eq!(
             entries.interactive("ordinary").unwrap().1.match_name,
             "ordinary"

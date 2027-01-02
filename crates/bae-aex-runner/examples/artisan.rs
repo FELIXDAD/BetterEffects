@@ -589,10 +589,20 @@ unsafe extern "C" fn query(
             if c != 0 {
                 return c;
             }
-            // AE may give an uninitialized conversion. Returning a zero
-            // matrix makes AE try to decompose a singular transform.
+            // The test can supply its own transform. Never echo AE's empty
+            // result: attempting to decompose it produces error 17::45.
             let values = matrix.mat;
-            if values == [[0.; 4]; 4] {
+            if log::folder()
+                .as_ref()
+                .is_some_and(|p| p.join("identity").is_file())
+            {
+                matrix.mat = [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [0., 0., 0., 1.],
+                ];
+            } else if values == [[0.; 4]; 4] {
                 event(role, "NoTransform", 0, number(q));
                 return 0;
             }
