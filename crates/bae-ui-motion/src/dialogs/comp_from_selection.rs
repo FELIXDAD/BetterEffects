@@ -43,8 +43,6 @@ pub(crate) fn create_single(
         queue: false,
     });
     cx.invoke_with("comp.create_from_items", params);
-    cx.open_panel("timeline");
-    cx.open_panel("composition");
 }
 
 /// The open New Composition from Selection dialog.

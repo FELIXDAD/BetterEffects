@@ -4000,6 +4000,13 @@ fn is_undo(id: &str) -> bool {
 pub struct CopyJob(bae_model::ProjectContents, blocks::ForCopy);
 
 impl CopyJob {
+    pub fn set_view(&mut self, view: serde_json::Value) {
+        self.0
+            .manifest_mut()
+            .extra
+            .insert(crate::view_state::MANIFEST_KEY.into(), view);
+    }
+
     /// The same copy, for a place that has nothing to do with the project's:
     /// writing it does not wait for that one.
     pub fn in_memory(&self) -> CopyJob {

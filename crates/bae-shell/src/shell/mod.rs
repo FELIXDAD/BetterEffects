@@ -4056,11 +4056,13 @@ impl Shell {
             return None;
         }
         let prefs = self.prefs.current();
-        let queue = self.app.resource::<bae_ui_motion::SharedRenderQueue>();
         let failed_before = self.autosave.failures() > 0;
-        let result = self
-            .autosave
-            .tick(Instant::now(), &prefs, &self.document, queue);
+        let result = self.autosave.tick(
+            Instant::now(),
+            &prefs,
+            &self.document,
+            Some((&self.app, Some(&self.workspace))),
+        );
         match &result {
             Some(Ok(path)) => tracing::info!("auto-saved {}", path.display()),
             Some(Err(error)) => tracing::warn!("auto-save failed: {error:#}"),

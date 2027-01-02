@@ -250,6 +250,10 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
     );
 }
 
+// Motion and Blend share an editor, as do Edit and Leonardo. Each face
+// still has its own front tab and playhead.
+type FaceViews = [Option<(PrimPath, Option<Time>)>; 6];
+
 #[derive(Default)]
 pub(super) struct Navigator {
     animation: animation::Transition,
@@ -258,6 +262,8 @@ pub(super) struct Navigator {
     trail: Vec<Parent>,
     copied: Vec<PrimPath>,
     last: [Option<String>; 6],
+    views: FaceViews,
+    restoring: bool,
     origin: Option<(animation::Anchor, bool)>,
     // Only the supplied walkthrough has first-visit bookmarks.
     tutorial: [Option<PrimPath>; 2],
@@ -317,6 +323,10 @@ impl Workbench {
     pub fn suite_open(&mut self, path: Option<&Path>) {
         if let Some(nav) = &mut self.suite {
             nav.trail.clear();
+            if path.is_none() {
+                nav.views = Default::default();
+                nav.restoring = false;
+            }
             nav.tutorial = Default::default();
             nav.copied.clear();
             nav.origin = None;
@@ -343,22 +353,62 @@ impl Workbench {
             ACTIVE.store(self.suite_index(), std::sync::atomic::Ordering::Relaxed);
         }
     }
+    fn front_tab(&self) -> Option<(PrimPath, Option<Time>)> {
+        let selection = self.craft()?.selection();
+        Some((selection.open?, selection.time))
+    }
+
+    pub fn face_views(&self) -> Option<serde_json::Value> {
+        let mut views = self.suite.as_ref()?.views.clone();
+        views[self.suite_index()] = self.front_tab();
+        serde_json::to_value(views).ok()
+    }
+
+    pub fn restore_face_views(&mut self, saved: Option<&serde_json::Value>) {
+        if let Some(nav) = &mut self.suite {
+            nav.views = saved
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            // The project suffix can still select another face before frame one.
+            nav.restoring = saved.is_some();
+        }
+    }
+
     pub(super) fn remember_face(&mut self) {
         if self.suite.is_none() {
             return;
         }
         let index = self.suite_index();
-        let active = self.active.clone();
+        let tab = self.front_tab();
         if let Some(nav) = &mut self.suite {
-            nav.last[index] = Some(active);
+            nav.last[index] = Some(self.active.clone());
+            if !nav.restoring {
+                nav.views[index] = tab;
+            }
         }
     }
-    fn choose(&mut self, index: usize) {
+
+    fn show_face(&self, stage: &Stage) {
+        if let Some(nav) = &self.suite
+            && let Some((path, time)) = &nav.views[self.suite_index()]
+            && let Some(craft) = self.craft()
+            && craft.open().contains(path)
+        {
+            craft.show(stage, path, *time);
+        }
+    }
+
+    fn choose(&mut self, index: usize, stage: &Stage) {
         let Some(nav) = &self.suite else { return };
+        if self.suite_index() == index {
+            return;
+        }
         let id = nav.last[index]
             .clone()
             .unwrap_or_else(|| FACES[index].0.into());
-        self.switch_workspace(&id);
+        if self.switch_workspace(&id) {
+            self.show_face(stage);
+        }
     }
 
     fn suite_title(&self, stage: &Stage) -> String {
@@ -396,6 +446,8 @@ impl Workbench {
             self.unfinished();
             return;
         };
+        let previous = self.suite_index();
+        let tab = self.front_tab();
         if !self
             .crafts
             .get(&preset.craft)
@@ -411,6 +463,8 @@ impl Workbench {
         nav.trail.push(parent);
         nav.origin = Some((anchor, false));
         self.switch_workspace(&e.face);
+        // show() may have changed the very same editor before the switch.
+        self.suite.as_mut().unwrap().views[previous] = tab;
     }
     fn back(&mut self, stage: &Stage, index: usize) {
         while let Some(nav) = &mut self.suite {
@@ -451,6 +505,9 @@ impl Workbench {
             }
             return;
         }
+        if std::mem::take(&mut nav.restoring) {
+            self.show_face(stage);
+        }
         let face = self.suite_index();
         if matches!(face, 0 | 5)
             && let Some(path) = self.suite.as_mut().unwrap().tutorial[usize::from(face == 5)].take()
@@ -461,10 +518,10 @@ impl Workbench {
         self.clipboard(ctx, stage);
         if let Some(index) = input::destination(ctx) {
             self.suite.as_mut().unwrap().chooser = None;
-            self.choose(index);
+            self.choose(index, stage);
             return;
         }
-        if self.chooser_key(ctx) {
+        if self.chooser_key(ctx, stage) {
             return;
         }
         if face == 4 {
@@ -758,6 +815,11 @@ mod tests {
             });
             let _ = ctx.run_ui(input, |ui| wb.suite_keys(ui.ctx(), &stage));
             assert_eq!(wb.active_workspace(), one);
+            assert_eq!(editor.selection(), expected);
+            let views = wb.face_views();
+            editor.show(&stage, &editor.open()[1], None);
+            wb.restore_face_views(views.as_ref());
+            let _ = ctx.run_ui(Default::default(), |ui| wb.suite_keys(ui.ctx(), &stage));
             assert_eq!(editor.selection(), expected);
         }
     }

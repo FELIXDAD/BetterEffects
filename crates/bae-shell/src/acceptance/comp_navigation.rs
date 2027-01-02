@@ -122,6 +122,25 @@ fn active_view_double_click_keeps_the_locked_viewer() {
 }
 
 #[test]
+fn active_view_restores_both_panels_when_their_groups_were_closed() {
+    let mut h = fixture();
+    let dock = h.state_mut().workspace.workbench().dock_mut();
+    for kind in ["composition", "timeline", "render_queue"] {
+        dock.close(&kind.into());
+    }
+    settle(&mut h);
+    let at = project_row(&h, "Child");
+    double_click_at(&mut h, at);
+    settle(&mut h);
+    check_active_view(&h, "Child");
+    let dock = h.state_mut().workspace.workbench().dock();
+    assert_ne!(
+        dock.frame_of(&"timeline".into()),
+        dock.frame_of(&"composition".into())
+    );
+}
+
+#[test]
 fn active_view_no_hit_target_before_regular_panel_titles() {
     let mut h = fixture();
     to_front(&mut h, "render_queue");

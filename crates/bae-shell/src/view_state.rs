@@ -279,7 +279,7 @@ fn file_command(
     {
         return Some(FileOutcome::Cancelled);
     }
-    remember(app, doc);
+    remember(app, doc, Some(workspace));
     workspace.remember_project_workspace(doc);
     let outcome = match script_save(app, inv) {
         Some(save) => {
@@ -352,7 +352,7 @@ pub fn open_read_project(
     opened: impl Into<crate::document::ReadProject>,
     from_ae: Option<crate::document::AepSource>,
 ) {
-    remember(app, doc);
+    remember(app, doc, Some(workspace));
     workspace.remember_project_workspace(doc);
     doc.replace_read(opened, from_ae);
     if let Some(location) = app.resource::<bae_ui::files::ProjectFile>() {
@@ -391,7 +391,7 @@ pub fn confirm_quit(
     dialogs: &mut dyn FileDialogs,
 ) -> files::Discard {
     workspace.remember_project_workspace(doc);
-    remember(app, doc);
+    remember(app, doc, Some(workspace));
     if doc.is_saving() {
         return files::Discard::Saving;
     }
@@ -437,10 +437,20 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
     true
 }
 
-fn remember(app: &App, doc: &mut Document) {
+fn remember(app: &App, doc: &mut Document, workspace: Option<&crate::ui::Workspace>) {
+    if let Some(view) = record(app, doc, workspace) {
+        doc.set_manifest_field(MANIFEST_KEY, Some(view));
+    }
+}
+
+pub(crate) fn record(
+    app: &App,
+    doc: &Document,
+    workspace: Option<&crate::ui::Workspace>,
+) -> Option<Value> {
     let crafts = crafts(app);
     if crafts.is_empty() {
-        return;
+        return None;
     }
     let mut view = saved_view(doc);
     for craft in crafts {
@@ -454,7 +464,10 @@ fn remember(app: &App, doc: &mut Document) {
     if let Some(session) = app.resource::<SharedSession>() {
         view.insert("timelines".into(), session.lock().tab_state());
     }
-    doc.set_manifest_field(MANIFEST_KEY, Some(Value::Object(view)));
+    if let Some(views) = workspace.and_then(crate::ui::Workspace::face_views) {
+        view.insert("faces".into(), views);
+    }
+    Some(Value::Object(view))
 }
 
 #[cfg(test)]
@@ -583,7 +596,7 @@ mod tests {
             doc.save_as(&path).unwrap();
             doc.open(&path).unwrap();
             restore(&mut app, &doc);
-            remember(&app, &mut doc);
+            remember(&app, &mut doc, None);
             assert!(!doc.is_dirty());
             assert_eq!(
                 doc.manifest_field(MANIFEST_KEY).unwrap()["closed_folders"],
@@ -611,7 +624,7 @@ mod tests {
             s.graph_editor = true;
             s.open_comp(&a);
         }
-        remember(&app, &mut doc);
+        remember(&app, &mut doc, None);
         doc.save_as(&path).unwrap();
         assert!(!doc.is_dirty(), "the view is not project data");
 
@@ -667,7 +680,7 @@ mod tests {
             }
             s.open_comp(&comp(doc, front));
             drop(s);
-            remember(app, doc);
+            remember(app, doc, None);
         };
         let opened = |comps: &[(&str, i64)], front: &str| {
             let (mut app, mut doc) = app_and_doc();
@@ -743,7 +756,7 @@ mod tests {
             }
             s.open_comp(&comp("C"));
         }
-        remember(&app, &mut doc);
+        remember(&app, &mut doc, None);
         doc.save_as(&bae).unwrap();
         crate::pack_cli::pack(
             &bae,
@@ -799,7 +812,7 @@ mod tests {
         let prefs = bae_prefs::Preferences::default();
         let due = auto.deadline(&prefs).unwrap();
         let copy = auto
-            .tick(due, &prefs, &doc, app.resource())
+            .tick(due, &prefs, &doc, Some((&app, None)))
             .unwrap()
             .unwrap();
         let mut recovered = Document::new(None);

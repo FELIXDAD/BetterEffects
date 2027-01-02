@@ -153,7 +153,7 @@ impl Craft for MotionCraft {
             return false;
         };
         let mut s = session.lock();
-        s.open_comp(&info.path);
+        s.activate_comp(&info.path);
         if let Some(time) = time {
             s.set_time(&info, time);
         }
@@ -217,22 +217,19 @@ impl Craft for MotionCraft {
             .from
             .and_then(std::path::Path::parent)
             .map(std::path::Path::to_owned);
-        let mut opened = false;
         for comp in &saved.comps {
             if let Some(info) = query::comp_info(stage, &comp.path) {
                 s.open_comp(&comp.path);
                 s.set_time(&info, comp.time);
-                opened = true;
             }
         }
-        match saved.active {
-            Some(active) if opened && s.open_comps.contains(&active) => s.open_comp(&active),
-            _ if opened => {}
-            _ => {
-                if let Some(first) = query::comps(stage).into_iter().next() {
-                    s.open_comp(&first);
-                }
-            }
+        let active = saved
+            .active
+            .or_else(|| s.active_comp.clone())
+            .filter(|path| query::comp_info(stage, path).is_some())
+            .or_else(|| query::comps(stage).into_iter().next());
+        if let Some(active) = active {
+            s.activate_comp(&active);
         }
     }
 
@@ -372,7 +369,7 @@ mod tests {
         for (comp, at) in [("/A", 3.0), ("/B", 5.0)] {
             let info = query::comp_info(&stage, &path(comp)).unwrap();
             let mut s = session.lock();
-            s.open_comp(&info.path);
+            s.activate_comp(&info.path);
             s.set_time(&info, Time::from_seconds(at));
         }
         let at = craft.time_of(&stage, &effect).unwrap();

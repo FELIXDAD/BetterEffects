@@ -1430,6 +1430,13 @@ impl Workspace {
                 ui.ctx().request_repaint_after(delay);
             }
         }
+        if self.craft_id() == "motion"
+            && !matches!(self.active_workspace(), "blend" | "blender")
+            && let Some(s) = resources.get::<bae_ui_motion::SharedSession>()
+            && s.lock().take_comp_activation(doc.stage())
+        {
+            self.workbench.show_composition();
+        }
         let audio_page = self.settings.is_open() && self.settings.page() == "audio";
         let look = audio_page && !self.audio_page_visible;
         self.audio_page_visible = audio_page;
@@ -1981,6 +1988,10 @@ impl Workspace {
     }
 
     /// Remember the workspace independently of project edits and undo.
+    pub fn face_views(&self) -> Option<serde_json::Value> {
+        self.workbench.face_views()
+    }
+
     pub fn remember_project_workspace(&self, doc: &mut Document) {
         doc.set_manifest_field("workspace", Some(self.active_workspace().into()));
     }
@@ -1994,6 +2005,10 @@ impl Workspace {
         {
             self.workbench.switch_workspace(id);
         }
+        self.workbench.restore_face_views(
+            doc.manifest_field(crate::view_state::MANIFEST_KEY)
+                .and_then(|v| v.get("faces")),
+        );
     }
 
     /// Id of the active workspace.

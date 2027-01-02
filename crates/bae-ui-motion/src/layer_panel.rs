@@ -249,11 +249,8 @@ pub(crate) fn open_clicked(
                 // was opened from.
                 match query::owning_comp(cx.stage, layer) {
                     Some(parent) => s.open_from(&parent, &source),
-                    None => s.open_comp(&source),
+                    None => s.activate_comp(&source),
                 }
-                drop(s);
-                cx.open_panel("composition");
-                cx.open_panel("timeline");
                 return;
             }
         } else if (prefs.str("composition.double_click_footage_layer") == "source_footage_panel")

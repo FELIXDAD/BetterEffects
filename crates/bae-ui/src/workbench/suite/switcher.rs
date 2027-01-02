@@ -200,7 +200,7 @@ impl Workbench {
     pub(in crate::workbench) fn chooser_open(&self) -> bool {
         self.suite.as_ref().is_some_and(|s| s.chooser.is_some())
     }
-    pub(super) fn chooser_key(&mut self, ctx: &Context) -> bool {
+    pub(super) fn chooser_key(&mut self, ctx: &Context, stage: &bae_model::Stage) -> bool {
         let Some(nav) = self.suite.as_mut() else {
             return false;
         };
@@ -232,12 +232,18 @@ impl Workbench {
         .position(key);
         if let Some(i) = direct.or_else(|| key(Key::Enter).then_some(open.cursor)) {
             nav.chooser = None;
-            self.choose(i);
+            self.choose(i, stage);
         }
         true
     }
 
-    pub(in crate::workbench) fn face_control(&mut self, ui: &Ui, toolbar: Rect, reduce: bool) {
+    pub(in crate::workbench) fn face_control(
+        &mut self,
+        ui: &Ui,
+        toolbar: Rect,
+        reduce: bool,
+        stage: &bae_model::Stage,
+    ) {
         let now = ui.input(|i| i.time);
         let index = self.suite_index();
         let style = Style::of(index, self.active == "blender");
@@ -422,7 +428,7 @@ impl Workbench {
         if let Some(i) = selected {
             nav.chooser = None;
             nav.hover = None;
-            self.choose(i);
+            self.choose(i, stage);
         }
     }
 }

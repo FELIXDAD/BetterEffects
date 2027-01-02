@@ -250,8 +250,12 @@ fn shared_playback_panels() {
             let t = Instant::now();
             gui.doc.tick_versions(t);
             gui.doc.prepare_versions();
-            let queue = gui.app.resource::<bae_ui_motion::SharedRenderQueue>();
-            gui.autosave.tick(t, &gui.prefs.current(), &gui.doc, queue);
+            gui.autosave.tick(
+                t,
+                &gui.prefs.current(),
+                &gui.doc,
+                Some((&gui.app, Some(&gui.workspace))),
+            );
             parts.insert("timers".into(), ms(t));
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1600., 1000.))),
@@ -342,7 +346,12 @@ fn shared_playback_panels() {
         let due = gui.autosave.deadline(&prefs).unwrap();
         let made = gui
             .autosave
-            .tick(due, &prefs, &gui.doc, None)
+            .tick(
+                due,
+                &prefs,
+                &gui.doc,
+                Some((&gui.app, Some(&gui.workspace))),
+            )
             .transpose()
             .unwrap()
             .is_some();
