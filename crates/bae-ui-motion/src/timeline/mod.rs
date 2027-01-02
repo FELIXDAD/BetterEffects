@@ -60,7 +60,6 @@ use crate::graph::GraphEditor;
 use crate::project::{DropPlacement, ItemDrag};
 use crate::props::{self, Node};
 use crate::reveal::group_ids;
-use crate::session::moves::moved_id;
 use crate::session::tabs::Disclosure;
 use crate::session::{Reveal, Session, SharedSession};
 
@@ -2118,12 +2117,7 @@ impl TimelinePanel {
         crate::expr_menu::check_committed(ui.ctx(), cx.stage, &session);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
         if !moves.is_empty() {
-            let rows = Arc::unwrap_or_clone(std::mem::take(&mut self.expanded.0));
-            self.expanded.0 = Arc::new(
-                rows.into_iter()
-                    .map(|id| moved_id(&moves, &id).unwrap_or(id))
-                    .collect(),
-            );
+            self.expanded.follow_moves(&moves);
         }
         let stage = cx.stage;
         if let Some(track) = session.lock().reveal_tracker.take()

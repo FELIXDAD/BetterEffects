@@ -2,7 +2,8 @@
 //! project and still the same item to whoever has it open: its tab, its time and what is
 //! selected in it stay (AE 26.2.1), also when it goes back by Undo or somebody else moves it.
 
-use std::collections::HashMap;
+use super::tabs::Disclosure;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bae_model::{Change, PrimPath, Stage};
 
@@ -32,17 +33,40 @@ pub(crate) fn moved(moves: &[(PrimPath, PrimPath)], path: &PrimPath) -> Option<P
 }
 
 /// The same of a row's id in the Timeline: the paths in it are between `#`.
-pub(crate) fn moved_id(moves: &[(PrimPath, PrimPath)], id: &str) -> Option<String> {
-    let mut any = false;
-    let parts: Vec<String> = id
-        .split('#')
-        .map(|part| {
-            let now = PrimPath::new(part).ok().and_then(|p| moved(moves, &p));
-            any |= now.is_some();
-            now.map_or_else(|| part.to_owned(), |p| p.to_string())
-        })
-        .collect();
-    any.then(|| parts.join("#"))
+fn moved_id(moves: &[(PrimPath, PrimPath)], id: &str) -> Option<String> {
+    let mut name = String::with_capacity(id.len());
+    let mut changed = false;
+    for (i, part) in id.split('#').enumerate() {
+        if i != 0 {
+            name.push('#');
+        }
+        let now = PrimPath::new(part).ok().and_then(|p| moved(moves, &p));
+        changed |= now.is_some();
+        name.push_str(now.as_ref().map_or(part, PrimPath::as_str));
+    }
+    changed.then_some(name)
+}
+
+impl Disclosure<HashSet<String>> {
+    /// Apply the same rename to the panel and saved tabs. A move elsewhere
+    /// leaves the cached disclosure set shared.
+    pub(crate) fn follow_moves(&mut self, moves: &[(PrimPath, PrimPath)]) {
+        let changes: Vec<_> = self
+            .iter()
+            .filter_map(|id| moved_id(moves, id).map(|new| (id.clone(), new)))
+            .collect();
+        if changes.is_empty() {
+            return;
+        }
+        // Remove all old names before inserting any destination.
+        let rows = &mut **self;
+        for (old, _) in &changes {
+            rows.remove(old);
+        }
+        for (_, new) in changes {
+            rows.insert(new);
+        }
+    }
 }
 
 impl Session {
@@ -79,12 +103,11 @@ impl Session {
         self.open_comps.iter_mut().for_each(go);
         self.comp_flow.iter_mut().for_each(go);
         self.selected_items.iter_mut().for_each(go);
-        self.closed_folders = self
-            .closed_folders
-            .iter()
-            .map(|path| now(path).unwrap_or_else(|| path.clone()))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into();
+        let mut closed = BTreeSet::new();
+        for path in self.closed_folders.iter() {
+            closed.insert(now(path).unwrap_or_else(|| path.clone()));
+        }
+        self.closed_folders = closed.into();
         self.selected_layers.iter_mut().for_each(go);
         self.selected_effects.iter_mut().for_each(go);
         for (path, _) in (self.selected_props.iter_mut()).chain(&mut self.graph_set) {
@@ -128,12 +151,7 @@ impl Session {
             for key in &mut tab.keys {
                 go(&mut key.path);
             }
-            tab.expanded.0 = std::sync::Arc::new(
-                tab.expanded
-                    .iter()
-                    .map(|id| moved_id(&moves, id).unwrap_or_else(|| id.clone()))
-                    .collect(),
-            );
+            tab.expanded.follow_moves(&moves);
             rekey(&mut tab.closed, |id| moved_id(&moves, id));
             rekey(&mut tab.folded, now);
         }
@@ -161,7 +179,7 @@ fn rekey<K: Clone + Eq + std::hash::Hash, V>(
 ) {
     let moved: Vec<(K, K)> = map
         .keys()
-        .filter_map(|k| Some((k.clone(), to(k)?)))
+        .filter_map(|k| to(k).map(|new| (k.clone(), new)))
         .collect();
     for (from, to) in moved {
         if let Some(value) = map.remove(&from) {
@@ -173,6 +191,20 @@ fn rekey<K: Clone + Eq + std::hash::Hash, V>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_renamed_row_detaches_the_shared_set() {
+        let path = |p: &str| PrimPath::new(p).unwrap();
+        let mut rows = Disclosure::<HashSet<String>>::default();
+        rows.extend(["/A#/A/L##", "/B#/B/L##"].map(String::from));
+        let cached = rows.clone();
+        rows.follow_moves(&[(path("/other"), path("/more"))]);
+        assert!(std::sync::Arc::ptr_eq(&cached.0, &rows.0));
+        rows.follow_moves(&[(path("/A"), path("/B"))]);
+        assert_eq!(rows.len(), 1);
+        assert!(rows.contains("/B#/B/L##"));
+        assert_eq!(cached.len(), 2);
+    }
 
     #[test]
     fn a_path_follows_every_move_and_only_whole_names_count() {

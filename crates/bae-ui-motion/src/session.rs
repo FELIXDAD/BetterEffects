@@ -699,7 +699,7 @@ pub struct Session {
     /// The comp active before it (AE's Switch Between Current and Last
     /// Accessed Composition, Shift+Esc).
     pub(crate) last_comp: Option<PrimPath>,
-    pub(crate) tabs: HashMap<PrimPath, tabs::Tab>,
+    pub(crate) tabs: tabs::Tabs,
     /// Comps opened in the timeline (tabs), in opening order or as they were dragged.
     pub open_comps: Vec<PrimPath>,
     /// The Composition Navigator's path: the active comp and the comps it was

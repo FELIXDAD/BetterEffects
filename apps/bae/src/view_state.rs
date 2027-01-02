@@ -69,7 +69,7 @@ pub fn restore(app: &mut App, doc: &Document) {
     }
     let saved = doc
         .manifest_field(MANIFEST_KEY)
-        .and_then(|v| serde_json::from_value::<ViewState>(v.clone()).ok());
+        .and_then(ViewState::from_record);
     let session = match app.resource::<SharedSession>() {
         Some(session) => session.clone(),
         None => {
@@ -86,15 +86,16 @@ pub fn restore(app: &mut App, doc: &Document) {
             .and_then(|view| view.closed_folders.clone())
             .unwrap_or_else(|| {
                 // A project without a saved folder view opens with every folder closed.
-                bae_motion::items::items(stage)
-                    .into_iter()
-                    .filter(|item| {
-                        stage
-                            .prim(item)
-                            .is_some_and(|p| p.is_a(&bae_model::PrimType::FOLDER))
-                    })
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into()
+                let mut folders = std::collections::BTreeSet::new();
+                for item in bae_motion::items::items(stage) {
+                    if stage
+                        .prim(&item)
+                        .is_some_and(|p| p.is_a(&bae_model::PrimType::FOLDER))
+                    {
+                        folders.insert(item);
+                    }
+                }
+                folders.into()
             });
         s.footage_project_dir = doc
             .origin()
@@ -448,7 +449,7 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
 
 fn remember(app: &App, doc: &mut Document) {
     if let Some(view) = capture(app) {
-        let mut view = serde_json::to_value(view).unwrap();
+        let mut view = view.to_record();
         if let Some(session) = app.resource::<SharedSession>() {
             view["timelines"] = session.lock().tab_state();
         }
