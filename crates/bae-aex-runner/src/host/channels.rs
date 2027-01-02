@@ -91,12 +91,13 @@ fn convert(planes: &[Channel], map: &[u8], ty: i32) -> Option<Box<[u8]>> {
     let n = (size[0] as usize).checked_mul(size[1] as usize)?;
     let stride = 4 * planes.len();
     let len = n.checked_mul(stride)?;
-    if len > 512 << 20
-        || map.len() != n * planes.iter().map(|d| d.1.bytes()).sum::<usize>()
-        || planes.iter().any(|p| p.2 != size)
-    {
+    if len > 512 << 20 || planes.iter().any(|p| p.2 != size) {
         return None;
     }
+    // macOS rounds POSIX shared memory up to a page. Keep padding out of
+    // the plug-in's handle, including on the single-plane fast path.
+    let payload = n.checked_mul(planes.iter().map(|d| d.1.bytes()).sum::<usize>())?;
+    let map = map.get(..payload)?;
     if planes.len() == 1
         && matches!(
             (planes[0].1, ty),
@@ -476,4 +477,24 @@ fn native_planes_keep_bits_and_interleave_without_reading_past_a_truncated_mappi
     assert_eq!(convert(&id, &bits, LONG).unwrap().as_ref(), bits);
     assert!(convert(&id, &bits, 0).is_none());
     assert!(convert(&[], &[], FLOAT).is_none());
+}
+
+#[test]
+fn channel_handles_exclude_shared_memory_page_padding() {
+    let mut page = vec![0xa5; 16_384];
+    let ids = [Channel("ObjectID".into(), Sample::Uint, [17, 5])];
+    let size = 17 * 5 * 4;
+    page[..size].fill(0);
+    assert_eq!(convert(&ids, &page, LONG).unwrap().as_ref(), &page[..size]);
+    assert!(convert(&ids, &page[..size - 1], LONG).is_none());
+    let vector = [
+        Channel("N.X".into(), Sample::Float, [17, 5]),
+        Channel("N.Y".into(), Sample::Float, [17, 5]),
+    ];
+    page[size..2 * size].fill(0);
+    assert_eq!(
+        convert(&vector, &page, FLOAT).unwrap().as_ref(),
+        &page[..2 * size]
+    );
+    assert!(convert(&vector, &page[..2 * size - 1], FLOAT).is_none());
 }
