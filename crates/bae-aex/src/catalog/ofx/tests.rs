@@ -27,6 +27,43 @@ fn refusal_is_not_a_crash_or_an_invitation_to_retry_at_launch() {
 }
 
 #[test]
+#[ignore = "requires only the Declined bundle and an unused OFX_SCAN_MARKER"]
+fn declined_modules_keep_real_diagnostics_and_launch_only_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let marker = PathBuf::from(std::env::var_os("OFX_SCAN_MARKER").unwrap());
+    for pass in 0..2 {
+        let known = Known::with_startup(Arc::new(crate::startup::Startup::new(
+            temp.path().join("startup.json"),
+        )));
+        let registries = AppEffectRegistries {
+            definitions: Arc::default(),
+            effects: Arc::default(),
+        };
+        let mut done = Registered::default();
+        let names = register(
+            &registries,
+            &Notices::default(),
+            &CacheFile::new(temp.path().join("ae.json")),
+            &known,
+            &mut done,
+            false,
+        );
+        assert!(names.is_empty());
+        let unused = known.unused();
+        assert_eq!(unused.len(), 1);
+        for expected in [
+            "This host is not supported",
+            "Separate licence required",
+            "GPU rendering required",
+        ] {
+            assert!(unused[0].why.contains(expected), "{}", unused[0].why);
+        }
+        eprintln!("scan {pass} {}", unused[0].why);
+        assert_eq!(std::fs::read(&marker).unwrap(), b"x");
+    }
+}
+
+#[test]
 #[ignore = "OFX_PLUGIN_PATH must contain only the ASWF Basic example"]
 fn installed_gain_survives_save_as_and_renders_in_the_graph() {
     let temp = tempfile::tempdir().unwrap();

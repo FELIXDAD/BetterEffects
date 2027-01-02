@@ -22,7 +22,8 @@ Contains the core OFX architectural struct and function definitions. For more de
  * This macro is to be used before any symbol that is to be
  * exported from a plug-in. This is OS/compiler dependent.
  */
-#if defined(_WIN32)
+/* Local host build: do not ask the Windows linker to export plug-in entry points. */
+#if defined(_WIN32) && !defined(BAE_OFX_HOST)
 	#define OfxExport extern __declspec(dllexport)
 #else
 	#define OfxExport extern

@@ -140,11 +140,12 @@ pub trait FileDialogs {
         tracing::warn!("{comp} is still being rendered and no dialog can ask");
         false
     }
-    /// An AE project cannot have all of the project: save it without what
-    /// `refused` lists?
+    /// An AE project cannot represent a live OpenFX instance.
     fn openfx_movie(&mut self, _comp: bae_model::PrimPath, message: String) {
         self.error(&message);
     }
+    /// An AE project cannot have all of the project: save it without what
+    /// `refused` lists?
     fn confirm_without(&mut self, _refused: &AeRefused) -> bool {
         false
     }

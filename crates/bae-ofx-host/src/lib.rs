@@ -28,6 +28,18 @@ pub const ARCH: &str = if cfg!(all(windows, target_arch = "aarch64")) {
 
 pub fn roots() -> Vec<PathBuf> {
     let extra = std::env::var_os("OFX_PLUGIN_PATH").unwrap_or_default();
+    // The macOS packaging spec uses semicolons. HostSupport also accepts colons.
+    #[cfg(target_os = "macos")]
+    let extra = {
+        use std::os::unix::ffi::OsStringExt;
+        let mut bytes = extra.into_vec();
+        for b in &mut bytes {
+            if *b == b';' {
+                *b = b':';
+            }
+        }
+        std::ffi::OsString::from_vec(bytes)
+    };
     let mut roots: Vec<_> = std::env::split_paths(&extra)
         .filter(|p| p.is_absolute())
         .collect();
