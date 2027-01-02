@@ -33,4 +33,4 @@
   - 首选项里的大部分设置
 
 碰到问题去哪报
-  直接告诉我们，或者在 https://github.com/FELIXDAD/betterAfterEffects/issues 新开一条，标题写上 {name}。
+  直接告诉我们，或者在 https://github.com/FELIXDAD/BetterEffects/issues 新开一条，标题写上 {name}。

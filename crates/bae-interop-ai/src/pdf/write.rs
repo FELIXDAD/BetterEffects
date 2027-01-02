@@ -105,7 +105,7 @@ fn write(doc: &AiDocument, own: Option<&[u8]>) -> Vec<u8> {
         format!("<< /Type /Pages /Kids [ {kids} ] /Count {count} >>"),
     );
     let info = file.add(format!(
-        "<< /Title {} /Creator (betterAfterEffects) /Producer (betterAfterEffects) >>",
+        "<< /Title {} /Creator (BetterEffects) /Producer (BetterEffects) >>",
         text(&doc.name)
     ));
     file.finish(catalog, info)
