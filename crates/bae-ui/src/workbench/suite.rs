@@ -3,6 +3,7 @@ mod animation;
 pub mod input;
 pub mod leonardo;
 mod switcher;
+mod toolbar;
 use super::*;
 use crate::Node;
 pub(crate) use animation::{Painted, mark};
@@ -57,6 +58,13 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             "切换到其他软件 Ctrl+Alt+1–6",
         ),
         ("Untitled", "未命名"),
+        ("Essentials", "基本功能"),
+        ("Share", "共享"),
+        ("Search panels", "搜索面板"),
+        ("No matching panels", "没有匹配的面板"),
+        ("Workspace", "工作区"),
+        ("Export", "导出"),
+        ("Edit workspace", "编辑"),
         ("Preview 2027-01-03", "预览版 2027-01-03"),
         ("BAI Document", "矢量文档"),
         ("BPS Document", "图像文档"),
@@ -447,6 +455,9 @@ impl Workbench {
             }
             center.max.x = ui.available_rect_before_wrap().right();
         });
+        if matches!(index, 1..=3) && center.width() > 160. {
+            center.max.x = self.application_tools(ui, center, index);
+        }
         if let Some(i) = back {
             self.back(stage, i);
         }
