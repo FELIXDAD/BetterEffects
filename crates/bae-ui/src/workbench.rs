@@ -856,6 +856,8 @@ impl Workbench {
         }
         if !modal {
             self.suite_keys(ui.ctx(), cx.stage);
+        }
+        if !modal && !self.chooser_open() {
             let hits = self.collect_shortcuts(ui.ctx(), cx.resources, None);
             self.requests.invocations.extend(hits);
         }
@@ -945,6 +947,9 @@ impl Workbench {
             self.workspace_bar(ui, ws_rect);
         }
 
+        if let Some(suite) = cx.resources.get::<suite::Suite>() {
+            self.face_control(ui, toolbar, suite.reduce_motion);
+        }
         // AE has no status strip: the panels reach the window's bottom edge.
         // The status line (GPU, frame time) is drawn only while
         // STATUS_H is non-zero.

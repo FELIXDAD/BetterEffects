@@ -1,6 +1,6 @@
 //! Dedicated chrome for the editing and grading pages. All geometry is in
 //! logical points, based on the 1728 × 1003 window in the reference notes.
-use super::{FACES, Workbench, selected_text};
+use super::Workbench;
 use crate::{Invocation, action::ids, tr};
 use egui::{Align2, Color32 as C, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 pub const TOP: C = C::from_rgb(58, 59, 61);
@@ -449,7 +449,7 @@ impl Workbench {
         };
         for &(x, w, icon, text, dest) in items {
             let left = if x > 1100. {
-                r.right() - (1728. - x) * k
+                r.right() - (1728. - x) * k - if color { 34. } else { 0. }
             } else {
                 r.left() + x * k
             };
@@ -535,35 +535,6 @@ impl Workbench {
             name,
             FontId::proportional(12.5),
             TEXT,
-        );
-        let menu_rect =
-            Rect::from_min_size(pos2(mid.x + limit + 8., r.top() + 7.), vec2(129., 24.));
-        let mut menu = child(ui, menu_rect, "page_menu");
-        menu.menu_button(
-            if r.width() < 1100. {
-                " ▾ "
-            } else {
-                "BetterLeonardo  ▾"
-            },
-            |ui| {
-                for (i, (_, title, _)) in FACES.iter().enumerate() {
-                    let prefix = if cfg!(target_os = "macos") {
-                        "⌘⌥"
-                    } else {
-                        "Ctrl+Alt+"
-                    };
-                    if ui
-                        .selectable_label(
-                            i == 4,
-                            selected_text(&format!("{title}     {prefix}{}", i + 1), i == 4),
-                        )
-                        .clicked()
-                    {
-                        ui.close();
-                        self.choose(i);
-                    }
-                }
-            },
         );
     }
     pub(in crate::workbench) fn leo_pages(&mut self, ui: &Ui, r: Rect) {

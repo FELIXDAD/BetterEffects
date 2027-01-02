@@ -2,6 +2,7 @@
 mod animation;
 pub mod input;
 pub mod leonardo;
+mod switcher;
 use super::*;
 use crate::Node;
 pub(crate) use animation::{Painted, mark};
@@ -50,6 +51,11 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
     app.insert_resource(suite);
     leonardo::translations();
     crate::i18n::register(&[
+        ("Switch application ⌘⌥1–6", "切换到其他软件 ⌘⌥1–6"),
+        (
+            "Switch application Ctrl+Alt+1–6",
+            "切换到其他软件 Ctrl+Alt+1–6",
+        ),
         ("Untitled", "未命名"),
         ("Preview 2027-01-03", "预览版 2027-01-03"),
         ("BAI Document", "矢量文档"),
@@ -213,6 +219,7 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
 #[derive(Default)]
 pub(super) struct Navigator {
     animation: animation::Transition,
+    chooser: Option<switcher::Chooser>,
     trail: Vec<Parent>,
     last: [Option<String>; 6],
     origin: Option<(Rect, bool)>,
@@ -366,7 +373,11 @@ impl Workbench {
             return;
         }
         if let Some(index) = input::destination(ctx) {
+            self.suite.as_mut().unwrap().chooser = None;
             self.choose(index);
+            return;
+        }
+        if self.chooser_key(ctx) {
             return;
         }
         let depth = self.suite.as_ref().unwrap().trail.len();
@@ -430,25 +441,7 @@ impl Workbench {
         }
         let mut center = bar.available_rect_before_wrap();
         bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.menu_button(format!("{}  ▾", FACES[index].1), |ui| {
-                for (n, (_, title, _)) in FACES.iter().enumerate() {
-                    let prefix = if cfg!(target_os = "macos") {
-                        "⌘⌥"
-                    } else {
-                        "Ctrl+Alt+"
-                    };
-                    if ui
-                        .selectable_label(
-                            n == index,
-                            selected_text(&format!("{title}     {prefix}{}", n + 1), n == index),
-                        )
-                        .clicked()
-                    {
-                        ui.close();
-                        self.choose(n);
-                    }
-                }
-            });
+            ui.add_space(38.);
             if index == 5 {
                 for (id, name) in [("blender", "Blender layout"), ("blend", "AE layout")] {
                     if ui
