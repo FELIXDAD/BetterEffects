@@ -64,6 +64,8 @@ mod gaps;
 pub mod gdiplus;
 pub mod general;
 mod gpu;
+#[cfg(any(windows, target_os = "macos"))]
+pub use gpu::install_ofx_device;
 pub mod host;
 #[cfg(test)]
 mod interface;

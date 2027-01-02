@@ -140,6 +140,10 @@ pub trait FileDialogs {
         tracing::warn!("{comp} is still being rendered and no dialog can ask");
         false
     }
+    /// An AE project cannot represent a live OpenFX instance.
+    fn openfx_movie(&mut self, _comp: bae_model::PrimPath, message: String) {
+        self.error(&message);
+    }
     /// An AE project cannot have all of the project: save it without what
     /// `refused` lists?
     fn confirm_without(&mut self, _refused: &AeRefused) -> bool {
@@ -228,6 +232,8 @@ pub enum Question {
     Rendering(String),
     /// Save the AE project without what this lists?
     Without(String),
+    /// Offer a movie of the affected composition instead of losing its effects.
+    OpenFx(bae_model::PrimPath, String),
 }
 
 /// The parameter that carries a command's [`Answer`]s.
@@ -363,6 +369,21 @@ impl<'a> Asking<'a> {
                 vec![AlertButton::new(tr(STOP_RENDERING)), cancel().default()],
                 vec![Some(Answer::StopRendering), None],
             ),
+            Question::OpenFx(comp, message) => {
+                let action = Invocation::with_params(
+                    bae_ui_motion::actions::ids::PRE_RENDER,
+                    serde_json::json!({"openfx_movie":comp}),
+                );
+                let buttons = vec![
+                    AlertButton::new(tr("Render Movie First...")),
+                    cancel().default(),
+                ];
+                out.push(crate::ui::PendingAlert {
+                    alert: Alert::new(AlertKind::Warning, message.clone(), buttons),
+                    then: vec![Some(action), None],
+                });
+                return out;
+            }
             Question::Without(what) => (
                 what.clone(),
                 vec![
@@ -477,6 +498,9 @@ impl FileDialogs for Asking<'_> {
         true
     }
 
+    fn openfx_movie(&mut self, comp: bae_model::PrimPath, message: String) {
+        self.asked = Some(Question::OpenFx(comp, message));
+    }
     fn confirm_without(&mut self, refused: &AeRefused) -> bool {
         let question = Question::Without(refused.question());
         self.answer(question, |a| *a == Answer::SaveAnyway)
@@ -1208,6 +1232,12 @@ fn saved_to(
     path: &Path,
     save: impl Fn(&mut Document) -> anyhow::Result<()>,
 ) -> FileOutcome {
+    if is_ae_project(path)
+        && let Some((comp, message)) = bae_host::aep::openfx_before_save(doc.stage())
+    {
+        dialogs.openfx_movie(comp, message);
+        return FileOutcome::Cancelled;
+    }
     let wait = dialogs.wait_for_ae() && is_ae_project(path);
     let save = |doc: &mut Document| {
         save(doc)?;
@@ -2048,6 +2078,40 @@ mod tests {
         let mut asking = Asking::new(d, inv);
         let outcome = run(doc, &mut asking, inv, None).expect("file command");
         (outcome, asking.alerts(inv))
+    }
+
+    #[test]
+    fn openfx_offers_a_movie_without_replacing_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Film.aep");
+        let mut doc = Document::new(None);
+        edit(&mut doc, "/Film");
+        for (command, args) in [
+            (
+                "prim.create",
+                serde_json::json!({"path":"/Film/Gain","prim_type":"Effect"}),
+            ),
+            (
+                "attr.set",
+                serde_json::json!({"path":"/Film/Gain","attr":"match_name","value":{"type":"string","value":"ofx/org.example.Gain/1/Filter"}}),
+            ),
+        ] {
+            assert!(matches!(
+                doc.run(&Invocation::with_params(command, args)),
+                Outcome::Changed
+            ));
+        }
+        let rev = doc.stage().revision();
+        let mut d = Script::default();
+        d.save.push_back(Some(file.clone()));
+        let (outcome, alerts) = ask(&mut doc, &mut d, &Invocation::new(ids::SAVE_AS));
+        assert_eq!(outcome, FileOutcome::Cancelled);
+        let button = alerts[0].then[0].as_ref().unwrap();
+        assert_eq!(button.id, bae_ui_motion::actions::ids::PRE_RENDER);
+        assert_eq!(button.params["openfx_movie"], "/Film");
+        assert!(alerts[0].then[1].is_none());
+        assert_eq!(doc.stage().revision(), rev);
+        assert!(!file.exists());
     }
 
     #[test]

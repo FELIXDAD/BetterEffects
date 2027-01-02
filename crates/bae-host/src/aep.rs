@@ -627,6 +627,39 @@ impl Made {
     }
 }
 
+/// An AE project cannot load OpenFX effects. Identify the first affected
+/// composition for the movie picker, even when the module is missing.
+pub fn openfx_before_save(stage: &Stage) -> Option<(bae_model::PrimPath, String)> {
+    let mut comp = None;
+    let mut effects = Vec::new();
+    for path in stage.prims_of(&bae_model::PrimType::EFFECT).iter() {
+        let Some(p) = stage.prim(path) else { continue };
+        if !p
+            .value("match_name")
+            .and_then(bae_model::Value::as_str)
+            .is_some_and(|id| id.starts_with("ofx/"))
+        {
+            continue;
+        }
+        if comp.is_none() {
+            comp = path.ancestors().find(|ancestor| {
+                stage
+                    .prim(ancestor)
+                    .is_some_and(|p| p.is_a(&bae_model::PrimType::COMP))
+            });
+        }
+        if effects.len() < 8 {
+            effects.push(path.to_string());
+        } else {
+            effects.push("…".to_owned());
+            break;
+        }
+    }
+    let comp = comp?;
+    let message=tr("After Effects cannot load OpenFX effects. Render “{comp}” as a movie before exporting to .aep. The project will stay unchanged.").replace("{comp}", comp.name());
+    Some((comp, format!("{message}\n\n{}", effects.join("\n"))))
+}
+
 fn made(
     what: Saving<'_>,
     source: Option<&AepSource>,
@@ -641,6 +674,9 @@ fn made(
         base_dir,
         view,
     } = what;
+    if let Some((_, message)) = openfx_before_save(stage) {
+        anyhow::bail!("{message}");
+    }
     let options = export::ExportOptions {
         project_dir: base_dir.map(Path::to_owned),
         place_on_axis: Some(bae_text::place_on_axis),

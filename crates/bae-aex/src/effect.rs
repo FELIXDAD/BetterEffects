@@ -1437,6 +1437,7 @@ impl Plugin {
         // What it says or does for want of the graphics card's memory differs with
         // every plug-in: any of it once more, with room and without CUDA.
         if let Err(e) = &loaded
+            && !self.match_name.starts_with("ofx/")
             && (matches!(e, RunnerError::CudaCrashed | RunnerError::Unseen) || make_room(self))
         {
             tracing::info!("{}: {e}; it starts once more", self.name);
@@ -2326,6 +2327,7 @@ impl AexEffect {
         let own = Self::own_place(params);
         FrameContext {
             animation: self.animation(params),
+            native_rgba: self.ofx_gpu(),
             fixed_layer: own.is_some_and(|(layer, _)| layer.fixed_layer),
             comp: params.comp.map(|c| comp_info(c, params.scale)),
             masks: masks(params),
@@ -2538,6 +2540,16 @@ impl AexEffect {
         s: f64,
     ) -> ParamValue {
         match (&p.kind, value) {
+            (ParamKind::ArbitraryData { .. }, Some(Value::Bytes(data)))
+                if params.effect.effect.starts_with("ofx/") =>
+            {
+                ParamValue::Arbitrary(data.to_vec())
+            }
+            (ParamKind::ArbitraryData { .. }, Some(Value::String(text)))
+                if params.effect.effect.starts_with("ofx/") =>
+            {
+                ParamValue::Arbitrary(text.as_bytes().to_vec())
+            }
             (ParamKind::Layer { .. }, Some(Value::PrimRef(layer))) => {
                 ParamValue::Layer(ae_layer_id(params.comp_layers, layer))
             }
@@ -2559,10 +2571,14 @@ impl AexEffect {
         }
     }
 
+    fn ofx_gpu(&self) -> bool {
+        self.caps.gpu_render_f32 && self.plugin.match_name.starts_with("ofx/")
+    }
+
     /// The project's depth, or the deepest below it the plug-in renders
     /// (float needs SmartFX).
     fn depth(&self, params: &EffectParams<'_>) -> Depth {
-        if params.float && self.caps.float_color && self.caps.smart_render {
+        if self.ofx_gpu() || (params.float && self.caps.float_color && self.caps.smart_render) {
             Depth::Float
         } else if (params.float || params.sixteen_bpc) && self.caps.deep_color {
             Depth::Sixteen
@@ -3340,12 +3356,12 @@ impl AexEffect {
             let Some((mut runner, mut memory)) = self.plugin.ahead_runner() else {
                 break;
             };
-            let layout = FrameLayout::new(&frame, &[]);
+            let layout = FrameLayout::new(&frame, &[]).for_transport(self.ofx_gpu());
             let (frames, frame_memory) = match available_slot(ctx, |allow_switch| {
                 Ok(runner.can_write_output(allow_switch).then_some(()))
             })
             .map_err(RunnerError::Failed)
-            .and_then(|()| memory_buffer(ctx, &mut runner, &mut memory, layout.len))
+            .and_then(|()| memory_buffer(ctx, &mut runner, &mut memory, layout.len, false))
             {
                 Ok(b) => b,
                 Err(e) => {
@@ -3361,6 +3377,7 @@ impl AexEffect {
                 (from_texel(origin, &image), texels),
                 [w, h],
                 alpha,
+                self.ofx_gpu(),
                 depth,
                 frames.target(),
                 layout.input.start as u64,
@@ -3664,6 +3681,7 @@ impl AexEffect {
             depth,
             &image.texture,
             [0, 0],
+            self.ofx_gpu().then(|| hold.native_alpha()),
         );
         // The direct buffer aliases this mapping. The staged upload and
         // conversion also have to finish before the same buffers are reused.
@@ -3806,7 +3824,7 @@ impl AexEffect {
             }
         }
         let mut meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
-        let layout = FrameLayout::new(&frame, &meta);
+        let layout = FrameLayout::new(&frame, &meta).for_transport(self.ofx_gpu());
         if let Some(why) = too_large(layout.len, free_for_runners()) {
             return Err(why);
         }
@@ -3828,7 +3846,12 @@ impl AexEffect {
         let slot = plugin.output_slot(ctx)?;
         let (frames, frame_memory, asked) = plugin.with_locked(slot, |runner, memory, last| {
             steps[0] = Instant::now();
-            let (frames, frame_memory) = memory_buffer(ctx, runner, memory, layout.len)?;
+            let (frames, frame_memory) =
+                memory_buffer(ctx, runner, memory, layout.len, self.ofx_gpu())?;
+            // Samples used to detect changes to a plug-in's input come
+            // from host pages. Do not compare stale pages on a device frame.
+            let resident = matches!(frames, FrameBuffers::Resident(_));
+            let writes_input = writes_input || resident;
             // The same input as the frame memory holds (dragging a
             // parameter) is not converted again.
             let key = input
@@ -3859,6 +3882,7 @@ impl AexEffect {
                     (from_texel(origin, input), texels),
                     [w, h],
                     (input.alpha, params.hidden_colors),
+                    self.ofx_gpu(),
                     depth,
                     frames.target(),
                     layout.input.start as u64,
@@ -3919,6 +3943,7 @@ impl AexEffect {
                     ([0, 0], [o.width, o.height]),
                     [o.width, o.height],
                     (image.alpha, hidden),
+                    self.ofx_gpu(),
                     depth,
                     frames.target(),
                     r.start as u64,
@@ -3973,9 +3998,41 @@ impl AexEffect {
             }
             steps[1] = Instant::now();
             let mut rounds = 0;
-            while let Err(e) =
-                runner.render_in_place(params.seed, now, &values, frame, &meta, &comp, &context)
-            {
+            loop {
+                // Both paths share the same render request. The device path
+                // waits for the conversion fence above, and for the plug-in
+                // queue's completion before reacquiring the allocation.
+                let transfer = |release| {
+                    if resident {
+                        // SAFETY: a resident buffer belongs to this device. The
+                        // handoff surrounds one synchronous plugin request.
+                        unsafe {
+                            bae_gpu::external::transfer_frame(ctx.gpu, frames.target(), release)
+                        }
+                        .map_err(RunnerError::Failed)
+                    } else {
+                        Ok(())
+                    }
+                };
+                let result = transfer(true)
+                    .and_then(|()| {
+                        runner.render_in_place(
+                            params.seed,
+                            now,
+                            &values,
+                            frame,
+                            &meta,
+                            &comp,
+                            &context,
+                        )
+                    })
+                    .and_then(|()| transfer(false));
+                let Err(e) = result else { break };
+                if resident {
+                    // Retire both views if the owner is uncertain.
+                    *memory = None;
+                    let _ = runner.give_frame_memory_back();
+                }
                 // It drew with silence: again, with what it listens to.
                 let RunnerError::NeedsSounds(asks) = &e else {
                     *stable = self.failures.lock().note(params, Some(&e));
@@ -4199,6 +4256,7 @@ fn memory_buffer(
     runner: &mut Runner,
     cache: &mut MemoryBuffer,
     len: usize,
+    native: bool,
 ) -> Result<(FrameBuffers, FrameMemory), RunnerError> {
     if cache.is_some() && !runner.frame_memory_fits(len) {
         flush(ctx).map_err(RunnerError::Failed)?;
@@ -4210,7 +4268,18 @@ fn memory_buffer(
     {
         return Ok((frames.clone(), memory));
     }
-    let frames = FrameBuffers::new(ctx.gpu, memory).map_err(RunnerError::Failed)?;
+    let frames = if native
+        && let Some(export) = ctx.gpu.export_device_frame(memory.len as u64)
+        && runner.share_device_frame(
+            &export.file,
+            export.allocation,
+            memory.len as u64,
+            export.adapter,
+        )? {
+        FrameBuffers::Resident(export.buffer)
+    } else {
+        FrameBuffers::new(ctx.gpu, memory).map_err(RunnerError::Failed)?
+    };
     *cache = Some((memory.id, frames.clone()));
     Ok((frames, memory))
 }
@@ -6392,7 +6461,7 @@ mod tests {
                 let State { runner, memory, .. } = &mut *state;
                 let runner = runner.as_mut().unwrap();
                 let previous = memory.as_ref().map(|(id, _)| *id);
-                let (_, current) = memory_buffer(ctx, runner, memory, 4096).unwrap();
+                let (_, current) = memory_buffer(ctx, runner, memory, 4096, false).unwrap();
                 if self.3
                     && let Some(id) = previous
                 {

@@ -8,6 +8,8 @@
 //! draws is recorded as [`DrawCmd`]s, which the user interface draws, and a
 //! click travels to it as a [`UiEvent`].
 
+pub mod projection;
+
 use serde::{Deserialize, Serialize};
 
 /// What happens on a control, or on the handles over the picture.

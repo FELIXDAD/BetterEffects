@@ -26,7 +26,9 @@ impl AexEffect {
     /// A size requested after setup applies only to this effect instance.
     pub fn control_size(&self, id: u32, changed: Option<[i16; 2]>) -> Option<[f32; 2]> {
         let param = self.params.iter().find(|p| p.disk_id.0 == id)?;
-        let (width, height) = param.custom_ui_size.filter(|_| self.caps.custom_ui)?;
+        let (width, height) = param
+            .custom_ui_size
+            .filter(|_| self.caps.custom_ui || self.plugin.match_name.starts_with("ofx/"))?;
         let size = changed.unwrap_or([width as i16, height as i16]);
         (size[1] > 0).then(|| size.map(f32::from))
     }

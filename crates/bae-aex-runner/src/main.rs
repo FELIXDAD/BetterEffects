@@ -61,16 +61,26 @@ mod fast_card {
 fn main() {
     // A crash says where it happened and what the plug-in was doing.
     bae_aex_runner::report_crashes();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(&args[..], [command] if command == "--ofx-index") {
+        #[cfg(windows)]
+        ends_with_bae();
+        end(u8::from(bae_ofx_runner::catalog().is_err()))
+    }
+    if matches!(&args[..], [command] if command == "--ofx") {
+        #[cfg(windows)]
+        ends_with_bae();
+        end(serve(true))
+    }
     #[cfg(windows)]
     find_ae_libraries();
     #[cfg(windows)]
     let gdiplus = std::mem::ManuallyDrop::new(bae_aex_runner::gdiplus::GdiPlus::start());
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match &args[..] {
         [] => {
             #[cfg(windows)]
             ends_with_bae();
-            serve()
+            serve(false)
         }
         [command, plugin] if command == "describe" => describe_cli(Path::new(plugin)),
         [command, plugin] if command == "try" => try_cli(Path::new(plugin), &Trial::default()),
@@ -213,6 +223,7 @@ fn find_ae_libraries() {
 fn info(module: &Module) -> EffectInfo {
     let d = &module.descriptor;
     EffectInfo {
+        native: None,
         version: Some(d.version),
         name: d.name.clone(),
         category: d.category.clone(),
@@ -901,6 +912,8 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
+            Request::Catalog(_) => Reply::Failed("Unexpected catalog request".into()),
+            Request::DeviceFrame(_) => Reply::Failed("Unexpected device allocation".into()),
             Request::Describe { plugin } => match describe(&plugin) {
                 Ok(e) => Reply::Described(e),
                 Err(e) => Reply::Failed(e),
@@ -1181,7 +1194,7 @@ fn regions<'a>(memory: &'a mut [u8], layout: &FrameLayout) -> Vec<&'a mut [u8]> 
     out
 }
 
-fn serve() -> u8 {
+fn serve(ofx: bool) -> u8 {
     let mut output = match protocol_output() {
         Ok(f) => f,
         Err(e) => {
@@ -1207,6 +1220,21 @@ fn serve() -> u8 {
         };
         std::fs::File::from(handle)
     };
+    if ofx {
+        #[cfg(any(windows, target_os = "macos"))]
+        bae_aex_runner::install_ofx_device();
+        let mut state = bae_ofx_runner::State::default();
+        let _last = SetDown;
+        while let Ok(bytes) = read_message(&mut input) {
+            let Ok(request) = read_request(&bytes) else {
+                return 1;
+            };
+            if write_reply(&mut output, &state.exchange(request)).is_err() {
+                return 1;
+            }
+        }
+        return 0;
+    }
     let mut state = State::default();
     // The effects that answered quiet questions, the last one last. They stay set up, as
     // in AE: a crash in one's GLOBAL_SETDOWN would take the others with it.

@@ -1,0 +1,21 @@
+[package]
+name = "bae-ofx-host"
+description = "OpenFX discovery and the shared image effect protocol."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bae-aex-host.workspace = true
+bae-ipc.workspace = true
+bae-model.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

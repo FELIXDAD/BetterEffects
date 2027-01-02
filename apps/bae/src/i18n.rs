@@ -998,6 +998,11 @@ const ZH: &[(&str, &str)] = &[
         "“{detail}” takes too long on this graphics card and could hang the computer. Its plug-in was switched off: Window > Plug-in Market > Installed.",
         "“{detail}”在这块显卡上太慢，可能卡住电脑，它的插件已停用。在“窗口 > 插件市场 > 已安装”里能看到。",
     ),
+    ("Render Movie First...", "先渲成影片…"),
+    (
+        "After Effects cannot load OpenFX effects. Render “{comp}” as a movie before exporting to .aep. The project will stay unchanged.",
+        "After Effects 无法加载 OpenFX 效果。请先把「{comp}」渲成影片，再导出 .aep。原工程会保留。",
+    ),
     ("Save Anyway", "仍然保存"),
 ];
 

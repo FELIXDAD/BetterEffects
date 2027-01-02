@@ -150,3 +150,46 @@ impl GpuContext {
         }
     }
 }
+
+/// A dedicated GPU allocation exported only to a child on the same adapter.
+/// The shared memory control bytes (cancel and alpha) remain CPU-addressable.
+pub struct DeviceFrame {
+    /// Editor view, initialized and usable with both image conversion passes.
+    pub buffer: wgpu::Buffer,
+    /// Handle for the OS transfer. May be closed once the recipient imports it.
+    pub file: std::fs::File,
+    /// Actual allocation size; CUDA requires this even for a shorter buffer.
+    pub allocation: u64,
+    /// Device UUID on Vulkan, zero-extended adapter LUID on Direct3D.
+    pub adapter: [u8; 16],
+}
+
+#[cfg(target_os = "linux")]
+mod vulkan;
+#[cfg(target_os = "linux")]
+pub use vulkan::transfer_frame;
+#[cfg(windows)]
+mod dx12;
+
+#[cfg(not(any(target_os = "linux", windows)))]
+impl GpuContext {
+    /// Metal already uses the direct shared allocation on unified memory.
+    pub fn export_device_frame(&self, _bytes: u64) -> Option<DeviceFrame> {
+        None
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+/// Direct3D buffers decay into COMMON at submission boundaries. The caller
+/// waits for both the editor submission and the plug-in's queue in turn.
+///
+/// # Safety
+/// The buffer was exported by this device. Ownership transfers alternate,
+/// starting with release, and no work on the other API is still pending.
+pub unsafe fn transfer_frame(
+    _gpu: &GpuContext,
+    _buffer: &wgpu::Buffer,
+    _release: bool,
+) -> Result<(), String> {
+    Ok(())
+}

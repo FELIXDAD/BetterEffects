@@ -233,6 +233,7 @@ pub(super) fn ui(def: &ae::PF_ParamDef) -> ParamUi {
         disabled: def.ui_flags & ae::PF_PUI_DISABLED as i32 != 0,
         hidden: def.ui_flags & ae::PF_PUI_INVISIBLE as i32 != 0,
         choices,
+        keyed_choices: None,
         caption,
     }
 }
@@ -1272,6 +1273,7 @@ pub(super) mod tests {
             disabled: true,
             hidden: false,
             choices: Some(vec!["First".into(), "(-".into(), "Last".into()]),
+            keyed_choices: None,
             caption: None,
         };
         let mut strings = Vec::new();

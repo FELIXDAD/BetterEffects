@@ -585,6 +585,7 @@ dependencies = [
  "bae-media",
  "bae-model",
  "bae-motion",
+ "bae-ofx-host",
  "bae-platform",
  "bae-plugin",
  "bae-render",
@@ -606,6 +607,7 @@ dependencies = [
  "bae-ipc",
  "bae-model",
  "bae-platform",
+ "parking_lot",
  "serde",
  "serde_json",
  "tempfile",
@@ -626,6 +628,7 @@ dependencies = [
  "bae-media",
  "bae-model",
  "bae-motion",
+ "bae-ofx-runner",
  "bae-platform",
  "bae-plugin",
  "bae-render",
@@ -805,6 +808,7 @@ dependencies = [
 name = "bae-gpu"
 version = "0.2.19"
 dependencies = [
+ "ash",
  "bae-app",
  "bae-platform",
  "flate2",
@@ -1078,6 +1082,32 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "bae-ofx-host"
+version = "0.2.19"
+dependencies = [
+ "bae-aex-host",
+ "bae-ipc",
+ "bae-model",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
+name = "bae-ofx-runner"
+version = "0.2.19"
+dependencies = [
+ "bae-aex-host",
+ "bae-anim",
+ "bae-ipc",
+ "bae-model",
+ "bae-ofx-host",
+ "cc",
+ "half",
+ "libloading",
  "tempfile",
 ]
 

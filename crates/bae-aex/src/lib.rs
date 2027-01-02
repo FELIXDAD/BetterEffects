@@ -298,7 +298,9 @@ impl Again {
         let turn = self.turn.lock();
         bae_gpu::warm_up::request_redraw();
         let result = scan();
-        self.known.publish();
+        if !cfg!(target_os = "linux") {
+            self.known.publish();
+        }
         drop(turn);
         bae_gpu::warm_up::request_redraw();
         result
@@ -313,7 +315,11 @@ impl Again {
     fn search_again(&self) -> catalog::Changes {
         let (found, gone) = (self.packages).search_again(&bae_plugin::plugin_dirs(&self.dirs));
         let cache = catalog::CacheFile::new(self.dirs.cache.join("aex-plugins.json"));
-        let folders = searched(&self.dirs);
+        let folders = if cfg!(target_os = "linux") || runner_exe().is_none() {
+            vec![]
+        } else {
+            searched(&self.dirs)
+        };
         let changes = catalog::search_again(
             &self.registries,
             &self.notices,
@@ -326,7 +332,9 @@ impl Again {
         if let Some(startup) = &self.known.startup {
             startup.finish();
         }
-        self.schedule_check();
+        if !cfg!(target_os = "linux") {
+            self.schedule_check();
+        }
         catalog::Changes {
             found: found + changes.found,
             gone: gone + changes.gone,
@@ -350,9 +358,12 @@ pub enum Reading {
 /// Registers the installed AE effects, reading the plug-ins as `reading` says. Needs the
 /// plugin runtime and the app's folders in the resources.
 pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
-    // Linux ships no host for Windows or macOS AE binaries. Preserve the
-    // effects in the document and report them when that document is opened.
-    if cfg!(target_os = "linux") {
+    // Linux supports native OpenFX bundles but cannot load AE binaries.
+    let native_only = cfg!(target_os = "linux") || runner_exe().is_none();
+    if cfg!(target_os = "linux")
+        && (catalog::ofx::helper().is_none()
+            || !bae_ofx_host::roots().iter().any(|dir| dir.is_dir()))
+    {
         return;
     }
     // The frame passes compile at startup, not on the first plug-in frame.
@@ -370,23 +381,28 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     };
     let registries = runtime.registries().clone();
     effect::scene::knows(&registries);
-    effect::hear();
+    if !native_only {
+        effect::hear();
+    }
     let notices = runtime.with_host(|h| h.notices().clone());
-    let Some(runner) = runner_exe() else {
-        // (An antivirus program may have taken it away.)
+    if native_only && !cfg!(target_os = "linux") {
         notices.post(no_runner().notice());
+    }
+    let Some(runner) = catalog::ofx::helper() else {
         return;
     };
-    bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
-    let to = notices.clone();
-    bae_aex_host::ipc::on_message(move |plugin, message| {
-        let name = plugin.file_stem().unwrap_or_default().to_string_lossy();
-        to.post(bae_plugin::Notice {
-            kind: bae_plugin::NoticeKind::Says,
-            plugin: name.into_owned(),
-            detail: message.to_owned(),
+    if !native_only {
+        bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
+        let to = notices.clone();
+        bae_aex_host::ipc::on_message(move |plugin, message| {
+            let name = plugin.file_stem().unwrap_or_default().to_string_lossy();
+            to.post(bae_plugin::Notice {
+                kind: bae_plugin::NoticeKind::Says,
+                plugin: name.into_owned(),
+                detail: message.to_owned(),
+            });
         });
-    });
+    }
     let cache = Arc::new(catalog::CacheFile::new(dirs.cache.join("aex-plugins.json")));
     let stays = dirs.cache.join("aex-stays.json");
     let dirs = dirs.clone();
@@ -394,7 +410,7 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         dirs.config_file("plug-in-startup.json"),
     ));
     let mut known = catalog::Known::with_startup(startup.clone());
-    if let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
+    if !native_only && let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
         known.products.attach(found.clone(), &dirs);
     }
     let again = Again {
@@ -410,7 +426,9 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     let installed = again.installed.clone();
     app.insert_resource(startup.clone());
     app.insert_resource(again.clone());
-    app.insert_resource(catalog::SaveOnExit(cache.clone()));
+    if !native_only {
+        app.insert_resource(catalog::SaveOnExit(cache.clone()));
+    }
     let in_window = reading == Reading::InBackground;
     let (pending, mut registering) = bae_app::PendingRegistrations::start();
     if reading == Reading::AsAsked {
@@ -418,7 +436,7 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     }
     let register = move || {
         let done = again.while_scanning(|| {
-            let folders = searched(&dirs);
+            let folders = if native_only { vec![] } else { searched(&dirs) };
             catalog::register_first(
                 &registries,
                 &notices,
@@ -441,9 +459,11 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
             );
         }
         if in_window {
-            stay::start(done.general, &runner, &stays, &notices, &startup);
+            if !native_only {
+                stay::start(done.general, &runner, &stays, &notices, &startup);
+            }
             startup.finish();
-        } else {
+        } else if !native_only {
             stay::cached_readers(&done.general, &runner, &stays);
         }
     };

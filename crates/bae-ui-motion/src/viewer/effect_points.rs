@@ -166,6 +166,14 @@ fn handles(
         let Some(def) = registries.def(&e.match_name) else {
             continue;
         };
+        // OFX supplies its own viewport interact. A generic crosshair
+        // at the same point would take the press before the plug-in can.
+        if e.enabled
+            && def.match_name.starts_with("ofx/")
+            && bae_aex::effect::dialog::registered(&def).is_some_and(|fx| fx.may_draw_handles())
+        {
+            continue;
+        }
         for param in &def.params {
             if param.flags.hidden || !matches!(param.kind, ParamKind::Point | ParamKind::Point3d) {
                 continue;

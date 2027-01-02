@@ -430,6 +430,9 @@ impl OtherFrame {
 /// its parameters over time, its comp and its layer's masks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FrameContext {
+    /// The external image passes have already produced bottom-up RGBA32F.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native_rgba: bool,
     /// The parameters over time.
     pub animation: Animation,
     /// The layer's own properties and its parents are constant. On a solid
@@ -578,6 +581,7 @@ impl FrameContext {
     /// All of it but the sounds.
     pub fn silent(&self) -> Self {
         FrameContext {
+            native_rgba: self.native_rgba,
             animation: self.animation.clone(),
             fixed_layer: self.fixed_layer,
             comp: self.comp.clone(),
@@ -1368,6 +1372,16 @@ pub struct FrameLayout {
 }
 
 impl FrameLayout {
+    /// Direct device bindings round the output up to whole pages. Keep
+    /// alpha and cancellation outside those pages without changing the
+    /// byte layout of any ordinary AE frame.
+    pub fn for_transport(mut self, native_rgba: bool) -> Self {
+        if native_rgba && self.output.end.next_multiple_of(REGION_ALIGN) == self.len {
+            self.len += REGION_ALIGN;
+        }
+        self
+    }
+
     /// The layout of `frame` with `others`.
     pub fn new(frame: &Frame, others: &[OtherFrame]) -> FrameLayout {
         let mut at = 0;
@@ -1418,6 +1432,10 @@ pub fn memory_of(shm: &mut Shm, id: u64) -> FrameMemory {
 /// What an effect is, after its global and parameter setup.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EffectInfo {
+    /// An external host can supply a native definition, including stable parameter names
+    /// and values that do not fit the legacy descriptor. Absent for AE modules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<Box<bae_model::EffectDef>>,
     /// Effect version at global setup. Older description caches omitted it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<crate::pipl::EffectVersion>,
@@ -1538,6 +1556,9 @@ pub struct ParamUi {
     pub hidden: bool,
     /// Popup entries, including separators.
     pub choices: Option<Vec<String>>,
+    /// A menu with a presentation order distinct from its stored keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyed_choices: Option<Vec<(String, bae_model::Value)>>,
     /// Button caption, distinct from the row label.
     pub caption: Option<String>,
 }
@@ -1710,6 +1731,10 @@ pub enum FileRead {
 /// A request to the runner.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
+    /// Attempt to import the device allocation belonging to the next frame mapping.
+    DeviceFrame(bae_ipc::shm::DeviceFrame),
+    /// A cache operation in the native index helper.
+    Catalog(crate::catalog::Query),
     /// Start a general plug-in in a dedicated file I/O process.
     FileFormats(PathBuf),
     /// Ask one registered reader whether it can open this file.
@@ -1865,6 +1890,8 @@ pub enum ItemView {
 /// The runner's answer.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Reply {
+    /// A cache hit or request to supervise a separate probe.
+    Catalog(crate::catalog::Answer),
     /// The formats in this process, in registration order.
     FileFormats(Vec<FileFormat>),
     /// The result of file verification, distinct from a failed call.
@@ -2288,6 +2315,16 @@ pub struct FrameHold {
 }
 
 impl FrameHold {
+    /// The native RGBA helper writes the output alpha convention just before
+    /// the cancellation byte, outside every aligned pixel region. Read only
+    /// after the command queue has finished and before reusing the mapping.
+    pub fn native_alpha(&self) -> u8 {
+        self.memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map[self.len - 2]
+    }
+
     fn available(&self) -> bool {
         Arc::strong_count(&self.memory) == 1
     }
@@ -2393,7 +2430,7 @@ impl Runner {
 
     /// Starts `program` (the runner executable).
     pub fn start(program: &Path) -> Result<Runner, RunnerError> {
-        Self::started(program, None, false)
+        Self::started(program, None, false, false)
     }
 
     /// [`Runner::start`] for the plug-in file `plugin`: without CUDA when that
@@ -2401,18 +2438,71 @@ impl Runner {
     /// user wants to ([`crate::windows`]).
     pub fn start_for(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
         let unseen = !crate::windows::take_shown(plugin) && std::env::var_os(SEEN_ENV).is_none();
-        Self::started(program, Some(plugin), unseen)
+        Self::started(program, Some(plugin), unseen, false)
     }
 
     /// [`Runner::start_for`] for something of the plug-in's that the user clicked on: its
     /// windows are for them.
     pub fn start_for_user(program: &Path, plugin: &Path) -> Result<Runner, RunnerError> {
-        let mut runner = Self::started(program, Some(plugin), false)?;
+        let mut runner = Self::started(program, Some(plugin), false, false)?;
         runner.for_user = true;
         Ok(runner)
     }
 
-    fn started(program: &Path, plugin: Option<&Path>, unseen: bool) -> Result<Runner, RunnerError> {
+    /// The catalog process cannot execute a bundle. It resolves cache hits
+    /// and sends misses back to the supervising editor.
+    pub fn start_catalog(program: &Path) -> Result<Runner, RunnerError> {
+        Self::started(program, None, false, true)
+    }
+
+    /// Offer an allocation to a device-aware image helper before converting
+    /// any pixels. A declined import leaves the ordinary frame path untouched.
+    pub fn share_device_frame(
+        &mut self,
+        file: &std::fs::File,
+        allocation: u64,
+        bytes: u64,
+        adapter: [u8; 16],
+    ) -> Result<bool, RunnerError> {
+        let Ok(frame) =
+            bae_ipc::shm::DeviceFrame::new(allocation, bytes, adapter, file, &self.child)
+        else {
+            return Ok(false);
+        };
+        self.send(&Request::DeviceFrame(frame))?;
+        #[cfg(unix)]
+        if let Err(e) =
+            bae_ipc::shm::send_file(file, self.stdin.as_ref().expect("open until dropped"))
+        {
+            return Err(self.stop(format!("cannot share the GPU frame: {e}")));
+        }
+        match self.receive(self.load_timeout) {
+            Ok(Reply::Done) => {
+                self.told_where = true;
+                Ok(true)
+            }
+            Err(RunnerError::Failed(_)) => Ok(false),
+            Err(e) => Err(e),
+            _ => Err(self.stop("Invalid device import response".into())),
+        }
+    }
+    /// Query the trusted index without loading any plug-in into its process.
+    pub fn catalog(
+        &mut self,
+        query: crate::catalog::Query,
+    ) -> Result<crate::catalog::Answer, RunnerError> {
+        match self.exchange(&Request::Catalog(query), self.load_timeout)? {
+            Reply::Catalog(reply) => Ok(reply),
+            _ => Err(RunnerError::Failed("Invalid plug-in index response".into())),
+        }
+    }
+
+    fn started(
+        program: &Path,
+        plugin: Option<&Path>,
+        unseen: bool,
+        index: bool,
+    ) -> Result<Runner, RunnerError> {
         let without = WITHOUT_CUDA.lock().unwrap_or_else(PoisonError::into_inner);
         let cuda = plugin.filter(|p| !without.iter().any(|w| w == p));
         drop(without);
@@ -2443,6 +2533,13 @@ impl Runner {
         if cfg!(windows) {
             set.push((ENDS_WITH_ENV, &bae));
         }
+        let mode = if index {
+            Some("--ofx-index")
+        } else {
+            plugin
+                .filter(|p| p.extension().is_some_and(|ext| ext == "ofx"))
+                .map(|_| "--ofx")
+        };
         #[cfg(unix)]
         let (mut child, stdin, mut stdout, stderr, unseen) = {
             use std::os::fd::OwnedFd;
@@ -2450,6 +2547,7 @@ impl Runner {
             let (stdin, its) =
                 RunnerInput::pair().map_err(|e| RunnerError::Start(e.to_string()))?;
             let mut child = Command::new(program)
+                .args(mode)
                 .stdin(Stdio::from(OwnedFd::from(its)))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -2467,7 +2565,7 @@ impl Runner {
             mut stdout,
             stderr,
             unseen,
-        } = bae_platform::unseen::start(program, &set, unseen)
+        } = bae_platform::unseen::start_mode(program, &set, unseen, mode)
             .map_err(|e| RunnerError::Start(format!("{}: {e}", program.display())))?;
         let pid = child.id();
         // Read until the runner ends, or it would block once the pipe is
@@ -3153,6 +3251,11 @@ impl Runner {
         }
     }
 
+    fn answered_request(&mut self) {
+        (self.restores, self.starting) = (None, None);
+        #[cfg(windows)]
+        self.windows.answered();
+    }
     /// A message read from the runner as its reply.
     fn reply(&mut self, message: io::Result<Vec<u8>>) -> Result<Reply, RunnerError> {
         let reply = match message {
@@ -3160,9 +3263,7 @@ impl Runner {
                 .map_err(|e| self.stop(format!("bad reply from the plug-in runner: {e}")))?,
             Err(_) => return Err(self.crashed()),
         };
-        (self.restores, self.starting) = (None, None);
-        #[cfg(windows)]
-        self.windows.answered();
+        self.answered_request();
         match reply {
             Reply::Failed(m) => Err(RunnerError::Failed(m)),
             Reply::Cancelled => Err(RunnerError::Cancelled),
@@ -3197,6 +3298,24 @@ impl Runner {
     /// [`Self::exchange`] for what loads the plug-in, which may wait for the user. One that
     /// does nothing meanwhile is among [`doing_nothing`].
     fn loads(&mut self, request: &Request) -> Result<Reply, RunnerError> {
+        let message = self.load_message(request)?;
+        self.reply(message)
+    }
+
+    /// Keep a discovery reply in its original encoding until it reaches the
+    /// trusted index. This avoids another EffectInfo writer in the editor.
+    pub fn probe_json(&mut self, plugin: &Path) -> Result<String, RunnerError> {
+        let message = self.load_message(&Request::Describe {
+            plugin: plugin.to_owned(),
+        })?;
+        let bytes = message.map_err(|_| self.crashed())?;
+        let text = String::from_utf8(bytes)
+            .map_err(|e| self.stop(format!("invalid plug-in response: {e}")))?;
+        self.answered_request();
+        Ok(text)
+    }
+
+    fn load_message(&mut self, request: &Request) -> Result<io::Result<Vec<u8>>, RunnerError> {
         self.send(request)?;
         let timeout = self.load_timeout;
         let mut until = std::time::Instant::now() + timeout;
@@ -3205,7 +3324,7 @@ impl Runner {
         loop {
             let look = std::time::Instant::now() + Idle::EVERY;
             if let Some(message) = self.message(until.min(look), &mut watch)? {
-                return self.reply(message);
+                return Ok(message);
             }
             let waits = self.windows.any();
             if let Some(at) = self.progress_at {
@@ -3592,7 +3711,7 @@ impl Runner {
         context: &FrameContext,
     ) -> Result<&[u8], RunnerError> {
         let meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
-        let layout = FrameLayout::new(&frame, &meta);
+        let layout = FrameLayout::new(&frame, &meta).for_transport(context.native_rgba);
         self.frame_memory(layout.len)?;
         let map = &mut self.shm.as_mut().unwrap().map;
         map[layout.input.clone()].copy_from_slice(input);
@@ -3997,6 +4116,17 @@ mod tests {
         let layout = FrameLayout::new(&exact, &[]);
         assert!(layout.len > layout.output.end + WORLD_SLACK);
         assert_eq!(layout.len % REGION_ALIGN, 0);
+        // A short final plane used to share its last page with the signal,
+        // so rounding a GPU binding to whole pages ran past the pixel slice.
+        for rows in [1, 47, 48, 49, 64, 65] {
+            exact.output = Rect::sized(64, rows);
+            let ordinary = FrameLayout::new(&exact, &[]);
+            assert_eq!(ordinary.clone().for_transport(false), ordinary);
+            let device = ordinary.clone().for_transport(true);
+            assert_eq!(device.output, ordinary.output);
+            assert!(device.len >= device.output.end.next_multiple_of(REGION_ALIGN) + 2);
+            assert_eq!(device.len % REGION_ALIGN, 0);
+        }
     }
 
     /// A crash in CUDA's driver is not the plug-in's: its next runners have no CUDA,

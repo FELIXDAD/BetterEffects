@@ -9,41 +9,7 @@
 
 use bae_aex_host::ui::{DrawCmd, PathEl};
 
-/// A point is a row before it, as everywhere in AE: `[x, y, 1]` times this is
-/// `[x' w, y' w, w]`.
-pub(crate) type Matrix = [[f64; 3]; 3];
-
-pub(crate) fn affine([a, b, c, d, e, f]: [f64; 6]) -> Matrix {
-    [[a, b, 0.0], [c, d, 0.0], [e, f, 1.0]]
-}
-
-/// First `a`, then `b`.
-pub(crate) fn then(a: &Matrix, b: &Matrix) -> Matrix {
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum::<f64>()))
-}
-
-pub(crate) fn inverse(m: &Matrix) -> Matrix {
-    // The cofactors: rows and columns go round.
-    let part = |i: usize, j: usize| {
-        let at = |i: usize, j: usize| m[i % 3][j % 3];
-        at(i + 1, j + 1) * at(i + 2, j + 2) - at(i + 1, j + 2) * at(i + 2, j + 1)
-    };
-    let det: f64 = (0..3).map(|j| m[0][j] * part(0, j)).sum();
-    if det.abs() < 1e-12 {
-        return affine([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    }
-    std::array::from_fn(|i| std::array::from_fn(|j| part(j, i) / det))
-}
-
-fn times([x, y]: [f64; 2], m: &Matrix) -> [f64; 3] {
-    [0, 1, 2].map(|i| x * m[0][i] + y * m[1][i] + m[2][i])
-}
-
-/// Where `m` puts the point `at`.
-pub(crate) fn place(at: [f64; 2], m: &Matrix) -> [f64; 2] {
-    let [x, y, w] = times(at, m);
-    [x / w, y / w]
-}
+pub(crate) use bae_aex_host::ui::projection::{Matrix, affine, inverse, place, then, times};
 
 /// The matrix nearest to `m` around the point `at` that needs no division.
 pub(crate) fn without_camera(m: &Matrix, at: [f64; 2]) -> Matrix {

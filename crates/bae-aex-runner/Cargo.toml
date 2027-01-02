@@ -16,6 +16,7 @@ publish.workspace = true
 [dependencies]
 after-effects-sys.workspace = true
 bae-aex-host.workspace = true
+bae-ofx-runner.workspace = true
 bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
@@ -59,6 +60,7 @@ objc2.workspace = true
 objc2-metal = { workspace = true, features = [
     "MTLAllocation",
     "MTLBuffer",
+    "block2",
     "MTLCommandBuffer",
     "MTLCommandQueue",
     "MTLDevice",

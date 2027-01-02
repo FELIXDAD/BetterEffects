@@ -2427,6 +2427,26 @@ fn value_control(
     box_text: Option<&BoxText>,
 ) -> Edit {
     let id = ui.id().with(("fx-param", effect.as_str(), param.id));
+    // Keep a choice's stored key even when the plug-in changes its display order.
+    if def.match_name.starts_with("ofx/")
+        && matches!(param.kind, ParamKind::Popup { .. } | ParamKind::Text)
+        && let Some(controls) = super::instance_controls(cx.stage, effect)
+        && let Some(menu) = controls
+            .get(&param.id)
+            .and_then(|u| u.keyed_choices.as_ref())
+    {
+        let current = menu.iter().position(|(_, v)| Some(v) == value);
+        let shown = current.map_or("", |i| menu[i].0.as_str());
+        let labels: Vec<_> = menu.iter().map(|(name, _)| name.clone()).collect();
+        let index = current.map_or(0, |i| i as i64 + 1);
+        let (choice, _) = popup_field(ui, id, label, shown, &labels, index);
+        return match choice {
+            Some(n) if n != index && n > 0 && n as usize <= menu.len() => {
+                Edit::Commit(menu[n as usize - 1].1.clone())
+            }
+            _ => Edit::None,
+        };
+    }
     // Lumetri's selectors: a swatch and an eyedropper (white balance, the
     // HSL key colors and the curve hue pickers).
     if def.match_name == "ADBE Lumetri"

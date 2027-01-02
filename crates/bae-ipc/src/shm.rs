@@ -10,7 +10,58 @@ pub struct ShmSpec {
     name: String,
 }
 
+#[cfg(unix)]
+pub use platform::send_file;
 pub use platform::{Mapping, Shm};
+
+/// One device allocation paired with a generation of the frame mapping.
+/// The plugin receives only a handle duplicated into its own process.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DeviceFrame {
+    /// Dedicated allocation size, including device-specific padding.
+    pub allocation: u64,
+    /// Addressable part of the allocation.
+    pub bytes: u64,
+    /// Vulkan device UUID or zero-extended DXGI adapter LUID.
+    pub adapter: [u8; 16],
+    #[cfg(windows)]
+    handle: u64,
+}
+
+impl DeviceFrame {
+    /// Duplicate the handle on Windows. Unix transfers the descriptor after the message.
+    pub fn new(
+        allocation: u64,
+        bytes: u64,
+        adapter: [u8; 16],
+        _file: &std::fs::File,
+        _child: &std::process::Child,
+    ) -> std::io::Result<Self> {
+        Ok(Self {
+            allocation,
+            bytes,
+            adapter,
+            #[cfg(windows)]
+            handle: platform::duplicate(_file, _child)?,
+        })
+    }
+
+    /// Take ownership of the handle accompanying a single request.
+    ///
+    /// # Safety
+    /// On Windows this must be the first call for a message from the trusted
+    /// editor containing a fresh handle duplicated into this process.
+    pub unsafe fn receive(&self) -> std::io::Result<std::fs::File> {
+        #[cfg(unix)]
+        return platform::receive_file();
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::FromRawHandle;
+            // SAFETY: the editor transferred one valid, owned handle.
+            Ok(unsafe { std::fs::File::from_raw_handle(self.handle as _) })
+        }
+    }
+}
 
 impl Shm {
     /// Set a one-way signal in the last byte, reserved by the frame protocol.
@@ -86,50 +137,58 @@ mod platform {
         /// While the other side has not read enough of that message there is no room
         /// for the descriptor. macOS does not wait then, it refuses (`EMSGSIZE`).
         pub fn send_fd(&self, socket: &UnixStream) -> io::Result<()> {
-            let until = Instant::now() + UNREAD;
-            loop {
-                match self.try_send_fd(socket) {
-                    Err(Errno::MSGSIZE) if Instant::now() < until => {
-                        std::thread::sleep(Duration::from_micros(200));
-                    }
-                    sent => return Ok(sent?),
+            send_file(&self.file, socket)
+        }
+    }
+
+    /// Transfer one owned file reference on the same socket as the preceding request.
+    pub fn send_file(file: &File, socket: &UnixStream) -> io::Result<()> {
+        let until = Instant::now() + UNREAD;
+        loop {
+            match try_send_fd(file, socket) {
+                Err(Errno::MSGSIZE) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_micros(200));
                 }
+                sent => return Ok(sent?),
             }
         }
+    }
 
-        fn try_send_fd(&self, socket: &UnixStream) -> Result<(), Errno> {
-            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-            let fds = [self.file.as_fd()];
-            let mut control = SendAncillaryBuffer::new(&mut space);
-            let added = control.push(SendAncillaryMessage::ScmRights(&fds));
-            debug_assert!(added);
-            sendmsg(
-                socket,
-                &[IoSlice::new(&[0])],
-                &mut control,
-                SendFlags::empty(),
-            )?;
-            Ok(())
-        }
+    fn try_send_fd(file: &File, socket: &UnixStream) -> Result<(), Errno> {
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let fds = [file.as_fd()];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        let added = control.push(SendAncillaryMessage::ScmRights(&fds));
+        debug_assert!(added);
+        sendmsg(
+            socket,
+            &[IoSlice::new(&[0])],
+            &mut control,
+            SendFlags::empty(),
+        )?;
+        Ok(())
+    }
+    pub(super) fn receive_file() -> io::Result<File> {
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = RecvAncillaryBuffer::new(&mut space);
+        recvmsg(
+            io::stdin(),
+            &mut [IoSliceMut::new(&mut [0])],
+            &mut control,
+            RecvFlags::empty(),
+        )?;
+        control
+            .drain()
+            .find_map(|msg| match msg {
+                RecvAncillaryMessage::ScmRights(mut rights) => rights.next().map(File::from),
+                _ => None,
+            })
+            .ok_or_else(|| io::Error::other("missing shared memory descriptor"))
     }
 
     impl ShmSpec {
         pub fn open(&self) -> io::Result<Mapping> {
-            let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-            let mut control = RecvAncillaryBuffer::new(&mut space);
-            recvmsg(
-                io::stdin(),
-                &mut [IoSliceMut::new(&mut [0])],
-                &mut control,
-                RecvFlags::empty(),
-            )?;
-            let file = control
-                .drain()
-                .find_map(|msg| match msg {
-                    RecvAncillaryMessage::ScmRights(mut rights) => rights.next().map(File::from),
-                    _ => None,
-                })
-                .ok_or_else(|| io::Error::other("missing shared memory descriptor"))?;
+            let file = receive_file()?;
             // SAFETY: the host sized this object once. It waits for our reply before reuse.
             unsafe { Mapping::map_mut(&file) }
         }
@@ -201,6 +260,30 @@ mod platform {
     };
 
     use super::ShmSpec;
+
+    pub(super) fn duplicate(file: &std::fs::File, child: &std::process::Child) -> io::Result<u64> {
+        use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: both objects stay alive until the call returns. The new
+        // handle belongs to the child and is never dereferenced here.
+        let ok = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                file.as_raw_handle(),
+                child.as_raw_handle(),
+                &mut handle,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(handle as u64)
+        }
+    }
 
     pub struct Mapping {
         _section: OwnedHandle,
