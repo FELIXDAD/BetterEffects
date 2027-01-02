@@ -284,7 +284,7 @@ impl Plan {
     }
 
     fn link(&mut self, stage: &Stage, owner: &PrimPath, value: &str, required: bool) {
-        if self.links.contains_key(value) || value.is_empty() {
+        if self.links.contains_key(value) || value.is_empty() || stage_path(stage, value) {
             return;
         }
         if banned(value) {
@@ -297,7 +297,11 @@ impl Plan {
         if let Some(src) = find(&self.locator, value, None) {
             let name = self.extra(src, owner);
             self.links.insert(value.into(), name);
-        } else if required {
+        } else if required
+            || (is_absolute(value)
+                && Path::new(value).extension().is_some()
+                && !value.contains(['\n', '\r', '\0']))
+        {
             self.issues
                 .push((owner.clone(), format!("{} — {value}", usage(stage, owner))));
         }
