@@ -180,6 +180,10 @@ name = "port_answers"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "queue_monitor"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "queue_state"
 crate-type = ["cdylib"]
 
