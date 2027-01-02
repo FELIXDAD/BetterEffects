@@ -11,7 +11,7 @@ use egui::{Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 use super::rows::{GREYED_TEXT, GUTTER, NAME_X, ROW_H, SLIDER_AREA_H};
 use super::{ControlsSide, OwnRow};
-use crate::effects::{chinese, layer_masks, popup_items};
+use crate::effects::{layer_masks, popup_items};
 use crate::values::{self, EXPRESSION_VALUE, Edit};
 
 /// How a slider shows its value when that differs from the stored one: the
@@ -229,12 +229,8 @@ pub(super) fn value_control(
         ParamKind::Checkbox => {
             let on = value.and_then(Value::as_bool).unwrap_or(false);
             let mut now_on = on;
-            // AE: the box 1 pt into the value column, its text 4 pt after it
-            // (the name, or AE's own box label where that differs).
-            let text = bae_effects::box_label(&def.match_name, param.id)
-                .map_or(label, |(en, zh)| if chinese() { zh } else { en });
             ui.add_space(1.0);
-            if widgets::checkbox_spaced(ui, &mut now_on, text, 4.0).changed() {
+            if widgets::checkbox_spaced(ui, &mut now_on, label, 4.0).changed() {
                 Edit::Commit(Value::Bool(now_on))
             } else {
                 Edit::None

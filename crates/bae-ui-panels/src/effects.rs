@@ -29,6 +29,14 @@ pub fn listed_category(category: &str) -> &str {
     }
 }
 
+fn category_title(name: &str) -> &str {
+    if name == "Uncategorized" || bae_catalog::effect_categories().contains(&name) {
+        bae_ui::tr(name)
+    } else {
+        name
+    }
+}
+
 /// What an entry of the Effects panel is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {

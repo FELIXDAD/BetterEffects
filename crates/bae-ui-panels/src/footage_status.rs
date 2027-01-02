@@ -116,6 +116,7 @@ struct Inputs {
     files: Vec<(PrimPath, Option<AssetFile>)>,
     /// Whether each sequence uses alphabetical ordering.
     sequences: HashMap<PrimPath, bool>,
+    layers: HashMap<PrimPath, bae_model::psd::LayerKey>,
 }
 
 #[derive(Default)]
@@ -294,6 +295,9 @@ impl Inputs {
                     .is_some_and(|n| n.starts_with("*."));
                 inputs.sequences.insert(item.clone(), alphabetical);
             }
+            if let Some(layer) = bae_model::psd::LayerImage::from_asset(&prim) {
+                inputs.layers.insert(item.clone(), layer.key);
+            }
             inputs.files.push((item.clone(), file));
         }
         inputs
@@ -327,7 +331,9 @@ fn check(
             scan.items.insert(item.clone(), Unavailable::Missing);
             return;
         };
-        if let Some(why) = library.and_then(|l| l.open_error(&path)) {
+        if let Some(why) =
+            library.and_then(|l| l.open_error(&path, inputs.layers.get(item).copied()))
+        {
             let unreadable = Unavailable::Unreadable(why);
             scan.items.insert(item.clone(), unreadable);
         }

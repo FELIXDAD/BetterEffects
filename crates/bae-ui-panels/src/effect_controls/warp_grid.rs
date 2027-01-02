@@ -9,7 +9,7 @@ fn read_field(value: Option<&Value>, cols: usize, rows: usize) -> Vec<Vec2> {
     let Some(Value::Bytes(bytes)) = value else {
         return field;
     };
-    let [w, h, ..] = bytes.as_slice() else {
+    let [w, h, ..] = &bytes[..] else {
         return field;
     };
     let (w, h) = (usize::from(*w), usize::from(*h));

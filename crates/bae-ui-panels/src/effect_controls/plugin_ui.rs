@@ -132,6 +132,7 @@ pub fn interface() -> Interface {
         frame: now(color::BUTTON_ON),
         button: now(color::HOVER),
         field: now(color::FIELD),
+        ..Interface::DARK
     }
 }
 
@@ -177,7 +178,17 @@ pub(super) fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, own: &mut Own, contro
             values: control.values,
             frame: [0.0, 0.0, rect.width(), control.height].map(|v| v.round() as i32),
             scale: ui.pixels_per_point(),
-            interface: interface(),
+            interface: Interface {
+                title: [
+                    (rect.left() - area.left()).max(0.0).round() as i32,
+                    if control.label.trim().is_empty() {
+                        0
+                    } else {
+                        super::ROW_H as i32
+                    },
+                ],
+                ..interface()
+            },
             over: None,
         },
     };
@@ -222,6 +233,12 @@ impl Own {
         }
         let look = asked.look;
         let event = |kind, at: Pos2, clicks| UiEvent {
+            screen_origin: ui.input(|i| {
+                i.viewport().inner_rect.map(|r| {
+                    let origin = r.min + asked.rect.min.to_vec2();
+                    [origin.x, origin.y].map(|x| x.round() as i32)
+                })
+            }),
             param: asked.param,
             panel,
             over: look.over,
@@ -932,6 +949,7 @@ mod tests {
     #[test]
     fn drags_go_only_to_who_follows_them() {
         let event = |kind, x| UiEvent {
+            screen_origin: None,
             param: 1,
             panel: 1,
             over: None,

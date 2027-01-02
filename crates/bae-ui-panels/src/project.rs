@@ -517,8 +517,8 @@ impl ProjectPanel {
     fn icon(&self, kind: &Kind, kinds: &Kinds) -> Icon {
         match kind {
             Kind::Folder => Icon::Folder,
-            Kind::Footage | Kind::Solid | Kind::Subclip => Icon::Footage,
-            Kind::Of(of) => kinds.get(of).map_or(Icon::Footage, |k| k.icon()),
+            Kind::Footage | Kind::Solid | Kind::Subclip => Icon::Video,
+            Kind::Of(of) => kinds.get(of).map_or(Icon::Video, |k| k.icon()),
         }
     }
 
