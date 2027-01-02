@@ -110,6 +110,7 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
     let name = info.name.map(|c| c as u8);
     let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
     Some(FileFormat {
+        register6: false,
         index: 0,
         signature: info.sig,
         name: String::from_utf8_lossy(&name[..end]).into_owned(),
@@ -210,6 +211,30 @@ pub(crate) fn registered() -> Formats {
         modules,
         inputs: BTreeMap::new(),
     }
+}
+
+thread_local! {
+    static CLASSIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Only for a fresh file process, never for resident command/idle hooks.
+pub(crate) fn negotiating(version: i32) -> bool {
+    matches!(version, 7 | 8) && CLASSIC.get() && !general::starting_guest()
+}
+
+/// Activate only the documented registration path in this dedicated runner.
+pub fn start_classic(plugin: &Path) -> Result<Formats, String> {
+    let was = CLASSIC.replace(true);
+    let result = start(plugin);
+    CLASSIC.set(was);
+    let mut files = result?;
+    for module in &mut files.modules {
+        module.format.register6 = true;
+    }
+    for module in &mut files.importers {
+        module.format.register6 = true;
+    }
+    Ok(files)
 }
 
 /// Unlike a resident, this runner returns to the ordinary request loop.

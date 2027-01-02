@@ -1772,7 +1772,7 @@ pub use files::*;
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     /// Start a general plug-in in a dedicated file I/O process.
-    FileFormats(PathBuf),
+    FileFormats(PathBuf, bool),
     /// Ask one registered reader whether it can open this file.
     VerifyFile(usize, i32, PathBuf),
     /// Open a registered file module in its own process.
@@ -3353,7 +3353,16 @@ impl Runner {
     /// Start just the file plug-in. Unlike a resident, it keeps serving
     /// requests on this connection for as long as it is needed.
     pub fn file_formats(&mut self, plugin: &Path) -> Result<Vec<FileFormat>, RunnerError> {
-        match self.loads(&Request::FileFormats(plugin.to_owned()))? {
+        self.discover_formats(plugin, false)
+    }
+
+    /// The file process must use the same registration as the scanner.
+    pub fn discover_formats(
+        &mut self,
+        plugin: &Path,
+        register6: bool,
+    ) -> Result<Vec<FileFormat>, RunnerError> {
+        match self.loads(&Request::FileFormats(plugin.to_owned(), register6))? {
             Reply::FileFormats(formats) => Ok(formats),
             other => Err(other.unexpected()),
         }

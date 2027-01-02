@@ -189,12 +189,24 @@ pub fn stay(
         None => general::stay(plugin),
         Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
     });
+    let retry_io = effect.is_none() && aegp::take_classic_request();
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
+            retry_io,
             idle: effect.is_none() && (aegp::has_idle_hooks() || aegp::queue::listening()),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),
         }),
+        Err(e) if retry_io => {
+            // No callbacks from a failed entry may run. Only a separate
+            // process can establish whether it has a usable file handler.
+            eprintln!("bae-aex-runner: file registration failed: {e}");
+            general::turn().say(&Reply::Stays(Stays {
+                retry_io,
+                ..Stays::default()
+            }));
+            end(1);
+        }
         Err(e) => Reply::Failed(e),
     };
     general::turn().say(&reply);

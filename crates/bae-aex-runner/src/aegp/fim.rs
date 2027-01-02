@@ -49,6 +49,7 @@ pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32
         *out = entries.len() as i32 + 1;
         entries.push(Flavor {
             format: FileFormat {
+                register6: false,
                 index: 0,
                 signature: *out,
                 name,

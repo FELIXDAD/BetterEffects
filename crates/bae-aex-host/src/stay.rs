@@ -77,6 +77,9 @@ pub struct MenuCommand {
 /// File formats in registration order. No addresses from the registering process.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileFormat {
+    /// This module was negotiated in a file-only runner limited to Register 6.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub register6: bool,
     /// Zero-based index among the modules kept from this plug-in.
     #[serde(default)]
     pub index: usize,
@@ -130,6 +133,9 @@ pub struct Stays {
     pub idle: bool,
     /// Its commands in the menus.
     pub commands: Vec<MenuCommand>,
+    /// The primary plug-in tried a newer, incompatible IO registration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retry_io: bool,
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,

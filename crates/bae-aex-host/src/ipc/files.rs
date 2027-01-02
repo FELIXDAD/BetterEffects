@@ -6,7 +6,11 @@ use serde_json::Value;
 impl Runner {
     /// Check that this runner registered the same module as the initial scan.
     pub fn check_format(&mut self, plugin: &Path, format: &FileFormat) -> Result<(), RunnerError> {
-        if self.file_formats(plugin)?.get(format.index) != Some(format) {
+        if self
+            .discover_formats(plugin, format.register6)?
+            .get(format.index)
+            != Some(format)
+        {
             return Err(RunnerError::Failed("file registration changed".into()));
         }
         Ok(())
