@@ -1,0 +1,77 @@
+name: VR Glow and shader checks
+'on':
+  push:
+    branches: [tmp/train-019-glow-check1]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+  BAE_BUILD_SHA: 'f6c4d6c3e9ca84e58a9e60968c87548b4adc10e1'
+jobs:
+  checks:
+    timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: x86_64-unknown-linux-gnu}
+          - {os: windows-latest, target: x86_64-pc-windows-msvc}
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, ref: 'f6c4d6c3e9ca84e58a9e60968c87548b4adc10e1'}
+    - run: |
+        set -eu
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        mkdir reports
+        echo "BAE_HOME=$RUNNER_TEMP/visitor" >> "$GITHUB_ENV"
+        if [ "$RUNNER_OS" = Linux ]; then
+          sudo timeout 180 apt-get -o Acquire::Retries=2 update -qq
+          sudo timeout 440 apt-get -o Acquire::Retries=2 -y install --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev fonts-dejavu-core pkg-config mesa-vulkan-drivers
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "BAE_GPU_BACKEND=vulkan" >> "$GITHUB_ENV"
+        else
+          echo "BAE_GPU_BACKEND=dx12" >> "$GITHUB_ENV"
+        fi
+        rustc -V
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: '${{ matrix.target }}-build', save-if: false}
+    - name: Check bounds, shader preparation, and rendering
+      run: |
+        set -euo pipefail
+        failed=0
+        test_args=(cargo test --locked --no-fail-fast)
+        run_check() {
+          local dest="$1"
+          shift
+          "$@" 2>&1 | tee "reports/$dest.log" || failed=1
+        }
+        if [ "$RUNNER_OS" = Linux ]; then
+          test_args+=(--features bae-gpu/vulkan)
+          run_check formatting cargo fmt --all --check
+          run_check bounds "${test_args[@]}" -p bae-effects --test loops_end
+          grep -F 'test every_loop_has_a_limit_that_is_found ... ok' reports/bounds.log || failed=1
+          run_check clippy cargo clippy --locked -p bae-effects --features bae-gpu/vulkan --all-targets -- -D warnings
+          run_check plugins "${test_args[@]}" -p bae-plugin --test loops
+          run_check shader_host "${test_args[@]}" -p bae-plugin --lib --test manifest --test host --test project_effects -- loops:: shader wgsl --test-threads=1
+          run_check wgsl "${test_args[@]}" -p bae-gpu --test wgsl_text
+          run_check pack "${test_args[@]}" -p bae-gpu --lib -- wgsl shader
+          run_check malformed "${test_args[@]}" -p bae-effects --test endless_values -- --test-threads=1
+        else
+          run_check shipped "${test_args[@]}" -p bae-gpu --test shipped_shaders -- --test-threads=1
+          run_check compiler "${test_args[@]}" -p bae-gpu --lib -- wgsl shader
+        fi
+        run_check immersive "${test_args[@]}" -p bae-effects --test immersive -- --test-threads=1
+        grep -F 'vr_glow_skips_only_dark_tiles_even_next_to_translucent_highlights ... ok' reports/immersive.log || failed=1
+        run_check pipelines "${test_args[@]}" -p bae-effects --test registry -- --test-threads=1 --nocapture
+        grep -F 'prewarm_compiles_every_pipeline' reports/pipelines.log || failed=1
+        exit "$failed"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: shader-${{ runner.os }}
+        path: reports/*.log
+        retention-days: 7
