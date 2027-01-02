@@ -49,12 +49,20 @@ impl Panel for PropertiesPanel {
     fn tab(&self, cx: &PanelContext<'_>) -> TabInfo {
         let session = common::session(cx.resources);
         let count = session.lock().selected_layers.len();
-        let what = match selected_layer(cx.stage, &session) {
+        let layer = selected_layer(cx.stage, &session);
+        let source_icon = layer
+            .as_ref()
+            .filter(|_| count == 1)
+            .and_then(|path| bae_ui::file_icon::source(cx.stage, path));
+        let what = match layer {
             Some(_) if count > 1 => tr("{n} layers selected").replace("{n}", &count.to_string()),
             Some(layer) => query::display_name_of(cx.stage, &layer),
             None => tr("No Selection").to_owned(),
         };
-        TabInfo::new(format!("{}: {what}", tr("Properties"))).fit_height()
+        TabInfo {
+            source_icon,
+            ..TabInfo::new(format!("{}: {what}", tr("Properties"))).fit_height()
+        }
     }
 
     fn on_action(&mut self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {

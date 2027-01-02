@@ -232,7 +232,17 @@ fn comp(
         json!({"name":name,"width":w,"height":h,"parent":parent,"fps":p.fps,"duration":p.duration}),
     )
     .map_err(|e| fail(e.to_string()))?;
-    Ok(CreateComp.run(tx, args)?.path)
+    let made = CreateComp.run(tx, args)?.path;
+    let psb = std::path::Path::new(&p.file)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("psb"));
+    set(
+        tx,
+        &made,
+        "source:format",
+        Value::String(if psb { "psb" } else { "psd" }.into()),
+    )?;
+    Ok(made)
 }
 /// A footage item of the file or of one `layer` of it, new or `p.replace`.
 /// `bare`: its picture alone, without the layer's styles and vector masks.

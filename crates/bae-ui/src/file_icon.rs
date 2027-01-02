@@ -119,7 +119,7 @@ pub fn source(stage: &Stage, path: &PrimPath) -> Option<Source> {
             at = next.clone();
             continue;
         }
-        if v.value("psd:of").is_some() {
+        if v.is_a(&PrimType::PHOTO) && v.value("psd:of").is_some() {
             return extension("psd");
         }
         if v.value("ai:of").is_some() || v.value("ai:artboard").is_some() {
@@ -135,12 +135,16 @@ pub fn source(stage: &Stage, path: &PrimPath) -> Option<Source> {
             return Some(Source::Own(2));
         }
         if v.is_a(&PrimType::COMP) {
-            return text("name").and_then(for_name).or(Some(Source::Own(0)));
+            if let Some(layer) = v.value("preview:subject").and_then(Value::as_prim_ref) {
+                at = layer.clone();
+                continue;
+            }
+            return Some(Source::Own(0));
         }
         if v.is_a(&PrimType::LAYER) {
             return match text("kind") {
                 Some("mesh" | "camera" | "light") => Some(Source::Own(5)),
-                _ => None,
+                _ => Some(Source::Own(0)),
             };
         }
         if v.is_a(&PrimType::ARTBOARD)
