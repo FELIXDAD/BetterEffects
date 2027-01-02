@@ -199,7 +199,7 @@ fn read_maps(maps: &Encoded) -> Option<Vec<(TreeID, Part)>> {
             }
             _ if path[2] == K_KEYS => {
                 let keys = texts.iter().filter_map(|(time, key)| read_key(time, key));
-                Part::Keys((&*path[1]).into(), keys.collect())
+                Part::Keys((&*path[1]).into(), Keyframe::by_time(keys.collect()))
             }
             _ => continue,
         };

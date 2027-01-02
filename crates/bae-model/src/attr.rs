@@ -232,6 +232,13 @@ fn is_zero(v: &u8) -> bool {
 }
 
 impl Keyframe {
+    /// Build a track, keeping the last key at each time. Collecting directly into
+    /// a map makes a separate stable sort for every input iterator. Give the
+    /// map the same vector it would collect, so all callers share one sort.
+    pub fn by_time(keys: Vec<(Time, Self)>) -> BTreeMap<Time, Self> {
+        keys.into_iter().collect()
+    }
+
     /// Scales a point or path: x by the first factor, y, z and a point's
     /// speed by the second. AE keeps points as such fractions of a layer's
     /// size, so this is what a new size does to them (AE 26.2.1).
@@ -320,6 +327,18 @@ impl Expression {
 mod tests {
     use super::*;
     use crate::time::TimeRange;
+
+    #[test]
+    fn building_a_track_preserves_the_last_key_at_each_time() {
+        let pairs = (0..128)
+            .rev()
+            .map(|i| (Time(i % 37 - 18), Keyframe::linear(i as f64)));
+        let expected: BTreeMap<_, _> = pairs.clone().collect();
+        let actual = Keyframe::by_time(pairs.collect());
+        assert_eq!(actual, expected);
+        assert_eq!(actual[&Time(-18)], Keyframe::linear(0.0));
+        assert!(Keyframe::by_time(Vec::new()).is_empty());
+    }
 
     /// JSON has no NaN: a speed that is one arrives as 0, not as an error. (The runner
     /// of AE plug-ins ended on a layer with such a keyframe.)

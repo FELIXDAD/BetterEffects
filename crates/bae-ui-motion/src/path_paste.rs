@@ -215,11 +215,12 @@ fn position(
     if copied.len() > 2
         && let Some(track) = query::attr_spec(cx.stage, target, POSITION)
     {
-        let mut combined: BTreeMap<_, _> = track
+        let existing = track
             .keyframes
             .range(start..start + span)
             .map(|(&time, k)| (time, k.clone()))
             .collect();
+        let mut combined = Keyframe::by_time(existing);
         if !combined.is_empty() {
             combined.extend(
                 copied
