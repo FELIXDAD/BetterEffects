@@ -1,0 +1,112 @@
+name: Menu columns on Windows
+on:
+  push:
+    branches: ['tmp/menu-columns-019-*']
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  BASE: 70ecf239f7b40aa1b4d5e99af5ab76ea017ed2c5
+  CANDIDATE: 6dc6b989c38c380f636e6c309aecd17fb8453cc1
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: menu-columns-019-test, cache-on-failure: true }
+      - name: Menu tests
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-ui -p bae-ui-motion -p bae-shell -p bae-aex --lib -- menu_bar::tests:: native_menu::tests::long_popup menu::tests::effect_categories_join plugin_effects_join_the_effect_menu_under_their_category context_menu::tests::system_menu_lines_are_the_drawn_ones win_menu_colors:: catalog::tests::effects_are_listed_before_they_are_read catalog::tests::early_exit_saves_project_effects_and_cache_hits_register_first startup::tests::disabled_files_stay_off_until_replaced --test-threads=1 |& tee checks.txt | tail -50
+      - name: Clippy
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-ui -p bae-ui-motion -p bae-shell -p bae-aex --all-targets -- -D warnings |& tee lint.txt | tail -65
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks
+          path: |
+            checks.txt
+            lint.txt
+          retention-days: 3
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 25, persist-credentials: false }
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Release executable and size
+        run: |
+          set -eu
+          mkdir -p results/size
+          cp menu_window.py "$RUNNER_TEMP/"
+          for spec in changed:$CANDIDATE base:$BASE; do
+            label=${spec%:*}
+            export BAE_BUILD_SHA=${spec#*:}
+            git switch --detach "$BAE_BUILD_SHA"
+            cargo xtask size --no-breakdown --json results/size/$label.json > results/size/$label.log 2>&1 || { tail -50 results/size/$label.log; test -s results/size/$label.json; }
+            tail -15 results/size/$label.log
+            mkdir -p binaries/$label
+            cp target/release/{bae,bae-aex-runner}.exe binaries/$label/
+            wc -c binaries/$label/*.exe
+          done
+          git switch --detach "$CANDIDATE"
+          cp "$RUNNER_TEMP/menu_window.py" .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-pair
+          path: |
+            binaries/
+            results/size/
+          retention-days: 3
+      - name: Disposable desktop
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes pywin32
+      - name: Windows menus, keys, right click, DPI and timing
+        run: |
+          set -eo pipefail
+          python -u menu_window.py binaries/changed/bae.exe results/desktop binaries/base/bae.exe |& tee results/desktop.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: |
+            results/size/
+            results/*.txt
+            results/desktop/*/*.png
+            results/desktop/*/bae.txt
+          retention-days: 3
+      - name: Test-only 50 percent preference
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          git switch --detach "$CANDIDATE"
+          python -c 'from pathlib import Path; p=Path("crates/bae-prefs/src/pages.rs"); s=p.read_text(); k="Opt::new(\"90\", \"90%\")"; assert k in s; p.write_text(s.replace(k,"Opt::new(\"50\", \"50%\"), "+k,1))'
+          cargo build --locked --release -p bae
+          python -u menu_window.py target/release/bae.exe results/zoom50 |& tee results/zoom50.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-zoom50
+          path: |
+            results/zoom50.txt
+            results/zoom50/*/*.png
+            results/zoom50/*/bae.txt
+          retention-days: 3
