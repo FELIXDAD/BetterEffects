@@ -21,14 +21,6 @@ use serde::{Deserialize, Serialize};
 pub enum Question {
     /// An operation on a resource explicitly offered to this runner.
     Service(crate::service::Call),
-    /// A frame command has requested a panel redraw.
-    Refresh,
-    /// Read the toolbar or choose an extended suite tool.
-    Tool(Option<u8>),
-    /// A change to a host panel outside a custom control's event.
-    Panel(crate::windows::Panel),
-    /// Progress of a long command in the runner.
-    Progress(crate::windows::Progress),
     /// The next general plug-in that may offer `suite`. It is started then, and the runner
     /// asks again if it does not offer it, or says [`Question::Offered`].
     WhoOffers {
@@ -55,8 +47,6 @@ impl Question {
             Question::Service(_) => {
                 Answer::Service(crate::service::UNAVAILABLE, serde_json::Value::Null, None)
             }
-            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
-            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { .. } => Answer::Plugin(None),
             Question::Offered => Answer::Noted,
             Question::Effects { .. } => Answer::Effects(Vec::new()),
@@ -69,9 +59,7 @@ impl Question {
 pub enum Answer {
     /// Result code, operation data and an optional host-owned buffer.
     Service(i32, serde_json::Value, Option<(u64, bae_ipc::shm::ShmSpec)>),
-    /// Active extended tool, if the toolbar was available.
-    Tool(Option<u8>),
-    /// The user asked this particular operation to stop.
+    /// A local progress poll requested cancellation.
     Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
     Plugin(Option<PathBuf>),
@@ -162,8 +150,6 @@ impl General {
             Question::Service(_) => {
                 Answer::Service(crate::service::UNAVAILABLE, serde_json::Value::Null, None)
             }
-            Question::Tool(id) => Answer::Tool(crate::windows::tool(*id)),
-            Question::Refresh | Question::Progress(_) | Question::Panel(_) => Answer::Noted,
             Question::WhoOffers { from, suite, not } => {
                 Answer::Plugin(self.who_offers(from, suite, not.as_deref()))
             }
