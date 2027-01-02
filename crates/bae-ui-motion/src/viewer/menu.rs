@@ -83,6 +83,11 @@ pub(super) fn frame(
             context_menu::show(ui, cx, VIEWER_BLANK);
             return;
         };
+        if let Some(hidden) = bae_render::model::surface::occlusion(cx.stage, comp, &top, &|p| {
+            crate::import::footage_file(cx.stage, p)
+        }) {
+            ui.label(format!("{}  {hidden:.2}", tr("Occluded")));
+        }
         crate::scene_link::layer_menu(ui, cx, session, &top);
         // A text layer with a Type tool: AE's text menu.
         let typing = crate::tools::shared(cx.resources)

@@ -1931,6 +1931,7 @@ impl Project {
 /// The project's settings and footage items (`of`), as expressions read them.
 fn project_info(stage: &Stage, of: &ProjectPrims) -> expr::ProjectInfo {
     let mut info = expr::ProjectInfo {
+        depth: expr::DEPTH_FACTORY.get().map(|make| make(stage)),
         bit_depth: 8,
         ..Default::default()
     };

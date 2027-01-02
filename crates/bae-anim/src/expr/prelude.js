@@ -1598,6 +1598,9 @@ Layer.prototype = {
     return __h.sampleImage(this.__c, this.__l, [p[0], p[1], r[0], r[1],
       postEffect === undefined || postEffect ? 1 : 0, t === undefined ? __now : t]);
   },
+  occlusionAtTime: function (t) {
+    return __h.occlusionAtTime(this.__c, this.__l, t === undefined ? __now : +t);
+  },
   sourceTime: function (t) {
     if (t === undefined) t = __now;
     return __h.sourceTime(this.__c, this.__l, +t);

@@ -51,8 +51,8 @@ pub use evaluated::{
     LayerSource, LayerSwitches, LightFalloff, LightState, LightType, MaskMotionBlur, MaterialState,
     MeshState, OuterLayer, Pace, ReadPrecomp, TextAnchor, TextPathOptions, TrackMatte, Transition,
 };
-pub use expr::prewarm as prewarm_expressions;
 pub use expr::rewrite::{ExpressionToken, expression_tokens};
+pub use expr::{SceneDepth, prewarm as prewarm_expressions, set_scene_depth};
 #[doc(hidden)]
 pub use expr::{
     count_expressions, expression_compiles, expression_counts, expression_refusal,

@@ -10,6 +10,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Bring in Scene Camera", "放入它的摄像机"),
     ("Place Tracking Point", "放置跟踪点"),
     ("Follow This Point", "跟随这个点"),
+    ("Occluded", "被挡住"),
 ];
 
 pub(crate) fn layer_menu(
