@@ -102,6 +102,9 @@ pub struct Stays {
     /// None in the cache from before runners reported file formats.
     #[serde(default)]
     pub formats: Option<Vec<FileFormat>>,
+    /// English and localized spellings of marked names in animation presets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preset_names: Vec<(String, String)>,
 }
 
 impl Stays {

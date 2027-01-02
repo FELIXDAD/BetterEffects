@@ -132,12 +132,33 @@ unsafe extern "C" fn tracker(
     unavailable("AEGP_RegisterTracker")
 }
 
+type Names = Vec<(String, String)>;
+thread_local! {
+    static PRESET_NAMES: std::cell::RefCell<Option<Names>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Only the general entry point can publish names to the preset reader.
+/// Neither a failed start nor a different plug-in inherits these strings.
+pub(crate) fn with_preset_names<R>(start: impl FnOnce() -> R) -> (R, Names) {
+    let saved = PRESET_NAMES.replace(Some(Vec::new()));
+    let result = start();
+    (result, PRESET_NAMES.replace(saved).unwrap_or_default())
+}
+
 unsafe extern "C" fn preset_text(english: *const c_char, own: *const c_char) -> ae::A_Err {
     if english.is_null() || own.is_null() {
-        bad()
-    } else {
-        unavailable("AEGP_RegisterPresetLocalizationString")
+        return bad();
     }
+    if general::starting_guest() {
+        return unavailable("AEGP_RegisterPresetLocalizationString");
+    }
+    PRESET_NAMES.with_borrow_mut(|names| {
+        let Some(names) = names else {
+            return unavailable("AEGP_RegisterPresetLocalizationString");
+        };
+        names.push((crate::host::c_str(english), crate::host::c_str(own)));
+        ok()
+    })
 }
 
 /// Slots of AEGP_RegisterSuite5 (version 6).

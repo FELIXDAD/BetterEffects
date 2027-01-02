@@ -171,13 +171,17 @@ pub fn stay(
     };
     // The entry point itself may run a script before registering any hooks.
     // It is not idle time: it needs the answer to finish starting.
-    let started = aegp::with_scripts(&mut script, || match effect {
-        None => general::stay(plugin),
-        Some(index) => general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
+    let (started, preset_names) = aegp::with_scripts(&mut script, || match effect {
+        None => aegp::with_preset_names(|| general::stay(plugin)),
+        Some(index) => (
+            general::stay_effect(plugin, index).map(|module| EFFECT.set(Some(module))),
+            Vec::new(),
+        ),
     });
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
             menu_updates: Some(effect.is_none() && aegp::updates_menus()),
+            preset_names,
             idle: effect.is_none() && aegp::has_idle_hooks(),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),

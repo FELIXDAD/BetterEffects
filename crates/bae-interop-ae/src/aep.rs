@@ -90,7 +90,7 @@ use crate::mapping::mesh;
 use crate::names;
 pub use ffx::{
     Ffx, FfxContent, FfxEffect, FfxProperty, FfxStyle, PER_CHAR_3D, PRESET_LAYER, ffx_effect,
-    is_ffx, read_ffx,
+    is_ffx, read_ffx, set_preset_names,
 };
 pub use ffx_write::{FfxPart, write_ffx};
 pub(crate) use font_axes::kept as kept_font_axis;
