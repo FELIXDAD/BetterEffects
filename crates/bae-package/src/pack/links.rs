@@ -554,7 +554,12 @@ impl Plan {
                 .fonts
                 .extend(nested.inventory.fonts.iter().cloned());
             plan.fonts.append(&mut nested.fonts);
-            plan.children.push((index, child, nested));
+            plan.children.push(LinkedProject {
+                file: index,
+                origin: plan.files[index].source.clone(),
+                project: child,
+                plan: nested,
+            });
         }
         for (used, font) in plan.inventory.fonts.iter().zip(&plan.fonts) {
             if font.status == FontStatus::Missing && !options.project_only {
@@ -603,7 +608,13 @@ impl Plan {
                 f.source = FileSource::Disk(dest);
             }
         }
-        for (idx, child, plan) in &mut self.children {
+        for LinkedProject {
+            file: idx,
+            project: child,
+            plan,
+            ..
+        } in &mut self.children
+        {
             let f = &mut self.files[*idx];
             let out = staging.path()?.join("children").join(&f.name);
             let from = if let Some(root) = folder {
