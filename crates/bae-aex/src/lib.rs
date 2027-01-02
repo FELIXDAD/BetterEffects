@@ -237,6 +237,11 @@ pub fn load_installed(app: &mut bae_app::App, wait: bool) {
         turn: Arc::default(),
     };
     app.insert_resource(again.clone());
+    // The preview has no startup scan. Preferences > Search Again still
+    // provides the explicit, on-demand registration path.
+    if bae_platform::is_suite() {
+        return;
+    }
     if !wait {
         app.insert_resource(catalog::SaveOnExit(cache.clone()));
     }

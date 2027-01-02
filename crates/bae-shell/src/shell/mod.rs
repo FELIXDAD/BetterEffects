@@ -2976,7 +2976,8 @@ impl Shell {
             return;
         };
         let mut notices = runtime.take_notices();
-        if self.plugin_failures.collect(&mut notices) {
+        let failed = self.plugin_failures.collect(&mut notices);
+        if failed && !bae_platform::is_suite() {
             let (text, action) = self.plugin_failures.notice();
             self.set_notice(text);
             if let Some(view) = &mut self.view {

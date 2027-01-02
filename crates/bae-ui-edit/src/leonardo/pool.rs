@@ -20,7 +20,7 @@ fn container(path: &PrimPath, stage: &Stage) -> bool {
 // A composition, photo or drawing may contain internal folders. They
 // belong to that document, never to the media bin tree.
 fn user_bin(path: &PrimPath, stage: &Stage) -> bool {
-    if container(path, stage) {
+    if container(path, stage) || !stage.prim(path).is_some_and(|p| p.attr("name").is_some()) {
         return false;
     }
     let mut parent = path.parent();
@@ -145,8 +145,6 @@ impl Panel for Pool {
                     (PrimType::SEQUENCE, "edit", "Sequence"),
                     (PrimType::COMP, "clips", "Composition"),
                     (PrimType::ASSET, "media", "Footage"),
-                    (PrimType::DRAWING, "curve", "BAI Document"),
-                    (PrimType::PHOTO, "gallery", "BPS Document"),
                 ] {
                     for path in stage.prims_of(&kind).iter() {
                         let parent = path
