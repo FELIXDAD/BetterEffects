@@ -1036,6 +1036,7 @@ impl AnimationSource {
             _ => (AlphaMode::Opaque, [0; 3]),
         };
         let video = VideoInfo {
+            source_picture: None,
             width: u32::from(width),
             height: u32::from(height),
             pixel_aspect,
@@ -1733,6 +1734,7 @@ mod tests {
                 kind: MediaKind::Movie,
                 format: "quicktime-animation".into(),
                 video: Some(VideoInfo {
+                    source_picture: None,
                     width: 4,
                     height: 3,
                     pixel_aspect: PixelAspect::SQUARE,

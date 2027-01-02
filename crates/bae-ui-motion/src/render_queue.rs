@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
+use bae_aex::stay::queue::Batch;
 use bae_anim::LayerQuality;
 use bae_app::{Registry, Resources};
 use bae_gpu::GpuContext;
@@ -23,7 +24,7 @@ use bae_platform::disk::WriteProblem;
 use bae_render::{
     AnimEvaluator, ExportAlpha, ExportFormat, ExportJob, ExportSettings, LayerSwitchUse, ProxyUse,
     RenderError, RenderPurpose, RenderRequest, Renderer, RendererConfig, SourceProvider, SwitchUse,
-    existing_files, export_frames,
+    existing_files,
 };
 use bae_ui::Accessible as _;
 use bae_ui::theme::color;
@@ -1053,6 +1054,22 @@ pub struct OutputGeometry {
     pub edges: [i32; 4],
 }
 
+impl OutputGeometry {
+    pub(crate) fn apply_to(&self, settings: &mut ExportSettings) {
+        if self.resize
+            && let Some(size) = self.size
+        {
+            settings.resize = Some(bae_render::export::ExportResize {
+                size,
+                high_quality: self.high_quality,
+            });
+        }
+        if self.crop {
+            settings.crop = self.edges;
+        }
+    }
+}
+
 impl Default for OutputGeometry {
     fn default() -> Self {
         Self {
@@ -1192,6 +1209,8 @@ pub struct RenderQueue {
     /// Items of the running render (queued when Render was pressed; later ones
     /// wait for the next Render, the snapshot does not have their edits).
     batch: Vec<u64>,
+    /// Only the project name is shared with render observers.
+    project_name: String,
     sequence_files_per_folder: Option<usize>,
     audio_block: Option<[u32; 4]>,
     render_threads: Option<usize>,
@@ -1695,6 +1714,7 @@ impl RenderQueue {
         item.started = Some(std::time::SystemTime::now());
         item.written.clear();
         Some(Job {
+            monitor: None,
             id: item.id,
             comp: item.comp.clone(),
             rate: item.rate,
@@ -1918,6 +1938,7 @@ pub(crate) fn sanitize(name: &str) -> String {
 /// What the worker renders for one item.
 #[derive(Clone, Debug)]
 pub(crate) struct Job {
+    monitor: Option<Batch>,
     id: u64,
     comp: PrimPath,
     /// The comp's.
@@ -2015,18 +2036,7 @@ fn export_settings(
     settings.embed_profile = job.embed_profile;
     settings.output_profile.clone_from(&job.output_profile);
     settings.linear_light = job.linear_light;
-    let g = &job.geometry;
-    if g.resize
-        && let Some(size) = g.size
-    {
-        settings.resize = Some(bae_render::export::ExportResize {
-            size,
-            high_quality: g.high_quality,
-        });
-    }
-    if g.crop {
-        settings.crop = g.edges;
-    }
+    job.geometry.apply_to(&mut settings);
     if has_bit_rate(job.format) {
         settings.bit_rate = Some((job.bit_rate_mbps.clamp(0.1, 800.0) * 1e6) as u64);
         settings.constant_bit_rate = job.holds_bit_rate();
@@ -2254,10 +2264,11 @@ pub(crate) fn render_job(
     let mut first = None;
     let mut done = 0;
     let mut files = 0;
-    let mut warnings: Vec<String> = crate::fonts_used::missing_fonts(stage, &job.comp)
+    let font_warnings: Vec<String> = crate::fonts_used::missing_fonts(stage, &job.comp)
         .iter()
         .map(|font| missing_font(stage, font))
         .collect();
+    let mut warnings = font_warnings.clone();
     let gpu = renderer.gpu().clone();
     if !gpu_runs_work(&gpu) {
         return Err(gpu_stopped());
@@ -2268,7 +2279,12 @@ pub(crate) fn render_job(
     let gpu_failed = AtomicBool::new(false);
     progress(0, total);
     let per_output = times.len();
-    for (path, mut settings) in destinations {
+    for (module, (path, mut settings)) in destinations.into_iter().enumerate() {
+        if let Some(batch) = &job.monitor {
+            for text in &font_warnings {
+                batch.publish(serde_json::json!(["warning", module, text]), None);
+            }
+        }
         // Preferences > Output: sequences split into folders of N files.
         let segment = job
             .sequence_files_per_folder
@@ -2336,7 +2352,21 @@ pub(crate) fn render_job(
                     }
                     continue;
                 }
-                let report = export_frames(
+                let picture = |frame: &bae_render::ExportedFrame, pixels| {
+                    if let Some(batch) = &job.monitor {
+                        batch.publish(
+                            serde_json::json!([
+                                "frame",
+                                module,
+                                frame.frame,
+                                frame.width,
+                                frame.height
+                            ]),
+                            pixels,
+                        );
+                    }
+                };
+                let report = bae_render::export::export_frames_with_signals(
                     renderer,
                     evaluator,
                     &ExportJob {
@@ -2349,7 +2379,14 @@ pub(crate) fn render_job(
                         encoders: None,
                         preview,
                     },
-                    Some(&job.cancel),
+                    bae_render::export::ExportSignals {
+                        cancel: Some(&job.cancel),
+                        picture: job
+                            .monitor
+                            .as_ref()
+                            .map(|_| &picture as &bae_render::export::PictureObserver<'_>),
+                        ..Default::default()
+                    },
                     &mut |frame| {
                         progress(done + frame.index + 1, total);
                         if checked.elapsed() >= GPU_CHECK_INTERVAL {
@@ -2362,6 +2399,12 @@ pub(crate) fn render_job(
                     },
                 );
                 let report = match report {
+                    Err(RenderError::Canceled)
+                        if job.cancel.load(Ordering::Relaxed)
+                            && !gpu_failed.load(Ordering::Relaxed) =>
+                    {
+                        return Ok(ItemStatus::Stopped { done, total, first });
+                    }
                     // Footage cannot be read without a GPU either.
                     Err(RenderError::UnreadableFootage { .. }) if !gpu_runs_work(&gpu) => {
                         return Err(gpu_stopped());
@@ -2377,6 +2420,9 @@ pub(crate) fn render_job(
                 done += report.frames.len();
                 files += report.stats.files;
                 for w in report_warnings(stage, &report) {
+                    if let Some(batch) = &job.monitor {
+                        batch.publish(serde_json::json!(["warning", module, w]), None);
+                    }
                     if !warnings.contains(&w) {
                         warnings.push(w);
                     }
@@ -2935,7 +2981,16 @@ pub fn start(
     let project = crate::common::project_place(resources);
     let worker_queue = queue.clone();
     let actions = resources.get::<bae_ui::Actions>().cloned();
-    let batch = queue.lock().batch.clone();
+    let batch = {
+        let mut q = queue.lock();
+        q.project_name = project
+            .as_deref()
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        q.batch.clone()
+    };
     let worker = std::thread::Builder::new()
         .name("bae-render-queue".into())
         .spawn(move || {
@@ -2985,6 +3040,40 @@ fn provider_list(registry: &Registry<dyn SourceProvider>) -> Vec<Arc<dyn SourceP
         .collect()
 }
 
+/// Share the same numeric settings as getSettings(NUMBER). Strip all
+/// folder paths before handing the data to the plug-in process.
+fn queue_snapshot(q: &RenderQueue) -> serde_json::Value {
+    use serde_json::{Value, json};
+    let mut items = Vec::new();
+    for item in q.items.iter().filter(|v| q.batch.contains(&v.id)) {
+        let mut modules = Vec::new();
+        for output in &item.outputs {
+            let mut raw = scripting::output_settings(item, output, None);
+            let name = raw["Output File Info"]["File Name"].take();
+            raw["Output File Info"] = Value::Null;
+            modules.push(Value::Array(vec![
+                name,
+                output.format.is_image().into(),
+                output.format.name().into(),
+                raw,
+            ]));
+        }
+        items.push(Value::Array(vec![
+            item.id.into(),
+            item.comp_name.clone().into(),
+            item.start.into(),
+            item.end.into(),
+            scripting::render_settings(item, None),
+            Value::Array(modules),
+        ]));
+    }
+    Value::Array(vec![
+        json!("begin"),
+        q.project_name.clone().into(),
+        Value::Array(items),
+    ])
+}
+
 /// The worker: renders queued items until none is left.
 pub(crate) fn run_worker(
     queue: &SharedRenderQueue,
@@ -3006,6 +3095,11 @@ pub(crate) fn run_worker(
     let mut succeeded = true;
     let mut failed = false;
     let count = queue.lock().batch.len().max(1);
+    let monitor = Batch::subscribers();
+    if let Some(batch) = &monitor {
+        let snapshot = queue_snapshot(&queue.lock());
+        batch.publish(snapshot, None);
+    }
     report(RenderEvent::Progress(0));
     let stage = snapshot.restore();
     let mut renderer = Renderer::with_config(
@@ -3031,9 +3125,13 @@ pub(crate) fn run_worker(
     // What this render wrote: a later item does not write over it.
     let mut written: Vec<Written> = Vec::new();
     loop {
-        let Some(job) = queue.lock().take_next(&comp_frames) else {
+        let Some(mut job) = queue.lock().take_next(&comp_frames) else {
             break;
         };
+        job.monitor = monitor.clone();
+        if let Some(batch) = &monitor {
+            batch.publish(serde_json::json!(["item", job.id]), None);
+        }
         let mut log = RenderLog::new(&job);
         if let Some(error) = &log.failed {
             // (The panel shows it; it renders all the same.)
@@ -3136,6 +3234,14 @@ pub(crate) fn run_worker(
             tracing::warn!("rendering {} failed: {cause}", job.comp);
         }
         let log_file = log.finish(&job, &status, cause.as_deref());
+        if let Some(batch) = &monitor {
+            let update = match &status {
+                ItemStatus::Done { .. } => serde_json::json!(["done"]),
+                ItemStatus::Failed(msg) => serde_json::json!(["failed", msg]),
+                _ => serde_json::json!(["stopped"]),
+            };
+            batch.publish(update, None);
+        }
         let mut q = queue.lock();
         if let Some(it) = q.item_mut(job.id) {
             it.log_file = log_file;
@@ -3150,6 +3256,9 @@ pub(crate) fn run_worker(
             ));
         }
         q.set_status(job.id, status);
+    }
+    if let Some(batch) = &monitor {
+        batch.publish(serde_json::json!(["finish"]), None);
     }
     let mut q = queue.lock();
     let finished = succeeded && completed == count;
@@ -8054,73 +8163,175 @@ mod tests {
         assert!(matches!(c.status, ItemStatus::Done { files: 2, .. }));
     }
 
+    fn render_sequence_with_gap(
+        gpu: Arc<GpuContext>,
+        damaged: bool,
+    ) -> (tempfile::TempDir, SharedRenderQueue) {
+        use bae_model::{AuthorId, CommandRegistry};
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let file = |i| dir.path().join(format!("in_{i:04}.png"));
+        for i in 0..6 {
+            bae_render::fixture::write_label_png(&file(i), 40, 24, 0.1 * f64::from(i)).unwrap();
+        }
+        let third = file(3);
+        if damaged {
+            let png = std::fs::read(&third).unwrap();
+            std::fs::write(&third, &png[..png.len() / 2]).unwrap();
+        } else {
+            std::fs::remove_file(&third).unwrap();
+        }
+        let (mut stage, comp) = project();
+        let mut registry = CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut registry);
+        let author = AuthorId::new("test:sequence").unwrap();
+        let probed = crate::import::probe(
+            std::slice::from_ref(&file(0)),
+            &crate::import::ImportDefaults::default(),
+        );
+        let assets = PrimPath::new(bae_motion::query::ASSETS_FOLDER).unwrap();
+        let before = stage.children(&assets);
+        registry
+            .execute(
+                &mut stage,
+                &author,
+                "item.import",
+                json!({"files": probed.files}),
+            )
+            .unwrap();
+        let asset = stage
+            .children(&assets)
+            .into_iter()
+            .find(|p| !before.contains(p))
+            .unwrap();
+        registry
+            .execute(
+                &mut stage,
+                &author,
+                "layer.create",
+                json!({"comp": comp, "source": asset, "kind": "footage"}),
+            )
+            .unwrap();
+        let info = bae_motion::query::comp_info(&stage, &comp).unwrap();
+        let queue = SharedRenderQueue::default();
+        {
+            let mut q = queue.lock();
+            q.project_name = "Queue.bae".into();
+            let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
+            let item = q.item_mut(id).unwrap();
+            (item.start, item.end) = (0, 5);
+            item.outputs[0].output = dir.path().join("out_[####].png").to_string_lossy().into();
+            assert!(q.begin());
+        }
+        let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
+        let evaluator = AnimEvaluator::new(None);
+        run_worker(&queue, &snapshot, gpu, &[], None, evaluator, None);
+        (dir, queue)
+    }
+
+    /// The separately built monitor example must read actual queue settings,
+    /// all six submitted frames, a JPEG and the missing frame warning.
+    #[test]
+    #[ignore = "requires BAE_AEX_RUNNER and BAE_AEX_QUEUE_TEST with the queue_monitor example"]
+    fn installed_monitor_observes_a_render_with_a_sequence_gap() {
+        use bae_aex_host::ipc::{PluginScript, Runner, RunnerError, ScriptOutcome};
+        use bae_aex_host::stay::{MenuCommand, Now, Resident, Serves};
+
+        struct Host;
+        impl Serves for Host {
+            fn script(&mut self, _: &PluginScript) -> ScriptOutcome {
+                (Err("unexpected script".into()), 0)
+            }
+            fn commands(&mut self, _: Vec<MenuCommand>) {}
+            fn in_front(&mut self, _: u32, _: usize) {}
+            fn ended(self, why: RunnerError) {
+                eprintln!("queue observer ended: {why}");
+            }
+        }
+
+        let exe = PathBuf::from(std::env::var_os("BAE_AEX_RUNNER").unwrap());
+        let plugin = PathBuf::from(std::env::var_os("BAE_AEX_QUEUE_TEST").unwrap());
+        let results = tempfile::tempdir().unwrap();
+        std::fs::write(
+            plugin.parent().unwrap().join("examiner-folder.txt"),
+            results.path().to_str().unwrap(),
+        )
+        .unwrap();
+        let mut runner = Runner::start_for(&exe, &plugin).unwrap();
+        let resident = Arc::new(OnceLock::<Resident>::new());
+        let weak = Arc::downgrade(&resident);
+        bae_aex::stay::queue::attach(&mut runner, move || {
+            if let Some(r) = weak.upgrade()
+                && let Some(live) = r.get()
+            {
+                live.tell(Now {
+                    services: true,
+                    ..Now::default()
+                });
+            }
+        });
+        assert!(runner.stay(&plugin, 0).unwrap().idle);
+        assert!(resident.set(Resident::new(runner, Host).unwrap()).is_ok());
+        let (_dir, q) = render_sequence_with_gap(gpu().expect("needs a GPU"), false);
+        assert!(
+            matches!(&q.lock().items()[0].status,ItemStatus::Done{files:6,warnings,..} if warnings.len()==1)
+        );
+        let began = Instant::now();
+        let answers = loop {
+            let log =
+                std::fs::read_to_string(results.path().join("answers.tsv")).unwrap_or_default();
+            if log.contains("listener\tfinish\tcallback") {
+                break log;
+            }
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(12),
+                "{log}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        };
+        let events = answers
+            .lines()
+            .filter_map(|line| line.strip_prefix("listener\t")?.split('\t').next())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events,
+            [
+                "start", "item", "frame", "frame", "frame", "frame", "frame", "frame", "log",
+                "done", "finish"
+            ],
+            "{answers}"
+        );
+        let mut calls = std::collections::BTreeSet::new();
+        for row in answers.lines().filter(|row| row.starts_with("AEGP_Get")) {
+            let cols: Vec<_> = row.split('\t').collect();
+            assert_eq!(cols[3], "0", "{row}");
+            calls.insert(cols[0]);
+        }
+        assert_eq!(calls.len(), 16, "{answers}");
+        assert!(
+            answers.contains("Queue.bae") && answers.contains("out_[####].png"),
+            "{answers}"
+        );
+        let jpeg = answers
+            .lines()
+            .find(|line| line.starts_with("AEGP_GetJobItemFrameThumbnail"))
+            .unwrap();
+        assert!(
+            jpeg.contains("\t0\t20 12 ") && jpeg.contains("[ff, d8") && jpeg.ends_with("ff, d9]"),
+            "{jpeg}"
+        );
+    }
+
     /// A sequence with a frame that cannot be read stops the render there
     /// and says which; one with a frame that is not there renders colour bars
     /// for it and is done with a warning (AE).
     #[test]
     fn unreadable_footage_stops_a_render_and_a_gap_does_not() {
-        use bae_model::{AuthorId, CommandRegistry};
-        use serde_json::json;
         let Some(gpu) = gpu() else {
             return;
         };
         for damaged in [true, false] {
-            let dir = tempfile::tempdir().unwrap();
-            let file = |i| dir.path().join(format!("in_{i:04}.png"));
-            for i in 0..6 {
-                bae_render::fixture::write_label_png(&file(i), 40, 24, 0.1 * f64::from(i)).unwrap();
-            }
-            let third = file(3);
-            if damaged {
-                let png = std::fs::read(&third).unwrap();
-                std::fs::write(&third, &png[..png.len() / 2]).unwrap();
-            } else {
-                std::fs::remove_file(&third).unwrap();
-            }
-            let (mut stage, comp) = project();
-            let mut registry = CommandRegistry::with_builtins();
-            bae_motion::register_commands(&mut registry);
-            let author = AuthorId::new("test:sequence").unwrap();
-            let probed = crate::import::probe(
-                std::slice::from_ref(&file(0)),
-                &crate::import::ImportDefaults::default(),
-            );
-            let assets = PrimPath::new(bae_motion::query::ASSETS_FOLDER).unwrap();
-            let before = stage.children(&assets);
-            registry
-                .execute(
-                    &mut stage,
-                    &author,
-                    "item.import",
-                    json!({"files": probed.files}),
-                )
-                .unwrap();
-            let asset = stage
-                .children(&assets)
-                .into_iter()
-                .find(|p| !before.contains(p))
-                .unwrap();
-            registry
-                .execute(
-                    &mut stage,
-                    &author,
-                    "layer.create",
-                    json!({"comp": comp, "source": asset, "kind": "footage"}),
-                )
-                .unwrap();
-            let info = bae_motion::query::comp_info(&stage, &comp).unwrap();
-            let queue = SharedRenderQueue::default();
-            {
-                let mut q = queue.lock();
-                let id = q.add_with_format(&info, dir.path(), ExportFormat::Png);
-                let item = q.item_mut(id).unwrap();
-                (item.start, item.end) = (0, 5);
-                item.outputs[0].output = dir.path().join("out_[####].png").to_string_lossy().into();
-                assert!(q.begin());
-            }
-            let snapshot = crate::preview_snapshot::PreviewSnapshot::take(&stage);
-            let evaluator = AnimEvaluator::new(None);
-            run_worker(&queue, &snapshot, gpu.clone(), &[], None, evaluator, None);
+            let (dir, queue) = render_sequence_with_gap(gpu.clone(), damaged);
             let q = queue.lock();
             match &q.items()[0].status {
                 ItemStatus::Failed(message) if damaged => {

@@ -136,6 +136,7 @@ pub fn open(path: &Path, layer: Option<LayerImage>) -> Result<Box<dyn MediaSourc
     }
     color.icc_profile = doc.icc_profile().map(Arc::from);
     let video = VideoInfo {
+        source_picture: None,
         width: rect.width() as u32,
         height: rect.height() as u32,
         bit_depth: depth as u8,

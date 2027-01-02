@@ -18,7 +18,17 @@ const INPUT: u32 = ae::AEIO_MFlag_INPUT as _;
 const OUTPUT: u32 = ae::AEIO_MFlag_OUTPUT as _;
 const AUDIO: u32 = ae::AEIO_MFlag_AUDIO as _;
 const ALPHA_CONVERTED: i32 = ae::AEIO_DFlags_DID_ALPHA_CONV as _;
+const VIDEO: u32 = ae::AEIO_MFlag_VIDEO as _;
+const FILE: u32 = ae::AEIO_MFlag_FILE as _;
+const STILL: u32 = ae::AEIO_MFlag_STILL as _;
+const NO_TIME: u32 = ae::AEIO_MFlag_NO_TIME as _;
 
+mod settings;
+mod writer;
+pub use settings::{FileImport, MovieAlpha, MoviePicture, MovieSound, MovieSpec, MovieTiming};
+pub use writer::Movie;
+
+#[derive(Clone)]
 struct Module {
     id: ae::AEGP_PluginID,
     refcon: usize,
@@ -29,6 +39,7 @@ struct Module {
 /// All modules from one plug-in file, in registration order.
 pub struct Formats {
     modules: Vec<Module>,
+    importers: Vec<aegp::fim::Flavor>,
     inputs: BTreeMap<usize, (usize, Spec)>,
 }
 
@@ -59,7 +70,7 @@ unsafe extern "C" fn message(error: ae::A_Err, text: *const ae::A_char) {
 // start one plug-in. Guest registrations never reach this list.
 static STARTING: Mutex<Vec<Module>> = Mutex::new(Vec::new());
 
-fn extension(ext: ae::AEIO_FileExt) -> Option<String> {
+pub(crate) fn extension(ext: ae::AEIO_FileExt) -> Option<String> {
     let bytes = ext.extension.map(|b| b as u8);
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
     let suffix = &bytes[..end];
@@ -77,7 +88,15 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
         return None;
     }
     let mut extensions = Vec::new();
+    let mut kinds = Vec::new();
     if info.flags & INPUT != 0 {
+        for entry in &info.read_kinds[..first] {
+            // SAFETY: the first num_filetypes records are the classic file kinds.
+            let k = unsafe { entry.mac };
+            if k.type_ != 0 {
+                kinds.push([k.type_, k.creator]);
+            }
+        }
         for kind in &info.read_kinds[first..end] {
             // SAFETY: only the middle section of read_kinds contains file
             // extensions. File type and clipboard entries have different tags.
@@ -95,12 +114,38 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
         signature: info.sig,
         name: String::from_utf8_lossy(&name[..end]).into_owned(),
         extensions,
+        kinds,
+        import_modes: 0,
+        auxiliary: Vec::new(),
         creates: if info.flags & OUTPUT != 0 {
             extension(info.create_ext)
         } else {
             None
         },
+        movie: None,
+        // STILL describes the output. AE imported a STILL reader that
+        // declared its own timeline as a movie and refused a sequence.
+        still_input: info.flags & (INPUT | NO_TIME) == INPUT | NO_TIME,
         flags: [info.flags, info.flags2],
+    })
+}
+
+// A create suffix alone also describes still, audio-only and incomplete
+// registrations. Never publish callback addresses.
+fn movie_output(
+    info: &ae::AEIO_ModuleInfo,
+    calls: &ae::AEIO_FunctionBlock4,
+) -> Option<bae_aex_host::stay::MovieOutput> {
+    const VIDEO_FILE: u32 = OUTPUT | VIDEO | FILE;
+    (info.flags & (VIDEO_FILE | STILL) == VIDEO_FILE
+        && calls.AEIO_StartAdding.is_some()
+        && calls.AEIO_AddFrame.is_some()
+        && calls.AEIO_EndAdding.is_some())
+    .then_some(bae_aex_host::stay::MovieOutput {
+        max_size: [info.max_width, info.max_height],
+        dialog: calls.AEIO_UserOptionsDialog.is_some(),
+        depths: calls.AEIO_GetDepths.is_some(),
+        audio: info.flags & AUDIO != 0 && calls.AEIO_AddSoundChunk.is_some(),
     })
 }
 
@@ -123,6 +168,9 @@ pub(crate) fn register(
         });
         return aegp::ok();
     };
+    if format.creates.is_some() {
+        format.movie = movie_output(info, calls);
+    }
     let mut all = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
     format.index = all.len();
     if all.iter().any(|m| m.format.signature == format.signature) {
@@ -145,8 +193,20 @@ pub(crate) fn register(
 /// Once the entry points have returned, no mutex is needed while calling
 /// plug-ins. A failed start must not leave callbacks for another start.
 pub(crate) fn registered() -> Formats {
-    let modules = std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner));
+    let mut modules = std::mem::take(&mut *STARTING.lock().unwrap_or_else(PoisonError::into_inner));
+    let mut importers = aegp::fim::registered(modules.len());
+    // The map belongs to this file plug-in, not to one particular InSpec.
+    // Send it just once even when the file registers several readers.
+    let auxiliary = aegp::input::take_auxiliary();
+    if let Some(first) = modules
+        .first_mut()
+        .map(|m| &mut m.format)
+        .or_else(|| importers.first_mut().map(|m| &mut m.format))
+    {
+        first.auxiliary = auxiliary;
+    }
     Formats {
+        importers,
         modules,
         inputs: BTreeMap::new(),
     }
@@ -157,7 +217,7 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
     let result = general::started_as(plugin, false);
     let modules = registered();
     result?;
-    if modules.modules.is_empty() {
+    if modules.modules.is_empty() && modules.importers.is_empty() {
         return Err("no AEIO modules registered".into());
     }
     Ok(modules)
@@ -166,7 +226,44 @@ pub fn start(plugin: &Path) -> Result<Formats, String> {
 impl Formats {
     /// What BAE can cache and match without starting the plug-in again.
     pub fn descriptions(&self) -> Vec<FileFormat> {
-        self.modules.iter().map(|m| m.format.clone()).collect()
+        self.modules
+            .iter()
+            .map(|m| m.format.clone())
+            .chain(self.importers.iter().map(|m| m.format.clone()))
+            .collect()
+    }
+
+    /// Invoke only a registered importer from this plug-in and this scan.
+    pub fn import(
+        &self,
+        index: usize,
+        signature: i32,
+        request: &FileImport,
+    ) -> Result<std::path::PathBuf, String> {
+        let importer = self
+            .importers
+            .iter()
+            .find(|f| f.format.index == index && f.format.signature == signature)
+            .ok_or("no such file importer")?;
+        let (_, name) = file_name(&request.path)?;
+        importer.resolve(request, &name)
+    }
+
+    /// Invoke a project-aware callback inside the caller's single transaction.
+    pub fn import_project(
+        &self,
+        index: usize,
+        signature: i32,
+        request: &FileImport,
+        comp: bool,
+    ) -> Result<u32, String> {
+        let importer = self
+            .importers
+            .iter()
+            .find(|f| f.format.index == index && f.format.signature == signature)
+            .ok_or("no such file importer")?;
+        let (_, name) = file_name(&request.path)?;
+        importer.project(request, &name, comp)
     }
 
     fn reader(&self, index: usize, signature: i32) -> Result<&Module, String> {
@@ -205,7 +302,7 @@ impl Formats {
         index: usize,
         signature: i32,
         path: &Path,
-    ) -> Result<(usize, FileInfo), String> {
+    ) -> Result<(usize, FileInfo, bae_aex_host::ipc::FileColor), String> {
         let module = self.reader(index, signature)?;
         let open = module
             .calls
@@ -224,8 +321,9 @@ impl Formats {
         let mut info = spec.info();
         info.stereo_pcm &=
             module.format.flags[0] & AUDIO != 0 && module.calls.AEIO_GetSound.is_some();
+        let color = spec.take_color();
         self.inputs.insert(id, (index, spec));
-        Ok((id, info))
+        Ok((id, info, color))
     }
 
     /// Read a whole 8-bit frame straight into the caller's mapping.
@@ -470,6 +568,7 @@ mod draw_tests {
         info.flags = AUDIO | INPUT;
         calls.AEIO_GetSound = Some(measure);
         let files = Formats {
+            importers: Vec::new(),
             modules: vec![Module {
                 id: 1,
                 refcon: 0,
@@ -535,6 +634,7 @@ mod draw_tests {
         };
         calls.AEIO_DrawSparseFrame = Some(measured);
         let files = Formats {
+            importers: Vec::new(),
             modules: vec![Module {
                 id: 1,
                 refcon: 0,
@@ -582,6 +682,79 @@ mod tests {
             report(27, c"Invalid movie header".as_ptr());
             report(28, std::ptr::null());
         }
+    }
+
+    #[test]
+    fn still_outputs_and_numbered_inputs_are_independent_capabilities() {
+        // SAFETY: all arrays and kind counts are empty.
+        let mut info: ae::AEIO_ModuleInfo = unsafe { std::mem::zeroed() };
+        for (flags, still) in [
+            (INPUT | FILE | STILL, false),
+            (INPUT | FILE | STILL | NO_TIME, true),
+            (INPUT | FILE | NO_TIME, true),
+            (OUTPUT | FILE | NO_TIME, false),
+        ] {
+            info.flags = flags;
+            assert_eq!(describe(&info).unwrap().still_input, still);
+        }
+    }
+
+    #[test]
+    fn movie_output_needs_all_three_frame_callbacks() {
+        unsafe extern "C" fn boundary(
+            _: *mut ae::AEIO_BasicData,
+            _: ae::AEIO_OutSpecH,
+            _: i32,
+        ) -> i32 {
+            0
+        }
+        unsafe extern "C" fn add(
+            _: *mut ae::AEIO_BasicData,
+            _: ae::AEIO_OutSpecH,
+            _: i32,
+            _: i32,
+            _: *const ae::PF_EffectWorld,
+            _: *const ae::A_LPoint,
+            _: u8,
+            _: *mut ae::AEIO_InterruptFuncs,
+        ) -> i32 {
+            0
+        }
+        // SAFETY: blank descriptor and optional function table, never invoked.
+        let (mut info, mut calls): (ae::AEIO_ModuleInfo, ae::AEIO_FunctionBlock4) =
+            unsafe { std::mem::zeroed() };
+        info.flags = OUTPUT | FILE | VIDEO;
+        info.max_width = 512;
+        info.max_height = 128;
+        calls.AEIO_StartAdding = Some(boundary);
+        calls.AEIO_EndAdding = Some(boundary);
+        assert!(movie_output(&info, &calls).is_none());
+        calls.AEIO_AddFrame = Some(add);
+        assert_eq!(
+            movie_output(&info, &calls),
+            Some(bae_aex_host::stay::MovieOutput {
+                max_size: [512, 128],
+                dialog: false,
+                depths: false,
+                audio: false
+            }),
+            "writer limits not recorded"
+        );
+        for flags in [
+            INPUT | FILE | VIDEO,
+            OUTPUT | FILE,
+            OUTPUT | VIDEO,
+            OUTPUT | FILE | VIDEO | STILL,
+        ] {
+            info.flags = flags;
+            assert!(movie_output(&info, &calls).is_none());
+        }
+        info.flags = OUTPUT | FILE | VIDEO;
+        calls.AEIO_StartAdding = None;
+        assert!(movie_output(&info, &calls).is_none());
+        calls.AEIO_StartAdding = Some(boundary);
+        calls.AEIO_EndAdding = None;
+        assert!(movie_output(&info, &calls).is_none());
     }
 
     #[test]

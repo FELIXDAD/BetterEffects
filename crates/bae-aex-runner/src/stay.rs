@@ -79,6 +79,7 @@ static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
 static NEW: AtomicBool = AtomicBool::new(false);
+static SERVICES: AtomicBool = AtomicBool::new(false);
 static CHECK_WINDOW: AtomicBool = AtomicBool::new(false);
 /// BAE is gone.
 static OVER: AtomicBool = AtomicBool::new(false);
@@ -123,9 +124,22 @@ pub fn stay(
     std::thread::spawn(move || {
         while let Ok(bytes) = read_message(&mut input) {
             match general::read_request(&bytes) {
+                Ok(Request::Now(now)) if now.services => {
+                    SERVICES.store(true, Ordering::Release);
+                    app::wake();
+                }
                 Ok(Request::Now(now)) => {
                     keys::keep(&now.kept);
-                    *NOW.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
+                    // On the first snapshot also drain events queued during
+                    // startup, before the host could wake this resident.
+                    if NOW
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .replace(now)
+                        .is_none()
+                    {
+                        SERVICES.store(true, Ordering::Release);
+                    }
                     NEW.store(true, Ordering::Relaxed);
                     app::wake();
                 }
@@ -177,7 +191,7 @@ pub fn stay(
     });
     let reply = match started {
         Ok(()) => Reply::Stays(Stays {
-            idle: effect.is_none() && aegp::has_idle_hooks(),
+            idle: effect.is_none() && (aegp::has_idle_hooks() || aegp::queue::listening()),
             commands: aegp::commands(),
             formats: Some(crate::aeio::registered().descriptions()),
         }),
@@ -231,6 +245,9 @@ fn tick() -> Next {
         }
         aegp::by_itself(aegp::asked);
     }
+    if SERVICES.swap(false, Ordering::Acquire) && aegp::queue::deliver() {
+        SERVICES.store(true, Ordering::Release);
+    }
     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
     for command in chosen {
         aegp::called();
@@ -253,7 +270,7 @@ fn tick() -> Next {
         aegp::float(front);
     }
     let mut quiet = QUIET.lock().unwrap_or_else(PoisonError::into_inner);
-    let next = match (front, *quiet) {
+    let next = match (front || SERVICES.load(Ordering::Acquire), *quiet) {
         (true, _) => {
             *quiet = None;
             Next::Again

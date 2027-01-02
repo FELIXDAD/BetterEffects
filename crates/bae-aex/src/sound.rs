@@ -41,7 +41,7 @@ impl Listening {
 
     /// `effect` asked for `asks`, which nobody expected, at frame `now`.
     pub fn note(&mut self, effect: &PrimPath, asks: &[SoundAsk], now: FrameTime) {
-        let form = |a: &SoundAsk| (a.param, a.duration, a.scale, a.rate);
+        let form = |a: &SoundAsk| (a.param, a.item, a.duration, a.scale, a.rate);
         // (What was expected of one like it was wrong.)
         self.0.retain(|old| {
             old.effect != *effect
@@ -63,6 +63,20 @@ impl Listening {
         });
         let many = self.0.len().saturating_sub(256);
         self.0.drain(..many);
+    }
+
+    /// Distinct project items heard by this effect, including the enclosing comp.
+    pub fn items(&self, effect: &PrimPath) -> Vec<Option<u32>> {
+        let mut items = Vec::new();
+        for entry in &self.0 {
+            if entry.effect == *effect
+                && entry.ask.param == SoundAsk::COMP
+                && !items.contains(&entry.ask.item)
+            {
+                items.push(entry.ask.item);
+            }
+        }
+        items
     }
 
     /// What `effect` likely asks for at frame `now`.
@@ -132,6 +146,45 @@ pub(crate) fn listen(
     let own_layer = own.as_ref().and_then(find);
     let mut out = Vec::new();
     for ask in asks {
+        if ask.param == SoundAsk::COMP {
+            use bae_render::effect::ItemAudio;
+            let Some(mix) = params
+                .comp
+                .and_then(|comp| comp.mix.as_ref()?.get(ask.item))
+            else {
+                if again() {
+                    return Err(RunnerError::NeedsSounds(Vec::new()));
+                }
+                return Err(RunnerError::Failed(
+                    "the requested item has no audio provider".into(),
+                ));
+            };
+            let samples = ask.samples();
+            if !(0..=MOST_SAMPLES).contains(&samples) {
+                return Err(RunnerError::Failed("item sound request too large".into()));
+            }
+            let start = ask.start as f64 / f64::from(ask.scale.max(1));
+            let pcm = match mix {
+                ItemAudio::Comp(c) => c.read(start, samples as usize, ask.rate),
+                ItemAudio::Footage(f) => f.read(start, samples as usize, ask.rate),
+                ItemAudio::Missing => {
+                    // Report the failed handle to this caller only. Other effects must render.
+                    out.push(Sound {
+                        ask: *ask,
+                        samples: -1,
+                        pcm: Pcm(Vec::new()),
+                    });
+                    continue;
+                }
+            }
+            .map_err(RunnerError::Failed)?;
+            out.push(Sound {
+                ask: *ask,
+                samples,
+                pcm: Pcm(pcm),
+            });
+            continue;
+        }
         let path = match ask.param {
             0 => own.clone(),
             index => layer_of(index),
@@ -195,12 +248,129 @@ mod tests {
 
     fn ask(start: i64) -> SoundAsk {
         SoundAsk {
+            item: None,
             param: 2,
             start,
             duration: 5005,
             scale: 30_000,
             rate: 44_100,
         }
+    }
+
+    #[test]
+    fn audio_by_item_id_finds_a_sibling_comp_and_unplaced_footage() {
+        use bae_model::{AuthorId, CommandRegistry, Stage};
+        use bae_render::{
+            AnimEvaluator, effect::ItemAudio, eval::EvaluatorFrames, graph::CompFrames,
+        };
+        let mut stage = Stage::new();
+        let reg = CommandRegistry::with_builtins();
+        let user = AuthorId::new("user:sound").unwrap();
+        for (path, ty) in [
+            ("/peer", "Comp"),
+            ("/bin", "Folder"),
+            ("/bin/sound", "Asset"),
+        ] {
+            reg.execute(
+                &mut stage,
+                &user,
+                "prim.create",
+                serde_json::json!({"path":path, "prim_type":ty}),
+            )
+            .unwrap();
+        }
+        let frames = EvaluatorFrames {
+            stage: &stage,
+            evaluator: &mut AnimEvaluator::new(None),
+        };
+        let find =
+            |path| frames.item_audio(stage.persistent_id(&PrimPath::new(path).unwrap()) as u32);
+        let ItemAudio::Comp(peer) = find("/peer") else {
+            panic!("missing composition")
+        };
+        assert_eq!(peer.read(0., 480, 48000).unwrap(), vec![0.; 960]);
+        assert!(matches!(find("/bin/sound"), ItemAudio::Footage(_)));
+        assert!(matches!(find("/bin"), ItemAudio::Missing));
+    }
+
+    #[test]
+    fn a_stale_item_cannot_borrow_the_current_mix_or_silence_a_valid_request() {
+        use bae_model::{AuthorId, CommandRegistry, Stage};
+        use bae_render::{
+            AnimEvaluator,
+            effect::{ItemAudio, ItemMixes},
+            eval::EvaluatorFrames,
+            graph::CompFrames,
+        };
+        let mut stage = Stage::new();
+        let path = PrimPath::new("/current").unwrap();
+        CommandRegistry::with_builtins()
+            .execute(
+                &mut stage,
+                &AuthorId::new("user:mix").unwrap(),
+                "prim.create",
+                serde_json::json!({"path":path.as_str(), "prim_type":"Comp"}),
+            )
+            .unwrap();
+        let frames = EvaluatorFrames {
+            stage: &stage,
+            evaluator: &mut AnimEvaluator::new(None),
+        };
+        let mut comp = frames.comp_facts(&path).unwrap();
+        let current = frames.item_audio(comp.ae_id);
+        let gone = Some(0);
+        let mut mixes = ItemMixes::default();
+        mixes.insert(None, current);
+        mixes.insert(gone, ItemAudio::Missing);
+        comp.mix = Some(std::sync::Arc::new(mixes));
+        let effect = bae_render::RenderEffect {
+            path: PrimPath::new("/current/layers/a/effects/probe").unwrap(),
+            effect: "probe".into(),
+            enabled: true,
+            params: Vec::new(),
+        };
+        let params = EffectParams {
+            comp: Some(&comp),
+            ..EffectParams::new(&effect)
+        };
+        let query = |item| SoundAsk {
+            param: SoundAsk::COMP,
+            item,
+            start: 0,
+            duration: 1,
+            scale: 100,
+            rate: 48000,
+        };
+        let got = listen(&params, &[query(gone), query(None)], |_| None, || false).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].samples, -1);
+        assert!(got[0].pcm.0.is_empty());
+        assert_eq!(got[1].samples, 480);
+        assert_eq!(got[1].pcm.0.len(), 960);
+    }
+
+    #[test]
+    fn two_items_with_identical_audio_ranges_are_different_requests() {
+        let effect = PrimPath::new("/comps/a/layers/one/effects/fx").unwrap();
+        let other = PrimPath::new("/comps/a/layers/two/effects/fx").unwrap();
+        let mut heard = Listening::default();
+        let item = |id| SoundAsk {
+            param: SoundAsk::COMP,
+            item: id,
+            ..ask(0)
+        };
+        let now = FrameTime {
+            time: 0,
+            scale: 100,
+            step: 1,
+        };
+        heard.note(&effect, &[item(Some(334)), item(None), ask(0)], now);
+        heard.note(&other, &[item(Some(111))], now);
+        heard.note(&effect, &[item(Some(555))], FrameTime { time: 1, ..now });
+        assert_eq!(heard.items(&effect), [Some(334), None, Some(555)]);
+        assert_eq!(heard.items(&other), [Some(111)]);
+        let again = heard.at(&effect, now);
+        assert!(again.contains(&item(Some(334))) && again.contains(&item(Some(555))));
     }
 
     /// A comp whose sound never comes: the frame is planned again for it once, and drawn

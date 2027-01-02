@@ -643,6 +643,7 @@ impl AvSource {
         let frame_count = fragments.map_or(frame_count, |f| f.samples);
 
         let mut video = VideoInfo {
+            source_picture: None,
             width: dims.width.max(0) as u32,
             height: dims.height.max(0) as u32,
             pixel_aspect: PixelAspect::SQUARE,

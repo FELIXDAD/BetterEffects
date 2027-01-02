@@ -787,6 +787,7 @@ fn scan_cli() -> u8 {
 #[derive(Default)]
 struct State {
     files: Option<bae_aex_runner::aeio::Formats>,
+    movie: Option<bae_aex_runner::aeio::Movie>,
     module: Option<Module>,
     instances: HashMap<u64, Instance>,
     kept: AllKept,
@@ -860,12 +861,22 @@ impl State {
                     Err(e) => Reply::Failed(e),
                 }
             }
-            Request::OpenFile(index, signature, path) => {
+            Request::OpenFile(index, signature, None) => {
+                let Some(files) = &self.files else {
+                    return Reply::Failed("no file plug-in loaded".into());
+                };
+                match files.configure(index, signature, &mut self.movie) {
+                    Ok(Some(data)) => Reply::FileData(data),
+                    Ok(None) => Reply::Done,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::OpenFile(index, signature, Some(path)) => {
                 let Some(files) = &mut self.files else {
                     return Reply::Failed("no file plug-in loaded".into());
                 };
                 match files.open(index, signature, &path) {
-                    Ok((id, info)) => Reply::OpenedFile(id, info),
+                    Ok((id, info, color)) => Reply::OpenedFile(id, Box::new((info, color))),
                     Err(e) => Reply::Failed(e),
                 }
             }
@@ -886,9 +897,25 @@ impl State {
                 let result = match read {
                     FileRead::Picture(size, at) => files.draw(id, size, at, map),
                     FileRead::Sound(first, count) => files.sound(id, first, count, map),
+                    FileRead::Write(samples) => match &mut self.movie {
+                        Some(movie) if id == 0 => match samples {
+                            Some(count) => movie.sound(count, map),
+                            None => movie.append(map),
+                        },
+                        _ => Err("no such movie".into()),
+                    },
                 };
                 match result {
                     Ok(()) => Reply::Rendered,
+                    Err(e) => Reply::Failed(e),
+                }
+            }
+            Request::CloseFile(0) => {
+                let Some(movie) = self.movie.take() else {
+                    return Reply::Failed("no movie to finish".into());
+                };
+                match movie.finish() {
+                    Ok(()) => Reply::Done,
                     Err(e) => Reply::Failed(e),
                 }
             }

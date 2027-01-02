@@ -110,6 +110,18 @@ name = "asks_facts"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "footage_fields"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "frame_requests"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "item_audio"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "wants_scene"
 crate-type = ["cdylib"]
 
@@ -169,6 +181,10 @@ crate-type = ["cdylib"]
 
 [[example]]
 name = "port_answers"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "queue_monitor"
 crate-type = ["cdylib"]
 
 [[example]]

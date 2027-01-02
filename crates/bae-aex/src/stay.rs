@@ -31,6 +31,7 @@ use crate::catalog::stamp;
 use crate::effect::comp_info;
 
 mod fx_console;
+pub mod queue;
 
 /// What is known of a general plug-in's file from when it was started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -313,6 +314,7 @@ static BAE: Mutex<Bae> = Mutex::new(Bae {
         chinese: false,
         kept: Vec::new(),
         rests: false,
+        services: false,
     },
     residents: Vec::new(),
     usage: BTreeMap::new(),
@@ -412,6 +414,7 @@ pub fn tell(
         chinese,
         kept: std::mem::take(&mut bae.now.kept),
         rests: false,
+        services: false,
     };
     for (.., resident) in &bae.residents {
         resident.tell(bae.now.clone());
@@ -587,6 +590,7 @@ fn readers(runner_exe: &Path, known: &BTreeMap<PathBuf, Known>) {
             found.extend(formats.iter().cloned().map(|m| (path.clone(), m)));
         }
     }
+    crate::writer::publish(runner_exe, &found);
     crate::reader::publish(runner_exe, found);
 }
 
@@ -837,6 +841,20 @@ fn started(
             true => bae_aex_host::windows::unseen_owner(),
             false => owner,
         };
+        let process = runner.pid();
+        queue::attach(&mut runner, move || {
+            if let Some((.., resident)) = BAE
+                .lock()
+                .residents
+                .iter()
+                .find(|(.., r)| r.process() == process)
+            {
+                resident.tell(Now {
+                    services: true,
+                    ..Now::default()
+                });
+            }
+        });
         let stays = runner.stay_for_commands(path, effect, owner, |asked| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
             crate::effect::scripts::run(&name, asked)
