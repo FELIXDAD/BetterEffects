@@ -16,17 +16,14 @@ pub fn top_bar_height() -> f32 {
 }
 
 pub fn backdrop(painter: &egui::Painter, rect: egui::Rect) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), VIEW_TOP);
-    mesh.colored_vertex(rect.right_top(), VIEW_TOP);
-    mesh.colored_vertex(rect.right_bottom(), VIEW_BOTTOM);
-    mesh.colored_vertex(rect.left_bottom(), VIEW_BOTTOM);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(mesh));
+    // Factory viewport is one flat mid-gray. A vertical gradient reads as a
+    // dark, slightly green centre once the axes are drawn on it.
+    painter.rect_filled(rect, 0.0, VIEW);
 }
-pub const HEADER: f32 = 26.0;
-pub const STATUS: f32 = 22.0;
+pub const HEADER: f32 = 24.0;
+pub const ROW: f32 = 22.0;
+pub const FONT: f32 = 12.0;
+pub const STATUS: f32 = 20.0;
 pub const PLAYHEAD: Color32 = Color32::from_rgb(56, 146, 255);
 pub const TOOL_W: f32 = 42.0;
 pub const PROPS_TAB: f32 = 33.0;
@@ -42,15 +39,18 @@ pub const NUM_EDGE: Color32 = Color32::from_rgb(61, 61, 61);
 pub const TAB_ON: Color32 = Color32::from_rgb(58, 58, 58);
 pub const TEXT: Color32 = Color32::from_rgb(230, 230, 230);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(152, 152, 152);
-pub const ORANGE: Color32 = Color32::from_rgb(237, 87, 0);
+/// Active object. Measured off the factory outline, lighter than pure red.
+pub const ORANGE: Color32 = Color32::from_rgb(232, 146, 68);
+/// Active tool, overlay and solid-shading buttons.
+pub const BLUE: Color32 = Color32::from_rgb(66, 120, 196);
 pub const OUTLINER_SEL: Color32 = Color32::from_rgb(51, 77, 128);
 pub const AXIS_X: Color32 = Color32::from_rgb(255, 51, 82);
 pub const AXIS_Y: Color32 = Color32::from_rgb(139, 220, 0);
 pub const AXIS_Z: Color32 = Color32::from_rgb(40, 144, 255);
-pub const VIEW_TOP: Color32 = Color32::from_rgb(64, 64, 64);
-pub const VIEW_BOTTOM: Color32 = Color32::from_rgb(48, 48, 48);
-pub const GRID: Color32 = Color32::from_rgb(79, 79, 79);
-pub const GRID_SOFT: Color32 = Color32::from_rgb(62, 62, 62);
+pub const VIEW: Color32 = Color32::from_rgb(63, 63, 63);
+/// Floor lines as they read on the flat gray, before distance fade.
+pub const GRID: Color32 = Color32::from_rgb(148, 148, 148);
+pub const GRID_SOFT: Color32 = Color32::from_rgb(118, 118, 118);
 
 const THEMED: &str = "blend.themed";
 
@@ -73,13 +73,13 @@ fn apply(ctx: &Context) {
     ctx.all_styles_mut(|style| {
         style
             .text_styles
-            .insert(TextStyle::Body, FontId::proportional(11.0));
+            .insert(TextStyle::Body, FontId::proportional(FONT));
         style
             .text_styles
-            .insert(TextStyle::Button, FontId::proportional(11.0));
+            .insert(TextStyle::Button, FontId::proportional(FONT));
         style
             .text_styles
-            .insert(TextStyle::Small, FontId::proportional(10.0));
+            .insert(TextStyle::Small, FontId::proportional(11.0));
         style.spacing.item_spacing = vec2(4.0, 2.0);
         style.spacing.button_padding = vec2(6.0, 2.0);
         style.spacing.interact_size.y = NUM_H;

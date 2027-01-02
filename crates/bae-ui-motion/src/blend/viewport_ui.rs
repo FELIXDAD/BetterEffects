@@ -17,8 +17,11 @@ pub fn overlay(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
     let body = Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max);
     widgets::fill(ui, header, theme::HEADER_BG);
     header_row(ui, cx, header);
-    let shelf = Rect::from_min_size(body.min, vec2(theme::TOOL_W, body.height()));
-    widgets::fill(ui, shelf, theme::HEADER_BG);
+    tool_settings(ui, cx, body);
+    let shelf = Rect::from_min_size(
+        pos2(body.left(), body.top() + 28.0),
+        vec2(theme::TOOL_W, (body.height() - 28.0).max(0.0)),
+    );
     tool_shelf(ui, cx, shelf);
     nav(ui, cx, body);
     caption(ui, cx, body);
@@ -181,37 +184,44 @@ fn shading(ui: &mut Ui, cx: &mut PanelContext<'_>) {
     });
 }
 
+/// Select, cursor, transform, annotate, and add cube. Each control is its own
+/// rounded square on the viewport, with a gap between groups.
 fn tool_shelf(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
-    let mut col = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(4.0, 6.0)))
-            .layout(egui::Layout::top_down(Align::Center)),
-    );
-    col.spacing_mut().item_spacing.y = 2.0;
     let current = scene::shelf(ui.ctx());
-    for (i, draw) in [
-        draw_select,
-        draw_cursor,
-        draw_move,
-        draw_rotate,
-        draw_scale,
-        draw_transform,
-        draw_annotate,
-        draw_measure,
-        draw_cube,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let (r, resp) = col.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
-        if current == i as u8 {
-            col.painter()
-                .rect_filled(r, 4.0, Color32::from_white_alpha(28));
-        } else if resp.hovered() {
-            col.painter()
-                .rect_filled(r, 4.0, Color32::from_white_alpha(14));
+    let icons = [
+        Some(bae_ui::icons::Icon::Selection),
+        Some(bae_ui::icons::Icon::EffectPoint),
+        None,
+        Some(bae_ui::icons::Icon::Rotate),
+        Some(bae_ui::icons::Icon::Resize),
+        None,
+        Some(bae_ui::icons::Icon::Pen),
+        Some(bae_ui::icons::Icon::Measure),
+        Some(bae_ui::icons::Icon::Cube),
+    ];
+    let mut y = rect.top() + 6.0;
+    for (i, icon) in icons.into_iter().enumerate() {
+        if i == 2 || i == 6 || i == 8 {
+            y += 8.0;
         }
-        draw(&col, r);
+        let r = Rect::from_min_size(pos2(rect.left() + 7.0, y), vec2(26.0, 26.0));
+        let resp = ui.interact(r, ui.id().with(("shelf", i)), Sense::click());
+        let bg = if current == i as u8 {
+            theme::BLUE
+        } else if resp.hovered() {
+            Color32::from_rgb(70, 70, 70)
+        } else {
+            Color32::from_rgb(50, 50, 50)
+        };
+        ui.painter().rect_filled(r, 6.0, bg);
+        let glyph = Rect::from_center_size(r.center(), vec2(16.0, 16.0));
+        if let Some(icon) = icon {
+            bae_ui::icons::paint(ui.painter(), glyph, icon, theme::TEXT);
+        } else if i == 2 {
+            axis_cross(ui, r, false);
+        } else {
+            axis_cross(ui, r, true);
+        }
         if resp.clicked() {
             scene::set_shelf(ui.ctx(), i as u8);
             match i {
@@ -224,6 +234,62 @@ fn tool_shelf(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
                 _ => add_mesh(cx, "cube"),
             }
         }
+        y += 28.0;
+    }
+}
+
+/// Second header row: selection modes on the left, Options on the right.
+fn tool_settings(ui: &mut Ui, cx: &mut PanelContext<'_>, body: Rect) {
+    let y = body.top() + 4.0;
+    let mut x = body.left() + theme::TOOL_W + 6.0;
+    for i in 0..4 {
+        let r = Rect::from_min_size(pos2(x, y), vec2(22.0, 20.0));
+        let resp = ui.interact(r, ui.id().with(("select-mode", i)), Sense::click());
+        let bg = if i == 0 {
+            theme::BLUE
+        } else if resp.hovered() {
+            Color32::from_rgb(70, 70, 70)
+        } else {
+            Color32::from_rgb(50, 50, 50)
+        };
+        ui.painter().rect_filled(r, 4.0, bg);
+        let inner = r.shrink(3.0);
+        let color = theme::TEXT;
+        let p = ui.painter();
+        match i {
+            0 => {
+                p.rect_stroke(
+                    inner,
+                    1.0,
+                    Stroke::new(1.1, color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            1 => {
+                p.circle_stroke(inner.center(), 5.0, Stroke::new(1.1, color));
+            }
+            2 => {
+                let tip = pos2(inner.right(), inner.center().y);
+                p.line_segment([inner.left_top(), tip], Stroke::new(1.1, color));
+                p.line_segment([tip, inner.left_bottom()], Stroke::new(1.1, color));
+            }
+            _ => {
+                p.circle_filled(inner.center(), 2.0, color);
+            }
+        }
+        if resp.clicked() {
+            widgets::unfinished(cx);
+        }
+        x += 24.0;
+    }
+    let opt = Rect::from_min_size(pos2(body.right() - 86.0, y), vec2(78.0, 22.0));
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .max_rect(opt)
+            .layout(egui::Layout::left_to_right(Align::Center)),
+    );
+    if widgets::dropdown(&mut row, &text("Options")).clicked() {
+        widgets::unfinished(cx);
     }
 }
 
@@ -247,73 +313,6 @@ fn add_kind(cx: &mut PanelContext<'_>, kind: LayerKind) {
     common::new_layer(cx, &session, kind, serde_json::json!({}));
 }
 
-fn icon_color() -> Color32 {
-    theme::TEXT
-}
-
-fn draw_select(ui: &Ui, r: Rect) {
-    ui.painter().rect_stroke(
-        r.shrink(7.0),
-        1.0,
-        Stroke::new(1.2, icon_color()),
-        egui::StrokeKind::Inside,
-    );
-}
-fn draw_cursor(ui: &Ui, r: Rect) {
-    let p = ui.painter();
-    let c = r.center();
-    p.circle_stroke(c, 5.0, Stroke::new(1.2, icon_color()));
-    p.line_segment(
-        [c + vec2(0.0, -8.0), c + vec2(0.0, 8.0)],
-        Stroke::new(1.0, icon_color()),
-    );
-    p.line_segment(
-        [c + vec2(-8.0, 0.0), c + vec2(8.0, 0.0)],
-        Stroke::new(1.0, icon_color()),
-    );
-}
-fn draw_move(ui: &Ui, r: Rect) {
-    axis_cross(ui, r, false);
-}
-fn draw_rotate(ui: &Ui, r: Rect) {
-    ui.painter()
-        .circle_stroke(r.center(), 7.0, Stroke::new(1.3, theme::AXIS_Z));
-}
-fn draw_scale(ui: &Ui, r: Rect) {
-    let p = ui.painter();
-    let c = icon_color();
-    let box_r = r.shrink(8.0);
-    p.rect_stroke(box_r, 0.0, Stroke::new(1.2, c), egui::StrokeKind::Inside);
-}
-fn draw_transform(ui: &Ui, r: Rect) {
-    axis_cross(ui, r, true);
-}
-fn draw_annotate(ui: &Ui, r: Rect) {
-    ui.painter().line_segment(
-        [
-            r.left_bottom() + vec2(8.0, -8.0),
-            r.right_top() + vec2(-8.0, 8.0),
-        ],
-        Stroke::new(1.4, theme::ORANGE),
-    );
-}
-fn draw_measure(ui: &Ui, r: Rect) {
-    let p = ui.painter();
-    let y = r.center().y;
-    p.line_segment(
-        [pos2(r.left() + 6.0, y), pos2(r.right() - 6.0, y)],
-        Stroke::new(1.2, icon_color()),
-    );
-}
-fn draw_cube(ui: &Ui, r: Rect) {
-    ui.painter().rect_stroke(
-        Rect::from_center_size(r.center(), vec2(12.0, 12.0)),
-        1.0,
-        Stroke::new(1.3, theme::TEXT),
-        egui::StrokeKind::Inside,
-    );
-}
-
 fn axis_cross(ui: &Ui, r: Rect, with_z: bool) {
     let p = ui.painter();
     let c = r.center();
@@ -325,30 +324,46 @@ fn axis_cross(ui: &Ui, r: Rect, with_z: bool) {
 }
 
 fn nav(ui: &Ui, cx: &mut PanelContext<'_>, body: Rect) {
-    let origin = pos2(body.right() - 78.0, body.top() + 8.0);
-    let ball = Rect::from_min_size(origin, vec2(64.0, 64.0));
+    use bae_render::camera::OrthoView;
+    let axes = ui.ctx().data(|d| {
+        d.get_temp::<[(f32, f32); 3]>(egui::Id::new("blend.nav_axes"))
+            .unwrap_or([(0.7, 0.4), (-0.6, 0.5), (0.05, -0.9)])
+    });
+    let c = pos2(body.right() - 52.0, body.top() + 86.0);
     let p = ui.painter();
-    p.circle_filled(
-        ball.center(),
-        22.0,
-        Color32::from_rgba_unmultiplied(20, 20, 20, 160),
-    );
-    p.circle_stroke(
-        ball.center(),
-        22.0,
-        Stroke::new(1.0, Color32::from_white_alpha(40)),
-    );
-    let c = ball.center();
-    p.line_segment([c, c + vec2(14.0, 6.0)], Stroke::new(2.0, theme::AXIS_X));
-    p.line_segment([c, c + vec2(-4.0, -16.0)], Stroke::new(2.0, theme::AXIS_Z));
-    p.line_segment([c, c + vec2(-12.0, 8.0)], Stroke::new(2.0, theme::AXIS_Y));
-    let ball_resp = ui.interact(ball, ui.id().with("nav-ball"), Sense::click());
-    if ball_resp.clicked() {
-        widgets::unfinished(cx);
+    p.circle_stroke(c, 22.0, Stroke::new(1.0, Color32::from_white_alpha(40)));
+    let arm = 26.0;
+    let dots = [
+        (theme::AXIS_X, "X", OrthoView::Right),
+        (theme::AXIS_Y, "Y", OrthoView::Front),
+        (theme::AXIS_Z, "Z", OrthoView::Top),
+    ];
+    for (i, (color, letter, view_name)) in dots.into_iter().enumerate() {
+        let dir = vec2(axes[i].0, axes[i].1);
+        let end = c + dir * arm;
+        p.line_segment([c, end], Stroke::new(1.6, color));
+        p.circle_filled(end, 7.0, color);
+        p.text(
+            end,
+            egui::Align2::CENTER_CENTER,
+            letter,
+            FontId::proportional(9.0),
+            Color32::from_rgb(20, 20, 20),
+        );
+        // Negative axes are hollow rings, with no stem.
+        let neg = c - dir * (arm * 0.72);
+        p.circle_stroke(neg, 5.5, Stroke::new(1.5, color.gamma_multiply(0.75)));
+        let dot = Rect::from_center_size(end, vec2(16.0, 16.0));
+        let resp = ui.interact(dot, ui.id().with(("nav-axis", i)), Sense::click());
+        if resp.clicked() {
+            super::navigation::enqueue(ui.ctx(), super::input::Action::Axis(view_name));
+        }
     }
-    let mut y = ball.bottom() + 8.0;
+    let ball = Rect::from_center_size(c, vec2(36.0, 36.0));
+    let _ball = ui.interact(ball, ui.id().with("nav-ball"), Sense::click());
+    let mut y = c.y + arm + 16.0;
     for i in 0..4 {
-        let r = Rect::from_min_size(pos2(body.right() - 36.0, y), vec2(22.0, 22.0));
+        let r = Rect::from_center_size(pos2(body.right() - 32.0, y + 11.0), vec2(22.0, 22.0));
         let resp = ui.interact(r, ui.id().with(("nav", i)), Sense::click());
         p.circle_filled(
             r.center(),
@@ -444,7 +459,7 @@ fn caption(ui: &Ui, cx: &PanelContext<'_>, body: Rect) {
         )
     };
     ui.painter().text(
-        pos2(body.left() + theme::TOOL_W + 10.0, body.top() + 8.0),
+        pos2(body.left() + theme::TOOL_W + 10.0, body.top() + 32.0),
         egui::Align2::LEFT_TOP,
         text,
         FontId::proportional(11.0),
@@ -452,19 +467,14 @@ fn caption(ui: &Ui, cx: &PanelContext<'_>, body: Rect) {
     );
 }
 
-const EDGES: [(usize, usize); 12] = [
-    (0, 1),
-    (2, 3),
-    (4, 5),
-    (6, 7),
-    (0, 2),
-    (1, 3),
-    (4, 6),
-    (5, 7),
-    (0, 4),
-    (1, 5),
-    (2, 6),
-    (3, 7),
+/// Faces of a cube, outward, as corner bits (x, y, z).
+const FACES: [([usize; 4], [f64; 3]); 6] = [
+    ([1, 3, 7, 5], [1.0, 0.0, 0.0]),
+    ([0, 4, 6, 2], [-1.0, 0.0, 0.0]),
+    ([2, 3, 7, 6], [0.0, 1.0, 0.0]),
+    ([0, 1, 5, 4], [0.0, -1.0, 0.0]),
+    ([4, 5, 7, 6], [0.0, 0.0, 1.0]),
+    ([0, 2, 3, 1], [0.0, 0.0, -1.0]),
 ];
 
 pub fn outline(
@@ -473,31 +483,239 @@ pub fn outline(
     layers: &[bae_anim::EvaluatedLayer],
     selected: &[PrimPath],
 ) {
+    store_nav_axes(painter.ctx(), view);
     for layer in layers {
-        if !selected.iter().any(|p| p == &layer.path) {
-            continue;
-        }
-        let half = match layer.kind {
-            LayerKind::Mesh => 100.0,
-            LayerKind::Camera => 50.0,
-            LayerKind::Light => 36.0,
-            _ => 40.0,
-        };
-        let mut pts = [None; 8];
-        for (i, slot) in pts.iter_mut().enumerate() {
-            let local = DVec3::new(
-                if i & 1 == 0 { -half } else { half },
-                if i & 2 == 0 { -half } else { half },
-                if i & 4 == 0 { -half } else { half },
-            );
-            let world = layer.world_matrix.transform_point3(local);
-            *slot = view.project(world, true).filter(|p| p.is_finite());
-        }
-        let stroke = Stroke::new(1.6, theme::ORANGE);
-        for (a, b) in EDGES {
-            if let (Some(a), Some(b)) = (pts[a], pts[b]) {
-                painter.line_segment([a, b], stroke);
-            }
+        match layer.kind {
+            LayerKind::Mesh => shade_mesh(painter, view, layer, selected),
+            LayerKind::Camera => draw_camera(painter, view, layer),
+            LayerKind::Light => draw_light(painter, view, layer),
+            _ => {}
         }
     }
+    draw_origin(painter, view);
+}
+
+/// Opaque lit faces, then the outer silhouette only. The fill sits on top of
+/// the floor grid, so the grid does not show through the solid.
+fn shade_mesh(
+    painter: &egui::Painter,
+    view: &crate::render::View,
+    layer: &bae_anim::EvaluatedLayer,
+    selected: &[PrimPath],
+) {
+    let (hx, hy, hz) = layer.mesh.as_ref().map_or((100.0, 100.0, 100.0), |m| {
+        (m.width / 2.0, m.height / 2.0, m.depth / 2.0)
+    });
+    let mut corners = [None; 8];
+    let mut world = [DVec3::ZERO; 8];
+    for i in 0..8 {
+        let local = DVec3::new(
+            if i & 1 == 0 { -hx } else { hx },
+            if i & 2 == 0 { -hy } else { hy },
+            if i & 4 == 0 { -hz } else { hz },
+        );
+        world[i] = layer.world_matrix.transform_point3(local);
+        corners[i] = view.project(world[i], true).filter(|p| p.is_finite());
+    }
+    let projected: Vec<egui::Pos2> = corners.iter().copied().flatten().collect();
+    let hull = convex_hull(&projected);
+    if hull.len() >= 3 {
+        painter.add(egui::Shape::convex_polygon(
+            hull.clone(),
+            Color32::from_rgb(150, 150, 150),
+            Stroke::NONE,
+        ));
+    }
+    let eye = view
+        .camera
+        .map(|(camera, _)| camera.position())
+        .unwrap_or(DVec3::new(0.0, 0.0, -1.0));
+    let centre = world.iter().copied().sum::<DVec3>() / 8.0;
+    let to_eye = (eye - centre).normalize_or_zero();
+    let light = DVec3::new(0.35, -0.85, -0.4).normalize_or_zero();
+    for (idx, normal) in FACES {
+        let n = layer
+            .world_matrix
+            .transform_vector3(DVec3::from_array(normal))
+            .normalize_or_zero();
+        if n.dot(to_eye) <= 0.02 {
+            continue;
+        }
+        let face: Vec<egui::Pos2> = idx.iter().filter_map(|&i| corners[i]).collect();
+        if face.len() < 3 {
+            continue;
+        }
+        let lit = 0.38 + 0.62 * n.dot(light).clamp(0.0, 1.0);
+        let g = (96.0 + lit * 112.0).round() as u8;
+        painter.add(egui::Shape::convex_polygon(
+            face,
+            Color32::from_rgb(g, g, g),
+            Stroke::NONE,
+        ));
+    }
+    if hull.len() >= 3 && selected.iter().any(|p| p == &layer.path) {
+        painter.add(egui::Shape::closed_line(
+            hull,
+            Stroke::new(2.0, theme::ORANGE),
+        ));
+    }
+}
+
+fn draw_camera(
+    painter: &egui::Painter,
+    view: &crate::render::View,
+    layer: &bae_anim::EvaluatedLayer,
+) {
+    let m = layer
+        .camera
+        .map(|c| c.world_matrix)
+        .unwrap_or(layer.world_matrix);
+    let project = |x: f64, y: f64, z: f64| {
+        view.project(m.transform_point3(DVec3::new(x, y, z)), true)
+            .filter(|p| p.is_finite())
+    };
+    let s = 42.0;
+    let base = [
+        project(-s, -s * 0.62, -54.0),
+        project(s, -s * 0.62, -54.0),
+        project(s, s * 0.62, -54.0),
+        project(-s, s * 0.62, -54.0),
+    ];
+    let apex = project(0.0, 0.0, 96.0);
+    let stroke = Stroke::new(1.15, Color32::from_rgb(16, 16, 16));
+    for i in 0..4 {
+        if let (Some(a), Some(b)) = (base[i], base[(i + 1) % 4]) {
+            painter.line_segment([a, b], stroke);
+        }
+        if let (Some(a), Some(tip)) = (base[i], apex) {
+            painter.line_segment([a, tip], stroke);
+        }
+    }
+    let roof = [
+        project(-s * 0.45, -s * 0.62, -32.0),
+        project(s * 0.45, -s * 0.62, -32.0),
+        project(0.0, -s * 1.25, -6.0),
+    ];
+    if roof.iter().all(|p| p.is_some()) {
+        painter.add(egui::Shape::convex_polygon(
+            roof.iter().filter_map(|p| *p).collect(),
+            Color32::from_rgb(16, 16, 16),
+            Stroke::NONE,
+        ));
+    }
+}
+
+fn draw_light(
+    painter: &egui::Painter,
+    view: &crate::render::View,
+    layer: &bae_anim::EvaluatedLayer,
+) {
+    let origin = layer.world_matrix.transform_point3(DVec3::ZERO);
+    let Some(at) = view.project(origin, true).filter(|p| p.is_finite()) else {
+        return;
+    };
+    let ink = Color32::from_rgb(20, 20, 20);
+    if let Some((_, size)) = view.camera {
+        let floor = DVec3::new(origin.x, size.y / 2.0, origin.z);
+        if let Some(down) = view.project(floor, true).filter(|p| p.is_finite()) {
+            painter.line_segment([at, down], Stroke::new(0.7, ink));
+        }
+    }
+    painter.circle_stroke(at, 6.0, Stroke::new(1.0, ink));
+    painter.circle_filled(at, 1.3, ink);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::TAU / 8.0;
+        let d = vec2(a.cos(), a.sin());
+        painter.line_segment([at + d * 7.0, at + d * 9.5], Stroke::new(0.9, ink));
+    }
+}
+
+/// Factory 3D cursor and the object origin, both at the world origin.
+fn draw_origin(painter: &egui::Painter, view: &crate::render::View) {
+    let Some((_, size)) = view.camera else {
+        return;
+    };
+    let origin = DVec3::new(size.x / 2.0, size.y / 2.0, 0.0);
+    let Some(at) = view.project(origin, true).filter(|p| p.is_finite()) else {
+        return;
+    };
+    painter.circle_filled(at, 2.4, theme::ORANGE);
+    painter.circle_stroke(at, 10.0, Stroke::new(1.15, Color32::from_rgb(230, 230, 230)));
+    let red = Color32::from_rgb(196, 64, 58);
+    for (dir, color) in [
+        (vec2(1.0, 0.0), red),
+        (vec2(0.0, -1.0), theme::AXIS_Y),
+        (vec2(-0.7, 0.7), theme::AXIS_Z),
+    ] {
+        painter.line_segment([at, at + dir * 7.0], Stroke::new(1.2, color));
+    }
+    for i in 0..8 {
+        let a0 = i as f32 * std::f32::consts::TAU / 8.0;
+        let a1 = a0 + 0.22;
+        if i % 2 == 0 {
+            painter.line_segment(
+                [
+                    at + vec2(a0.cos(), a0.sin()) * 10.0,
+                    at + vec2(a1.cos(), a1.sin()) * 10.0,
+                ],
+                Stroke::new(1.3, red),
+            );
+        }
+    }
+}
+
+fn store_nav_axes(ctx: &egui::Context, view: &crate::render::View) {
+    let Some((_, size)) = view.camera else { return };
+    let origin = DVec3::new(size.x / 2.0, size.y / 2.0, 0.0);
+    let Some(at) = view.project(origin, true) else { return };
+    let mut axes = [(0.0f32, -1.0f32); 3];
+    for (i, dir) in [DVec3::X, DVec3::Z, -DVec3::Y].into_iter().enumerate() {
+        let Some(tip) = view.project(origin + dir * 80.0, true) else {
+            continue;
+        };
+        let v = tip - at;
+        let len = v.length().max(0.001);
+        axes[i] = (v.x / len, v.y / len);
+    }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("blend.nav_axes"), axes));
+}
+
+fn convex_hull(points: &[egui::Pos2]) -> Vec<egui::Pos2> {
+    let mut pts: Vec<egui::Pos2> = points
+        .iter()
+        .copied()
+        .filter(|p| p.x.is_finite() && p.y.is_finite())
+        .collect();
+    pts.sort_by(|a, b| {
+        a.x.partial_cmp(&b.x)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.y.partial_cmp(&b.y).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    pts.dedup_by(|a, b| (*a - *b).length_sq() < 0.01);
+    if pts.len() < 3 {
+        return pts;
+    }
+    let cross = |o: egui::Pos2, a: egui::Pos2, b: egui::Pos2| {
+        (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+    };
+    let mut lower = Vec::new();
+    for p in &pts {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], *p) <= 0.0
+        {
+            lower.pop();
+        }
+        lower.push(*p);
+    }
+    let mut upper = Vec::new();
+    for p in pts.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], *p) <= 0.0
+        {
+            upper.pop();
+        }
+        upper.push(*p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
 }

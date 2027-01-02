@@ -240,6 +240,16 @@ pub(crate) fn navigate(
     let current = view3d::active_camera(comp, size);
     let initial = || Rig::new(current, size);
     let mut rig = nav.world.unwrap_or_else(initial);
+    // One-shot factory user view. Orbit, pan and zoom after this stay theirs.
+    if let Some(cam) = ctx.data(|d| d.get_temp::<Camera>(Id::new("blend.factory_eye"))) {
+        if nav.drag.is_none() && commands.is_empty() {
+            rig = Rig::new(cam, size);
+            nav.active = false;
+        }
+        ctx.data_mut(|d| {
+            d.remove::<Camera>(Id::new("blend.factory_eye"));
+        });
+    }
     for command in commands {
         if command == Action::Camera {
             nav.active = !nav.active;

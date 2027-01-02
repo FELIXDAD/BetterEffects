@@ -232,17 +232,17 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
         "ae",
         row(vec![
             (
-                84.5,
+                81.5,
                 col(vec![
-                    (92., tabs(&["composition"])),
-                    (8., tabs(&["timeline"])),
+                    (90., tabs(&["composition"])),
+                    (10., tabs(&["timeline"])),
                 ]),
             ),
             (
-                15.5,
+                18.5,
                 col(vec![
-                    (34., tabs(&["blend.objects"])),
-                    (66., tabs(&["blend.properties"])),
+                    (26., tabs(&["blend.objects"])),
+                    (74., tabs(&["blend.properties"])),
                 ]),
             ),
         ]),
