@@ -216,6 +216,7 @@ pub(super) fn inspect(
         }
     }
     let mut items = Vec::new();
+    let mut values = serde_json::Map::new();
     for kind in [
         PrimType::COMP,
         PrimType::ASSET,
@@ -223,6 +224,7 @@ pub(super) fn inspect(
         PrimType::PHOTO,
         PrimType::LAYER,
         PrimType::CLIP,
+        PrimType::EFFECT,
         PrimType::SEQUENCE,
         PrimType::ART_LAYER,
         PrimType::ARTBOARD,
@@ -231,6 +233,21 @@ pub(super) fn inspect(
     ] {
         for path in stage.prims_of(&kind).iter() {
             if let Some(v) = stage.prim(path) {
+                if v.is_a(&PrimType::CLIP) || v.is_a(&PrimType::EFFECT) {
+                    let attrs = [
+                        "enabled",
+                        "anchor",
+                        "head",
+                        "tail",
+                        "param:1003",
+                        "param:1004",
+                    ];
+                    let read: serde_json::Map<_, _> = attrs
+                        .into_iter()
+                        .filter_map(|attr| Some((attr.to_owned(), json!(v.value(attr)?))))
+                        .collect();
+                    values.insert(path.to_string(), serde_json::Value::Object(read));
+                }
                 items.push(json!([
                     kind.as_str(),
                     path,
@@ -243,7 +260,7 @@ pub(super) fn inspect(
     let drag = egui::DragAndDrop::payload::<bae_ui::drag::ItemDrag>(ctx);
     let selected = craft.map(|c| c.selection()).unwrap_or_default();
     let parts: Vec<_> = selected.parts.iter().map(|p| p.prim()).collect();
-    let status = json!({"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
+    let status = json!({"values":values,"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
     "down":ctx.input(|i|i.pointer.primary_down()),"hover":ctx.pointer_latest_pos().map(|p|[p.x,p.y]),
     "width":ctx.content_rect().width(),"height":ctx.content_rect().height(),"revision":stage.revision()});
     if let Some(file) = std::env::var_os("BETTER_TOUR") {
