@@ -180,7 +180,7 @@ impl Canvas {
         } else {
             self.pictures.rest();
         }
-        let ready = !all.is_empty();
+        let ready = !all.is_empty() || self.pictures.empty().next().is_some();
         for ((level, at), texture, uv) in all {
             let inside = |x: f64, y: f64, _| uv.lerp_inside(vec2(x as f32, y as f32));
             p.extend(quad(checks, level, at, &squares).map(egui::Shape::mesh));
