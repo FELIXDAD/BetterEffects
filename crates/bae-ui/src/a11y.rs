@@ -88,6 +88,7 @@ pub const LABELS: &[&str] = &[
     "Panel Menu",
     "More Panels",
     "Lock",
+    "Resize Workspace Bar",
     "Workspace Menu",
     "Time-Vary Stopwatch",
     "Go to Previous Keyframe",

@@ -636,3 +636,90 @@ fn render_queue_content_is_inset_from_the_panel_edges() {
         }
     }
 }
+
+/// Narrow windows: the workspace bar shrinks automatically so the active
+/// shape tool's Fill / Stroke / Stroke Width remain completely visible inside
+/// the toolbar (not clipped), and any trailing tool options move into the
+/// "More Tool Options" (») overflow menu.
+#[test]
+fn toolbar_shape_options_fit_and_overflow_cleanly_at_narrow_widths() {
+    let cases: &[(f32, bool, &[&str], &[&str])] = &[
+        (
+            1254.0,
+            true,
+            &["Fill Color", "Stroke Color", "Stroke Width"],
+            &["Auto-Open Panel"],
+        ),
+        (
+            1280.0,
+            false,
+            &["Fill Color", "Stroke Color", "Stroke Width", "Bezier Path"],
+            &["Auto-Open Panel"],
+        ),
+        (
+            1024.0,
+            true,
+            &["Fill Color"],
+            &["Stroke Color", "Stroke Width", "Auto-Open Panel"],
+        ),
+    ];
+    for &(width, with_solo_badge, inline, overflowed) in cases {
+        let mut h = gui_sized(Gui::new(), vec2(width, 720.0));
+        comp_with(&mut h, &[]);
+        if with_solo_badge
+            && let Some(sync) = h
+                .state()
+                .app
+                .resources()
+                .get::<crate::collab::SharedSync>()
+                .cloned()
+        {
+            sync.set_solo(Some(crate::collab::SoloView { on_network: false }));
+            settle(&mut h);
+        }
+        key(&mut h, Modifiers::NONE, Key::Q);
+        let divider = h
+            .root()
+            .query_by_label(bae_ui::tr("Resize Workspace Bar"))
+            .expect("workspace bar divider")
+            .rect();
+        let clip_right = if with_solo_badge {
+            h.root()
+                .query_by_label(bae_ui::tr("Single-user editing"))
+                .expect("solo badge")
+                .rect()
+                .left()
+        } else {
+            divider.left()
+        };
+        for &label in inline {
+            let r = h
+                .root()
+                .query_by_label(bae_ui::tr(label))
+                .unwrap_or_else(|| panic!("{width}pt (solo={with_solo_badge}): {label} missing"))
+                .rect();
+            assert!(
+                r.right() <= clip_right + 0.5,
+                "{width}pt (solo={with_solo_badge}): {label} clipped ({r:?} past {clip_right})"
+            );
+        }
+        // Trailing options that do not fit inline move into the » menu and
+        // appear cleanly when the menu is opened.
+        let more_rect = h
+            .root()
+            .query_by_label(bae_ui::tr("More Tool Options"))
+            .unwrap_or_else(|| panic!("{width}pt: More Tool Options missing"))
+            .rect();
+        assert!(
+            more_rect.right() <= clip_right + 0.5,
+            "{width}pt: More Tool Options clipped ({more_rect:?} past {clip_right})"
+        );
+        click_at(&mut h, more_rect.center());
+        for &label in overflowed {
+            assert!(
+                h.root().query_by_label(bae_ui::tr(label)).is_some(),
+                "{width}pt: overflow popup did not show {label}"
+            );
+        }
+    }
+}

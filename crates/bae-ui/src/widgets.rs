@@ -1939,28 +1939,31 @@ pub fn workspace_bar(
     names: &[&str],
     active: usize,
 ) -> Option<WorkspaceEvent> {
-    const LEFT: f32 = 23.5;
+    if rect.width() <= 0.0 {
+        return None;
+    }
+    const LEFT: f32 = 16.0;
     const GAP: f32 = 13.0;
     const MENU_W: f32 = 8.0;
     const SPACING: f32 = 24.0;
     const BASELINE: f32 = 25.0;
     let mut event = None;
     let font = theme::body();
-    let overflow_w = 30.0;
+    let overflow_w = 34.0;
     let mut x = rect.left() + LEFT;
     let mut hidden = Vec::new();
     for (i, name) in names.iter().enumerate() {
         let text = *name;
+        let is_active = i == active;
         let galley = ui
             .painter()
             .layout_no_wrap(text.to_owned(), font.clone(), color::TEXT);
-        let w = galley.size().x + GAP + MENU_W;
+        let w = galley.size().x + if is_active { GAP + MENU_W } else { 0.0 };
         if x + w > rect.right() - overflow_w {
             hidden.push(i);
             continue;
         }
         let item = Rect::from_min_max(pos2(x - 6.0, rect.top()), pos2(x + w + 6.0, rect.bottom()));
-        let is_active = i == active;
         let resp = ui
             .interact(item, ui.id().with(("bae-workspace", i)), Sense::click())
             // One workspace is active at a time: radio buttons.
