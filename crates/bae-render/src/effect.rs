@@ -334,10 +334,32 @@ pub enum ItemAudio {
     Missing,
 }
 
-pub type ItemMixes = std::collections::BTreeMap<Option<u32>, ItemAudio>;
+/// Only requested audio is kept here. A plug-in remembers at most four
+/// requests per instance. Keep the keys sorted for deterministic frame hashes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemMixes(Vec<(Option<u32>, ItemAudio)>);
+
+impl ItemMixes {
+    fn find(&self, id: Option<u32>) -> Result<usize, usize> {
+        self.0.binary_search_by_key(&id, |(key, _)| *key)
+    }
+
+    /// A missing item is cached separately from a request not yet made.
+    pub fn get(&self, id: Option<u32>) -> Option<&ItemAudio> {
+        Some(&self.0[self.find(id).ok()?].1)
+    }
+
+    /// Keep a single result per requested item across all effects on this comp.
+    pub fn insert(&mut self, id: Option<u32>, sound: ItemAudio) {
+        match self.find(id) {
+            Ok(pos) => self.0[pos].1 = sound,
+            Err(pos) => self.0.insert(pos, (id, sound)),
+        }
+    }
+}
 
 /// A marker of a comp or of a layer.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct MarkerFacts {
     /// In the comp's time or the layer's.
     pub time: Time,
@@ -710,8 +732,9 @@ impl CompFacts {
         // (Frames stay when the project is saved somewhere else.)
         // An audio-driven effect must miss even when only the soundtrack changed.
         // Keep this independent of how CompSound is formatted for diagnostics.
+        self.mix.as_ref().map_or(0, |v| v.0.len()).hash(h);
         if let Some(sounds) = &self.mix {
-            for (id, sound) in sounds.iter() {
+            for (id, sound) in &sounds.0 {
                 id.hash(h);
                 std::mem::discriminant(sound).hash(h);
                 match sound {
@@ -721,12 +744,59 @@ impl CompFacts {
                 }
             }
         }
-        let facts = CompFacts {
-            mix: None,
-            project: None,
-            ..self.clone()
-        };
-        format!("{facts:?}").hash(h);
+        // The key must not clone every marker or depend on a diagnostic
+        // string. Include every queried field except the project location.
+        self.path.hash(h);
+        self.ae_id.hash(h);
+        self.name.hash(h);
+        self.size.hash(h);
+        self.pixel_aspect.to_bits().hash(h);
+        self.frame_rate.hash(h);
+        self.duration.hash(h);
+        self.background.map(f32::to_bits).hash(h);
+        self.work_area.hash(h);
+        self.display_start.hash(h);
+        self.shutter.map(f64::to_bits).hash(h);
+        self.motion_blur.hash(h);
+        self.motion_blur_samples.hash(h);
+        self.motion_blur_adaptive_limit.hash(h);
+        self.frame_blending.hash(h);
+        self.draft_3d.hash(h);
+        self.hide_shy_layers.hash(h);
+        self.preserve_resolution.hash(h);
+        self.preserve_frame_rate.hash(h);
+        self.label.hash(h);
+        self.comment.hash(h);
+        self.default_camera.is_some().hash(h);
+        if let Some(c) = &self.default_camera {
+            c.two_node.hash(h);
+            c.depth_of_field.hash(h);
+            c.iris.shape.hash(h);
+            for v in [
+                c.zoom,
+                c.focus_distance,
+                c.aperture,
+                c.blur_level,
+                c.iris.rotation,
+                c.iris.roundness,
+                c.iris.aspect_ratio,
+                c.iris.diffraction_fringe,
+                c.iris.highlight_gain,
+                c.iris.highlight_threshold,
+                c.iris.highlight_saturation,
+            ] {
+                v.to_bits().hash(h);
+            }
+            c.point_of_interest.to_array().map(f64::to_bits).hash(h);
+            c.world_matrix.to_cols_array().map(f64::to_bits).hash(h);
+        }
+        self.drop_frame.hash(h);
+        self.in_frames.hash(h);
+        self.markers.hash(h);
+        self.working_space.hash(h);
+        if let Some((_, space)) = &self.working_space {
+            space.name.hash(h);
+        }
     }
 }
 
@@ -2172,6 +2242,69 @@ impl fmt::Debug for EffectLibrary {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn comp_key_tracks_requested_audio_and_picture_fields_across_save_as() {
+        use bae_model::{AuthorId, CommandRegistry, Stage};
+        use std::hash::Hasher;
+        let mut stage = Stage::new();
+        let path = PrimPath::new("/comp").unwrap();
+        CommandRegistry::with_builtins()
+            .execute(
+                &mut stage,
+                &AuthorId::new("user:mix").unwrap(),
+                "prim.create",
+                serde_json::json!({"path":path.as_str(),"prim_type":"Comp"}),
+            )
+            .unwrap();
+        let mut facts = crate::eval::comp_facts(&stage, &path).unwrap();
+        let key = |v: &CompFacts| {
+            let mut h = rustc_hash::FxHasher::default();
+            v.hash_into(&mut h);
+            h.finish()
+        };
+        let original = key(&facts);
+        facts.project = Some("another.bae".into());
+        assert_eq!(key(&facts), original);
+        facts.markers.push(MarkerFacts::default());
+        let marked = key(&facts);
+        assert_ne!(marked, original);
+        facts.background[0] += 0.125;
+        let picture = key(&facts);
+        assert_ne!(picture, marked);
+        let mut list = ItemMixes::default();
+        list.insert(Some(3), ItemAudio::Missing);
+        list.insert(None, ItemAudio::Missing);
+        facts.mix = Some(Arc::new(list));
+        let audio = key(&facts);
+        assert_ne!(audio, picture);
+        let mut other = ItemMixes::default();
+        other.insert(None, ItemAudio::Missing);
+        other.insert(Some(3), ItemAudio::Missing);
+        facts.mix = Some(Arc::new(other));
+        assert_eq!(key(&facts), audio);
+        Arc::make_mut(facts.mix.as_mut().unwrap()).insert(Some(7), ItemAudio::Missing);
+        assert_ne!(key(&facts), audio);
+    }
+
+    #[test]
+    fn small_item_audio_cache_distinguishes_unrequested_and_missing_items() {
+        let mut mixes = ItemMixes::default();
+        for key in [Some(19), None, Some(0), Some(8), Some(19)] {
+            mixes.insert(key, ItemAudio::Missing);
+        }
+        assert_eq!(
+            mixes.0.iter().map(|p| p.0).collect::<Vec<_>>(),
+            [None, Some(0), Some(8), Some(19)]
+        );
+        assert_eq!(mixes.get(None), Some(&ItemAudio::Missing));
+        assert_eq!(mixes.get(Some(0)), Some(&ItemAudio::Missing));
+        assert_eq!(mixes.get(Some(2)), None);
+        let mut copy = mixes.clone();
+        copy.insert(Some(2), ItemAudio::Missing);
+        assert!(copy.get(Some(2)).is_some());
+        assert!(mixes.get(Some(2)).is_none());
+    }
 
     /// Failures noted while a frame renders come back once, each once.
     #[test]

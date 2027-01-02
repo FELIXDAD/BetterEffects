@@ -8230,7 +8230,7 @@ impl Builder<'_, '_> {
                 if facts
                     .mix
                     .as_ref()
-                    .is_some_and(|known| known.contains_key(&id))
+                    .is_some_and(|known| known.get(id).is_some())
                 {
                     continue;
                 }
