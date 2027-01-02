@@ -68,6 +68,10 @@ pub struct InterpretFootageParams {
     /// Invert Alpha (AE).
     #[serde(default)]
     pub invert_alpha: Option<bool>,
+    /// Field order in moving footage: off, upper_field_first, lower_field_first.
+    pub field_separation: Option<String>,
+    /// Interpolate along edges when rebuilding the missing scanlines.
+    pub high_quality_fields: Option<bool>,
     /// Preserve RGB: bypass the input transform without changing its settings.
     #[serde(default)]
     pub preserve_rgb: Option<bool>,
@@ -163,6 +167,30 @@ impl Command for InterpretFootage {
             if !matches!(kind, "footage" | "sequence") {
                 return Err(fail(format!("{item} is not footage")));
             }
+            if p.field_separation.is_some() || p.high_quality_fields.is_some() {
+                let current = view.value("ae:fieldSeparationType").and_then(Value::as_str);
+                let separation = p.field_separation.as_deref().or(current).unwrap_or("off");
+                if !matches!(
+                    separation,
+                    "off" | "upper_field_first" | "lower_field_first"
+                ) || !matches!(view.value("duration"),Some(Value::Time(t)) if *t>bae_model::Time::ZERO)
+                {
+                    return Err(fail(
+                        "field separation requires moving footage and a valid field order",
+                    ));
+                }
+                if separation == "off"
+                    && (p.high_quality_fields.is_some()
+                        || view
+                            .value("ae:removePulldown")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s != "off"))
+                {
+                    return Err(fail(
+                        "field separation is required by pulldown or high quality fields",
+                    ));
+                }
+            }
             let current_rate = view.value("frame_rate").cloned();
             let file_rate = view.value(FILE_FRAME_RATE).cloned();
             if can_set_start(&view) {
@@ -179,6 +207,27 @@ impl Command for InterpretFootage {
             }
             if let Some(c) = p.premultiply_color {
                 set(tx, item, "premultiply_color", Value::Color(c))?;
+            }
+            if let Some(order) = &p.field_separation {
+                if order == "off" {
+                    tx.clear_attr(item, "ae:fieldSeparationType")?;
+                    tx.clear_attr(item, "ae:highQualityFieldSeparation")?;
+                } else {
+                    set(
+                        tx,
+                        item,
+                        "ae:fieldSeparationType",
+                        Value::Enum(order.clone()),
+                    )?;
+                }
+            }
+            if let Some(quality) = p.high_quality_fields {
+                set(
+                    tx,
+                    item,
+                    "ae:highQualityFieldSeparation",
+                    Value::Bool(quality),
+                )?;
             }
             if let Some(invert) = p.invert_alpha {
                 set(tx, item, "invert_alpha", Value::Bool(invert))?;

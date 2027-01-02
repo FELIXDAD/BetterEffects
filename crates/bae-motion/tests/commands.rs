@@ -20,6 +20,67 @@ fn p(s: &str) -> PrimPath {
 const SEC: i64 = Time::FLICKS_PER_SECOND;
 
 #[test]
+fn renderer_settings_survive_a_bae_save_with_a_legacy_enum() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    fx.run(
+        "comp.set_settings",
+        json!({
+            "comp": comp, "renderer": "artisan:Offline", "renderer_options": "AGP/"
+        }),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("renderer.bae");
+    bae_model::Project::from_stage(fx.stage)
+        .save_as(&path)
+        .unwrap();
+    let file = bae_model::Project::open(&path).unwrap();
+    let v = file.stage.prim(&comp).unwrap();
+    assert_eq!(query::renderer(&v), "artisan:Offline");
+    assert_eq!(
+        v.value("renderer_options"),
+        Some(&Value::Bytes(vec![0, 99, 255].into()))
+    );
+    assert_eq!(v.value("renderer"), Some(&Value::Enum("classic_3d".into())));
+}
+
+#[test]
+fn renderer_and_private_data_change_and_undo_together() {
+    let mut fx = Fx::new();
+    let comp = fx.comp();
+    let run = |key| json!({"comp": comp, "renderer": key});
+    let mut settings = run("artisan:Test Renderer");
+    settings["renderer_options"] = json!("AQID");
+    fx.run("comp.set_settings", settings);
+    let read = |s: &Stage| {
+        let v = s.prim(&comp).unwrap();
+        let data = match v.value("renderer_options") {
+            Some(Value::Bytes(b)) => b.to_vec(),
+            _ => Vec::new(),
+        };
+        (query::renderer(&v), data)
+    };
+    assert_eq!(
+        fx.stage
+            .prim(&comp)
+            .unwrap()
+            .value("renderer")
+            .unwrap()
+            .as_str(),
+        Some("classic_3d")
+    );
+    fx.run("comp.set_settings", run("cinema_4d"));
+    assert_eq!(read(&fx.stage), ("cinema_4d".into(), vec![]));
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(
+        read(&fx.stage),
+        ("artisan:Test Renderer".into(), vec![1, 2, 3])
+    );
+    fx.stage.undo(&fx.author).unwrap();
+    assert_eq!(read(&fx.stage), ("classic_3d".into(), vec![]));
+}
+
+#[test]
 fn precomp_creation_rejects_direct_and_transitive_cycles() {
     let mut f = Fx::new();
     let (a, b, c) = (f.comp(), f.comp(), f.comp());

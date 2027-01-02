@@ -1346,24 +1346,132 @@ fn cameras_and_lights_are_laid_out_as_ae() {
             .collect();
         assert!(differ.is_empty(), "{name}: {differ:?}");
     }
-    // Each comp's renderer.
-    let renderers = |nodes: &[Node<'_>]| -> Vec<String> {
-        fn walk(nodes: &[Node<'_>], out: &mut Vec<String>) {
-            for n in nodes {
-                if n.kind == Some(*b"PRin") {
-                    let prin = child(n, b"prin").unwrap().data;
-                    let prda = child(n, b"prda").unwrap().data;
-                    out.push(format!("{} {:?}", utf8(&prin[4..52]), prda));
-                }
-                walk(&n.children, out);
+    assert_eq!(renderer_records(&bae), renderer_records(&ae));
+}
+
+/// Preserve the entire list body, including name localization, private bytes
+/// and padding. LIST and its big-endian size are determined by this body.
+fn renderer_records(nodes: &[Node<'_>]) -> Vec<Vec<u8>> {
+    fn walk(nodes: &[Node<'_>], out: &mut Vec<Vec<u8>>) {
+        for n in nodes {
+            if n.kind == Some(*b"PRin") {
+                out.push(n.data.to_vec());
             }
+            walk(&n.children, out);
         }
-        let mut out = vec![];
-        walk(nodes, &mut out);
-        out.sort();
-        out
+    }
+    let mut out = Vec::new();
+    walk(nodes, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn renderer_records_round_trip_in_both_languages() {
+    for name in ["t14", "t22"] {
+        let input = fixture(name);
+        let before = renderer_records(&top(&input));
+        for key in ["ADBE Escher", "ADBE Calder", "ADBE Ernst"] {
+            assert!(
+                before.iter().any(|b| b[16..].starts_with(key.as_bytes())),
+                "{name} lacks {key}"
+            );
+        }
+        let after = written_by_bae(name, &input);
+        assert_eq!(renderer_records(&top(&after)), before, "{name}");
+    }
+}
+
+#[test]
+fn an_uninstalled_renderer_survives_without_interpreting_its_data() {
+    let mut input = fixture("t14");
+    let start = input.windows(8).position(|w| w == b"PRinprin").unwrap();
+    let mut field = [0; 48];
+    field[..13].copy_from_slice(b"Test Renderer");
+    input[start + 16..start + 64].copy_from_slice(&field);
+    let output = written_by_bae("t14", &input);
+    assert_eq!(
+        renderer_records(&top(&output)),
+        renderer_records(&top(&input))
+    );
+}
+
+/// AE 26.2.1 saved the exact nine bytes our renderer flattened. The last
+/// byte changes from zero to one when its options dialog is accepted.
+#[test]
+fn an_artisan_reopens_its_flat_options_and_saves_only_the_changed_bytes() {
+    use bae_model::{AuthorId, Op, Value};
+    fn record(marker: u8) -> Vec<u8> {
+        let mut header = [0; 104];
+        header[4..18].copy_from_slice(b"BAE Test Scene");
+        header[52..61].copy_from_slice(b"BAE Scene");
+        header[103] = 1;
+        let mut r = b"PRinprin\0\0\0h".to_vec();
+        r.extend(header);
+        r.extend(b"prda\0\0\0\x09BAE3DR01");
+        r.extend([marker, 0]);
+        r
+    }
+    let ae = fixture("t14");
+    let end = u32::from_be_bytes(ae[4..8].try_into().unwrap()) as usize + 8;
+    let mut first = true;
+    let inside = with_footage(&ae[12..end], true, &mut |kind, body| {
+        if kind == b"PRin" && first {
+            first = false;
+            record(0)[4..].to_vec()
+        } else {
+            body
+        }
+    });
+    let size = (inside.len() as u32 + 4).to_be_bytes();
+    let input = [&ae[..4], &size, &ae[8..12], &inside, &ae[end..]].concat();
+    let load = |bytes: &[u8]| {
+        let file = Path::new("/nonexistent/renderer.aep");
+        let doc = bae_interop_ae::read_project_bytes(file, bytes).unwrap();
+        let mut stage = Stage::new();
+        bae_interop_ae::open_document_into(&doc, file, &mut stage, &|_| None).unwrap();
+        let path = stage
+            .traverse()
+            .into_iter()
+            .find(|p| {
+                stage
+                    .prim(p)
+                    .and_then(|v| v.value("renderer_match_name"))
+                    .and_then(Value::as_str)
+                    == Some("BAE Test Scene")
+            })
+            .unwrap();
+        (stage, path)
     };
-    assert_eq!(renderers(&bae), renderers(&ae));
+    let (mut stage, path) = load(&input);
+    let options = |marker| Value::Bytes([b"BAE3DR01".as_slice(), &[marker]].concat().into());
+    assert_eq!(
+        stage.prim(&path).unwrap().value("renderer_options"),
+        Some(&options(0))
+    );
+    stage
+        .transact(&AuthorId::system(), "Renderer options", |tx| {
+            tx.apply(Op::SetValue {
+                path: path.clone(),
+                attr: "renderer_options".into(),
+                value: Some(options(1)),
+            })
+        })
+        .unwrap();
+    let defs = aep::effect_definitions(&input).unwrap();
+    let edited = aep::encode(&export::export(&stage, &Default::default()), &|m: &str| {
+        defs.get(m).cloned()
+    })
+    .unwrap();
+    let mut expected = renderer_records(&top(&input));
+    *expected.iter_mut().find(|r| **r == record(0)).unwrap() = record(1);
+    expected.sort();
+    assert_eq!(renderer_records(&top(&edited)), expected);
+    let (reopened, path) = load(&edited);
+    assert_eq!(
+        reopened.prim(&path).unwrap().value("renderer_options"),
+        Some(&options(1))
+    );
 }
 
 /// A footage item's fields that say how AE reads its file, by the file

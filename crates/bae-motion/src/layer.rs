@@ -646,7 +646,7 @@ impl Command for CreateMesh {
             .and_then(|v| query::static_value(&v, "renderer"))
             .is_some_and(|v| v.as_str() == Some("advanced_3d"));
         if !advanced {
-            set(tx, &p.comp, "renderer", Value::Enum("advanced_3d".into()))?;
+            crate::comp::set_renderer(tx, &p.comp, "advanced_3d")?;
         }
         Ok(out)
     }
