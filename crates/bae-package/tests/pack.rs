@@ -2215,3 +2215,45 @@ fn combined_cyclic_handoff_keeps_models_reached_only_through_effects() {
     .unwrap();
     check(&again);
 }
+
+#[test]
+fn opaque_link_targets_survive_unpack_without_originals() {
+    let mut fx = Fixture::empty();
+    fx.create("/main", "Comp");
+    let source = fx.root.join("inputs");
+    for id in ["first", "second"] {
+        let table = source.join(id).join("table.cube");
+        let preset = source.join(format!("{id}.ffx"));
+        write(&table, id.as_bytes());
+        write(
+            &preset,
+            format!("\0{}\0", bae_model::asset::to_slash(&table)).as_bytes(),
+        );
+        fx.asset(&format!("/{id}"), "footage", Some(&preset));
+    }
+    let one = fx.root.join("one.baez");
+    pack(&fx.source(), &one, &partial(), Default::default()).unwrap();
+    fs::rename(source, fx.root.join("offline")).unwrap();
+    let folder = fx.root.join("folder/copy.bae");
+    unpack(&one, &folder).unwrap();
+    for file in [one, folder] {
+        let project = Project::open(&file).unwrap();
+        let out = file.with_extension("delivery.baez");
+        let report = pack(
+            &PackSource::project(&project),
+            &out,
+            &partial(),
+            Default::default(),
+        )
+        .unwrap();
+        assert!(!report.is_self_contained());
+        let pkg = PackageReader::open(out).unwrap();
+        let mut contents: Vec<_> = pkg
+            .entries()
+            .filter(|e| e.name.ends_with(".cube"))
+            .map(|e| pkg.read_entry(&e.name).unwrap())
+            .collect();
+        contents.sort();
+        assert_eq!(contents, [b"first".to_vec(), b"second".to_vec()]);
+    }
+}
