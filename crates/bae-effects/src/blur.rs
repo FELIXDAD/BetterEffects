@@ -509,7 +509,8 @@ fn kernel(
             lines / 4
         );
         let half = matches!(format, COVERAGE | wgpu::TextureFormat::Rgba16Float);
-        let gray = half && ends.is_none() && entry == "conv_line";
+        // A red-only coverage pass has no RGB channels to combine.
+        let gray = half && !alone && ends.is_none() && entry == "conv_line";
         wgsl += &format!("const CHECK_GRAY: bool = {gray};\n");
         wgsl += match (alone, half) {
             (true, _) => NUMBER_CACHE,
