@@ -47,6 +47,10 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
             ui.spacing_mut().interact_size.y = 21.;
             ui.spacing_mut().item_spacing.y = 7.;
         }
+        if window.id == "ps.layers" && bae_ui::suite::enabled(ui.ctx()) {
+            ui.spacing_mut().interact_size.y = 21.;
+            ui.spacing_mut().item_spacing.y = 5.;
+        }
         match window.place {
             // (That is the system's.)
             Place::Menus => {}
@@ -64,6 +68,7 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
                         match window.id {
                             "ai.tools" => 3,
                             "ps.tools" => 1,
+                            "ps.layers" => 4,
                             "edit_tools" => 7,
                             _ => metrics::PANEL_PADDING as i8,
                         }
@@ -72,6 +77,9 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
                     };
                     let frame = egui::Frame::new().inner_margin(pad);
                     frame.show(ui, |ui| {
+                        if window.id == "ps.tools" && bae_ui::suite::enabled(ui.ctx()) {
+                            ui.add_space(9.);
+                        }
                         draw.parts(ui, &window.parts, true);
                         if window.id == "ai.tools" && bae_ui::suite::enabled(ui.ctx()) {
                             Draw::more_tools(ui);
@@ -146,6 +154,13 @@ impl Draw<'_, '_> {
             match part.kind {
                 // (Nor is there a space for what is not shown.)
                 _ if is_panels_menu(part) || !self.is_so(part.shown) => {}
+                Kind::Toggle
+                    if self.window.id == "ps.tools"
+                        && part.id == "quick_mask"
+                        && bae_ui::suite::enabled(ui.ctx()) =>
+                {
+                    self.side.own(ui, self.cx, part);
+                }
                 Kind::Column | Kind::Slot => {
                     let n = more.iter().take_while(|p| p.kind == part.kind).count();
                     let these = &parts[parts.len() - more.len() - 1..][..n + 1];
@@ -594,7 +609,8 @@ impl Draw<'_, '_> {
                 shown = (shown * digits).round() / digits;
             }
         }
-        let boxed = self.window.id == "ai.properties" && bae_ui::suite::enabled(ui.ctx());
+        let boxed = matches!(self.window.id, "ai.properties" | "ps.layers")
+            && bae_ui::suite::enabled(ui.ctx());
         let hot = HotNumber::new(&mut shown)
             .speed(n.by * unit.times)
             .decimals(n.decimals.into())

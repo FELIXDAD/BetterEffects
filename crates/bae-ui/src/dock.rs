@@ -2108,7 +2108,13 @@ impl Dock {
         let style = TABS.get();
         let compact = metrics::TAB_BAR_H - style.height + if frame.small_tabs { 4.0 } else { 0.0 };
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), metrics::TAB_BAR_H - compact));
-        if crate::suite::workspace(ui.ctx()).as_deref() == Some("photo") {
+        let photo = crate::suite::workspace(ui.ctx()).as_deref() == Some("photo");
+        let palettes = photo
+            && frame
+                .tabs
+                .iter()
+                .any(|id| matches!(id.kind(), "ps.color" | "ps.properties" | "ps.layers"));
+        if photo {
             ui.painter().rect_filled(bar, 0., crate::suite::photo::BAR);
         } else if crate::suite::workspace(ui.ctx()).as_deref() == Some("draw") {
             ui.painter()
@@ -2165,17 +2171,26 @@ impl Dock {
                 if info.locked.is_some() {
                     w += geom::LOCK_W + geom::LOCK_GAP;
                 }
-                w + geom::MENU_GAP + geom::MENU_W
+                if palettes {
+                    w + 4.
+                } else {
+                    w + geom::MENU_GAP + geom::MENU_W
+                }
             })
             .collect();
         // AE shows the » menu only once the tabs come close to the right edge.
-        let natural = titles.iter().zip(&extras).map(|(t, e)| t + e).sum::<f32>()
-            + style.gap * tabs.len().saturating_sub(1) as f32;
-        let multi = tabs.len() > 1 && x + natural > bar.right() - geom::OVERFLOW_ROOM;
-        let tabs_right = if multi {
-            bar.right() - geom::OVERFLOW_W - 4.0
+        let limit = if palettes {
+            bar.right() - 23.
         } else {
             bar.right()
+        };
+        let natural = titles.iter().zip(&extras).map(|(t, e)| t + e).sum::<f32>()
+            + style.gap * tabs.len().saturating_sub(1) as f32;
+        let multi = tabs.len() > 1 && x + natural > limit - geom::OVERFLOW_ROOM;
+        let tabs_right = if multi {
+            limit - geom::OVERFLOW_W - 4.0
+        } else {
+            limit
         };
         let fit = fit_tabs(&titles, &extras, active_index, tabs_right - x);
         let strip = bar.with_max_x(tabs_right);
@@ -2270,6 +2285,24 @@ impl Dock {
             self.panel_menu(&resp, frame, tab.panel_index, host, true);
 
             let painter = ui.painter_at(strip);
+            if palettes {
+                let fill = if active {
+                    crate::suite::photo::PANEL
+                } else if hovered {
+                    egui::Color32::from_gray(72)
+                } else {
+                    egui::Color32::from_gray(58)
+                };
+                let block = tab_rect
+                    .expand2(vec2(fit.spacing * 0.5, 0.))
+                    .intersect(strip);
+                painter.rect_filled(block, 0., fill);
+                painter.vline(
+                    block.right(),
+                    bar.y_range(),
+                    Stroke::new(1., egui::Color32::from_gray(42)),
+                );
+            }
             for (k, c) in info.marks.iter().enumerate() {
                 let center = pos2(
                     tab_rect.right() - 4.0 - 6.0 * k as f32,
@@ -2351,7 +2384,7 @@ impl Dock {
             cx += galley.size().x;
             let tc = if active {
                 content_top += style.content_inset[usize::from(info.viewer)];
-                if tabs.len() >= style.minimum {
+                if !palettes && tabs.len() >= style.minimum {
                     // A filled pill starts after the close, label and lock glyphs.
                     let start = if close_slot & style.include_icons {
                         close_x - 2.0
@@ -2377,10 +2410,11 @@ impl Dock {
             painter.galley_with_override_text_color(pos2(text_x, text_top), galley, tc);
             if active {
                 cx += geom::MENU_GAP;
-                let mr = Rect::from_min_size(pos2(cx, mid_y - 6.0), vec2(geom::MENU_W, 12.0));
+                let start = if palettes { bar.right() - 17. } else { cx };
+                let mr = Rect::from_min_size(pos2(start, mid_y - 6.0), vec2(geom::MENU_W, 12.0));
                 let menu_resp = ui
                     .interact(
-                        mr.expand(3.0).intersect(strip),
+                        mr.expand(3.0).intersect(if palettes { bar } else { strip }),
                         tab_id.with("menu"),
                         Sense::click(),
                     )
@@ -2394,7 +2428,11 @@ impl Dock {
                 } else {
                     color::TAB_INACTIVE
                 };
-                paint_menu(&painter, pos2(mr.left(), mid_y), mc);
+                paint_menu(
+                    if palettes { ui.painter() } else { &painter },
+                    pos2(mr.left(), mid_y),
+                    mc,
+                );
                 self.panel_menu(&menu_resp, frame, tab.panel_index, host, false);
             }
             if resp.contains_pointer() && egui::DragAndDrop::has_any_payload(ui.ctx()) {
@@ -2434,7 +2472,7 @@ impl Dock {
             }
         }
         if multi {
-            self.overflow_menu(ui, bar, frame, tabs, active_index, host);
+            self.overflow_menu(ui, bar.with_max_x(limit), frame, tabs, active_index, host);
         }
         // AE 26.2.1: the wheel over the tabs, down to the one on the right, up to the one
         // on the left, one for each notch and no farther than the last. The panel has the
