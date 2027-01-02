@@ -1,0 +1,40 @@
+name: Mac precompose and export regression checks
+'on':
+  push:
+    branches: [tmp/train-019-ntsc1]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  BAE_BUILD_SHA: '6f00101a4c56195240dda04f8ab96aa937f4004c'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, ref: '6f00101a4c56195240dda04f8ab96aa937f4004c'}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: aarch64-apple-darwin-build, save-if: false}
+    - name: Replay the two failed cases and test untrimmed and trimmed source clocks
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        mkdir reports
+        export BAE_HOME="$RUNNER_TEMP/visitor"
+        failed=0
+        cargo fmt -p bae-motion -p bae-render -- --check 2>&1 | tee reports/fmt.log || failed=1
+        cargo test --locked --no-fail-fast -p bae-shell -p bae-motion -p bae-render --lib --test commands -- pre_composed_layers_keep_what_ae_wrote precompose_moves_full_lengths_to_the_source_clock_but_keeps_trims pipelined_export_matches_serial_render --test-threads=1 2>&1 | tee reports/tests.log || failed=1
+        for t in pre_composed_layers_keep_what_ae_wrote precompose_moves_full_lengths_to_the_source_clock_but_keeps_trims pipelined_export_matches_serial_render; do
+          grep -F "$t ... ok" reports/tests.log || failed=1
+        done
+        cargo clippy --locked -p bae-motion -p bae-render --all-targets -- -D warnings 2>&1 | tee reports/clippy.log || failed=1
+        exit "$failed"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: mac
+        path: reports/*.log
+        retention-days: 7
