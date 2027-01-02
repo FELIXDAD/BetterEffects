@@ -4734,6 +4734,7 @@ fn layer_facts(
 /// What footage is made of, for AE's Footage suite.
 fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
     bae_aex_host::ipc::Footage {
+        picture: f.picture,
         file: f.file.clone(),
         color: f.color,
         rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),

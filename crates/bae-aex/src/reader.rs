@@ -484,6 +484,14 @@ fn video(input: FileInfo, name: &str, still: bool) -> Result<VideoInfo, String> 
         (Some(rate), count)
     };
     Ok(VideoInfo {
+        source_picture: Some(bae_model::asset::PictureInterpretation {
+            depth: input.depth,
+            lower_first: match input.fields {
+                Some([1, order @ (0 | 1)]) if !still => Some(order == 1),
+                _ => None,
+            },
+            high_quality: false,
+        }),
         width: input.size[0] as u32,
         height: input.size[1] as u32,
         pixel_aspect: input
@@ -1003,6 +1011,38 @@ mod tests {
                 kind: 0,
             }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn file_depth_and_field_order_survive_without_inference_from_the_working_pixels() {
+        use bae_model::{Value, asset::attrs::PIXEL_DEPTH};
+        let mut input = clip();
+        input.depth = 24;
+        input.fields = Some([1, 0]);
+        for still in [false, true] {
+            let info = MediaInfo {
+                path: "fields.b3f".into(),
+                format: "test".into(),
+                kind: if still {
+                    MediaKind::Still
+                } else {
+                    MediaKind::Movie
+                },
+                video: Some(video(input, "test", still).unwrap()),
+                audio: Vec::new(),
+                timecode: None,
+                sequence: None,
+            };
+            let attrs = info.asset_attributes();
+            assert!(attrs.contains(&(PIXEL_DEPTH, Value::Int(24))));
+            assert_eq!(
+                attrs.contains(&(
+                    "ae:fieldSeparationType",
+                    Value::Enum("upper_field_first".into())
+                )),
+                !still
+            );
         }
     }
 

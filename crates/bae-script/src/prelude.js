@@ -995,6 +995,17 @@
     constructor: FootageSource,
     get isStill() { return this._item._i().duration === 0; },
     get hasAlpha() { return this._item._i().hasAlpha === true; },
+    get fieldSeparationType() {
+      var order = this._item._i().picture[1];
+      return order === null ? 5613 : (order ? 5614 : 5612);
+    },
+    set fieldSeparationType(v) {
+      var order = {5612:"upper_field_first", 5613:"off", 5614:"lower_field_first"}[v];
+      if (!order) badValue("fieldSeparationType", NOT_AN_ENUM);
+      interpret(this._item, {field_separation:order});
+    },
+    get highQualityFieldSeparation() { return !!this._item._i().picture[2]; },
+    set highQualityFieldSeparation(v) { interpret(this._item, {high_quality_fields:!!v}); },
     get alphaMode() { return 5412 + ALPHA_MODES.indexOf(this._item._i().alphaMode || "straight"); },
     set alphaMode(v) {
       if (ALPHA_MODES[v - 5412] === undefined) badValue("alphaMode", NOT_AN_ENUM);

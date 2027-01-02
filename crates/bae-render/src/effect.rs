@@ -309,6 +309,7 @@ pub struct SourceFacts {
 /// What footage is made of, and how it is read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FootageFacts {
+    pub picture: bae_model::asset::PictureInterpretation,
     /// Where the project says its file is; empty: a solid or a placeholder.
     pub file: String,
     /// A solid's colour.
