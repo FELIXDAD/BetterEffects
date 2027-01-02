@@ -44,6 +44,7 @@ impl Command for PasteArtwork {
         comp,
         layers,
         above = default,
+        below = default,
         pictures = default,
         shown = default,
     });

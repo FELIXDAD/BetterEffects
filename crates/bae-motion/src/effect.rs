@@ -188,6 +188,8 @@ impl bae_model::Command for ApplyEffect {
     bae_model::read_command_params!(ApplyEffectParams {
         layers = default,
         match_name,
+        values = default,
+        definition = default,
         index = default,
         new_layer = default,
     });
@@ -1457,7 +1459,7 @@ pub struct ResetEffectsParams {
 
 impl bae_model::Command for ResetEffects {
     type Params = ResetEffectsParams;
-    bae_model::read_command_params!(ResetEffectsParams { effects, time = default });
+    bae_model::read_command_params!(ResetEffectsParams { effects, time = default, definition = default });
     type Output = ();
     const ID: &'static str = "effect.reset";
     const TITLE: &'static str = "Reset";
