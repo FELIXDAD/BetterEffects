@@ -1442,10 +1442,34 @@ impl Shell {
     }
 
     fn run_and_show(&mut self, inv: &mut Invocation) -> Outcome {
-        if !matches!(inv.id.as_str(), "suite.place" | "item.import_scene")
-            || !bae_platform::is_suite()
-        {
+        // Activate only the result of a local UI action. Watching the stage for
+        // new tabs here would steal focus on an agent edit, undo, or sync.
+        if !bae_platform::is_suite() {
             return self.run_watched(inv);
+        }
+        let editor = match inv.id.as_str() {
+            "photo.create" | "photo.open" => Some("photo"),
+            "drawing.create" | "drawing.open" => Some("draw"),
+            "suite.place" | "item.import_scene" => None,
+            _ => return self.run_watched(inv),
+        };
+        if let Some(editor) = editor {
+            let (outcome, result) = self.document.run_with_output(inv);
+            if matches!(outcome, Outcome::Changed) {
+                let target = result
+                    .get("artboards")
+                    .and_then(|a| a.get(0))
+                    .or_else(|| result.get("layer"))
+                    .unwrap_or(&result["path"]);
+                if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(target.clone())
+                    && let Some(craft) = self.workspace.crafts().get(editor)
+                    && craft.show(self.document.stage(), &path, None)
+                    && let Some(view) = self.view.as_ref()
+                {
+                    bae_ui::suite::clear_copy_row(&view.egui_ctx);
+                }
+            }
+            return outcome;
         }
         let (outcome, output) = self.document.run_with_output(inv);
         if matches!(outcome, Outcome::Changed) {
@@ -4197,7 +4221,11 @@ impl Shell {
                 &output,
                 document.stage(),
                 workspace.active_workspace(),
+                workspace.craft().as_deref(),
             );
+            if let Some(path) = tour::take_open(&view.egui_ctx) {
+                invocations.extend(open_files_invocation(&[path]));
+            }
         }
         self.ui_passes += 1;
         // The floating windows' passes (run inside the main one).

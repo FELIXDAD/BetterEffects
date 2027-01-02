@@ -1,6 +1,6 @@
 """Exercise the Blender-style viewport of an empty Better preview-tour window.
 
-Use an isolated BAE_HOME and the same BETTER_TOUR file as the running build.
+Start with --safe-mode, an isolated BAE_HOME and the same BETTER_TOUR file as the running build.
 All input is scoped to the application's own event queue, including on macOS.
 """
 
@@ -59,7 +59,7 @@ def navigation(base):
     zoom = gesture("ctrl-middle-", centre, (x, y - 40))
     assert near(zoom["camera"][:12], pan["camera"][:12]), zoom
     assert not near(zoom["camera"][12:], pan["camera"][12:]), zoom
-    wheel = keys("wheel 1")
+    wheel = keys(f"wheel {x} {y} 0 1")
     assert not near(wheel["camera"], zoom["camera"]), wheel
     assert near(wheel["matrix"], base["matrix"]), wheel
     print("PASS orbit, pan, drag zoom and wheel", flush=True)

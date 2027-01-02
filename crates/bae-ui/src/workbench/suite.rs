@@ -6,7 +6,7 @@ pub mod leonardo;
 mod switcher;
 mod toolbar;
 pub(super) mod transfer;
-pub use transfer::{file_target, select_for_copy, target_details};
+pub use transfer::{clear_copy_row, file_target, select_for_copy, target_details};
 
 pub type Prepare = Box<dyn FnOnce() -> Result<serde_json::Value, String> + Send>;
 pub struct SourceMonitor(pub Box<dyn Fn(&PrimPath) + Send + Sync>);

@@ -46,46 +46,62 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("tour.inspect"), line.clone()));
         return;
     }
-    let alt = word.starts_with("alt-");
-    let word = word.strip_prefix("alt-").unwrap_or(word);
-    let shift = word.starts_with("shift-");
-    let word = word.strip_prefix("shift-").unwrap_or(word);
-    let ctrl = word.starts_with("ctrl-");
-    let word = word.strip_prefix("ctrl-").unwrap_or(word);
-    let right = word.starts_with("right-");
-    let word = word.strip_prefix("right-").unwrap_or(word);
-    let plain = word.starts_with("key-");
-    let word = word.strip_prefix("key-").unwrap_or(word);
-    let middle = word.starts_with("middle-");
-    let word = word.strip_prefix("middle-").unwrap_or(word);
-    let modifiers = egui::Modifiers {
-        alt,
-        shift,
-        ctrl,
-        ..Default::default()
-    };
-    if word == "wheel" {
-        input.events.push(Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line,
-            delta: egui::vec2(
-                0.,
-                it.next().and_then(|v| v.parse().ok()).unwrap_or_default(),
-            ),
-            modifiers,
-            phase: egui::TouchPhase::Move,
-        });
+    if word == "open" {
+        if let Some((_, path)) = line.split_once(" open ") {
+            ctx.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::new("tour.open"),
+                    std::path::PathBuf::from(path.trim()),
+                )
+            });
+        }
         return;
     }
-    if matches!(word, "click" | "move" | "down" | "up" | "drop") {
+    let mut modifiers = egui::Modifiers::NONE;
+    let mut button = egui::PointerButton::Primary;
+    let mut plain = false;
+    let mut word = word;
+    while let Some((prefix, rest)) = word.split_once('-') {
+        match prefix {
+            "cmd" => {
+                modifiers.command = true;
+                modifiers.mac_cmd = cfg!(target_os = "macos");
+                modifiers.ctrl = !modifiers.mac_cmd;
+            }
+            "key" => plain = true,
+            "ctrl" => modifiers.ctrl = true,
+            "shift" => modifiers.shift = true,
+            "alt" => modifiers.alt = true,
+            "middle" => button = egui::PointerButton::Middle,
+            "right" => button = egui::PointerButton::Secondary,
+            _ => break,
+        }
+        word = rest;
+    }
+    if matches!(
+        word,
+        "click" | "move" | "down" | "up" | "drop" | "wheel" | "scroll"
+    ) {
         let mut next = || {
             it.next()
                 .and_then(|s| s.parse::<f32>().ok())
                 .unwrap_or_default()
         };
         let pos = egui::pos2(next(), next());
-        input.events.push(Event::ModifiersChanged(modifiers));
         input.events.push(Event::PointerMoved(pos));
-        if word == "drop" {
+        input.events.push(Event::ModifiersChanged(modifiers));
+        if word == "wheel" || word == "scroll" {
+            input.events.push(Event::MouseWheel {
+                unit: if word == "wheel" {
+                    egui::MouseWheelUnit::Line
+                } else {
+                    egui::MouseWheelUnit::Point
+                },
+                delta: egui::vec2(next(), next()),
+                phase: egui::TouchPhase::Move,
+                modifiers,
+            });
+        } else if word == "drop" {
             for path in it {
                 input
                     .dropped_files
@@ -98,13 +114,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
                 }
                 input.events.push(Event::PointerButton {
                     pos,
-                    button: if right {
-                        egui::PointerButton::Secondary
-                    } else if middle {
-                        egui::PointerButton::Middle
-                    } else {
-                        egui::PointerButton::Primary
-                    },
+                    button,
                     pressed,
                     modifiers,
                 });
@@ -112,7 +122,6 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         }
         return;
     }
-    let mut modifiers = modifiers;
     let key = if let Some(key) = Key::from_name(word) {
         key
     } else if let Ok(chord) = bae_ui::keymap::Chord::parse(word) {
@@ -139,6 +148,10 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
             modifiers,
         });
     }
+}
+
+pub(super) fn take_open(ctx: &Context) -> Option<std::path::PathBuf> {
+    ctx.data_mut(|d| d.remove_temp::<std::path::PathBuf>(egui::Id::new("tour.open")))
 }
 
 pub(super) fn take_capture(ctx: &Context) -> Option<std::path::PathBuf> {
@@ -179,6 +192,7 @@ pub(super) fn inspect(
     output: &egui::FullOutput,
     stage: &bae_model::Stage,
     workspace: &str,
+    craft: Option<&dyn bae_ui::Craft>,
 ) {
     use bae_model::PrimType;
     use serde_json::json;
@@ -221,8 +235,10 @@ pub(super) fn inspect(
         }
     }
     let drag = egui::DragAndDrop::payload::<bae_ui::drag::ItemDrag>(ctx);
+    let selected = craft.map(|c| c.selection()).unwrap_or_default();
+    let parts: Vec<_> = selected.parts.iter().map(|p| p.prim()).collect();
     let blend = ctx.data_mut(|d| d.remove_temp::<serde_json::Value>(egui::Id::new("blend.probe")));
-    let status = json!({"request":input,"blend":blend,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
+    let status = json!({"blend":blend,"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),
     "down":ctx.input(|i|i.pointer.primary_down()),"hover":ctx.pointer_latest_pos().map(|p|[p.x,p.y]),
     "width":ctx.content_rect().width(),"height":ctx.content_rect().height(),"revision":stage.revision()});
     if let Some(file) = std::env::var_os("BETTER_TOUR") {
