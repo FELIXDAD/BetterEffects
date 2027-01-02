@@ -1,0 +1,90 @@
+name: Observe the live render queue using a resident plug-in
+on:
+  push:
+    branches: ['tmp/aex-020-s3-linux-*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          bash tools/ci/aex_linux.sh
+          python3 -c 'from pathlib import Path;p=Path("crates/bae-aex-runner/src/stay.rs");s=p.read_text();assert "let _ = super::tick();" in s;p.write_text(s.replace("let _ = super::tick();","loop { let _ = super::tick(); std::thread::sleep(std::time::Duration::from_millis(10)); }"))'
+      - name: Build observer and runner
+        run: |
+          set -euo pipefail
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example queue_monitor --example item_audio 2>&1 |tee results/build.log
+      - name: Compare new AE readings to audio output and count active suite entries
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib -- --ignored --nocapture interface::list 2>&1 |tee results/tables.log
+          awk -F '\t' '$1=="suite" && $2=="AEGP RenderQueue Monitor Suite" && $5=="yes" {n++} END{print n;exit n!=18}' results/tables.log
+          cargo test --locked -p bae-aex-runner --test suites legacy_and_render_item_suites_borrow_the_same_480_stereo_samples 2>&1 |tee results/item.log
+          grep -F '1 passed' results/item.log
+          cargo test --locked -p bae-aex-runner --test queue_state the_monitor_accepts_a_listener_again_after_removal 2>&1 |tee results/registration.log
+          grep -F '1 passed' results/registration.log
+      - name: Monitor handles, stale sessions and padded frame samples
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner -p bae-media -p bae-aex --lib -- --test-threads=1 slow_queue_reader_keeps_boundaries_and_last_picture monitor_bounds_ownership_and_expiry padded_monitor_rows_keep_color_alpha_and_aspect a_general_listener_can_be_registered_removed_and_registered_again 2>&1 |tee results/monitor-state.log
+          grep -F 'slow_queue_reader_keeps_boundaries_and_last_picture ... ok' results/monitor-state.log
+          grep -F 'monitor_bounds_ownership_and_expiry ... ok' results/monitor-state.log
+          grep -F 'padded_monitor_rows_keep_color_alpha_and_aspect ... ok' results/monitor-state.log
+      - name: A live observer of six PNG frames, one missing source frame and the queue warning
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export BAE_AEX_RUNNER="$PWD/target/debug/bae-aex-runner"
+          export BAE_AEX_QUEUE_TEST="$RUNNER_TEMP/queue-case/queue_monitor.plugin"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export BAE_AEX_RUNNER="$(cygpath -w "$PWD/target/debug/bae-aex-runner.exe")"
+            export BAE_AEX_QUEUE_TEST="$RUNNER_TEMP\\queue-case\\queue_monitor.aex"
+          fi
+          mkdir -p "$RUNNER_TEMP/queue-case"
+          cat >crates/bae-aex-runner/tests/queue_provision.rs <<'RUST'
+          mod install;
+          #[test] fn provision(){
+              let path=std::path::PathBuf::from(std::env::var_os("BAE_AEX_QUEUE_TEST").unwrap());
+              assert_eq!(install::install(path.parent().unwrap(),"queue_monitor",true),path);
+          }
+          RUST
+          trap 'rm -f crates/bae-aex-runner/tests/queue_provision.rs' EXIT
+          cargo test --locked -p bae-aex-runner --test queue_provision
+          cargo test --locked -p bae-ui-motion --lib -- --ignored --nocapture installed_monitor_observes_a_render_with_a_sequence_gap 2>&1 |tee results/real-monitor.log
+          grep -F '1 passed' results/real-monitor.log
+      - name: Lint updated probes and runner
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner -p bae-aex -p bae-aex-host -p bae-render -p bae-media -p bae-ui-motion --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error
