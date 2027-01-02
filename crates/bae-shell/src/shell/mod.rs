@@ -416,6 +416,29 @@ const MAX_DEVICE_RECOVERIES: u32 = 3;
 /// each program runs once, and all of them at the same time.
 const INSTANCE: &str = "bae-gui";
 
+// Keep preview builds independent while sharing settings. Both the lock and
+// the launch-forwarding channel must use the same build-specific name.
+fn instance_name(suite: bool, commit: &str) -> String {
+    if suite
+        && let Some(prefix) = commit.get(..9)
+        && prefix.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return format!("{INSTANCE}-{prefix}");
+    }
+    INSTANCE.to_owned()
+}
+
+#[test]
+fn only_suite_instances_are_per_commit() {
+    assert_eq!(instance_name(false, "0123456789"), INSTANCE);
+    assert_eq!(instance_name(true, ""), INSTANCE);
+    assert_eq!(instance_name(true, "0123456789"), "bae-gui-012345678");
+    assert_ne!(
+        instance_name(true, "0123456789"),
+        instance_name(true, "abcde12345")
+    );
+}
+
 /// Runs the GUI until the window closes. Returns the process exit code.
 pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStore>) -> ExitCode {
     // The UI's system fonts load while the window and GPU are being set up.
@@ -424,8 +447,9 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     let dirs = app.resource::<AppDirs>().cloned();
 
     // One GUI per user, except for smoke tests (CI, or next to a running instance).
+    let name = instance_name(bae_platform::is_suite(), env!("BAE_BUILD_SHA"));
     let mut instance = match (&dirs, global.smoke_test) {
-        (Some(dirs), None) => match SingleInstance::acquire(&dirs.state, INSTANCE) {
+        (Some(dirs), None) => match SingleInstance::acquire(&dirs.state, &name) {
             Ok(guard) => Some(guard),
             Err(SingleInstanceError::AlreadyRunning { pid }) => {
                 // AE's single instance: the running one opens the projects
@@ -437,7 +461,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                     .collect::<std::io::Result<Vec<_>>>()
                     .and_then(|paths| {
                         let paths = crate::elsewhere::with_show(paths, global.show.as_deref());
-                        bae_platform::single_instance::forward(&dirs.state, INSTANCE, &paths)
+                        bae_platform::single_instance::forward(&dirs.state, &name, &paths)
                     });
                 return match forwarded {
                     Ok(()) => ExitCode::SUCCESS,
@@ -1401,6 +1425,29 @@ impl Shell {
         }
     }
 
+    fn run_and_show(&mut self, inv: &mut Invocation) -> Outcome {
+        if inv.id != "suite.place" || !bae_platform::is_suite() {
+            return self.run_watched(inv);
+        }
+        let (outcome, output) = self.document.run_with_output(inv);
+        if matches!(outcome, Outcome::Changed) {
+            if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output["show"].clone())
+            {
+                self.pending.push(Invocation::with_params(
+                    ids::SHOW,
+                    serde_json::json!({"path":path}),
+                ));
+            }
+            if let Some(monitor) = self.app.resource::<bae_ui::suite::SourceMonitor>()
+                && let Ok(path) =
+                    serde_json::from_value::<bae_model::PrimPath>(output["monitor"].clone())
+            {
+                (monitor.0)(&path);
+            }
+        }
+        outcome
+    }
+
     /// Runs a command id from a menu, shortcut, toolbar or panel: the focused
     /// panel and the workbench first, then the shell's own actions, then the
     /// document (undo/redo and `bae-model` commands).
@@ -1542,7 +1589,7 @@ impl Shell {
             // Edit ▸ Purge: the motion module empties the memory caches; the
             // undo steps and the disk cache belong to the shell.
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
-            _ => match self.run_watched(&mut inv) {
+            _ => match self.run_and_show(&mut inv) {
                 Outcome::Changed => {
                     let notes = self.document.take_edit_notes();
                     if let Some(taken) = self.app.resource::<Arc<crate::agent_feed::TakeOvers>>() {
@@ -4110,6 +4157,15 @@ impl Shell {
                 project_read::progress(ui.ctx(), path);
             }
         });
+        #[cfg(feature = "preview-tour")]
+        if tour::active() {
+            tour::inspect(
+                &view.egui_ctx,
+                &output,
+                document.stage(),
+                workspace.active_workspace(),
+            );
+        }
         self.ui_passes += 1;
         // The floating windows' passes (run inside the main one).
         let (float_passes, float_textures) = {
@@ -4573,6 +4629,12 @@ fn carry_drag(
     pressed_in: Option<WindowId>,
     input: &mut egui::RawInput,
 ) {
+    #[cfg(feature = "preview-tour")]
+    if tour::active() {
+        // A tour's synthetic press is local to this window. The desktop mouse
+        // belongs to somebody else and must not release that drag.
+        return;
+    }
     if !egui::DragAndDrop::has_any_payload(&view.egui_ctx) {
         return;
     }

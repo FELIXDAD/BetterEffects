@@ -14,7 +14,7 @@ mod history;
 mod layers;
 mod names;
 mod open;
-pub use open::open as open_document;
+pub use open::{open as open_document, prepare_drop};
 mod painting;
 mod pictures;
 pub use pictures::footage;
@@ -205,7 +205,11 @@ fn workspace(suite: bool) -> WorkspacePreset {
         ),
         (
             layers,
-            Node::tabs(&[layers::LAYERS, "ps.channels", "ps.paths"]),
+            if suite {
+                Node::tabs(&[layers::LAYERS, "ps.channels", "ps.paths", "project"])
+            } else {
+                Node::tabs(&[layers::LAYERS, "ps.channels", "ps.paths"])
+            },
         ),
     ]);
     let middle = Node::row(vec![

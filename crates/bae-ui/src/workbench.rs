@@ -1041,6 +1041,11 @@ impl Workbench {
             requests: &mut self.requests,
             focused,
         };
+        let files = if self.suite.is_some() && !modal {
+            suite::transfer::take(ui.ctx())
+        } else {
+            Vec::new()
+        };
         if let (Some(nav), Some(start), Some(pages)) = (&self.suite, chrome, pages) {
             nav.prepare(
                 ui,
@@ -1052,6 +1057,9 @@ impl Workbench {
         }
         self.dock.blend_chrome = blender_face;
         self.dock.show(&mut child, &mut host);
+        if self.suite.is_some() && !modal {
+            self.dropped(ui.ctx(), cx, files);
+        }
         if let (Some(nav), Some(frames)) = (&mut self.suite, &self.dock.suite_paint) {
             nav.animate(
                 ui,

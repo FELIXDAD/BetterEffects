@@ -778,9 +778,8 @@ impl TimelinePanel {
             && let Some(item) = &clip.source
         {
             if bae_ui::suite::enabled(ui.ctx())
-                && stage
-                    .prim(item)
-                    .is_some_and(|p| p.is_a(&bae_model::PrimType::COMP))
+                && let Some(face) = bae_ui::suite::document_face(stage, item)
+                    .or_else(|| stage.prim(item)?.is_a(&PrimType::COMP).then_some("motion"))
             {
                 let (from, to) = clip
                     .place
@@ -795,7 +794,7 @@ impl TimelinePanel {
                     .and_then(|p| p.value("preview:subject"))
                     .and_then(|v| v.as_prim_ref())
                     .filter(|p| item.is_ancestor_of(p) && stage.has_prim(p));
-                let (face, path) = subject.map_or(("motion", item), |p| ("blend", p));
+                let (face, path) = subject.map_or((face, item), |p| ("blend", p));
                 crate::actions::later(
                     ui.ctx(),
                     "suite.enter",

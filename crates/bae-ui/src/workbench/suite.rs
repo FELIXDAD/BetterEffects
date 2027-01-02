@@ -4,6 +4,10 @@ pub mod input;
 pub mod leonardo;
 mod switcher;
 mod toolbar;
+pub(super) mod transfer;
+
+pub type Prepare = Box<dyn FnOnce() -> Result<serde_json::Value, String> + Send>;
+pub struct SourceMonitor(pub Box<dyn Fn(&PrimPath) + Send + Sync>);
 use super::*;
 use crate::Node;
 pub(crate) use animation::Painted;
@@ -14,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub struct Suite {
     pub import: fn(&Resources, PathBuf),
+    pub prepare: fn(&Resources, Vec<PathBuf>, serde_json::Value),
     pub reduce_motion: bool,
     pub viewport: fn(&Context, &mut PanelContext<'_>, &str, bool),
 }
@@ -51,6 +56,15 @@ pub fn face_for(path: &Path) -> &'static str {
 
 pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
     app.insert_resource(suite);
+    crate::i18n::register(&[
+        (
+            "Drop on a composition, video track or source monitor",
+            "请放到合成、视频轨道或源监视器",
+        ),
+        ("This track cannot accept video", "该轨道不能放视频"),
+        ("Open a composition first", "请先打开合成"),
+        ("Replace layer source", "替换图层来源"),
+    ]);
     leonardo::translations();
     crate::i18n::register(&[
         ("Switch application ⌘⌥1–6", "切换到其他软件 ⌘⌥1–6"),
@@ -226,7 +240,9 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
 pub(super) struct Navigator {
     animation: animation::Transition,
     chooser: Option<switcher::Chooser>,
+    hover: Option<(usize, f64)>,
     trail: Vec<Parent>,
+    copied: Vec<PrimPath>,
     last: [Option<String>; 6],
     origin: Option<(animation::Anchor, bool)>,
     // Only the supplied walkthrough has first-visit bookmarks.
@@ -258,6 +274,16 @@ pub fn workspace(ctx: &Context) -> Option<String> {
 pub fn enabled(ctx: &Context) -> bool {
     workspace(ctx).is_some()
 }
+/// The editing workspace for a live still, including a subtree of its artwork.
+pub fn document_face(stage: &Stage, item: &PrimPath) -> Option<&'static str> {
+    let v = stage.prim(item)?;
+    if bae_model::document::is_art(&v) {
+        Some("draw")
+    } else {
+        bae_model::document::is_still(&v).then_some("photo")
+    }
+}
+
 pub fn bounds(r: Rect) -> [f32; 4] {
     [r.left(), r.top(), r.right(), r.bottom()]
 }
@@ -278,6 +304,7 @@ impl Workbench {
         if let Some(nav) = &mut self.suite {
             nav.trail.clear();
             nav.tutorial = Default::default();
+            nav.copied.clear();
             nav.origin = None;
             if let Some(path) = path {
                 self.switch_workspace(face_for(path));
@@ -407,6 +434,7 @@ impl Workbench {
         {
             craft.show(stage, &path, Some(Time::from_seconds(2.16)));
         }
+        self.clipboard(ctx, stage);
         if let Some(index) = input::destination(ctx) {
             self.suite.as_mut().unwrap().chooser = None;
             self.choose(index);
