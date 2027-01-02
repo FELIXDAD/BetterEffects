@@ -244,7 +244,7 @@ impl AiGroup {
     }
 
     /// Whether what is in it is one picture before it is part of anything else.
-    pub(crate) fn is_picture(&self) -> bool {
+    pub fn is_picture(&self) -> bool {
         !self.effects.is_empty() || self.mask.is_some()
     }
 }
@@ -460,4 +460,38 @@ pub(crate) fn path_group(p: &AiPath) -> ShapeGroup {
     let repeater = p.repeater.map(Operator::Repeater);
     group.items.extend(repeater.map(ShapeItem::Operator));
     group
+}
+
+/// Whether something in `items` is a layer of its own.
+pub fn has_layers(items: &[AiItem]) -> bool {
+    contains(items, &special)
+}
+
+/// What a shape layer cannot have in it.
+fn special(item: &AiItem) -> bool {
+    match item {
+        AiItem::Group(g) => g.clip.is_some() || g.is_picture(),
+        AiItem::Text(_) | AiItem::Image(_) => true,
+        AiItem::Path(_) => false,
+    }
+}
+
+pub fn contains(items: &[AiItem], what: &dyn Fn(&AiItem) -> bool) -> bool {
+    items
+        .iter()
+        .any(|i| what(i) || matches!(i, AiItem::Group(g) if contains(&g.items, what)))
+}
+
+/// Transform the coordinates without translating relative handles.
+pub fn moved_path(p: &BezierPath, by: kurbo::Affine) -> BezierPath {
+    let [a, b, c, d, x, y] = by.as_coeffs();
+    let point = |v: &[f64; 2]| [a * v[0] + c * v[1] + x, b * v[0] + d * v[1] + y];
+    let vector = |v: &[f64; 2]| [a * v[0] + c * v[1], b * v[0] + d * v[1]];
+    BezierPath {
+        vertices: p.vertices.iter().map(point).collect(),
+        in_tangents: p.in_tangents.iter().map(vector).collect(),
+        out_tangents: p.out_tangents.iter().map(vector).collect(),
+        closed: p.closed,
+        feather: p.feather.clone(),
+    }
 }

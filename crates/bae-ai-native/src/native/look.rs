@@ -14,9 +14,9 @@ use bae_vector::{
 
 use super::pattern::Named;
 use crate::doc::AiPath;
+use crate::gradient::{bend, midway};
+use crate::icc::Cmyk;
 use crate::inks::{printed, with_black};
-use crate::pdf::color::{bend, midway};
-use crate::pdf::icc::Cmyk;
 
 /// A colour in the document's own colours: gradients run straight between these.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -422,7 +422,7 @@ pub(super) fn place_gradient(g: &mut Gradient, by: Affine) {
             let light = turn * (to_end * (highlight_length / 100.0)).to_point();
             let focus = g.start + light.to_vec2();
             let stops = std::mem::take(&mut g.stops);
-            if let Some(new) = crate::pdf::content::radial(whole, circle, focus, stops) {
+            if let Some(new) = crate::gradient::radial(whole, circle, focus, stops) {
                 *g = new;
             }
         }
@@ -543,7 +543,7 @@ impl Setup {
         }
         let stops = self.stops(ramp);
         if ramp.radial {
-            return crate::pdf::content::radial(m, [0.0, 0.0, 1.0], placed.focus, stops);
+            return crate::gradient::radial(m, [0.0, 0.0, 1.0], placed.focus, stops);
         }
         // Across its lines of one colour, which need not stand square on its vector.
         let [a, b, c, d, ..] = m.as_coeffs();
@@ -661,7 +661,7 @@ fn profile(packed: &str) -> Option<Cmyk> {
     }
     let lines = packed.split(['\r', '\n']);
     let data: String = lines.map(|l| l.strip_prefix('%').unwrap_or(l)).collect();
-    let read = || Cmyk::read(&crate::pdf::file::ascii85(data.trim().as_bytes()).ok()?);
+    let read = || Cmyk::read(&crate::stream::ascii85(data.trim().as_bytes()).ok()?);
     let profile = read();
     *last = Some((packed.to_owned(), profile.clone()));
     profile

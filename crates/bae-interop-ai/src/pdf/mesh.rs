@@ -8,7 +8,7 @@ use super::color::{ColorSpace, Function};
 use super::content::matrix;
 use super::file::PdfFile;
 use super::lexer::{Dict, Obj};
-use crate::native::mesh::triangle;
+use crate::native::triangle;
 
 /// Pixels to a point.
 const FINE: f64 = 2.0;

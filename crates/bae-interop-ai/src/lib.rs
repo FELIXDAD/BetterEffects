@@ -3,7 +3,7 @@
 //! ```text
 //! .ai (PDF compatible) / .pdf ──┐
 //! bridges/ai export JSON ───────┼─► AiDocument ──plan_import──► CommandBatch ──execute──► Stage
-//! clipboard (PDF / SVG) ────────┘   (doc.rs)     (import.rs)     (batch.rs)    (one undo step)
+//! clipboard (PDF / SVG) ────────┘   (bae-ai-native) (import.rs)     (batch.rs)    (one undo step)
 //! ```
 //!
 //! - [`AiDocument`]: what every reader produces — artboards, layers, groups,
@@ -28,22 +28,18 @@
 
 mod batch;
 mod bridge;
-mod clip;
 mod command;
-mod doc;
-mod error;
 mod import;
-mod inks;
-mod native;
 mod paste;
 mod pdf;
 #[cfg(feature = "render")]
 mod reading;
 #[cfg(feature = "render")]
 pub mod render;
-mod unlike;
 
 use std::path::Path;
+
+use bae_ai_native::{clip, doc, error, inks, native, unlike};
 
 pub use batch::{BatchStep, CommandBatch};
 pub use bridge::{BRIDGE_FORMAT, BridgeOptions, read_bridge, read_bridge_with};

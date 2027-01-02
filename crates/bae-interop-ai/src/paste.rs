@@ -13,7 +13,10 @@ use std::sync::Arc;
 use bae_model::{AttrSpec, PrimPath, PrimSpec, PrimTree, PrimType, Stage, Value};
 use bae_vector::BlendMode;
 
-use crate::doc::{AiDocument, AiGroup, AiImage, AiItem, AiLayer, AiTile, Artboard, SourceFormat};
+use crate::doc::{
+    AiDocument, AiGroup, AiImage, AiItem, AiLayer, AiTile, Artboard, SourceFormat, contains,
+    has_layers,
+};
 use crate::error::Error;
 use crate::import::{ImportOptions, Place, Planner, grown, sanitize_name};
 use crate::native::Board;
@@ -285,7 +288,7 @@ impl Copied {
                 known.len() - 1
             });
             let mut pixels = match &known[at].1 {
-                Some(drawn) => crate::native::pattern::repeated(&tile, drawn, image.size),
+                Some(drawn) => crate::native::repeated(&tile, drawn, image.size),
                 None => {
                     let whole = image.size[0] as usize * image.size[1] as usize;
                     [128, 128, 128, 255].repeat(whole)
@@ -590,7 +593,7 @@ pub(crate) fn needs_comp(item: &AiItem) -> bool {
                 // A mask is a layer, too.
                 AiItem::Group(g) if g.mask.is_some() => count += 2,
                 AiItem::Group(g) if g.is_picture() => count += 1,
-                AiItem::Group(g) if contains(&g.items, &special) || g.clip.is_some() => {
+                AiItem::Group(g) if has_layers(&g.items) || g.clip.is_some() => {
                     count += layers(&g.items);
                 }
                 AiItem::Text(_) | AiItem::Image(_) => count += 1,
@@ -599,21 +602,7 @@ pub(crate) fn needs_comp(item: &AiItem) -> bool {
         }
         count + usize::from(shapes)
     }
-    matches!(item, AiItem::Group(g) if contains(&g.items, &special) && layers(&g.items) > 1)
-}
-
-/// Whether something in `items` is a layer of its own.
-pub(crate) fn has_layers(items: &[AiItem]) -> bool {
-    contains(items, &special)
-}
-
-/// What a shape layer cannot have in it.
-fn special(item: &AiItem) -> bool {
-    match item {
-        AiItem::Group(g) => g.clip.is_some() || g.is_picture(),
-        AiItem::Text(_) | AiItem::Image(_) => true,
-        AiItem::Path(_) => false,
-    }
+    matches!(item, AiItem::Group(g) if has_layers(&g.items) && layers(&g.items) > 1)
 }
 
 /// The objects of a group that cannot be one shape layer, for a clip in it or a text: each is
@@ -624,7 +613,7 @@ fn special(item: &AiItem) -> bool {
 pub(crate) fn apart(item: AiItem, all: bool) -> Vec<AiItem> {
     let group = match item {
         AiItem::Group(g) if g.is_picture() => return vec![AiItem::Group(g)],
-        AiItem::Group(g) if (all && !is_clipped_path(&g)) || contains(&g.items, &special) => g,
+        AiItem::Group(g) if (all && !is_clipped_path(&g)) || has_layers(&g.items) => g,
         item => return vec![item],
     };
     let clips: Vec<_> = group.clip.iter().chain(&group.clips).cloned().collect();
@@ -673,12 +662,6 @@ pub(crate) fn apart(item: AiItem, all: bool) -> Vec<AiItem> {
 /// A path with its clips, which are on a group around it: nothing to take apart.
 fn is_clipped_path(group: &AiGroup) -> bool {
     group.clip.is_some() && matches!(group.items.as_slice(), [AiItem::Path(_)])
-}
-
-fn contains(items: &[AiItem], what: &dyn Fn(&AiItem) -> bool) -> bool {
-    items
-        .iter()
-        .any(|i| what(i) || matches!(i, AiItem::Group(g) if contains(&g.items, what)))
 }
 
 /// Puts the characters of `plain` where the PDF's text has none. `plain` is every text

@@ -1,6 +1,6 @@
 //! Pattern fills: a drawing repeated side by side. Nothing in a comp repeats like that, so what
 //! has one becomes an image of the pattern, cut to its shape; the application draws the piece
-//! that is repeated ([`crate::Copied::fill_patterns`]).
+//! that is repeated (`bae_interop_ai::Copied::fill_patterns`).
 
 use std::sync::Arc;
 
@@ -205,7 +205,7 @@ fn lay_under(node: &mut Node, sheet: Node) {
 }
 
 /// `size` pixels of `tile` side by side; both straight RGBA, 8 bits a channel.
-pub(crate) fn repeated(tile: &AiTile, pixels: &[u8], size: [u32; 2]) -> Vec<u8> {
+pub fn repeated(tile: &AiTile, pixels: &[u8], size: [u32; 2]) -> Vec<u8> {
     let [w, h] = tile.size.map(|v| v as usize);
     let [wide, high] = size.map(|v| v as usize);
     let from = tile.to_image.inverse();

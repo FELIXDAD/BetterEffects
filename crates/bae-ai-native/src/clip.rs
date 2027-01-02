@@ -67,7 +67,7 @@ fn uncrossed(path: &BezierPath, even_odd: bool) -> Option<Vec<BezierPath>> {
 
 /// The outlines of `clip` (non-zero rule), what is around others before them, and whether each
 /// adds to what the ones before it show or takes away from it.
-pub(crate) fn steps(clip: &[BezierPath]) -> Vec<(BezierPath, bool)> {
+pub fn steps(clip: &[BezierPath]) -> Vec<(BezierPath, bool)> {
     let simple = |p: &BezierPath| uncrossed(p, false).unwrap_or_else(|| vec![p.clone()]);
     let clip: Vec<BezierPath> = clip.iter().flat_map(simple).collect();
     let clip = clip.as_slice();
@@ -87,7 +87,7 @@ pub(crate) fn steps(clip: &[BezierPath]) -> Vec<(BezierPath, bool)> {
 
 /// Outlines of the even-odd rule, turned round where the non-zero rule would show another thing,
 /// and taken apart where they cross themselves.
-pub(crate) fn nonzero(clip: &mut Vec<BezierPath>) {
+pub fn nonzero(clip: &mut Vec<BezierPath>) {
     if clip.iter().any(|p| uncrossed(p, true).is_some()) {
         let simple = |p: BezierPath| uncrossed(&p, true).unwrap_or_else(|| vec![p]);
         *clip = std::mem::take(clip).into_iter().flat_map(simple).collect();

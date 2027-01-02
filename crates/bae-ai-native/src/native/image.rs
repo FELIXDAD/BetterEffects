@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use bae_vector::BlendMode;
 use bae_vector::kurbo::Affine;
 
+use super::find;
 use super::look::{Ink, Setup, list, numbers};
 use crate::doc::AiImage;
 
@@ -99,17 +100,6 @@ fn pixels(data: &[u8], at: usize, line_end: &[u8]) -> Option<(usize, usize)> {
     let start = operator + if whole { counted } else { 3 };
     let end = start.checked_add(length.checked_sub(counted)?)?;
     (end <= data.len()).then_some((start, end))
-}
-
-fn find(data: &[u8], from: usize, what: &[u8]) -> Option<usize> {
-    let mut at = from;
-    loop {
-        at += data.get(at..)?.iter().position(|b| *b == what[0])?;
-        if data[at..].starts_with(what) {
-            return Some(at);
-        }
-        at += 1;
-    }
 }
 
 /// Where an image is: from its pixels to the page, y down.

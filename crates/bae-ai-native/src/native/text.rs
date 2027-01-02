@@ -44,7 +44,7 @@ fn find(text: &str, setup: &Setup) -> Option<[Vec<Read>; 2]> {
         let end = start + text[start..].find("~>")?;
         let packed = text[start..end].split(['\r', '\n']);
         let packed: String = packed.map(|l| l.strip_prefix('%').unwrap_or(l)).collect();
-        Some((crate::pdf::file::ascii85(packed.as_bytes()).ok()?, end))
+        Some((crate::stream::ascii85(packed.as_bytes()).ok()?, end))
     };
     let (data, end) = table("/AI11TextDocument : /ASCII85Decode ,")?;
     // Where the engine has the origin of the document's ruler.

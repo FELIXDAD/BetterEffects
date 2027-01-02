@@ -19,7 +19,7 @@ LAYER_GROUPS: dict[int, tuple[str, ...]] = {
     2: ("bae-prefs", "bae-actions", "bae-vision", "bae-package",
         "bae-interop-psd", "bae-aex-host", "bae-aex-runner", "bae-agent", "bae-hub"),
     3: ("bae-gpu", "bae-media", "bae-color", "bae-render", "bae-vector", "bae-text",
-        "bae-effects", "bae-interop-ae", "bae-interop-ai", "bae-extendscript", "bae-script",
+        "bae-effects", "bae-interop-ae", "bae-ai-native", "bae-interop-ai", "bae-extendscript", "bae-script",
         "bae-plugin", "bae-aex", "bae-cep", "bae-host", "bae-import", "bae-track", "bae-market",
         "bae-motion"),
     4: ("bae-ui", "bae-ui-motion", "bae-ui-collab", "bae-ui-market"),

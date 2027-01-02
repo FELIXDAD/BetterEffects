@@ -15,7 +15,7 @@ pub struct Unlike {
 }
 
 impl Unlike {
-    pub(crate) fn new(what: Difference, object: Option<String>) -> Self {
+    pub fn new(what: Difference, object: Option<String>) -> Self {
         Unlike { what, object }
     }
 }
@@ -71,7 +71,7 @@ differences! {
 
 /// The objects in groups and patterns of `layers` that blend with what is below the group: here
 /// only with what is in it. `own_layers`: whether every object of a layer is a layer.
-pub(crate) fn blended(layers: &[AiLayer], own_layers: bool) -> Vec<Unlike> {
+pub fn blended(layers: &[AiLayer], own_layers: bool) -> Vec<Unlike> {
     /// Nobody reads more than this.
     const MOST: usize = 1000;
     let objects =

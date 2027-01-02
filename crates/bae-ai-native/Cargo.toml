@@ -1,0 +1,21 @@
+[package]
+name = "bae-ai-native"
+description = "Native Illustrator clipboard reader and shared artwork types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+bae-interop-ae.workspace = true
+bae-model.workspace = true
+bae-vector.workspace = true
+flate2.workspace = true
+kurbo.workspace = true
+ruzstd.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -18,6 +18,7 @@ default = []
 render = ["bae-vector/render", "dep:bae-render", "dep:parking_lot", "dep:rustc-hash", "dep:tracing"]
 
 [dependencies]
+bae-ai-native.workspace = true
 # Illustrator keeps its texts as After Effects does.
 bae-interop-ae.workspace = true
 bae-model.workspace = true
@@ -27,14 +28,11 @@ flate2.workspace = true
 kurbo.workspace = true
 # The key of PDF files with permissions; what bae-cep uses.
 md5 = "0.7.0"
-# Illustrator's own data (`native.rs`).
-ruzstd.workspace = true
 schemars.workspace = true
 # The letters of the fonts in a PDF; what bae-text and vello link.
 skrifa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 # The photographs in a PDF; what bae-media reads JPEG with.
 zune-jpeg.workspace = true
 

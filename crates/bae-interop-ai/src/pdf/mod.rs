@@ -23,7 +23,7 @@ pub(crate) mod draw;
 pub(crate) mod file;
 mod font;
 mod glyphs;
-pub(crate) mod icc;
+use bae_ai_native::icc;
 mod image;
 mod lexer;
 mod mesh;

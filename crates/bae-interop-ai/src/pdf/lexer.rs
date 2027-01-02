@@ -91,9 +91,7 @@ pub(crate) enum Token {
     Keyword(Vec<u8>),
 }
 
-pub(crate) fn is_white(b: u8) -> bool {
-    matches!(b, b'\0' | b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
-}
+pub(crate) use bae_ai_native::stream::is_white;
 
 pub(crate) fn is_delim(b: u8) -> bool {
     matches!(

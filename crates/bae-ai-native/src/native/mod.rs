@@ -11,11 +11,14 @@
 
 mod image;
 mod look;
-pub(crate) mod mesh;
-pub(crate) mod pattern;
+mod mesh;
+pub use mesh::triangle;
+mod pattern;
+pub use pattern::repeated;
 mod style;
 mod text;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,7 +38,7 @@ use text::Texts;
 
 /// Coordinates here are y down, as everywhere in this crate.
 #[derive(Debug, Default)]
-pub(crate) struct Native {
+pub struct Native {
     pub boards: Vec<Board>,
     /// The layers, lowest first.
     layers: Vec<Node>,
@@ -56,7 +59,7 @@ pub struct Board {
 }
 
 impl Board {
-    pub(crate) fn unnamed(rect: Rect) -> Self {
+    pub fn unnamed(rect: Rect) -> Self {
         Board {
             name: String::new(),
             rect,
@@ -200,17 +203,28 @@ const MAX_SIZE: usize = 1 << 30;
 /// than that gets one layer for it, and nothing that follows them runs out of stack.
 const MAX_DEPTH: usize = 24;
 
+fn find(data: &[u8], from: usize, what: &[u8]) -> Option<usize> {
+    let mut at = from;
+    loop {
+        at += data.get(at..)?.iter().position(|b| *b == what[0])?;
+        if data[at..].starts_with(what) {
+            return Some(at);
+        }
+        at += 1;
+    }
+}
+
 /// The uncompressed text of `data`.
-fn unpack(data: &[u8]) -> Option<Vec<u8>> {
+fn unpack(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     use std::io::Read;
     let after = |mark: &[u8]| {
         let head = &data[..data.len().min(4096)];
-        let at = head.windows(mark.len()).position(|w| w == mark)?;
+        let at = find(head, 0, mark)?;
         Some(&data[at + mark.len()..])
     };
     let mut out = Vec::new();
     if let Some(packed) = after(b"%AI24_ZStandard_Data") {
-        let packed = &packed[packed.windows(4).position(|w| w == b"\x28\xb5\x2f\xfd")?..];
+        let packed = &packed[find(packed, 0, b"\x28\xb5\x2f\xfd")?..];
         let mut reader = ruzstd::decoding::StreamingDecoder::new(packed).ok()?;
         (&mut reader)
             .take(MAX_SIZE as u64)
@@ -220,9 +234,9 @@ fn unpack(data: &[u8]) -> Option<Vec<u8>> {
         let reader = flate2::read::ZlibDecoder::new(packed);
         reader.take(MAX_SIZE as u64).read_to_end(&mut out).ok()?;
     } else {
-        return after(b"%!PS-Adobe").map(|_| data.to_vec());
+        return after(b"%!PS-Adobe").map(|_| Cow::Borrowed(data));
     }
-    Some(out)
+    Some(Cow::Owned(out))
 }
 
 /// The path being drawn.
@@ -361,16 +375,21 @@ impl Node {
 }
 
 /// Reads the native data; `None` when it is another format.
-pub(crate) fn read(data: &[u8]) -> Option<Native> {
+pub fn read(data: &[u8]) -> Option<Native> {
     let data = unpack(data)?;
     let (text, pixels) = image::split(&data);
-    // How many of its lines draw something, and how many of these are read below.
-    let (drawn, mut seen) = (Cell::new(0), 0);
-    let count = |line: &&str| drawn.set(drawn.get() + usize::from(draws(line)));
+    // Only classify lines passed over by a nested reader. The outer loop,
+    // style reader and text reader each claim their own lines before advancing.
+    let pending = Cell::new(None);
+    let missed = Cell::new(false);
     let mut lines = text
         .split(['\r', '\n'])
         .map(str::trim_end)
-        .inspect(count)
+        .inspect(|&line| {
+            if pending.replace(Some(line)).is_some_and(draws) {
+                missed.set(true);
+            }
+        })
         .peekable();
     let mut out = Native::default();
     let mut raw = Vec::new();
@@ -415,7 +434,7 @@ pub(crate) fn read(data: &[u8]) -> Option<Native> {
     // The object that ended last: may have its name still to come, and, a group, its opacity.
     let (mut unnamed, mut unpainted) = (false, false);
     while let Some(mut line) = lines.next() {
-        seen += usize::from(draws(line));
+        pending.set(None);
         if masking.is_some() {
             line = bare(line);
             if line == "X+" {
@@ -684,7 +703,7 @@ pub(crate) fn read(data: &[u8]) -> Option<Native> {
         if open.len() == 1 {
             if line == "/KnownStyle :" {
                 // (There can be drawings in it, as what a solid shows on its sides.)
-                let mut lines = lines.by_ref().inspect(|l| seen += usize::from(draws(l)));
+                let mut lines = lines.by_ref().inspect(|_| pending.set(None));
                 styles.read(&mut lines, &setup);
                 continue;
             }
@@ -732,7 +751,7 @@ pub(crate) fn read(data: &[u8]) -> Option<Native> {
             "/AI11Text :" => {
                 add(&mut open, Kind::Text);
                 let block = lines.by_ref().map(|l| {
-                    seen += usize::from(draws(l));
+                    pending.set(None);
                     bare(l)
                 });
                 let block: Vec<&str> = block.take_while(|l| *l != ";").collect();
@@ -979,7 +998,7 @@ pub(crate) fn read(data: &[u8]) -> Option<Native> {
         }
     }
     // Something above took more for its own than it should have.
-    if drawn.get() != seen || reading.is_some() || symbol.is_some() {
+    if missed.get() || pending.get().is_some_and(draws) || reading.is_some() || symbol.is_some() {
         out.lack("a part that was passed over");
     }
     while open.len() > 1 {
@@ -1464,7 +1483,7 @@ fn unwrapped(item: AiItem) -> AiItem {
     match group.items.as_mut_slice() {
         [AiItem::Group(inside)]
             if plain
-                && (inside.is_picture() || crate::paste::has_layers(&inside.items))
+                && (inside.is_picture() || crate::doc::has_layers(&inside.items))
                 && !(isolated && inside.blend != BlendMode::Normal) =>
         {
             inside.name = group.name.take().or(inside.name.take());
@@ -1472,7 +1491,7 @@ fn unwrapped(item: AiItem) -> AiItem {
             group.items.remove(0)
         }
         [AiItem::Group(inside)]
-            if nothing(inside) && !inside.hidden && crate::paste::has_layers(&inside.items) =>
+            if nothing(inside) && !inside.hidden && crate::doc::has_layers(&inside.items) =>
         {
             group.name = group.name.take().or(inside.name.take());
             group.items = std::mem::take(&mut inside.items);
@@ -1527,7 +1546,7 @@ fn dictionary<'t>(lines: &mut impl Iterator<Item = &'t str>, out: &mut Native) -
 }
 
 /// What `item` covers, strokes included; `exact`: with the corners and ends of them.
-pub(crate) fn extent(item: &AiItem, exact: bool) -> Option<Rect> {
+pub fn extent(item: &AiItem, exact: bool) -> Option<Rect> {
     match item {
         AiItem::Group(g) if g.hidden => None,
         AiItem::Group(g) => {
@@ -1639,7 +1658,7 @@ fn curve_bounds(path: &BezierPath) -> Option<Rect> {
     (!path.vertices.is_empty()).then(|| bae_vector::path::to_bez_path(path).bounding_box())
 }
 
-pub(crate) fn shifted(item: &mut AiItem, by: Vec2) {
+pub fn shifted(item: &mut AiItem, by: Vec2) {
     let path = |p: &mut BezierPath| {
         for v in &mut p.vertices {
             *v = [v[0] + by.x, v[1] + by.y];
@@ -1780,7 +1799,7 @@ fn near(a: Rect, b: Rect) -> bool {
 /// Gives what the PDF `doc` draws the tree of objects and the names it has in Illustrator.
 /// Returns the artboards on `doc`'s page. `None`, and nothing changes, where the two do not
 /// go together.
-pub(crate) fn arrange(native: &Native, doc: &mut AiDocument) -> Option<Vec<Board>> {
+pub fn arrange(native: &Native, doc: &mut AiDocument) -> Option<Vec<Board>> {
     let [page] = doc.artboards.as_mut_slice() else {
         return None;
     };
@@ -2014,4 +2033,21 @@ fn rebuild(leaves: Vec<Leaf>, known: &[usize]) -> Vec<AiItem> {
         out.push(AiItem::Group(g));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_is_borrowed_only_for_a_complete_header_in_the_first_4k() {
+        let marker = b"%!PS-Adobe";
+        let mut data = vec![b'%'; 4096 - marker.len()];
+        data.extend_from_slice(marker);
+        data.extend_from_slice(b"\r\n0 0 m\r\nf");
+        assert!(matches!(unpack(&data), Some(Cow::Borrowed(text)) if text == data));
+        data.insert(0, b'%');
+        assert!(unpack(&data).is_none());
+        assert!(unpack(b"%!PS-Adobe\n%AI24_ZStandard_Data\ntruncated").is_none());
+    }
 }

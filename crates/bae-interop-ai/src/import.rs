@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::batch::CommandBatch;
 use crate::doc::{
     AiDocument, AiEffect, AiGroup, AiImage, AiItem, AiLayer, AiLight, AiPath, AiText, Artboard,
+    moved_path,
 };
 use crate::error::Error;
 use crate::unlike::{Difference, Unlike};
@@ -1807,18 +1808,6 @@ fn pct(v: f64) -> f64 {
 /// f32 paint colour → project colour, without f32 noise (0.2f32 → 0.2).
 fn color64(c: [f32; 4]) -> [f64; 4] {
     c.map(|v| (f64::from(v) * 1e6).round() / 1e6)
-}
-
-pub(crate) fn moved_path(p: &BezierPath, by: kurbo::Affine) -> BezierPath {
-    let [a, b, c, d, x, y] = by.as_coeffs();
-    let point = |v: &[f64; 2]| [a * v[0] + c * v[1] + x, b * v[0] + d * v[1] + y];
-    let vector = |v: &[f64; 2]| [a * v[0] + c * v[1], b * v[0] + d * v[1]];
-    BezierPath {
-        vertices: p.vertices.iter().map(point).collect(),
-        in_tangents: p.in_tangents.iter().map(vector).collect(),
-        out_tangents: p.out_tangents.iter().map(vector).collect(),
-        ..p.clone()
-    }
 }
 
 /// A line from a point to the same point is a dot where its ends are round (Illustrator and PDFs

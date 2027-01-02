@@ -35,7 +35,7 @@ const CHANNELS: [Channel; 3] = [
 ];
 
 /// `inks` (cyan, magenta, yellow, black; 0 to 1) as a print of them looks, 0 to 1 each.
-pub(crate) fn printed(inks: [f64; 4]) -> [f64; 3] {
+pub fn printed(inks: [f64; 4]) -> [f64; 3] {
     CHANNELS.map(|(spread, mut colors)| {
         let mut left = colors.len();
         for (ink, [a, b]) in inks.iter().zip(spread) {
@@ -53,7 +53,7 @@ pub(crate) fn printed(inks: [f64; 4]) -> [f64; 3] {
 /// `inks` as `print` shows them, but black as black: Illustrator shows full black ink so,
 /// whatever the profile says, and what comes near it on a straight line from 7/8 (its setting
 /// for black, unless changed).
-pub(crate) fn with_black([c, m, y, k]: [f64; 4], print: impl Fn([f64; 4]) -> [f64; 3]) -> [f64; 3] {
+pub fn with_black([c, m, y, k]: [f64; 4], print: impl Fn([f64; 4]) -> [f64; 3]) -> [f64; 3] {
     const NEAR: f64 = 0.875;
     match k > NEAR {
         true => print([c, m, y, NEAR]).map(|v| v * (1.0 - k).max(0.0) / (1.0 - NEAR)),

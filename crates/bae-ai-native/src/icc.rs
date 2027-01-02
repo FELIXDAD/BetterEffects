@@ -23,7 +23,7 @@ struct Table {
 
 /// A CMYK profile.
 #[derive(Clone, Debug)]
-pub(crate) struct Cmyk {
+pub struct Cmyk {
     to_lab: Arc<Table>,
     /// The Y of the darkest it prints, of white 1.
     black: f64,

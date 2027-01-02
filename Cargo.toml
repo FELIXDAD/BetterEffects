@@ -79,6 +79,7 @@ bae-i18n = { path = "crates/bae-i18n" }
 bae-platform = { path = "crates/bae-platform" }
 bae-prefs = { path = "crates/bae-prefs" }
 bae-gpu = { path = "crates/bae-gpu" }
+bae-ai-native = { path = "crates/bae-ai-native" }
 bae-interop-ai = { path = "crates/bae-interop-ai" }
 bae-model = { path = "crates/bae-model" }
 bae-anim = { path = "crates/bae-anim" }
@@ -434,6 +435,10 @@ opt-level = "s"
 # bound, never per frame. (bae-plugin stays at 3: it converts native effects'
 # pixels every frame.)
 [profile.release.package.bae-interop-ae]
+opt-level = "s"
+# Native Illustrator clipboard data and the shared import model. Keep the
+# bridge JSON decoder, PDF parser, import planner and footage provider at 3.
+[profile.release.package.bae-ai-native]
 opt-level = "s"
 [profile.release.package.bae-package]
 opt-level = "z"
