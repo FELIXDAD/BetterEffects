@@ -83,6 +83,7 @@ fn additions_do_not_consult_the_idle_probe_but_removal_does() {
 
 fn info(name: &str) -> bae_aex_host::ipc::EffectInfo {
     bae_aex_host::ipc::EffectInfo {
+        native: None,
         version: None,
         match_name: name.into(),
         name: name.into(),

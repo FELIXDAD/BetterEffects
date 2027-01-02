@@ -98,6 +98,7 @@ bae-plugin-manifest = { path = "crates/bae-plugin-manifest" }
 bae-extendscript = { path = "crates/bae-extendscript" }
 bae-plugin-sdk = { path = "crates/bae-plugin-sdk" }
 bae-aex = { path = "crates/bae-aex" }
+bae-ofx-host = { path = "crates/bae-ofx-host" }
 bae-aex-host = { path = "crates/bae-aex-host" }
 bae-ipc = { path = "crates/bae-ipc" }
 bae-script = { path = "crates/bae-script" }
@@ -424,6 +425,11 @@ opt-level = "s"
 opt-level = "s"
 # AE plug-ins: which there are, their dialogs, what each frame hands them. The pixels are
 # moved by the GPU and drawn by the plug-in, in a process of its own.
+[profile.release.package.bae-ofx-host]
+opt-level = "s"
+[profile.release.package.bae-ofx-runner]
+opt-level = "s"
+
 [profile.release.package.bae-aex]
 opt-level = "s"
 # What is said to the process of a plug-in and what its files say of it. (Its pixels are read and

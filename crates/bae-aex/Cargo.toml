@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 bae-aex-host.workspace = true
+bae-ofx-host.workspace = true
 bae-anim.workspace = true
 bae-app.workspace = true
 bae-catalog.workspace = true
