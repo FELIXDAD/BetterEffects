@@ -148,6 +148,23 @@ pub struct AssetLocator {
     embedded_only: bool,
 }
 
+/// Files kept under a model's own directory, including texture subfolders.
+pub(crate) fn packaged_group(package: Option<&PackageReader>, entry: &str) -> Vec<FileSource> {
+    let others = crate::container::own_folder(entry)
+        .into_iter()
+        .flat_map(|folder| {
+            package
+                .into_iter()
+                .flat_map(PackageReader::entries)
+                .map(|e| e.name.clone())
+                .filter(move |n| n.starts_with(&folder) && n != entry)
+        });
+    std::iter::once(entry.to_owned())
+        .chain(others)
+        .map(FileSource::Packaged)
+        .collect()
+}
+
 impl AssetLocator {
     /// A locator for files relative to `base_dir`, with path mappings.
     pub fn new(base_dir: Option<PathBuf>, mappings: Vec<PathMapping>) -> Self {
@@ -296,20 +313,7 @@ impl AssetLocator {
                     .map(FileSource::Packaged)
                     .collect()
             }
-            AssetLocation::Packaged { entry } => {
-                // A model's textures are in its folder.
-                let folder = crate::container::own_folder(entry);
-                let others = folder.into_iter().flat_map(|folder| {
-                    let entries = self.package.iter().flat_map(PackageReader::entries);
-                    entries
-                        .map(|e| e.name.clone())
-                        .filter(move |n| n.starts_with(&folder) && n != entry)
-                });
-                std::iter::once(entry.clone())
-                    .chain(others)
-                    .map(FileSource::Packaged)
-                    .collect()
-            }
+            AssetLocation::Packaged { entry } => packaged_group(self.package(), entry),
         })
     }
 

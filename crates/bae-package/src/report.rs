@@ -164,8 +164,7 @@ pub struct PackageReport {
     pub assets: Vec<AssetReport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fonts: Vec<FontReport>,
-    /// Other projects referenced (`Reference::project`); not packed, so these
-    /// references break unless the receiver has the projects too.
+    /// Linked projects that could not be put into the package.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_projects: Vec<String>,
     /// Things the user should know (stable English sentences; the UI shows them
@@ -227,7 +226,7 @@ pub enum WarningCode {
     MissingFonts,
     /// Other projects are referenced and not packed.
     ExternalProjects,
-    /// Effects say they need files of their own, which are not packed.
+    /// Installed plug-ins or external paths that may need manual setup.
     EffectFiles,
     /// Some movies cannot be trimmed here (no trimmer for the format or
     /// platform); they were packed whole.

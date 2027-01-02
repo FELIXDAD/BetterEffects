@@ -300,22 +300,62 @@ pub(super) fn find(locator: &AssetLocator, text: &str, base: Option<&Path>) -> O
 }
 
 impl Plan {
-    pub(super) fn extra(&mut self, src: FileSource, owner: &PrimPath) -> String {
+    pub(super) fn extra(
+        &mut self,
+        src: FileSource,
+        owner: &PrimPath,
+        package: Option<&PackageReader>,
+    ) -> String {
+        let file = src.file_name();
+        if matches!(extension(&file).as_str(), "gltf" | "glb" | "obj" | "fbx") {
+            if let Some(name) = self.names.placed.get(&self.names.key(&src)) {
+                return name.clone();
+            }
+            let group = match &src {
+                FileSource::Disk(path) => {
+                    let mut absent = Vec::new();
+                    let others = crate::companions::walk(path, None, &mut absent);
+                    self.issues.extend(
+                        absent
+                            .into_iter()
+                            .map(|n| (owner.clone(), format!("{owner} — {file} → {n}"))),
+                    );
+                    std::iter::once(src.clone())
+                        .chain(others.into_iter().map(FileSource::Disk))
+                        .collect()
+                }
+                FileSource::Packaged(key) => {
+                    crate::resolve::packaged_group(package.or_else(|| self.locator.package()), key)
+                }
+            };
+            let placed = self.names.place_folder(&file, &group);
+            let name = placed[0].0.clone();
+            for (file, (dest, fresh)) in group.into_iter().zip(placed) {
+                if fresh {
+                    self.add_file(file, dest, owner);
+                }
+            }
+            return name;
+        }
         let (name, fresh) = self.names.place_file(&src);
         if fresh {
-            let size = self.locator.size(&src);
-            self.owners.insert(self.files.len(), owner.clone());
-            self.files.push(PlannedFile {
-                name: name.clone(),
-                source: src,
-                size,
-                untrimmed: size,
-                expected: None,
-                skip: false,
-                in_place: false,
-            });
+            self.add_file(src, name.clone(), owner);
         }
         name
+    }
+
+    pub(super) fn add_file(&mut self, source: FileSource, name: String, owner: &PrimPath) {
+        let size = self.locator.size(&source);
+        self.owners.insert(self.files.len(), owner.clone());
+        self.files.push(PlannedFile {
+            name,
+            source,
+            size,
+            untrimmed: size,
+            expected: None,
+            skip: false,
+            in_place: false,
+        });
     }
 
     fn link(&mut self, stage: &Stage, owner: &PrimPath, value: &str, required: bool) {
@@ -330,7 +370,7 @@ impl Plan {
             return;
         }
         if let Some(src) = find(&self.locator, value, None) {
-            let name = self.extra(src, owner);
+            let name = self.extra(src, owner, None);
             self.links.insert(value.into(), name);
         } else if required
             || (is_absolute(value)
