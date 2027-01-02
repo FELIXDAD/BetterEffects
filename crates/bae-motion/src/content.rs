@@ -41,17 +41,19 @@ pub fn copy_group(stage: &Stage, layer: &PrimPath, group: &str) -> Option<Copied
     ) {
         return None;
     }
-    let source = stage.prim(layer)?;
     let mut tree = PrimTree {
         name: group.to_owned(),
         spec: bae_model::PrimSpec::def(PrimType::LAYER),
         children: Vec::new(),
     };
-    for name in source.attr_names() {
-        if in_group(group, name)
-            && let Some(attr) = source.attr(name)
-        {
-            tree.spec.attrs.insert(name.into(), attr.clone());
+    if matches!(group, "transform" | "text") {
+        let source = stage.prim(layer)?;
+        for name in source.attr_names() {
+            if in_group(group, name)
+                && let Some(attr) = source.attr(name)
+            {
+                tree.spec.attrs.insert(name.into(), attr.clone());
+            }
         }
     }
     if let Some(folder) = group_folder(group) {
@@ -153,6 +155,31 @@ fn takes_group(kind: &str, group: &str) -> bool {
     }
 }
 
+/// Replace only the selected namespace. Empty specs restore defaults,
+/// including attributes authored solely on the destination. A mask owns
+/// its entire set of attributes and retains its prim and stack position.
+#[inline(never)]
+fn replace_attrs(
+    tx: &mut Transaction<'_>,
+    path: &PrimPath,
+    mut attrs: bae_model::AttrMap,
+    group: Option<&str>,
+) -> Result<(), CommandError> {
+    let owned = |name: &str| group.is_none_or(|g| in_group(g, name));
+    for name in tx.stage().require_prim(path)?.attr_names() {
+        if owned(name) {
+            attrs.entry(name.into()).or_default();
+        }
+    }
+    for (attr, spec) in attrs {
+        if !owned(&attr) {
+            return Err(fail("attribute outside the copied property group"));
+        }
+        crate::util::write_attr(tx, path, &attr, spec)?;
+    }
+    Ok(())
+}
+
 fn paste_groups(
     tx: &mut Transaction<'_>,
     layer: &PrimPath,
@@ -167,21 +194,7 @@ fn paste_groups(
         }
         crate::util::retarget_refs(&mut tree, &path, layer);
         let group = tree.name.as_str();
-        // An unauthored default (e.g. zero rotation) replaces an authored
-        // value or animation too. No other layer attributes are writable.
-        let mut attrs = tree.spec.attrs;
-        let view = tx.stage().require_prim(layer)?;
-        for name in view.attr_names() {
-            if in_group(group, name) {
-                attrs.entry(name.into()).or_default();
-            }
-        }
-        for (attr, spec) in attrs {
-            if !in_group(group, &attr) {
-                return Err(fail("attribute outside the copied property group"));
-            }
-            crate::util::write_attr(tx, layer, &attr, spec)?;
-        }
+        replace_attrs(tx, layer, tree.spec.attrs, Some(group))?;
         let Some(folder) = group_folder(group) else {
             continue;
         };
@@ -439,15 +452,17 @@ impl Command for PasteContent {
             .prim(&p.parent)
             .is_some_and(|v| v.is_a(&PrimType::MASK))
         {
-            let [mut item]: [CopiedContent; 1] =
-                p.items.try_into().map_err(|_| fail("expected one mask"))?;
+            let mut items = p.items;
+            let [item] = items.as_mut_slice() else {
+                return Err(fail("expected one mask"));
+            };
             let at = &p.parent;
-            if !is_mask(&item) || query::is_locked(tx.stage(), at) {
+            if !is_mask(item) || query::is_locked(tx.stage(), at) {
                 return Err(fail("expected an unlocked mask"));
             }
             let parent = at.parent().ok_or_else(|| fail("missing mask folder"))?;
-            keep_from_the_middle(tx.stage(), &mut item, &parent);
-            let mut attrs = item.tree.spec.attrs;
+            keep_from_the_middle(tx.stage(), item, &parent);
+            let mut attrs = std::mem::take(&mut item.tree.spec.attrs);
             let name = attrs
                 .get("name")
                 .and_then(|a| a.value.as_ref()?.as_str())
@@ -457,12 +472,7 @@ impl Command for PasteContent {
                 "name".into(),
                 bae_model::AttrSpec::with_value(Value::String(name)),
             );
-            for attr in tx.stage().require_prim(at)?.attr_names() {
-                attrs.entry(attr.into()).or_default();
-            }
-            for (attr, spec) in attrs {
-                crate::util::write_attr(tx, at, &attr, spec)?;
-            }
+            replace_attrs(tx, at, attrs, None)?;
             return Ok(ContentOutput {
                 prims: vec![p.parent],
             });

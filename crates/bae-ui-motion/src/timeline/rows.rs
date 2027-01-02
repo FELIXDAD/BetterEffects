@@ -438,7 +438,10 @@ impl TimelinePanel {
                     if let Some(result) = done {
                         if let Some(new) = result.filter(|n| !n.trim().is_empty() && *n != name) {
                             self.columns.layer_names = true;
-                            cx.invoke_with("layer.set_name", json!({"layer": layer, "name": new}));
+                            cx.invoke_with(
+                                "layer.set_name",
+                                crate::args!({"layer": layer, "name": new}),
+                            );
                         }
                         self.rename = None;
                     }
@@ -749,7 +752,7 @@ impl TimelinePanel {
                             if let Some(text) = result
                                 && text != comment
                             {
-                                cx.invoke_with("attr.set",json!({"path":layer,"attr":"comment","value":{"type":"string","value":text}}));
+                                cx.invoke_with("attr.set",crate::args!({"path":layer,"attr":"comment","value":bae_model::Value::String(text)}));
                             }
                             self.comment_edit = None;
                         }
@@ -1022,7 +1025,7 @@ impl TimelinePanel {
                                 crate::effects::reorder_index(stage, layer, moved, Some(effect));
                             cx.invoke_with(
                                 "effect.reorder",
-                                json!({"effects": moved, "index": index}),
+                                crate::args!({"effects": moved, "index": index}),
                             );
                         }
                     }
@@ -1190,7 +1193,7 @@ impl TimelinePanel {
                         {
                             cx.invoke_with(
                                 "attr.set",
-                                json!({"path": prim, "attr": "name", "value": {"type": "string", "value": new}}),
+                                crate::args!({"path": prim, "attr": "name", "value": bae_model::Value::String(new)}),
                             );
                         }
                         self.rename_group = None;
@@ -1292,7 +1295,7 @@ impl TimelinePanel {
                         if bresp.clicked() {
                             // Twirled open, so what was added shows (AE).
                             self.expanded.insert(id.clone());
-                            cx.invoke_with(command, json!({ "strokes": [stroke] }));
+                            cx.invoke_with(command, crate::args!({ "strokes": [stroke] }));
                         }
                     }
                 }
@@ -1937,7 +1940,7 @@ impl TimelinePanel {
                     let clip = clip.unwrap_or_default();
                     cx.invoke_with(
                         "layer.set_model_clip",
-                        json!({"layers": [path], "clip": clip}),
+                        crate::args!({"layers": [path], "clip": clip}),
                     );
                 }
                 common::Edit::None
@@ -2191,7 +2194,7 @@ impl TimelinePanel {
             if resp.clicked() {
                 cx.invoke_with(
                     "attr.set_expression",
-                    json!({"path": path, "attr": attr, "source": expr.source, "enabled": !expr.enabled}),
+                    crate::args!({"path": path, "attr": attr, "source": expr.source, "enabled": !expr.enabled}),
                 );
             }
             resp.on_hover_text(tr("Enable Expression"));
@@ -2409,7 +2412,7 @@ fn insert_expression(
     };
     cx.invoke_with(
         "attr.set_expression",
-        json!({"path": path, "attr": attr, "source": source, "enabled": expr.enabled}),
+        crate::args!({"path": path, "attr": attr, "source": source, "enabled": expr.enabled}),
     );
 }
 
@@ -2588,7 +2591,7 @@ pub(super) fn parent_params(
     now: Time,
     mods: egui::Modifiers,
 ) -> serde_json::Value {
-    json!({
+    crate::args!({
         "layers": layers,
         "parent": parent,
         "time": now,
