@@ -525,6 +525,56 @@ pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
             .map(|a| prop(stage, layer, a, three_d))
             .collect(),
     });
+    if three_d {
+        for node in stage.children_of_type(layer, &PrimType::new(bae_model::asset::ObjectKey::TYPE))
+        {
+            let Some(key) = stage
+                .prim(&node)
+                .and_then(|v| bae_model::asset::ObjectKey::read(&v))
+            else {
+                continue;
+            };
+            let mut children: Vec<_> = [
+                "transform:position",
+                "transform:orientation",
+                "transform:scale",
+                "object:hidden",
+            ]
+            .into_iter()
+            .map(|attr| prop(stage, &node, attr, true))
+            .collect();
+            for slot in
+                stage.children_of_type(&node, &PrimType::new(bae_model::asset::MaterialKey::TYPE))
+            {
+                let Some(view) = stage.prim(&slot) else {
+                    continue;
+                };
+                let Some(key) = bae_model::asset::MaterialKey::read(&view) else {
+                    continue;
+                };
+                let values = [
+                    "slot:base",
+                    "slot:metallic",
+                    "slot:roughness",
+                    "slot:opacity",
+                ]
+                .into_iter()
+                .filter(|attr| view.attr(attr).is_some())
+                .map(|attr| prop(stage, &slot, attr, true))
+                .collect();
+                children.push(Node::Group {
+                    id: slot.to_string(),
+                    label: format!("{} · {}", key.name, key.ordinal + 1),
+                    children: values,
+                });
+            }
+            out.push(Node::Group {
+                id: node.to_string(),
+                label: key.path,
+                children,
+            });
+        }
+    }
     out.extend(crate::layer_styles::node(stage, layer));
     // Camera Options / Light Options / a 3D layer's Material Options (AE
     // shows them after Transform).

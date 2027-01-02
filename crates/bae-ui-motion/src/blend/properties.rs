@@ -146,51 +146,136 @@ impl Panel for Properties {
         );
         col.add_space(18.0);
         let kind = query::layer_kind(cx.stage, &layer);
-        if let Some(asset) = cx
-            .stage
-            .prim(&layer)
-            .and_then(|v| v.value("source")?.as_prim_ref().cloned())
-            && let Some(view) = cx.stage.prim(&asset)
-            && view.value("cycles:package").and_then(Value::as_bool) == Some(true)
+        let active_comp = session.lock().active_comp.clone();
+        if let Some(chosen) = super::objects::Selection::get(ui.ctx())
+            .for_layer(&layer)
+            .first()
+            && let Some(model) = super::objects::model(cx, &layer)
+            && let Some(i) = model.objects.resolve(chosen)
+            && let Some(comp) = active_comp
+            && let Ok(scene) =
+                common::action_eval(cx.resources).evaluate_comp(cx.stage, &comp, time)
+            && let Some(item) = scene.layer(&layer)
         {
-            use bae_render::model;
-            let mut colors = [[0.5, 0.5, 0.5, 1.]; 2];
-            let files = crate::import::asset_files(common::project_place(cx.resources).as_deref());
-            if let Ok(Some(path)) = files.file(&view)
-                && let model::State::Ready(model) =
-                    model::get_file(&model::ModelFile::of(&view, path), false)
+            let instances = super::objects::state(&model, item, cx.stage);
+            let mut object = instances[i]
+                .edit
+                .map(|k| item.objects[k].clone())
+                .unwrap_or_else(|| bae_anim::model_objects::ObjectState::new(chosen.clone()));
+            object.source = model.objects.nodes[i].key.clone();
+            if let Some(Value::String(live)) = session.lock().preview_value(&layer, "model:preview")
+                && let Ok(values) =
+                    serde_json::from_str::<Vec<bae_anim::model_objects::ObjectState>>(live)
+                && let Some(edit) = values
+                    .into_iter()
+                    .find(|e| e.source.path == object.source.path)
             {
-                for material in &model.materials {
-                    if let Some(slot) = material.paint_slot {
-                        for (out, v) in colors[slot][..3].iter_mut().zip(material.base_color) {
-                            *out = f64::from(egui::ecolor::gamma_from_linear(v));
+                object = edit;
+            }
+            col.label(&object.source.name);
+            if self.tab == 7 {
+                let mut edits = item.objects.to_vec();
+                if let Some(k) = instances[i].edit {
+                    edits[k] = object.clone()
+                } else {
+                    edits.push(object.clone())
+                }
+                let instances = model.objects.instances(&edits, None);
+                let slots = model.slots(&edits, &instances);
+                egui::ScrollArea::vertical().show(&mut col, |ui| {
+                    for p in model.objects.nodes[i].parts.clone() {
+                        let slot = model.slot_key(p);
+                        let m = &model.materials[model.parts[p].material];
+                        let changed = slots.get(&p).map(|s| m.overridden(s));
+                        let m = changed.as_ref().unwrap_or(m);
+                        let title = if slot.name.is_empty() {
+                            text("Material slot")
+                        } else {
+                            slot.name.clone()
+                        };
+                        ui.label(format!(
+                            "{} · {}",
+                            p + 1 - model.objects.nodes[i].parts.start,
+                            title
+                        ));
+                        let [r, g, b, _] = m
+                            .base_color
+                            .map(|v| f64::from(egui::ecolor::gamma_from_linear(v)));
+                        for (label, attr, value, range) in [
+                            ("Base color", "slot:base", Value::Color([r, g, b, 1.]), None),
+                            (
+                                "Metallic",
+                                "slot:metallic",
+                                Value::Float(f64::from(m.metallic)),
+                                Some((0., 1.)),
+                            ),
+                            (
+                                "Roughness",
+                                "slot:roughness",
+                                Value::Float(f64::from(m.roughness)),
+                                Some((0., 1.)),
+                            ),
+                            (
+                                "Opacity",
+                                "slot:opacity",
+                                Value::Float(f64::from(m.base_color[3])),
+                                Some((0., 1.)),
+                            ),
+                        ] {
+                            let edit = field(
+                                ui,
+                                ui.id().with((&layer, p, attr)),
+                                attr,
+                                &value,
+                                &text(label),
+                                range,
+                            );
+                            edit_object(cx, &layer, time, &object, Some(&slot), attr, edit);
                         }
+                    }
+                });
+            } else if section(&mut col, &text("Transform"), &mut self.open) {
+                for (label, attr, current, speed) in [
+                    ("Location", "transform:position", object.position, 0.005),
+                    (
+                        "Rotation",
+                        "transform:orientation",
+                        object.orientation,
+                        0.25,
+                    ),
+                    ("Scale", "transform:scale", object.scale, 0.0025),
+                ] {
+                    // File coordinates are glTF Y-up, shown as Blender Z-up.
+                    let [x, y, z] = current;
+                    let mut values = if attr == "transform:scale" {
+                        [x / 100., z / 100., y / 100.]
+                    } else {
+                        [x, -z, y]
+                    };
+                    if let Some(live) = vec3_row(&mut col, &text(label), &mut values, speed) {
+                        let [x, y, z] = values;
+                        let value = Value::Vec3(if attr == "transform:scale" {
+                            [x * 100., z * 100., y * 100.]
+                        } else {
+                            [x, z, -y]
+                        });
+                        edit_object(
+                            cx,
+                            &layer,
+                            time,
+                            &object,
+                            None,
+                            attr,
+                            if live {
+                                common::Edit::Live(value)
+                            } else {
+                                common::Edit::Commit(value)
+                            },
+                        );
                     }
                 }
             }
-            self.fields(
-                &mut col,
-                cx,
-                &asset,
-                time,
-                &[
-                    (
-                        "Body paint",
-                        model::PAINT_ATTRS[0],
-                        Value::Color(colors[0]),
-                        None,
-                    ),
-                    (
-                        "Roof paint",
-                        model::PAINT_ATTRS[1],
-                        Value::Color(colors[1]),
-                        None,
-                    ),
-                ],
-            );
-            if self.tab == 7 {
-                return;
-            }
+            return;
         }
         if self.tab == 7 || kind.as_deref() == Some("light") {
             if kind.as_deref() == Some("light") {
@@ -329,31 +414,11 @@ impl Properties {
                 .unwrap_or_else(|| fallback.clone());
             let id = ui.id().with((path, attr));
             let label = text(label);
-            let edit = ui
-                .horizontal(|ui| {
-                    let width = (ui.available_width() * 0.43).min(120.);
-                    ui.allocate_ui_with_layout(
-                        vec2(width, 20.),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.small(&label);
-                        },
-                    );
-                    common::value_editor(ui, id, attr, &value, 1, &label, false, *range)
-                })
-                .inner;
+            let edit = field(ui, id, attr, &value, &label, *range);
             if *attr == "cycles:enabled"
                 && let common::Edit::Commit(Value::Bool(on)) = &edit
             {
                 super::cycles::select(ui, cx, *on);
-            } else if bae_render::model::PAINT_ATTRS.contains(attr)
-                && let common::Edit::Commit(value) = &edit
-            {
-                session.lock().scrub = None;
-                cx.invoke_with(
-                    "attr.set",
-                    serde_json::json!({"path":path,"attr":attr,"value":value}),
-                );
             } else {
                 common::apply_edit(cx, &session, path, attr, time, edit);
             }
@@ -501,4 +566,101 @@ fn vec3_row(ui: &mut Ui, label: &str, values: &mut [f64; 3], speed: f64) -> Opti
         edit
     })
     .inner
+}
+
+fn field(
+    ui: &mut Ui,
+    id: egui::Id,
+    attr: &str,
+    value: &Value,
+    label: &str,
+    range: Option<(f64, f64)>,
+) -> common::Edit {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() * 0.43).min(120.);
+        ui.allocate_ui_with_layout(
+            vec2(width, 20.),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.small(label);
+            },
+        );
+        common::value_editor(ui, id, attr, value, 1, label, false, range)
+    })
+    .inner
+}
+
+fn edit_object(
+    cx: &mut PanelContext<'_>,
+    layer: &PrimPath,
+    time: Time,
+    original: &bae_anim::model_objects::ObjectState,
+    slot: Option<&bae_model::asset::MaterialKey>,
+    attr: &str,
+    edit: common::Edit,
+) {
+    let finish = matches!(edit, common::Edit::Commit(_));
+    let session = common::session(cx.resources);
+    if edit == common::Edit::Cancel || finish {
+        common::apply_edit(
+            cx,
+            &session,
+            layer,
+            "model:preview",
+            time,
+            common::Edit::Cancel,
+        );
+    }
+    let mut value = match edit {
+        common::Edit::Live(value) | common::Edit::Commit(value) => value,
+        _ => return,
+    };
+    if attr == "slot:base"
+        && let Some(color) = bae_anim::model_objects::legacy_color(&value)
+    {
+        value = color;
+    }
+    if finish {
+        let auto = session.lock().auto_key;
+        let edit = bae_motion::model_objects::Edit {
+            source: original.source.clone(),
+            node: original.node.clone(),
+            slot: slot.cloned(),
+            values: vec![(attr.into(), value)],
+        };
+        super::objects::commit(cx, layer, time, vec![edit], auto);
+        return;
+    }
+    let mut item = original.clone();
+    if let Some(key) = slot {
+        let i = item
+            .materials
+            .iter()
+            .position(|v| v.key == *key)
+            .unwrap_or_else(|| {
+                item.materials.push(bae_anim::model_objects::Slot {
+                    key: key.clone(),
+                    ..Default::default()
+                });
+                item.materials.len() - 1
+            });
+        item.materials[i].set(attr, &value);
+    } else if let Value::Vec3(v) = value {
+        match attr {
+            "transform:position" => item.position = v,
+            "transform:orientation" => item.orientation = v,
+            "transform:scale" => item.scale = v,
+            _ => return,
+        }
+    }
+    if let Ok(serialized) = serde_json::to_string(&[item]) {
+        common::apply_edit(
+            cx,
+            &session,
+            layer,
+            "model:preview",
+            time,
+            common::Edit::Live(Value::String(serialized)),
+        );
+    }
 }

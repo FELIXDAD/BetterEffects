@@ -43,6 +43,27 @@ def scene():
     ])
 
 
+def named_scene():
+    # Two instances of one triangle, one initially outside the field of view.
+    xml = b"""<scene objects="1"><camera/><integrator/><background transparent="true"/>
+    <world><node type="background_shader"><values color="1 1 1" strength="1"/></node>
+    <link from="1" out="Background" to="0" in="Surface"/></world>
+    <shader name="Rim" base="1"><node type="principled_bsdf">
+    <values base_color="0.9 0.01 0.01" roughness="0.8"/></node>
+    <link from="1" out="BSDF" to="0" in="Surface"/></shader>
+    <instance name="Wheel" mesh="0"><object tfm="1 0 0 0 0 1 0 0 0 0 1 0"/></instance>
+    <instance name="Spare" mesh="0"><object tfm="1 0 0 6 0 1 0 0 0 0 1 0"/></instance>
+    </scene>"""
+    xyz = floats(-1, -0.75, 0, 0, 1.2, 0, 1, -0.75, 0)
+    return b"".join([b"RSC1", ints(len(xml)), xml, ints(1, 1, 0, 3, 1), xyz, xyz,
+                     ints(0, 1, 2), floats(0, 0, -1) * 3, ints(0, 1, 0, 0)])
+
+
+def wire_name(value):
+    data = str(value).encode("utf-8")
+    return ints(len(data)) + data
+
+
 def run(path, device):
     start = time.monotonic()
     size = 320 * 180 * 16
@@ -102,19 +123,48 @@ def run(path, device):
                 mid = ((h//2)*w + w//2) * 4
                 return pixels[mid:mid+4]
 
-        assert event()[0] == "READY"
+        ready = event()
+        assert ready[0] == "READY" and int(ready[2]) == 4095, ready
         send(ints(0xffffffff))
         assert event() == ["PONG"]
         request(1, 63, scene(), 8)
         red = frame(1)
         assert red[0] > red[1] and red[3] > 0.95, red
-        request(2, 64 | 4, material(0.01, 0.8, 0.02), 4, 160, 90)
-        green = frame(2, 160, 90)
+        request(2, 1024 | 64, b"", 1)
+        assert event() == ["FRAME", "2", "1", "1"]
+        mid = ((180 // 2) * 320 + 320 // 2) * 8
+        r, g, _, a = struct.unpack_from("<4e", mapped, mid)
+        assert r > g and a > .95, (r, g, a)
+        send(ints(0xfffffffe))
+        request(3, 64 | 4, material(0.01, 0.8, 0.02), 4, 160, 90)
+        green = frame(3, 160, 90)
         assert green[1] > green[0] and green[3] > 0.95, green
-        request(3, 1, translate(0, 0, -5) + floats(0.8), 1024)
+        request(4, 1, translate(0, 0, -5) + floats(0.8), 1024)
         send(ints(0))
-        request(4, 16, ints(1, 0) + translate(3, 0, 0), 2)
-        assert frame(4)[3] < 0.01
+        request(5, 16, ints(1, 0) + translate(3, 0, 0), 2)
+        assert frame(5)[3] < 0.01
+        with tempfile.TemporaryDirectory() as folder:
+            package = Path(folder) / "scene.rim"
+            package.write_bytes(named_scene())
+            request(6, 128 | 1 | 64, wire_name(package) + translate(0, 0, -4) + floats(0.7), 8)
+            original = frame(6)
+            assert original[0] > original[1] and original[3] > 0.95, original
+            wheel = wire_name("Wheel") + ints(0) + translate(0, 0, 0)
+            tinted = wheel + ints(1) + wire_name("Rim") + ints(0, 15) + floats(0, 1, 0, .8, 0, 1)
+            request(7, 2048 | 64, ints(1) + tinted, 8)
+            changed = frame(7)
+            assert changed[1] > changed[0] and changed[3] > 0.95, changed
+            hidden = wire_name("Wheel") + ints(1) + translate(0, 0, 0) + ints(0)
+            request(8, 2048 | 64, ints(1) + hidden, 4)
+            assert frame(8)[3] < 0.01
+            spare = wire_name("Spare") + ints(0) + translate(-6, 0, 0) + ints(0)
+            moved = wire_name("Wheel") + ints(0) + translate(-6, 0, 0) + tinted[len(wheel):]
+            request(9, 2048 | 64, ints(2) + moved + spare, 8)
+            other = frame(9)
+            assert other[0] > other[1] and other[3] > 0.95, other
+            request(10, 2048 | 64, ints(0), 8)
+            restored = frame(10)
+            assert restored[0] > restored[1] and restored[3] > 0.95, restored
         pipe.close()
         assert app.wait(30) == 0
         print("PASS", device, red, green)

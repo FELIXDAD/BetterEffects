@@ -276,7 +276,7 @@ pub(crate) fn select(
             ctx.request_repaint();
         }
     }
-    ctx.data_mut(|d| d.remove::<DVec3>(Id::new("blend.object_focus")));
+    ctx.data_mut(|d| d.remove::<(DVec3, f64)>(Id::new("blend.object_focus")));
     if let Some(layer) = selected.first().and_then(|path| comp.layer(path)) {
         let world = layer.world_matrix;
         let parent = layer
@@ -289,11 +289,8 @@ pub(crate) fn select(
             vertices: None,
             objects: None,
         };
-        if !edit {
-            objects::target(cx, layer, &parts, &mut target);
-        }
-        if target.objects.is_some() {
-            ctx.data_mut(|d| d.insert_temp(Id::new("blend.object_focus"), target.origin));
+        if !edit && let Some(bounds) = objects::target(cx, layer, &parts, &mut target) {
+            ctx.data_mut(|d| d.insert_temp(Id::new("blend.object_focus"), bounds));
         }
         if edit
             && let Some(shape) = &layer.mesh

@@ -106,14 +106,12 @@ pub(super) fn target(
     l: &EvaluatedLayer,
     selection: &Selection,
     target: &mut Target,
-) {
+) -> Option<(DVec3, f64)> {
     let keys = selection.for_layer(&l.path);
     if keys.is_empty() {
-        return;
+        return None;
     }
-    let Some(model) = model(cx, &l.path) else {
-        return;
-    };
+    let model = model(cx, &l.path)?;
     let tree = &model.objects;
     let instances = state(&model, l, cx.stage);
     let matrix = l.world_matrix * model.layer_matrix();
@@ -125,7 +123,26 @@ pub(super) fn target(
             selected[i] = true
         }
     }
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = -lo;
+    let mut included = selected.clone();
     for (i, node) in tree.nodes.iter().enumerate() {
+        // The frame command uses geometry bounds, while transforms use each
+        // imported origin. Empty parents include visible descendants.
+        if node.parent.is_some_and(|p| included[p]) {
+            included[i] = true;
+        }
+        if included[i] && !instances[i].hidden && !node.parts.is_empty() {
+            let [a, b] = node.bounds.map(|v| DVec3::from_array(v.map(f64::from)));
+            let world = matrix * instances[i].world;
+            let centre = world.transform_point3((a + b) * 0.5);
+            let half = (b - a) * 0.5;
+            let extents = world.x_axis.truncate().abs() * half.x
+                + world.y_axis.truncate().abs() * half.y
+                + world.z_axis.truncate().abs() * half.z;
+            lo = lo.min(centre - extents);
+            hi = hi.max(centre + extents);
+        }
         if !selected[i] {
             continue;
         }
@@ -158,7 +175,12 @@ pub(super) fn target(
         target.origin = origin / parts.len() as f64;
         target.parent = DMat4::IDENTITY;
         target.objects = Some(Batch(parts));
+        if lo.is_finite() && hi.is_finite() {
+            return Some(((lo + hi) * 0.5, (hi - lo).length() * 0.5));
+        }
+        return Some((target.origin, 0.));
     }
+    None
 }
 
 pub(super) fn commit(
@@ -186,6 +208,7 @@ impl Batch {
             .map(|part| {
                 let item = &part.current;
                 Edit {
+                    slot: None,
                     source: item.source.clone(),
                     node: item.node.clone(),
                     values: vec![
@@ -268,6 +291,7 @@ impl Batch {
                         }
                     }
                     Edit {
+                        slot: None,
                         source: item.source,
                         node: item.node,
                         values,
@@ -309,6 +333,7 @@ impl Row {
             Kind::Orphan(node) => {
                 if let [key] = parts.for_layer(&self.layer) {
                     let edit = Edit {
+                        slot: None,
                         source: key.clone(),
                         node: Some(node.clone()),
                         values: Vec::new(),
@@ -321,6 +346,7 @@ impl Row {
             Kind::Collection => {}
             Kind::Object(item) if eye => {
                 let edit = Edit {
+                    slot: None,
                     source: item.source.clone(),
                     node: item.node.clone(),
                     values: vec![("object:hidden".into(), Value::Bool(!item.hidden))],
@@ -395,7 +421,14 @@ pub(super) fn rows(
         let mut children = vec![Vec::<usize>::new(); keep.len()];
         let mut roots = std::collections::BTreeMap::<Vec<String>, Vec<usize>>::new();
         for (i, node) in tree.nodes.iter().enumerate().rev() {
-            if !show && node.key.name.to_lowercase().contains(search) {
+            if !show
+                && (node.key.name.to_lowercase().contains(search)
+                    || node
+                        .collections
+                        .iter()
+                        .flatten()
+                        .any(|name| name.to_lowercase().contains(search)))
+            {
                 keep[i] = true
             }
             if !keep[i] {
@@ -603,6 +636,7 @@ pub(super) fn visibility(
                 keys.contains(&node.key)
             } {
                 edits.push(Edit {
+                    slot: None,
                     source: node.key.clone(),
                     node: existing.and_then(|o| o.node.clone()),
                     values: vec![("object:hidden".into(), Value::Bool(!show))],

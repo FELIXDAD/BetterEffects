@@ -12,6 +12,8 @@ pub struct Hit {
     pub layer: PrimPath,
     pub object: Option<bae_model::asset::ObjectKey>,
     pub position: [f64; 3],
+    pub object_position: Option<[f64; 3]>,
+    pub object_node: Option<PrimPath>,
     pub distance: f64,
 }
 
@@ -21,6 +23,26 @@ pub struct Hit {
 struct SceneModels(rustc_hash::FxHashMap<PrimPath, ModelFile>);
 
 pub fn install() {
+    bae_anim::model_objects::set_object_frame(|stage, layer| {
+        let view = stage.prim(layer)?;
+        let asset = stage.prim(view.value("source")?.as_prim_ref()?)?;
+        let source = bae_model::asset::AssetFile::from_prim(&asset)?;
+        let file = ModelFile::of(
+            &asset,
+            PathBuf::from(source.original.replace('/', std::path::MAIN_SEPARATOR_STR)),
+        );
+        let clip = view
+            .value("model:clip")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let repeats = view.value("model:after_end").and_then(|v| v.as_str()) == Some("loop");
+        Some(Arc::new(Frame {
+            file,
+            clip,
+            repeats,
+        }))
+    });
     bae_anim::set_scene_depth(|stage| {
         let models = stage
             .prims_of(&bae_model::PrimType::ASSET)
@@ -38,6 +60,42 @@ pub fn install() {
             .collect();
         Arc::new(SceneModels(models))
     });
+}
+
+#[derive(Debug)]
+struct Frame {
+    file: ModelFile,
+    clip: String,
+    repeats: bool,
+}
+impl bae_anim::model_objects::ObjectFrame for Frame {
+    fn matrix(
+        &self,
+        node: &PrimPath,
+        edits: &[bae_anim::model_objects::ObjectState],
+        time: bae_model::Time,
+    ) -> Option<DMat4> {
+        let State::Ready(model) = get_file(&self.file, !crate::is_interactive_thread()) else {
+            return None;
+        };
+        let edit = edits.iter().find(|e| e.node.as_ref() == Some(node))?;
+        let id = model.objects.resolve(&edit.source)?;
+        let pose = model.motion.as_ref().and_then(|motion| {
+            if self.clip.is_empty() {
+                return None;
+            }
+            crate::Playing {
+                clip: self.clip.clone(),
+                seconds: time.as_seconds(),
+                repeats: self.repeats,
+            }
+            .pose(motion)
+        });
+        let instances = model
+            .objects
+            .instances(edits, pose.as_ref().map(|p| p.world.as_slice()));
+        Some(model.layer_matrix() * instances[id].world)
+    }
 }
 
 impl bae_anim::SceneDepth for SceneModels {
@@ -179,7 +237,24 @@ fn cast(
                 .world_matrix
                 .inverse()
                 .transform_point3(origin + dir * t);
+            let item = model.objects.owners.get(part).and_then(|&id| {
+                let instances = model.objects.instances(
+                    &layer.objects,
+                    animated.as_ref().map(|p| p.world.as_slice()),
+                );
+                let instance = &instances[id];
+                let inv = (model.layer_matrix() * instance.world).inverse();
+                if !inv.is_finite() {
+                    return None;
+                }
+                Some((
+                    inv.transform_point3(position).to_array(),
+                    instance.edit.and_then(|k| layer.objects[k].node.clone()),
+                ))
+            });
             hit = Some(Hit {
+                object_position: item.as_ref().map(|v| v.0),
+                object_node: item.and_then(|v| v.1),
                 layer: layer.path.clone(),
                 object: model
                     .objects
@@ -211,9 +286,10 @@ struct Node {
 impl Index {
     pub(super) fn bytes(&self) -> usize {
         self.0.capacity() * std::mem::size_of::<Node>()
+            + self.1.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
     }
 
-    fn build(model: &Model) -> Self {
+    pub(super) fn build(model: &Model) -> Self {
         const STRIDE: usize = 3 * 48;
         let mut blocks = Vec::new();
         let mut index = Self(Vec::new(), Vec::with_capacity(model.parts.len()));
