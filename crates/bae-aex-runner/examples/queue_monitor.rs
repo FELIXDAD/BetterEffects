@@ -261,7 +261,7 @@ unsafe extern "C" fn frame(p: Data, s: Id, i: Id, f: Id) -> E {
                     format!("{j} {} {}", inspect(m, k, true), inspect(m, v, true))
                 );
             }
-            let (mut w, mut h, mut thumb) = (0, 0, ptr::null_mut());
+            let (mut w, mut h, mut thumb) = (20, 20, ptr::null_mut());
             ask!(
                 r,
                 AEGP_GetJobItemFrameThumbnail,
@@ -275,7 +275,39 @@ unsafe extern "C" fn frame(p: Data, s: Id, i: Id, f: Id) -> E {
 
 unsafe extern "C" fn done(p: Data, s: Id, i: Id, end: ae::AEGP_RQM_FinishedStatus) -> E {
     // SAFETY: the host's data.
-    unsafe { observe(p, "done", format!("{s} {i} {end}"), |_, _| {}) }
+    unsafe {
+        observe(p, "done", format!("{s} {i} {end}"), |r, m| {
+            // A missing source may be reported only after the encoder closes.
+            let mut count = 0;
+            ask!(
+                r,
+                AEGP_GetNumJobItemOutputModules,
+                "done",
+                (s, i, &mut count),
+                count.to_string()
+            );
+            for module in 0..count.min(4) {
+                let mut warnings = 0;
+                ask!(
+                    r,
+                    AEGP_GetNumJobItemOutputModuleWarnings,
+                    "done",
+                    (s, i, module, &mut warnings),
+                    warnings.to_string()
+                );
+                for j in 0..warnings.min(3) {
+                    let mut h = ptr::null_mut();
+                    ask!(
+                        r,
+                        AEGP_GetJobItemOutputModuleWarning,
+                        "done",
+                        (s, i, module, j, &mut h),
+                        inspect(m, h, true)
+                    );
+                }
+            }
+        })
+    }
 }
 
 unsafe extern "C" fn finish(p: Data, s: Id) -> E {

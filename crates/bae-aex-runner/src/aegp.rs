@@ -1100,7 +1100,7 @@ mod places;
 mod preferences;
 mod profiles;
 mod project;
-mod queue;
+pub(crate) mod queue;
 mod register;
 pub(crate) mod render;
 mod scene;

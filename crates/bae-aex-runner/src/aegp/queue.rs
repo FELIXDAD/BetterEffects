@@ -625,59 +625,9 @@ macro_rules! table {
     };
 }
 
-// Registrations belong to the plug-in's main thread. The block is caller-owned
-// only for the duration of RegisterListener. Keep a copy with the opaque refcon.
-type Listener = (
-    ae::AEGP_PluginID,
-    ae::AEGP_RQM_Refcon,
-    ae::AEGP_RQM_FunctionBlock1,
-);
-
-thread_local! {
-    static LISTENERS: std::cell::RefCell<Vec<Listener>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-unsafe extern "C" fn register_listener(
-    plugin: ae::AEGP_PluginID,
-    data: ae::AEGP_RQM_Refcon,
-    callbacks: *const ae::AEGP_RQM_FunctionBlock1,
-) -> E {
-    // SAFETY: the plug-in supplies its callback table for this call.
-    let Some(&callbacks) = (unsafe { callbacks.as_ref() }) else {
-        return bad();
-    };
-    if !crate::general::is_primary(plugin) {
-        return bad();
-    }
-    LISTENERS.with_borrow_mut(|entries| {
-        if entries.iter().any(|e| (e.0, e.1) == (plugin, data)) {
-            return bad();
-        }
-        entries.push((plugin, data, callbacks));
-        ok()
-    })
-}
-
-unsafe extern "C" fn remove_listener(plugin: ae::AEGP_PluginID, data: ae::AEGP_RQM_Refcon) -> E {
-    LISTENERS.with_borrow_mut(|entries| {
-        let Some(i) = entries.iter().position(|e| (e.0, e.1) == (plugin, data)) else {
-            return bad();
-        };
-        entries.remove(i);
-        ok()
-    })
-}
-
-/// The measured renders never opened a monitoring session. In particular,
-/// do not manufacture a session ID or pass thumbnails to a dormant listener.
-pub(super) fn monitor_suite(version: i32) -> Option<*const c_void> {
-    static TABLES: Tables = Mutex::new(Vec::new());
-    let given = table![
-        ("AEGP_RegisterListener", register_listener, unsafe extern "C" fn(ae::AEGP_PluginID, ae::AEGP_RQM_Refcon, *const ae::AEGP_RQM_FunctionBlock1) -> E),
-        ("AEGP_DeregisterListener", remove_listener, unsafe extern "C" fn(ae::AEGP_PluginID, ae::AEGP_RQM_Refcon) -> E),
-    ];
-    by_name(ae::kAEGPRenderQueueMonitorSuite, version, &given, &TABLES)
-}
+mod monitor;
+pub(super) use monitor::monitor_suite;
+pub(crate) use monitor::{deliver, listening};
 
 /// The Render Queue suite at `version`.
 pub(super) fn queue_suite(version: i32) -> Option<*const c_void> {

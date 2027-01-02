@@ -267,11 +267,12 @@ fn legacy_and_render_item_suites_borrow_the_same_480_stereo_samples() {
     context.sounds.push(Sound {
         ask,
         samples: 480,
-        pcm: Pcm([0.25, 0.5].repeat(480)),
+        // AE 26.2.1, two alternating stereo frames at 48 kHz.
+        pcm: Pcm([0.25, 0.125, 0.25, -0.125].repeat(240)),
     });
     assert_eq!(
         render(&mut runner, &context).unwrap(),
-        [255, 32, 64, 0].repeat(16 * 4)
+        [255, 32, 16, 0].repeat(16 * 4)
     );
     assert!(runner.take_unheard().is_empty());
 }

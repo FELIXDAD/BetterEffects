@@ -66,11 +66,32 @@ pub unsafe extern "C" fn ImportMain(
                     &kind,
                 ),
             ) != 0
-            || observed(
+        {
+            return BAD;
+        }
+        // On AE 26.2.1 the first flag returned 3 in headless mode.
+        // Isolate the other registration so the first cannot mask its result.
+        if !log::is_bae()
+            && log::folder()
+                .as_ref()
+                .is_some_and(|p| p.join("measure-import-two").exists())
+        {
+            let code = observed(
                 "AEGP_RegisterImportFlavorImportCallbacks",
-                "footage",
-                io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 1, &calls),
-            ) != 0
+                "single bit 2",
+                io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 2, &calls),
+            );
+            return if code == 0 {
+                register(basic, id, Probe::Still)
+            } else {
+                code
+            };
+        }
+        if observed(
+            "AEGP_RegisterImportFlavorImportCallbacks",
+            "footage",
+            io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 1, &calls),
+        ) != 0
         {
             return BAD;
         }

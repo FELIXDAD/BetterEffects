@@ -45,7 +45,15 @@ fn the_monitor_accepts_a_listener_again_after_removal() {
     )
     .unwrap();
     let mut runner = Runner::start(Path::new(install::RUNNER)).unwrap();
-    runner.stay(&plugin, 0).unwrap();
+    let (sent, received) = std::sync::mpsc::channel();
+    runner.set_service("io", move |call, _| {
+        assert_eq!(call.path, "io/queue");
+        assert_eq!(call.op, bae_aex_host::service::Op::Subscribe);
+        sent.send(call.data.as_bool().unwrap()).unwrap();
+        Ok((serde_json::Value::Null, None))
+    });
+    assert!(runner.stay(&plugin, 0).unwrap().idle);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [true, false, true]);
     let answers = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
     let calls = answers
         .lines()

@@ -37,6 +37,50 @@ pub struct Now {
     /// BAE is in a window of the system's, one for files say: it has no idle time then.
     #[serde(default)]
     pub rests: bool,
+    /// Only wake subscriptions, without replacing the latest project snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub services: bool,
+}
+
+/// Queue data shared by render workers and resident processes. The worker
+/// owns no SDK objects. A frame's pixels are borrowed separately on demand.
+pub mod queue {
+    use serde::{Deserialize, Serialize};
+
+    /// Ordered, display-ready settings.
+    pub type Fields = Vec<(String, String)>;
+
+    /// A snapshot of one queued composition at the start of a render.
+    #[derive(Serialize, Deserialize)]
+    pub struct Item {
+        /// Internal queue key, never exposed as a session ID.
+        pub key: u64,
+        /// Render settings.
+        pub settings: Fields,
+        /// Each output's settings and properties, in queue order.
+        pub outputs: Vec<(Fields, Fields)>,
+    }
+
+    /// Events for the io/queue subscription, in order on one worker.
+    #[derive(Serialize, Deserialize)]
+    pub enum Update {
+        /// Project file name and the items selected for this run.
+        Begin(String, Vec<Item>),
+        /// The worker took this queued item.
+        Item(u64),
+        /// Output index, frame number and delivered pixel size.
+        Frame(usize, Option<i64>, u32, u32),
+        /// Output index and a warning that applies to that output.
+        Warning(usize, String),
+        /// The worker closed the item successfully.
+        Done,
+        /// The worker stopped this item.
+        Stopped,
+        /// The render failed with this error.
+        Failed(String),
+        /// The worker has no more queued items.
+        Finish,
+    }
 }
 
 /// A combination of keys, the key by the name it has in BAE's shortcuts (`Space`, `A`, `F5`).

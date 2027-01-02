@@ -213,6 +213,19 @@ impl std::fmt::Debug for MappedFrame {
 
 impl MappedFrame {
     #[cfg(feature = "media")]
+    fn thumbnail(&self) -> Option<bae_media::small::Small> {
+        let bytes = self.staging.as_ref()?.buffer.get_mapped_range(..).ok()?;
+        bae_media::small::from_rows(
+            [self.width, self.height],
+            self.format.into(),
+            self.alpha.into(),
+            self.padded_bytes_per_row as usize,
+            &bytes,
+            [160, 160],
+        )
+    }
+
+    #[cfg(feature = "media")]
     fn write_to(
         self,
         encoder: &mut dyn bae_media::Encoder,
@@ -3090,6 +3103,8 @@ struct Run<'f> {
     stats: ExportStats,
     frames: Vec<ExportedFrame>,
     on_frame: &'f mut dyn FnMut(&ExportedFrame),
+    #[cfg(feature = "media")]
+    picture: Option<&'f PictureObserver<'f>>,
 }
 
 impl Run<'_> {
@@ -3147,6 +3162,8 @@ impl Run<'_> {
         };
         let file = sink.file(number);
         let (width, height) = (done.width, done.height);
+        #[cfg(feature = "media")]
+        let picture = self.picture.map(|send| (send, done.thumbnail()));
         let (stall, copy) = sink.push(done, &file)?;
         self.stats.encoder_stall += stall;
         self.stats.readback_copy += copy;
@@ -3162,6 +3179,10 @@ impl Run<'_> {
             draws: pending.draws,
             draw_calls: pending.draw_calls,
         };
+        #[cfg(feature = "media")]
+        if let Some((send, thumb)) = picture {
+            send(&frame, thumb);
+        }
         (self.on_frame)(&frame);
         self.frames.push(frame);
         Ok(())
@@ -3482,11 +3503,15 @@ pub fn export_frames(
         job,
         ExportSignals {
             cancel,
-            writing_audio: None,
+            ..ExportSignals::default()
         },
         on_frame,
     )
 }
+
+/// A submitted frame and a small sample of its mapped pixels when available.
+#[cfg(feature = "media")]
+pub type PictureObserver<'a> = dyn Fn(&ExportedFrame, Option<bae_media::small::Small>) + Sync + 'a;
 
 /// Per-export signals shared with the queue, never persisted in a template.
 #[derive(Clone, Copy, Default)]
@@ -3495,6 +3520,9 @@ pub struct ExportSignals<'a> {
     pub cancel: Option<&'a Arc<AtomicBool>>,
     /// True while the writer takes its audio ahead of the first frame.
     pub writing_audio: Option<&'a Arc<AtomicBool>>,
+    /// Optional queue observer. Without one no pixels are sampled.
+    #[cfg(feature = "media")]
+    pub picture: Option<&'a PictureObserver<'a>>,
 }
 
 /// Like [`export_frames`], also reporting a separate audio pass.
@@ -3562,6 +3590,8 @@ fn export_continuous(
         stats: ExportStats::default(),
         frames: Vec::with_capacity(job.times.len()),
         on_frame,
+        #[cfg(feature = "media")]
+        picture: signals.picture,
     };
     let mut warnings: Vec<String> = Vec::new();
     let mut failures: std::collections::BTreeMap<crate::effect::EffectFailure, Vec<i64>> =

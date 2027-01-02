@@ -384,8 +384,10 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     ] {
         let marker = format!("AEGP_SetOutSpec{setting}\tOutputInfoChanged\t0\t");
         assert!(
-            log.lines()
-                .any(|line| line.contains(&marker) && line.contains(" read=0 ")),
+            log.lines().any(|line| line
+                .split_once(&marker)
+                .and_then(|(_, data)| data.split_once(" read=0 "))
+                .is_some_and(|(before, after)| before == after)),
             "{marker}: {log}"
         );
     }
@@ -421,6 +423,12 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     );
     assert!(
         log.contains("AEGP_SetOutSpecDuration\tchanged\t0\t1001/24000"),
+        "{log}"
+    );
+    assert!(
+        log.contains(
+            "AEGP_GetOutSpecDuration\tafter setter\t0\tA_Time { value: 1001, scale: 24000 }"
+        ),
         "{log}"
     );
     for stage in ["start", "first", "end", "flush"] {

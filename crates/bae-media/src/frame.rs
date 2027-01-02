@@ -147,8 +147,14 @@ impl CpuFrame {
 
     /// Pixel (`x`, `y`) as normalized floats (for tests and thumbnails).
     pub fn pixel_f32(&self, x: u32, y: u32) -> [f32; 4] {
-        let p = self.pixel(x, y);
-        match self.format {
+        self.format.decode_pixel(self.pixel(x, y))
+    }
+}
+
+impl PixelFormat {
+    /// Decode one pixel, including one borrowed from a padded GPU row.
+    pub(crate) fn decode_pixel(self, p: &[u8]) -> [f32; 4] {
+        match self {
             PixelFormat::Rgba8 => std::array::from_fn(|i| f32::from(p[i]) / 255.0),
             PixelFormat::Bgra8 => {
                 let [b, g, r, a] = std::array::from_fn(|i| f32::from(p[i]) / 255.0);
