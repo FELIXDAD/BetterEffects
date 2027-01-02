@@ -1,0 +1,12 @@
+diff --git a/crates/bae-effects/tests/kept_pictures.rs b/crates/bae-effects/tests/kept_pictures.rs
+index 4a89e80bf11..a5c6af520de 100644
+--- a/crates/bae-effects/tests/kept_pictures.rs
++++ b/crates/bae-effects/tests/kept_pictures.rs
+@@ -93,0 +94 @@ fn effects_get_all_of_a_picture() {
++    let timer = std::time::Instant::now();
+@@ -108,0 +110 @@ fn effects_get_all_of_a_picture() {
++                eprintln!("TRACE {:?} {what} {resolution:?} {depth:?} whole",timer.elapsed());
+@@ -109,0 +112 @@ fn effects_get_all_of_a_picture() {
++                eprintln!("TRACE {:?} {what} {resolution:?} {depth:?} kept",timer.elapsed());
+@@ -111,0 +115 @@ fn effects_get_all_of_a_picture() {
++                eprintln!("TRACE {:?} {what} {resolution:?} {depth:?} readback",timer.elapsed());
