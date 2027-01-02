@@ -157,6 +157,9 @@ impl Canvas {
             let at = [0, 1].map(|k| (at[k] - origin[k] as f64 + corner[k]) / pixels);
             pos2(at[0] as f32, at[1] as f32)
         };
+        let picture_start = bae_ui::suite::mark(ui);
+        let mut picture = Rect::NOTHING;
+        let mut ready = false;
         let boards = boards(cx.stage, drawing);
         for board in &boards {
             let (x, y) = (board.origin[0] * scale, board.origin[1] * scale);
@@ -165,6 +168,7 @@ impl Canvas {
                 on_screen(x.round(), y.round()),
                 on_screen(far.0.round(), far.1.round()),
             );
+            picture |= whole;
             p.rect(
                 whole,
                 0.0,
@@ -203,11 +207,18 @@ impl Canvas {
                     continue;
                 }
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                ready = true;
                 let texture = egui::TextureId::User(tile.handle);
                 p.with_clip_rect(seen)
                     .image(texture, whole, uv, Color32::WHITE);
             }
         }
+        bae_ui::suite::canvas(
+            ui,
+            picture_start,
+            picture.intersect(area),
+            ready || self.tiles.is_none(),
+        );
         let (rulers, active) = {
             let mut state = self.state.lock();
             (state.rulers, state.board(cx.stage))

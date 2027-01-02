@@ -155,6 +155,13 @@ impl Look<'_> {
             let x = |t: Time| self.scale.x(t);
             let (a, b) = (x(clip.place.start()), x(clip.place.end()));
             let rect = Rect::from_x_y_ranges(a..=b.max(a + 1.0), row.y_range());
+            if self.selected.contains(&clip.path) {
+                bae_ui::suite::Source::Clip.locate(
+                    p.ctx(),
+                    &clip.path,
+                    rect.intersect(p.clip_rect()),
+                );
+            }
             if b - a < 3.0 {
                 let on = self.selected.contains(&clip.path);
                 match &mut thin {
