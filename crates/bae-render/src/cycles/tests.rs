@@ -141,3 +141,46 @@ fn interactive_mailbox_presents_finished_frames_and_cancels_only_queued_motion()
     m.publish(e, final_stream, frame());
     assert!(m.reply.unwrap().unwrap().done);
 }
+
+#[test]
+fn interactive_display_delivers_while_moving_and_clears_queued_images_on_seek() {
+    let (wake, ready) = std::sync::mpsc::channel();
+    let preview = Preview::spawn_with_wake(move || {
+        let _ = wake.send(());
+    })
+    .unwrap();
+    let readback = |generation, stream| Readback {
+        generation,
+        stream,
+        image: Ok(Image {
+            size: [2, 1],
+            samples: 1,
+            done: true,
+            device: "test".to_owned(),
+            pixels: Vec::new(),
+            half: [0_u16, 0, 0, 0, 0x3800, 0, 0, 0x3c00]
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        }),
+    };
+    let mut m = preview.mailbox.lock();
+    let (a, stream) = m.advance(false);
+    m.pending = Some(readback(a, stream));
+    let (b, _) = m.advance(true);
+    let convert = preview.convert.as_ref().unwrap();
+    convert.send(()).unwrap();
+    drop(m);
+    ready
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    let frame = preview.take().unwrap().unwrap();
+    assert!(!frame.done);
+    assert_eq!(frame.rgba, [0, 0, 0, 0, 188, 0, 0, 255]);
+    let mut m = preview.mailbox.lock();
+    m.pending = Some(readback(b, stream));
+    m.advance(false);
+    drop(m);
+    assert!(!Mailbox::convert(&preview.mailbox));
+    assert!(preview.take().is_none());
+}
