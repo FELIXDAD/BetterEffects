@@ -3577,7 +3577,9 @@ impl Panel for CompositionViewer {
             if !rendered {
                 crate::blend::grid(&over, &view, true);
             }
-            crate::blend::outline(&over, &view, &comp.layers, &selected);
+            // A finished Cycles picture already contains the cube. The solid
+            // fill would sit on top of that picture.
+            crate::blend::outline(&over, &view, &comp.layers, &selected, !cycles_visible);
             crate::blend::overlay(ui, cx, full);
         } else {
             let high = self.banner.ui(ui, cx, &session, area);
