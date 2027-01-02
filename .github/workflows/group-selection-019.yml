@@ -1,0 +1,63 @@
+name: Check group selection and clipboard handling
+on:
+  push:
+    branches: [tmp/group-selection-019-5]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Reproduce group selection and paste failures
+        run: |
+          set -euo pipefail
+          git restore --source HEAD~2 --worktree -- crates/bae-motion/src/content.rs crates/bae-ui-motion/src/actions.rs crates/bae-ui-motion/src/masks.rs crates/bae-ui-motion/src/timeline/rows.rs crates/bae-ui-motion/src/timeline/mask_row.rs crates/bae-ui-motion/src/common.rs
+          function red() {
+            local log="$1"
+            shift
+            if cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log"; then exit 1;fi
+            grep -q '^test result: FAILED' "$log.log"
+          }
+          red old-groups -p bae-ui-motion --lib -- mask_feedback_switches_and_color_change_together_in_one_step --test-threads=1
+      - name: Check group selection, paste and neighboring operations
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-motion/src/content.rs crates/bae-ui-motion/src/actions.rs crates/bae-ui-motion/src/masks.rs crates/bae-ui-motion/src/timeline/rows.rs crates/bae-ui-motion/src/timeline/mask_row.rs crates/bae-ui-motion/src/common.rs
+          git diff --exit-code HEAD
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-groups -p bae-ui-motion --lib -- mask_feedback_switches_and_color_change_together_in_one_step --test-threads=1
+          exit "$failed"
+      - name: Lint the motion commands and timeline
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: group-selection-checks
+          path: '*.log'
+          retention-days: 5
