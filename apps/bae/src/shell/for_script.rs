@@ -48,10 +48,19 @@ impl Host for ForScript<'_> {
     }
 
     fn run(&mut self, inv: &mut Invocation) -> (Outcome, serde_json::Value) {
-        match self.watched {
+        #[cfg(any(target_os = "macos", windows))]
+        let before = self.shell.cep.before_script(&self.shell.document);
+        let result = match self.watched {
             true => self.shell.run_watched(inv),
             false => self.shell.document.run_with_output(inv),
+        };
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(before) = before {
+            self.shell
+                .cep
+                .after_script(&mut self.shell.document, before);
         }
+        result
     }
 
     fn dispatch(&mut self, inv: Invocation) {

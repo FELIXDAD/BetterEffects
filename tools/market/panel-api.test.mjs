@@ -42,9 +42,17 @@ function page() {
     vm.createContext(context);
     const load = path => vm.runInContext(readFileSync(new URL("../../" + path, import.meta.url), "utf8"), context);
     load("apps/bae/src/shell/cep_views/bridge.js");
-    const fire = (name, detail) => handlers.get(name)?.forEach(listener => listener({detail}));
+    const fire = (name, detail, target) => handlers.get(name)?.forEach(listener => listener({detail, target, pointerId: 7}));
     return {element, calls, context, bae: context.bae, load, fire};
 }
+
+test("focus on the gain slider returns undo to the host without taking text undo", () => {
+    const {fire, calls} = page();
+    for (const type of ["text", "range", "number"])
+        fire("focusin", null, {type, matches: () => true});
+    fire("focusout");
+    assert.deepEqual(calls, [true, false, true, false]);
+});
 
 test("binary files and frames, errors and a bounded request", async () => {
     const {bae, context, calls} = page();
@@ -137,6 +145,28 @@ test("sample controls follow the panel language and Stagger still works on API 1
     assert.equal(element("#move").textContent, "依次错开 0.1 秒");
     await element("#move").onclick();
     assert.deepEqual(Array.from(edits, s => s.params.delta), [context.bae.SECOND / 10, context.bae.SECOND / 5]);
+});
+
+test("the native range thumb keeps pointer motion and the page sees an outside release", async () => {
+    const {element, context, load, calls, fire} = page();
+    context.respond = ({name, op}) => {
+        if (name === "selection.get") return {result: {layers: ["/a"], time: 0}};
+        if (op === "store") return {result: {value: {name: "fx", match: "test"}}};
+        if (name === "prim.get") return {result: {attributes: {match_name: {value: {value: "test"}}}}};
+        if (name === "property.get") return {result: {key_time: 0, value: {value: 1}}};
+        return {result: null};
+    };
+    load("plugins/examples/node-graph/graph.js");
+    fire("selectionChanged", {});
+    await new Promise(resolve => setImmediate(resolve));
+    const input = element("#amount");
+    input.setPointerCapture = () => assert.fail("WebKit stops dragging its native thumb");
+    input.onpointerdown({pointerId: 7});
+    input.value = 0.6;
+    input.oninput();
+    fire("pointerup", null, element("body"));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls.filter(c => c.op === "drag").map(c => c.phase), ["begin", "update", "end"]);
 });
 
 test("node graph saves a relative connection, restores it, and selects input ports", async () => {
