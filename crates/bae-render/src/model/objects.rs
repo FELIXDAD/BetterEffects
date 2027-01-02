@@ -99,6 +99,36 @@ impl Tree {
         });
     }
 
+    pub(super) fn byte_size(&self) -> usize {
+        self.nodes.capacity() * std::mem::size_of::<Node>()
+            + self.owners.capacity() * std::mem::size_of::<usize>()
+            + self
+                .nodes
+                .iter()
+                .map(|n| {
+                    n.key.path.len()
+                        + n.key.name.len()
+                        + n.key.geometry.len()
+                        + n.collections
+                            .iter()
+                            .flatten()
+                            .map(String::len)
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
+            + self
+                .paths
+                .keys()
+                .chain(self.names.keys())
+                .map(String::len)
+                .sum::<usize>()
+            + self
+                .package
+                .iter()
+                .map(|(n, slots)| n.len() + slots.iter().map(String::len).sum::<usize>())
+                .sum::<usize>()
+    }
+
     pub(crate) fn package_slots(&self, node: &Node) -> Option<&[String]> {
         (self.names.get(&node.key.name)?.len() == 1)
             .then(|| self.package.get(&node.key.name).map(Vec::as_slice))?

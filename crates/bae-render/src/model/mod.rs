@@ -185,8 +185,11 @@ impl Model {
         let parts: usize = self.parts.iter().map(Part::byte_size).sum();
         let textures: usize = self.textures.iter().map(|t| t.rgba.len()).sum();
         let motion = self.motion.as_ref().map_or(0, motion::Motion::byte_size);
-        (parts + textures + motion + self.surface_index.get().map_or(0, surface::Index::bytes))
-            as u64
+        (parts
+            + textures
+            + motion
+            + self.objects.byte_size()
+            + self.surface_index.get().map_or(0, surface::Index::bytes)) as u64
     }
 
     /// The box around its triangles (model space): min and max corners.
@@ -1009,7 +1012,15 @@ fn read((path, pictures, top): &Key) -> State {
         top: *top,
     };
     match load_file(&file) {
-        Ok(model) => State::Ready(Arc::new(model)),
+        Ok(model) => {
+            if !model.objects.nodes.is_empty() {
+                // Construct this on the model loader, before the first pick.
+                model
+                    .surface_index
+                    .get_or_init(|| surface::Index::build(&model));
+            }
+            State::Ready(Arc::new(model))
+        }
         Err(e) => State::Failed(e),
     }
 }

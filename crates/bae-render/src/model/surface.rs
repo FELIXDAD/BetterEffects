@@ -286,9 +286,10 @@ struct Node {
 impl Index {
     pub(super) fn bytes(&self) -> usize {
         self.0.capacity() * std::mem::size_of::<Node>()
+            + self.1.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
     }
 
-    fn build(model: &Model) -> Self {
+    pub(super) fn build(model: &Model) -> Self {
         const STRIDE: usize = 3 * 48;
         let mut blocks = Vec::new();
         let mut index = Self(Vec::new(), Vec::with_capacity(model.parts.len()));
