@@ -424,3 +424,69 @@ fn pointers_are_drawn_and_recorded_in_comp_pixels() {
     h.frame(vec![Event::PointerGone], Modifiers::NONE);
     assert_eq!(h.session().lock().my_pointer(), None);
 }
+
+/// AE 26.2.1, 1440 × 1080 with 4:3 pixels. The image has square pixels.
+/// Its mark is 156 px to the right of its centre, at 1/3 magnification.
+#[test]
+fn pixel_aspect_correction_follows_the_rotated_picture_without_changing_comp_space() {
+    let mut h = H::new();
+    h.comp = path(
+        &h.run(
+            "comp.create",
+            json!({
+                "width":1440, "height":1080, "pixel_aspect":4.0/3.0
+            }),
+        )["path"],
+    );
+    h.session().lock().open_comp(&h.comp);
+    let layer = path(
+        &h.run(
+            "layer.create",
+            json!({
+                "comp":h.comp, "kind":"solid", "size":[480,480],
+                "pixel_aspect":1.0, "position":[720.,540.]
+            }),
+        )["path"],
+    );
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(!h.session().lock().layer_controls.pixel_aspect);
+    h.viewer.zoom = Some(1. / 3.);
+    let session = h.session();
+    session.lock().view_options.layer_controls = false;
+    for (angle, raw, corrected) in [
+        (0., vec2(39., 0.), vec2(52., 0.)),
+        (45., vec2(27.54, 36.70), vec2(36.84, 36.81)),
+        (90., vec2(0., 52.), vec2(0., 52.)),
+    ] {
+        h.run(
+            "attr.set",
+            json!({"path":layer,"attr":"transform:rotation","value":Value::Float(angle)}),
+        );
+        let revision = h.stage.revision();
+        for (on, expected, width) in [(false, raw, 480.), (true, corrected, 640.)] {
+            session.lock().layer_controls.pixel_aspect = on;
+            h.frame(Vec::new(), Modifiers::NONE);
+            let scene = bae_anim::evaluate_comp(&h.stage, &h.comp, bae_model::Time::ZERO).unwrap();
+            let m = scene.layer(&layer).unwrap().world_matrix;
+            let mark = m
+                .transform_point3(bae_anim::glam::DVec3::new(396., 240., 0.))
+                .truncate();
+            let view = h.viewer.last_view.unwrap();
+            let at = view.to_screen(mark);
+            let center = h.screen(720., 540.);
+            assert!(
+                (at - center - expected).length() < 0.15,
+                "{angle} {on} {:?}",
+                at - center
+            );
+            assert!(view.to_comp(at).distance(mark) < 0.001);
+            assert!(center.distance(h.viewer.last_area.unwrap().center()) < 0.01);
+            assert!((h.screen(1440., 0.).x - h.screen(0., 0.).x - width).abs() < 0.01);
+            assert_eq!(h.stage.revision(), revision);
+        }
+    }
+    let at = h.screen(900., 370.);
+    h.move_to(at, Modifiers::NONE, vec![Event::Zoom(1.25)]);
+    h.frame(Vec::new(), Modifiers::NONE);
+    assert!(h.screen(900., 370.).distance(at) < 0.5);
+}
