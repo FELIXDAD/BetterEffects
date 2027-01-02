@@ -1984,6 +1984,9 @@ impl Shell {
                     if text.is_empty() && inv.id == "layer.unprecompose" {
                         text = bae_ui_motion::unprecompose_notice(&output);
                     }
+                    if text.is_empty() {
+                        text = self.left_notice(&notes);
+                    }
                     let text = self.step_notice.after(&inv, None).unwrap_or(text);
                     // The drag that started “… is editing …” ending does not
                     // clear it.
@@ -3931,6 +3934,15 @@ impl Shell {
     /// Show `text` as a notice for a few seconds (empty clears it).
     fn set_notice(&mut self, text: String) {
         self.say(text, None);
+    }
+
+    /// What the last undo or redo left, and because of whom.
+    fn left_notice(&self, notes: &[bae_model::EditNote]) -> String {
+        use bae_ui::history::{AuthorNames, author_label_named};
+        let names = AuthorNames::of(self.app.resources());
+        let me = self.document.author();
+        let who = |by: Option<&_>| author_label_named(by, me, Some(&names)).0;
+        crate::ui::left_notice(self.document.stage(), notes, who)
     }
 
     /// Shows `text`, and writes `log` unless it shows already.

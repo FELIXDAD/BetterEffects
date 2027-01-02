@@ -42,7 +42,7 @@ fn read(layer: &Sublayer, path: &PrimPath, attr: &str, start: usize) -> Arrays {
 
 pub(super) fn remember(stage: &Stage, label: &str, edits: &[Step]) -> Option<Box<Stroke>> {
     let (key, edit) = edits.last().filter(|_| brush(label))?;
-    let Op::SetValue { path, attr, value } = &edit.op else {
+    let Op::SetValue { path, attr, value } = edit.op()? else {
         return None;
     };
     let layer = stage.sublayers.get(key)?;
@@ -80,7 +80,7 @@ impl UndoEntry {
     pub(super) fn spare(&self, stage: &Stage) -> Option<Vec<Step>> {
         let stroke = self.stroke.as_ref()?;
         let (key, edit) = &self.edits[0];
-        let Op::SetValue { attr, value, .. } = &edit.op else {
+        let Op::SetValue { attr, value, .. } = edit.op()? else {
             return None;
         };
         let layer = stage.sublayers.get(key)?;
@@ -94,7 +94,7 @@ impl UndoEntry {
             data.drain(at..at + stroke.tail[0].len());
             modes.drain(at / N..at / N + stroke.tail[1].len());
             for op in ops(path, attr, [data, modes]) {
-                edits.push((key.clone(), op.into()));
+                edits.push((key.clone(), layer.revert_of(op, &Vec::new())));
             }
         }
         Some(edits)
@@ -131,7 +131,7 @@ impl Stage {
             if let Some(stroke) = &mut entry.stroke
                 && let Some((id, edit)) = entry.edits.first()
                 && id == key
-                && let Op::SetValue { attr, .. } = &edit.op
+                && let Some(Op::SetValue { attr, .. }) = edit.op()
                 && let Some(node) = layer.reverts(edit)
             {
                 groups.entry((node, attr)).or_default().push(stroke);

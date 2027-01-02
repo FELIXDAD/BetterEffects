@@ -43,7 +43,11 @@
 
 13. 首次并发导入（`src/oplog/loro_dag.rs`）计算依赖版本时，快照如只有一个末端，其余操作都是该末端的祖先。记住快照版本，按需解开含该末端的块时，把该作者计数退到整个线性节点的起点，得到节点之前的版本。节点切分沿用 `slice`。多末端照旧回溯，空文档导入失败回滚时清除记录。测试见 `bae-sync` 的 `first_overlap_uses_the_snapshot_tip_without_loading_its_ancestors`。
 
+14. 一处现在的内容是哪一次写的（`src/handler.rs` 的 `MapHandler::get_last_write`、`last_writes`、`set_marked`，`src/handler/tree.rs` 的 `TreeHandler::get_last_move_idlp`，`src/loro.rs` 的 `LoroDoc::get_change_of`，以及它们在 `map_state.rs`、`tree_state.rs` 里对应的读取，都只读），和把删掉的节点放回来。只加了函数。Loro 本来就给每次写入记着“哪个客户端、第几号”（`IdLp`），删除也记；原来只给得出客户端（`get_last_editor`）。`TreeHandler::bring_back` 把删掉的节点连同里面现有的东西放回某个父节点下（Loro 自己的 `move_to` 不接受已删除的节点）；写出去的就是一次普通的移动，别的版本照样认。`MapHandler::set_marked` 写一个键并告诉这一处原来、现在各是哪次写的，不用写前写后各查一遍；要求时写一样的值也算一次写入（Loro 平时什么都不做）。
+
 ## 为什么
+
+第 14 条：撤销只收回“现在还是自己写的”那部分（`docs/spec/data-model.md` 第 5 节），要认得出一处现在是哪一次写的；别人写了一样的值也算别人的。撤销“删除”时放回的是原来那个节点，别人这期间在里面改的、加的跟着回来；重新建一份就没有了，写进历史的字节也多得多。
 
 第 11 条：协作发送大批修改时，普通导出会先提交文档正在进行的编辑。后台导出需要只读取发起时已经提交的区间，让界面里的新编辑按原来的时机提交。
 
