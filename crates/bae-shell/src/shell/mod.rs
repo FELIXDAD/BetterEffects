@@ -286,6 +286,11 @@ impl AppModule for ShellModule {
         };
         menu.batch(|tx| {
             for (id, item) in menu::extra_items() {
+                if item.action == crate::updates::CHECK
+                    && *bae_platform::product() != bae_platform::BAE
+                {
+                    continue;
+                }
                 if !tx.contains(id) && there(&item) {
                     let _ = tx.register(owner.clone(), id, item);
                 }

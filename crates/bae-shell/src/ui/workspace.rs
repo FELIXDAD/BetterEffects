@@ -821,6 +821,9 @@ impl Workspace {
     }
 
     pub(crate) fn team_release(&mut self, requested: &str) {
+        if *bae_platform::product() != bae_platform::BAE {
+            return;
+        }
         let Some(version) = bae_update::Version::parse(requested) else {
             return;
         };

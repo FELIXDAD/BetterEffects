@@ -26,7 +26,11 @@ pub const BUTTONS: [&str; 2] = ["updates.github", "updates.site"];
 
 /// The places there are; `version` is the one GitHub's page is of, the newest without one.
 pub fn places(version: Option<&str>) -> Vec<Place> {
-    of(version, links::DOWNLOADS)
+    if *bae_platform::product() == bae_platform::BAE {
+        of(version, links::DOWNLOADS)
+    } else {
+        Vec::new()
+    }
 }
 
 fn of(version: Option<&str>, site: Option<&str>) -> Vec<Place> {
@@ -47,6 +51,9 @@ fn of(version: Option<&str>, site: Option<&str>) -> Vec<Place> {
 
 /// The buttons that are not to be seen in Preferences.
 pub fn unused_buttons() -> Vec<&'static str> {
+    if *bae_platform::product() != bae_platform::BAE {
+        return vec![crate::updates::CHECK_NOW, BUTTONS[0], BUTTONS[1]];
+    }
     let used = places(None);
     let unused = |button: &&str| used.iter().all(|place| place.button != *button);
     BUTTONS.into_iter().filter(unused).collect()

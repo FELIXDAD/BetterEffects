@@ -418,6 +418,9 @@ impl About {
             badge(ui, tr("Runs on"), systems, systems, Sense::hover());
             self.say_copied(ui, "version");
         });
+        if *bae_platform::product() != bae_platform::BAE {
+            return;
+        }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if dialog::button(ui, tr("Check for Updates..."), 0.0).clicked() {
