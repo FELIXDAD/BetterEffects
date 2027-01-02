@@ -168,6 +168,27 @@ def calibration(base):
     print("PASS measured turntable, keypad pitch/yaw, dolly and wheel ratio", flush=True)
 
 
+def focus_and_planes(base):
+    x, y = base["origin"]
+    centre = base["matrix"][12:15]
+    at("move", (base["body"][2] + 45, y))
+    send("G")
+    at("move", (x + 54, y))
+    assert near(view()["matrix"], base["matrix"])
+    print("PASS panel hover owns the key", flush=True)
+    keys("G", "Z", "Minus", "Period", "key-5")
+    at("click", (x + 56, y))
+    moved = view()
+    assert near(moved["matrix"][12:15], (centre[0], centre[1] + 50, centre[2])), moved
+    assert near(keys("Cmd+Z")["matrix"], base["matrix"])
+    print("PASS signed Z, click confirm and undo", flush=True)
+    keys("S", "Shift+Z", "key-2", "Enter")
+    s = view()
+    assert near([s["matrix"][i] for i in [0, 5, 10]], [2., 1., 2.]), s
+    print("PASS constrained XY plane", flush=True)
+    assert near(keys("Cmd+Z")["matrix"], base["matrix"])
+
+
 def run():
     base = open_scene()
     aligned = navigation(base)
@@ -175,6 +196,7 @@ def run():
     transforms(aligned)
     edit(aligned)
     calibration(view())
+    focus_and_planes(view())
 
 
 if __name__ == "__main__":
