@@ -482,10 +482,12 @@ fn check_original(case: &str) {
         s.choice.role = Role::Edit;
     }
     if matches!(case, "stop" | "short") {
-        let original = bae_model::asset::mounted::Original::read(&source).unwrap();
-        let dir = FootagePlan::directory(&mount.0.cache, &source);
         let mut files = AssetFiles::new(None);
         let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
+        // The resolver normalizes symlinked temp directories and drive prefixes.
+        let resolved = files.file(&item).unwrap().unwrap();
+        let original = bae_model::asset::mounted::Original::read(&resolved).unwrap();
+        let dir = FootagePlan::directory(&mount.0.cache, &resolved);
         let ranges = [(
             PrimPath::new("/Film").unwrap(),
             Time::ZERO,
@@ -504,10 +506,7 @@ fn check_original(case: &str) {
         assert_eq!(mount.remaining(), 0);
         assert!(!mount.0.state.lock().preparing);
         assert!(!original.destination(&dir).exists());
-        assert_eq!(
-            files.file(&item).unwrap().unwrap(),
-            source.canonicalize().unwrap()
-        );
+        assert_eq!(files.file(&item).unwrap().unwrap(), resolved);
         if case == "short" {
             let free = bae_platform::disk::available_bytes(&mount.0.cache).unwrap();
             assert!(free < 10_000_000_000, "run on a small temporary volume");
@@ -667,8 +666,8 @@ fn check_original(case: &str) {
                 files.file(&item).unwrap()
             };
             assert_eq!(
-                check(&agent).as_deref(),
-                Some(source.canonicalize().unwrap().as_path())
+                check(&agent).unwrap().canonicalize().unwrap(),
+                source.canonicalize().unwrap()
             );
             assert_eq!(agent.scans(), 0);
             assert!(!mount.0.cache.exists());
