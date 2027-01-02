@@ -269,13 +269,13 @@ unsafe extern "C" fn options(h: Handle, out: *mut Options) -> Err {
     access(h, |s| *out = s.options as Options)
 }
 
-unsafe extern "C" fn path(h: Handle, out: *mut ae::AEGP_MemHandle, reserved: *mut u8) -> Err {
-    // SAFETY: the caller frees this independent handle. AE returns reserved=false.
+unsafe extern "C" fn path(h: Handle, out: *mut ae::AEGP_MemHandle, _: *mut u8) -> Err {
+    // AE 26.2.1 left the reserved byte at both its initial values, 0
+    // in StartAdding and 1 in the v7, v8 and v9 readbacks.
+    // SAFETY: the caller frees this independent handle.
     let Some(out) = (unsafe { fresh(out) }) else {
         return bad();
     };
-    // SAFETY: if supplied, reserved is a writable boolean.
-    unsafe { fresh(reserved) };
     access(h, |s| *out = script::utf16_handle(&s.path))
 }
 
@@ -833,17 +833,19 @@ mod tests {
             assert_eq!(io.AEGP_SetOutSpecAlphaLabel.unwrap()(h, &straight), 0);
             assert!(spec.matches_alpha(MovieAlpha::Straight));
             assert!(second.matches_alpha(MovieAlpha::Rgb));
-            let mut out = std::ptr::null_mut();
-            let mut reserved = 1;
-            assert_eq!(
-                io.AEGP_GetOutSpecFilePath.unwrap()(h, &mut out, &mut reserved),
-                0
-            );
-            assert_eq!(reserved, 0);
-            assert_eq!(
-                script::taken_block(out),
-                script::taken_block(script::utf16_handle(file))
-            );
+            for initial in [0, 1] {
+                let mut out = std::ptr::null_mut();
+                let mut reserved = initial;
+                assert_eq!(
+                    io.AEGP_GetOutSpecFilePath.unwrap()(h, &mut out, &mut reserved),
+                    0
+                );
+                assert_eq!(reserved, initial);
+                assert_eq!(
+                    script::taken_block(out),
+                    script::taken_block(script::utf16_handle(file))
+                );
+            }
             let get = io.AEGP_GetOutSpecOptionsHandle.unwrap();
             let mut slot = std::ptr::null_mut();
             assert_eq!(get(h, &mut slot), 0);

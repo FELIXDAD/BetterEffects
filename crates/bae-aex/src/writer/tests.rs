@@ -430,7 +430,7 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         );
     }
     for v in [7, 8, 9] {
-        assert!(log.contains(&format!("v{v} path=true/0 option=")), "{log}");
+        assert!(log.contains(&format!("v{v} path=true/1 option=")), "{log}");
     }
     assert!(
         log.lines()
