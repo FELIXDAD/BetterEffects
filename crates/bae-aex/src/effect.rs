@@ -1030,6 +1030,13 @@ fn pending_except(starting: Option<&std::sync::atomic::AtomicU32>) -> u64 {
             NO_PROCESS => None,
             pid => bae_platform::process::memory_of_pid(pid),
         };
+        // A sibling may still be drawing its first, largest frame. All
+        // runners of the effect share this peak.
+        if starting.is_some()
+            && let Some(now) = holds
+        {
+            runner.peak.fetch_max(now, Relaxed);
+        }
         takes += holds.map_or(0, |now| runner.peak.load(Relaxed).saturating_sub(now));
         holds.is_some()
     });
@@ -1744,12 +1751,12 @@ impl Plugin {
         use bae_platform::memory::{COMMIT_ROOM, available_with_commit};
         use std::sync::atomic::Ordering::Relaxed;
         let owned = bae_platform::process::memory_of_pid(self.pid.load(Relaxed)).unwrap_or(0);
+        let other = pending_except(Some(starting));
         let charge = self
             .weighs
             .load(Relaxed)
             .max(owned)
             .max(self.peak.load(Relaxed));
-        let other = pending_except(Some(starting));
         available_with_commit()
             .is_none_or(|(_, left)| leaves_commit(left, COMMIT_ROOM, charge, other))
     }

@@ -201,10 +201,18 @@ pub(super) fn prepare() {
 static ALLOCATOR: Checked = Checked;
 struct Checked;
 
+#[cold]
+#[inline(never)]
+fn failure(size: usize) {
+    if READY.load(Ordering::Acquire) && exhausted(size) {
+        stop(NO_MEMORY);
+    }
+}
+
 #[inline]
 fn checked(ptr: *mut u8, size: usize) -> *mut u8 {
-    if ptr.is_null() && READY.load(Ordering::Acquire) && exhausted(size) {
-        stop(NO_MEMORY);
+    if ptr.is_null() {
+        failure(size);
     }
     ptr
 }
