@@ -414,6 +414,10 @@ const ZH: &[(&str, &str)] = &[
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
     ),
     (
+        "Windows is running low on virtual memory. Close some apps or increase the virtual memory size.",
+        "Windows 的虚拟内存快用完了。请关闭一些程序，或调大虚拟内存。",
+    ),
+    (
         "System memory is low, so BAE has paused idle caching and reduced preview memory use.",
         "可用内存不足，已暂停空闲缓存并减少预览占用。",
     ),
