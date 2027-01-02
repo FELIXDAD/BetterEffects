@@ -1,0 +1,72 @@
+name: BAE final joint size check windows
+'on':
+  push:
+    branches: [tmp/train-019-measure-windows1]
+permissions: {contents: read}
+jobs:
+  size:
+    runs-on: windows-latest
+    name: ${{ matrix.target }}
+    timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: x86_64-pc-windows-msvc, base: 53, limit: 53}
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TERM_COLOR: never
+      BAE_BUILD_SHA: 'eee514a544a70ca79576d7317935e0b214ac1853'
+      TARGET: ${{ matrix.target }}
+      BASE: ${{ matrix.base }}
+      LIMIT: ${{ matrix.limit }}
+    defaults:
+      run: {shell: bash}
+    steps:
+    - uses: actions/checkout@v4
+      with: {ref: 'eee514a544a70ca79576d7317935e0b214ac1853', persist-credentials: false}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: '${{ matrix.target }}-build', save-if: false}
+    - name: Check limits and measure the main executable alongside its helper
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        rustc -V | tee compiler.txt
+        grep 'rustc 1.100.1 ' compiler.txt
+        cargo test --locked -p xtask release_limits_apply_only_to_the_requested_version 2>&1 | tee limits.log
+        grep -F '1 passed; 0 failed' limits.log
+        cargo build --locked -p xtask
+        rc=0
+        test -z "${RUSTFLAGS:-}"
+        target/debug/xtask.exe size --no-breakdown --json size.json || rc=$?
+        bin=target/release/bae.exe
+        helper=target/release/bae-aex-runner.exe
+        git diff --exit-code HEAD
+        python3 - "$bin" "$helper" "$rc" <<'PY'
+        import hashlib, json, os, sys
+        from pathlib import Path
+        exe, helper = map(Path,sys.argv[1:3])
+        data = json.loads(Path("size.json").read_bytes())
+        assert data["version"] == "0.2.19" and data["enforced"] and data["target"] == os.environ["TARGET"]
+        assert data["built_bytes"] == exe.stat().st_size and helper.stat().st_size>0
+        assert data["budget_bytes"]==int(os.environ["BASE"])*1048576
+        assert data["pass"]==(int(sys.argv[3])==0)==(data["bytes"]<=data["budget_bytes"])
+        assert os.environ["BAE_BUILD_SHA"].encode() in exe.read_bytes()
+        left=int(os.environ["LIMIT"])*1048576-data["bytes"]
+        data.pop("binary", None)
+        data.update(commit=os.environ["BAE_BUILD_SHA"],helper_bytes=helper.stat().st_size,
+                    binary_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),candidate_left=left)
+        print(data)
+        Path("measurement.json").write_text(json.dumps(data,indent=2))
+        if left<0:raise SystemExit("Over approved application limit")
+        PY
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.target }}
+        path: |
+          limits.log
+          compiler.txt
+          sdk.txt
+          measurement.json
+        retention-days: 7
