@@ -856,13 +856,17 @@ fn render_refresh(cmd: u32) -> bool {
     .contains(&cmd)
 }
 
-/// An edit has a live item and a return path for its repaint. Never
-/// acknowledge a request during setup or make rendering refresh itself.
+/// Use the edit reply or the live sequence's acknowledged refresh.
 unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
     // SAFETY: the command thread owns the current call.
-    if unsafe { running() }.is_some_and(|c| c.dialog.is_some()) {
-        REFRESH.store(true, Ordering::Relaxed);
-        return ae::PF_Err_NONE as ae::PF_Err;
+    if let Some(call) = unsafe { running() } {
+        if call.dialog.is_some() {
+            REFRESH.store(true, Ordering::Relaxed);
+            return 0;
+        }
+        if call.setup_layer.is_some() && call.frame.is_some() && crate::general::request_refresh() {
+            return 0;
+        }
     }
     crate::gaps::unavailable("PF_TouchActiveItem")
 }
@@ -4696,14 +4700,24 @@ unsafe extern "C" fn layer_channel_none<const TYPED: bool>(
     param: ae::PF_ParamIndex,
     _: i32,
     found: *mut ae::PF_Boolean,
-    _: *mut ae::PF_ChannelRef,
-    _: *mut ae::PF_ChannelDesc,
+    reference: *mut ae::PF_ChannelRef,
+    desc: *mut ae::PF_ChannelDesc,
 ) -> ae::PF_Err {
-    // SAFETY: only found is meaningful when a lookup misses.
+    // SAFETY: the required result slot is writable.
     let Some(out) = (unsafe { found.as_mut() }) else {
         return crate::gaps::refused(CHANNEL_PARAM);
     };
     *out = 0;
+    // SAFETY: supplied result buffers are writable. No channel data is
+    // available on a miss, including the successful typed lookup in AE.
+    unsafe {
+        if !reference.is_null() {
+            reference.write_bytes(0, 1);
+        }
+        if !desc.is_null() {
+            desc.write_bytes(0, 1);
+        }
+    }
     let code = match plain_layer(r, param) {
         Ok(()) if TYPED => return 0,
         Ok(()) => NO_PROVIDER,
@@ -8609,6 +8623,44 @@ pub(crate) mod tests {
             );
             assert_eq!(found, 0);
             assert_eq!(call.frame.unwrap().layers_wanted, Some(LayerDetail::Facts));
+        }
+    }
+
+    #[test]
+    fn a_missing_depth_channel_resets_the_description_in_a_solid_frame() {
+        let mut frame = still_frame();
+        frame.layer.solid = true;
+        let mut call = Call {
+            frame: Some(FrameCall::bare(frame, Vec::new(), &[])),
+            ..Call::default()
+        };
+        let get = CHANNEL_SUITE.PF_GetLayerChannelTypedRefAndDesc.unwrap();
+        // SAFETY: zero is valid for the reference and the description.
+        // Each output lives until the lookup returns.
+        unsafe {
+            let mut reference = std::mem::zeroed();
+            let mut desc: ae::PF_ChannelDesc = std::mem::zeroed();
+            desc.channel_type = -1;
+            desc.data_type = -1;
+            desc.dimension = -1;
+            let mut found = 73;
+            assert_eq!(
+                get(
+                    (&raw mut call).cast(),
+                    0,
+                    i32::from_be_bytes(*b"DPTH"),
+                    &mut found,
+                    &mut reference,
+                    &mut desc
+                ),
+                0
+            );
+            assert_eq!(found, 0);
+            assert_eq!(reference.opaque, [0; 8]);
+            assert_eq!(
+                (desc.channel_type, desc.data_type, desc.dimension),
+                (0, 0, 0)
+            );
         }
     }
 

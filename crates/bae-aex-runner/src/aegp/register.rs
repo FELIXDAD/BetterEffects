@@ -58,10 +58,12 @@ unsafe extern "C" fn about_hook<const SLOT: usize>(
     if hook.is_null() {
         return bad();
     }
+    // Register 6 in AE 26.2.1 refuses all three valid hooks with error 20.
+    use crate::gaps::refused_for;
     match SLOT {
-        3 => unavailable("AEGP_RegisterVersionHook"),
-        4 => unavailable("AEGP_RegisterAboutStringHook"),
-        _ => unavailable("AEGP_RegisterAboutHook"),
+        3 => refused_for(20, "AEGP_RegisterVersionHook"),
+        4 => refused_for(20, "AEGP_RegisterAboutStringHook"),
+        _ => refused_for(20, "AEGP_RegisterAboutHook"),
     }
 }
 
@@ -394,24 +396,41 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_version_and_about_hooks_refuse_each_slot() {
-        let none = std::ptr::null();
-        let wanted = ae::PF_Err_INVALID_CALLBACK as i32;
-        type Hook =
-            unsafe extern "C" fn(ae::AEGP_PluginID, *const c_void, *const c_void) -> ae::A_Err;
-        // SAFETY: the three slots use the same registration ABI. No
-        // callback is invoked. Pass our test callback as an opaque pointer.
-        unsafe extern "C" fn hook() {}
-        for version in [6, 7, 8] {
-            for &slot in &suite(version)[3..6] {
-                // SAFETY: each function in these three slots has type Hook.
-                let register = unsafe { std::mem::transmute::<Stub, Hook>(slot) };
-                // SAFETY: the callback address is checked only for presence.
-                unsafe {
-                    assert_eq!(register(1, none, none), 3);
-                    assert_eq!(register(1, hook as *const c_void, none), wanted);
-                }
-            }
+    fn register_six_reports_the_measured_error_for_valid_deprecated_hooks() {
+        unsafe extern "C" fn about(_: ae::AEGP_GlobalRefcon, _: ae::AEGP_AboutRefcon) -> i32 {
+            0
+        }
+        unsafe extern "C" fn version(
+            _: ae::AEGP_GlobalRefcon,
+            _: ae::AEGP_VersionRefcon,
+            _: *mut u32,
+        ) -> i32 {
+            0
+        }
+        unsafe extern "C" fn text(
+            _: ae::AEGP_GlobalRefcon,
+            _: ae::AEGP_AboutStringRefcon,
+            _: *mut c_char,
+        ) -> i32 {
+            0
+        }
+        // SAFETY: Register 6, live callbacks with the three published signatures.
+        unsafe {
+            let r = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+            let null = std::ptr::null_mut();
+            assert_eq!(r.AEGP_RegisterAboutHook.unwrap()(52, None, null), 3);
+            assert_eq!(
+                r.AEGP_RegisterVersionHook.unwrap()(52, None, std::ptr::null_mut()),
+                3
+            );
+            assert_eq!(
+                r.AEGP_RegisterAboutStringHook.unwrap()(52, None, std::ptr::null_mut()),
+                3
+            );
+            let a = r.AEGP_RegisterAboutHook.unwrap()(52, Some(about), std::ptr::null_mut());
+            let v = r.AEGP_RegisterVersionHook.unwrap()(52, Some(version), std::ptr::null_mut());
+            let t = r.AEGP_RegisterAboutStringHook.unwrap()(52, Some(text), std::ptr::null_mut());
+            assert_eq!([a, v, t], [20; 3]);
         }
     }
 
