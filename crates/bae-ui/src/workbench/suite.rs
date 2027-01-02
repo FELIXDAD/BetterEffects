@@ -141,7 +141,7 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
                 row(vec![
                     (44., tabs(&["grade.wheels"])),
                     (26., tabs(&["grade.curves"])),
-                    (30., tabs(&["lumetri_scopes"])),
+                    (30., tabs(&["grade.scopes"])),
                 ]),
             ),
         ]),

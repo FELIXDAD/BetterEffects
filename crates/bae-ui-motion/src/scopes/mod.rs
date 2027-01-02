@@ -431,6 +431,19 @@ pub(crate) fn register(app: &mut bae_app::AppBuilder) {
         app.insert_resource(scopes.clone());
         let _ = app.register_arc::<dyn bae_gpu::WarmUp>("bae.ui-motion/lumetri-scopes", scopes);
     }
+    if app.resource::<bae_ui::suite::Suite>().is_some() {
+        crate::register_panel(
+            app,
+            "grade.scopes",
+            bae_ui::PanelKind::new("Scopes", |spawn| {
+                let mut view = ScopesPanel::from_state(spawn.state);
+                if spawn.state.is_none() {
+                    view.state.shown = vec![Scope::Parade];
+                }
+                Box::new(view)
+            }),
+        );
+    }
     crate::register_panel(
         app,
         "lumetri_scopes",
@@ -488,62 +501,92 @@ impl Panel for ScopesPanel {
                 (s.scope_frame.clone(), s.scope_source.clone())
             };
         let area = ui.max_rect();
-        let strip = Rect::from_min_max(
-            pos2(area.left(), (area.bottom() - 24.0).max(area.top())),
-            area.max,
-        );
-        let full = Rect::from_min_max(area.min, pos2(area.right(), strip.top()));
-        let button = Rect::from_min_size(strip.min, vec2(24.0, strip.height()));
-        let wrench = ui.interact(button, ui.id().with("scope_settings"), Sense::click());
-        let wrench = bae_ui::Accessible::labeled(wrench, egui::WidgetType::Button, tr("Settings"))
-            .on_hover_text(tr("Settings"));
-        let c = button.center();
-        let pen = Stroke::new(
-            2.2,
-            if wrench.hovered() {
-                Color32::WHITE
-            } else {
-                Color32::LIGHT_GRAY
-            },
-        );
-        let painter = ui.painter_at(button);
-        painter.line_segment([c + vec2(-5.0, 5.0), c + vec2(2.0, -2.0)], pen);
-        painter.add(egui::Shape::line(
-            vec![
-                c + vec2(1.0, -6.0),
-                c + vec2(0.0, -3.0),
-                c + vec2(3.0, 0.0),
-                c + vec2(6.0, -1.0),
-            ],
-            pen,
-        ));
-        egui::Popup::menu(&wrench).show(|ui| self.menu_items(ui));
-        let controls = strip.with_min_x(button.right() + 2.0);
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(controls)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            |ui| {
-                if bae_ui::widgets::checkbox(ui, &mut self.state.clamp, tr("Clamp Signal"))
-                    .changed()
-                {
-                    self.custom = None;
+        let full = if cx.panel.as_str() == "grade.scopes" {
+            use bae_ui::suite::leonardo as skin;
+            let body = skin::title(ui, area, "Scopes");
+            let r = Rect::from_center_size(area.right_top() + vec2(-20., 12.), vec2(30., 22.));
+            let hit = skin::button(ui, r, "settings", "Settings", false);
+            egui::Popup::menu(&hit).show(|ui| self.menu_items(ui));
+            let label = match self.state.shown.as_slice() {
+                [Scope::Parade] => tr("Parade"),
+                [scope] => tr(scope.title()),
+                _ => tr("Custom"),
+            };
+            let b = Rect::from_center_size(area.right_top() + vec2(-97., 12.), vec2(110., 21.));
+            skin::center(ui, b, format!("{label}  ▾"), 11., skin::TEXT);
+            let hit = ui.interact(b, ui.id().with("grade.scope.mode"), Sense::click());
+            egui::Popup::menu(&hit).show(|ui| {
+                for scope in Scope::ALL {
+                    if ui
+                        .selectable_label(self.state.shown == [scope], tr(scope.title()))
+                        .clicked()
+                    {
+                        self.state.shown = vec![scope];
+                        ui.close();
+                    }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    bae_ui::widgets::menu_button(ui, self.state.signal.title(), |ui| {
-                        for (mode, title) in Signal::ALL {
-                            if ui
-                                .radio_value(&mut self.state.signal, mode, title)
-                                .clicked()
-                            {
-                                self.custom = None;
-                                ui.close();
+            });
+            body
+        } else {
+            let strip = Rect::from_min_max(
+                pos2(area.left(), (area.bottom() - 24.0).max(area.top())),
+                area.max,
+            );
+            let full = Rect::from_min_max(area.min, pos2(area.right(), strip.top()));
+            let button = Rect::from_min_size(strip.min, vec2(24.0, strip.height()));
+            let wrench = ui.interact(button, ui.id().with("scope_settings"), Sense::click());
+            let wrench =
+                bae_ui::Accessible::labeled(wrench, egui::WidgetType::Button, tr("Settings"))
+                    .on_hover_text(tr("Settings"));
+            let c = button.center();
+            let pen = Stroke::new(
+                2.2,
+                if wrench.hovered() {
+                    Color32::WHITE
+                } else {
+                    Color32::LIGHT_GRAY
+                },
+            );
+            let painter = ui.painter_at(button);
+            painter.line_segment([c + vec2(-5.0, 5.0), c + vec2(2.0, -2.0)], pen);
+            painter.add(egui::Shape::line(
+                vec![
+                    c + vec2(1.0, -6.0),
+                    c + vec2(0.0, -3.0),
+                    c + vec2(3.0, 0.0),
+                    c + vec2(6.0, -1.0),
+                ],
+                pen,
+            ));
+            egui::Popup::menu(&wrench).show(|ui| self.menu_items(ui));
+            let controls = strip.with_min_x(button.right() + 2.0);
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(controls)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    if bae_ui::widgets::checkbox(ui, &mut self.state.clamp, tr("Clamp Signal"))
+                        .changed()
+                    {
+                        self.custom = None;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        bae_ui::widgets::menu_button(ui, self.state.signal.title(), |ui| {
+                            for (mode, title) in Signal::ALL {
+                                if ui
+                                    .radio_value(&mut self.state.signal, mode, title)
+                                    .clicked()
+                                {
+                                    self.custom = None;
+                                    ui.close();
+                                }
                             }
-                        }
+                        });
                     });
-                });
-            },
-        );
+                },
+            );
+            full
+        };
         let precise = self.state.signal != Signal::Byte || !self.state.clamp;
         let needs_working_frame_on_entry = needs_working_frame(ui.ctx());
         if precise && !self.state.shown.is_empty() {
@@ -557,7 +600,15 @@ impl Panel for ScopesPanel {
         let resp = ui.allocate_rect(full, Sense::click());
         resp.context_menu(|ui| self.menu_items(ui));
         let p = ui.painter_at(full);
-        p.rect_filled(full, 0.0, Color32::from_gray(18));
+        p.rect_filled(
+            full,
+            0.0,
+            if cx.panel.as_str() == "grade.scopes" {
+                Color32::BLACK
+            } else {
+                Color32::from_gray(18)
+            },
+        );
         let space = self.state.space.resolve(cx.stage);
         let handle = frame.and_then(|(texture, key)| {
             let context = cx.resources.get::<Arc<GpuContext>>()?;

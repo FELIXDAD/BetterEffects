@@ -1,5 +1,6 @@
 //! The color page controls the effects on the selected timeline clip. The program
 //! monitor, scopes and timeline all see the same clip time and uncommitted scrub.
+mod primaries;
 use crate::{EditSession, SharedEdit, pictures::Pictures};
 use bae_app::AppBuilder;
 use bae_edit::query::{Clip, TrackKind};
@@ -29,6 +30,7 @@ enum Kind {
 }
 
 pub fn register(app: &mut AppBuilder) {
+    primaries::register();
     bae_ui::i18n::register(&[
         ("Add node", "添加节点"),
         ("Add Lumetri", "添加 Lumetri"),
@@ -186,7 +188,7 @@ impl Panel for Grade {
             cx,
         };
         match self.kind {
-            Kind::Wheels => wheels(ui, &mut edit),
+            Kind::Wheels => primaries::show(ui, &mut edit),
             Kind::Curves => curve(ui, &mut edit, &mut self.channel),
             _ => {}
         }
@@ -530,7 +532,7 @@ impl Grade {
             let id = match key {
                 "wheels" => Some("grade.wheels"),
                 "curve" => Some("grade.curves"),
-                "scope" => Some("lumetri_scopes"),
+                "scope" => Some("grade.scopes"),
                 _ => None,
             };
             if skin::button(ui, b, key, text, id.is_some()).clicked() {
@@ -673,82 +675,41 @@ impl GradeEdit<'_, '_> {
 fn rgb(h: f32) -> [f32; 3] {
     [0., -std::f32::consts::TAU / 3., std::f32::consts::TAU / 3.].map(|d| 0.5 + 0.5 * (h + d).cos())
 }
-fn wheels(ui: &mut Ui, e: &mut GradeEdit<'_, '_>) {
-    let size = (ui.available_width() / 3. - 12.)
-        .min(ui.available_height() - 76.)
-        .clamp(48., 154.);
-    ui.columns(3, |columns| {
-        for (n, title) in ["Shadows", "Midtones", "Highlights"].iter().enumerate() {
-            let ui = &mut columns[n];
-            ui.vertical_centered(|ui| {
-                ui.label(tr(title));
-                let (r, hit) = ui.allocate_exact_size(vec2(size, size), Sense::click_and_drag());
-                let center = r.center();
-                let radius = size * 0.46;
-                let mut mesh = egui::Mesh::default();
-                mesh.colored_vertex(center, Color32::from_gray(100));
-                for k in 0..=96 {
-                    let h = k as f32 * std::f32::consts::TAU / 96.;
-                    let [a, b, c] = rgb(h).map(|v| (v * 226. + 18.) as u8);
-                    mesh.colored_vertex(
-                        center + vec2(h.cos(), h.sin()) * radius,
-                        Color32::from_rgb(a, b, c),
-                    );
-                    if k > 0 {
-                        mesh.add_triangle(0, k, k + 1);
-                    }
-                }
-                ui.painter().add(egui::Shape::mesh(mesh));
-                let id = 1003 + n as u32;
-                let [red, green, blue, _] = match e.get(id) {
-                    Some(Value::Color(v)) => v,
-                    _ => [0.5, 0.5, 0.5, 1.],
-                };
-                let offset = vec2(
-                    ((2. * red - green - blue) / 1.5) as f32,
-                    ((green - blue) / 0.8660254) as f32,
-                );
-                ui.painter().circle_stroke(
-                    center + offset * radius,
-                    4.,
-                    Stroke::new(1.8, Color32::WHITE),
-                );
-                if hit.double_clicked() {
-                    e.put(id, Value::Color([0.5, 0.5, 0.5, 1.]), true);
-                } else if (hit.dragged() || hit.drag_stopped() || hit.clicked())
-                    && let Some(pos) = hit.interact_pointer_pos()
-                {
-                    let d = (pos - center) / radius;
-                    let [a, b, c] = rgb(d.y.atan2(d.x))
-                        .map(|v| f64::from(0.5 + (v - 0.5) * d.length().min(1.)));
-                    e.put(id, Value::Color([a, b, c, 1.]), !hit.dragged());
-                }
-            });
-        }
-    });
-    ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        for (id, name, min, max, base) in [
-            (11, "Exposure", -5., 5., 0.),
-            (12, "Contrast", -100., 100., 0.),
-            (20, "Saturation", 0., 200., 100.),
-        ] {
-            let mut v = e.get(id).and_then(|v| v.as_f64()).unwrap_or(base);
-            ui.label(tr(name));
-            let response = ui.add(
-                egui::DragValue::new(&mut v)
-                    .range(min..=max)
-                    .speed(if id == 11 { 0.02 } else { 0.5 })
-                    .fixed_decimals(2),
-            );
-            if response.changed() || response.drag_stopped() {
-                e.put(id, Value::Float(v), !response.dragged());
-            }
-        }
-    });
-}
-
 fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
+    let all = ui.max_rect();
+    let body = skin::title(ui, all, "Curves – Custom");
+    for (n, title) in [
+        "Custom",
+        "Hue vs Hue",
+        "Hue vs Sat",
+        "Hue vs Lum",
+        "Lum vs Sat",
+        "Sat vs Sat",
+        "Sat vs Lum",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let c = all.right_top() + vec2(-13. - (6 - n) as f32 * 24., 12.);
+        let r = Rect::from_center_size(c, vec2(23., 21.));
+        let hit = ui
+            .interact(r, ui.id().with(("curve.mode", n)), Sense::click())
+            .on_hover_text(tr(title));
+        if n == 0 || hit.hovered() {
+            ui.painter().rect_filled(r, 2., skin::BAR);
+        }
+        skin::glyph(
+            ui,
+            c,
+            ["curve", "slice", "warp", "window", "scope", "bars", "rgb"][n],
+            if n == 0 { skin::TEXT } else { skin::MUTED },
+            0.78,
+        );
+        if n != 0 && hit.clicked() {
+            e.cx.notice(tr("Not implemented yet."));
+        }
+    }
+    let ui = &mut skin::child(ui, body.shrink(5.), "custom.curves");
     let colors = [
         Color32::WHITE,
         Color32::LIGHT_RED,
@@ -790,8 +751,8 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
     };
     let p = ui.painter();
     p.rect_filled(r, 0., Color32::from_gray(21));
-    for i in 0..=4 {
-        let v = f64::from(i) / 4.;
+    for i in 0..=8 {
+        let v = f64::from(i) / 8.;
         p.line_segment([pos([0., v]), pos([1., v])], LINE);
         p.line_segment([pos([v, 0.]), pos([v, 1.])], LINE);
     }

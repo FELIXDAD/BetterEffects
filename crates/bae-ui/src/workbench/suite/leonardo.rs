@@ -614,7 +614,6 @@ pub fn active(ctx: &egui::Context) -> bool {
 pub(crate) fn pane(ui: &mut Ui, r: Rect, id: &str) -> Rect {
     ui.painter().rect_filled(r, 0., PANEL);
     match id {
-        "lumetri_scopes" => title(ui, r, "Scopes"),
         "edit_project" => title(ui, r, "Media pool"),
         "edit_effect_controls" => title(ui, r, "Inspector"),
         "edit_effects" => title(ui, r, "Effects library"),
