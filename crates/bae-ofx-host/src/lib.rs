@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 pub const CATEGORY: &str = "OpenFX";
 pub const RUNNER: &str = if cfg!(windows) {
-    "bae-ofx-runner.exe"
+    "bae-aex-runner.exe"
+} else if cfg!(target_os = "macos") {
+    "bae-aex-runner"
 } else {
     "bae-ofx-runner"
 };

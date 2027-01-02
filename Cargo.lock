@@ -627,6 +627,7 @@ dependencies = [
  "bae-media",
  "bae-model",
  "bae-motion",
+ "bae-ofx-runner",
  "bae-platform",
  "bae-plugin",
  "bae-render",

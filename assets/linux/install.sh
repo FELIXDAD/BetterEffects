@@ -19,7 +19,7 @@ refresh() {
 }
 
 if [ "${1:-}" = --remove ]; then
-  rm -f "$prefix/bin/bae" "$entry" "$types" "$icon" "$home/bae" "$home/LICENSE" "$home/README.md"
+  rm -f "$prefix/bin/bae" "$entry" "$types" "$icon" "$home/bae" "$home/bae-ofx-runner" "$home/LICENSE" "$home/README.md"
   rm -f "$home/files.json" "$home/install.sh"
   rm -rf "$home/ThirdPartyNotices" "$home/market"
   rm -f "$home/share/applications/$name.desktop" "$home/share/mime/packages/$name.xml" \
@@ -37,9 +37,11 @@ fi
 mkdir -p "$home/Plug-ins" "$home/Scripts/ScriptUI Panels" "$prefix/bin" \
   "$(dirname "$entry")" "$(dirname "$types")" "$(dirname "$icon")"
 # (Beside and then renamed: a BAE that runs keeps its own file.)
-cp "$here/bae" "$home/bae.new"
-chmod 755 "$home/bae.new"
-mv -f "$home/bae.new" "$home/bae"
+for binary in bae-ofx-runner bae; do
+  cp "$here/$binary" "$home/$binary.new"
+  chmod 755 "$home/$binary.new"
+  mv -f "$home/$binary.new" "$home/$binary"
+done
 # Keep the signed package layout. User scripts and plug-ins are never mirrored.
 cp "$here/LICENSE" "$here/README.md" "$here/install.sh" "$here/files.json" "$home/"
 mkdir -p "$home/share"

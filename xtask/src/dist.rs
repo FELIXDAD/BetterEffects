@@ -23,7 +23,8 @@ use crate::dmg;
 use crate::icon;
 use crate::size::Budgets;
 use crate::util::{
-    self, AEX_RUNNER_BIN, APP_BIN, APP_PACKAGE, BuildArgs, Target, Verdict, Workspace,
+    self, AEX_RUNNER_BIN, APP_BIN, APP_PACKAGE, BuildArgs, OFX_RUNNER_BIN, Target, Verdict,
+    Workspace,
 };
 
 const USAGE: &str = "\
@@ -278,7 +279,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
         )?;
         (app, dmg)
     } else if target.is_linux() {
-        package_linux(&ws, &binary, &version, &target, &dist, official)?
+        let ofx = ws.existing_release_binary_named(&target, OFX_RUNNER_BIN)?;
+        package_linux(&ws, &binary, &ofx, &version, &target, &dist, official)?
     } else {
         let runner = ws.existing_release_binary_named(&target, AEX_RUNNER_BIN)?;
         let binaries = Binaries {
@@ -546,6 +548,7 @@ const LINUX_FILES: &[(&str, &str)] = &[
 fn package_linux(
     ws: &Workspace,
     app_binary: &Path,
+    ofx: &Path,
     version: &str,
     target: &Target,
     dist: &Path,
@@ -555,6 +558,7 @@ fn package_linux(
     let stage = dist.join(&name);
     recreate_dir(&stage)?;
     copy_file(app_binary, &stage.join(APP_BIN))?;
+    copy_file(ofx, &stage.join(OFX_RUNNER_BIN))?;
     for doc in ["LICENSE", "README.md"] {
         copy_file(&ws.workspace_root.join(doc), &stage.join(doc))?;
     }
@@ -1645,12 +1649,21 @@ int main(void) {
             triple: "x86_64-unknown-linux-gnu".into(),
             explicit: false,
         };
-        let (stage, archive) =
-            package_linux(&test_workspace(&tmp), &binary, "0.2.5", &target, &tmp, true).unwrap();
+        let (stage, archive) = package_linux(
+            &test_workspace(&tmp),
+            &binary,
+            &binary,
+            "0.2.5",
+            &target,
+            &tmp,
+            true,
+        )
+        .unwrap();
         crate::sign::is_official(&archive).unwrap();
         assert_eq!(file_name(&stage), "BAE-0.2.5-x86_64-linux");
         assert_eq!(file_name(&archive), "BAE-0.2.5-x86_64-linux.tar.gz");
         assert!(stage.join("ThirdPartyNotices/ufbx.txt").is_file());
+        assert!(stage.join(OFX_RUNNER_BIN).is_file());
 
         // As somebody gets it: unpacked, installed, started, removed.
         let user = tmp.join("a user");

@@ -114,6 +114,16 @@ pub struct Started {
 /// Starts `program`, without a console and with the variables `set` besides BAE's own, on the
 /// desktop nobody sees if it is to be `unseen`.
 pub fn start(program: &Path, set: &[(&str, &str)], unseen: bool) -> io::Result<Started> {
+    start_mode(program, set, unseen, None)
+}
+
+/// Start a helper with one optional literal mode flag.
+pub fn start_mode(
+    program: &Path,
+    set: &[(&str, &str)],
+    unseen: bool,
+    mode: Option<&str>,
+) -> io::Result<Started> {
     let (its_input, stdin) = io::pipe()?;
     let (stdout, its_output) = io::pipe()?;
     let (stderr, its_errors) = io::pipe()?;
@@ -125,7 +135,15 @@ pub fn start(program: &Path, set: &[(&str, &str)], unseen: bool) -> io::Result<S
     let handles = its.each_ref().map(|h| h.as_raw_handle());
     let mut line: Vec<u16> = "\"".encode_utf16().collect();
     line.extend(program.as_os_str().encode_wide());
-    line.extend("\"\0".encode_utf16());
+    line.push(b'"' as u16);
+    if let Some(flag) = mode {
+        if !flag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        }
+        line.push(b' ' as u16);
+        line.extend(flag.encode_utf16());
+    }
+    line.push(0);
     let set = (!set.is_empty()).then(|| environment(set));
     let desktop = unseen.then(desktop).flatten();
     // SAFETY: a list of its own size with the three handles, which outlive it; strings that

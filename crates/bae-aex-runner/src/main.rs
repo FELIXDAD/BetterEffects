@@ -70,7 +70,12 @@ fn main() {
         [] => {
             #[cfg(windows)]
             ends_with_bae();
-            serve()
+            serve(false)
+        }
+        [command] if command == "--ofx" => {
+            #[cfg(windows)]
+            ends_with_bae();
+            serve(true)
         }
         [command, plugin] if command == "describe" => describe_cli(Path::new(plugin)),
         [command, plugin] if command == "try" => try_cli(Path::new(plugin), &Trial::default()),
@@ -1182,7 +1187,7 @@ fn regions<'a>(memory: &'a mut [u8], layout: &FrameLayout) -> Vec<&'a mut [u8]> 
     out
 }
 
-fn serve() -> u8 {
+fn serve(ofx: bool) -> u8 {
     let mut output = match protocol_output() {
         Ok(f) => f,
         Err(e) => {
@@ -1208,6 +1213,19 @@ fn serve() -> u8 {
         };
         std::fs::File::from(handle)
     };
+    if ofx {
+        let mut state = bae_ofx_runner::State::default();
+        let _last = SetDown;
+        while let Ok(bytes) = read_message(&mut input) {
+            let Ok(request) = read_request(&bytes) else {
+                return 1;
+            };
+            if write_reply(&mut output, &state.exchange(request)).is_err() {
+                return 1;
+            }
+        }
+        return 0;
+    }
     let mut state = State::default();
     // The effects that answered quiet questions, the last one last. They stay set up, as
     // in AE: a crash in one's GLOBAL_SETDOWN would take the others with it.

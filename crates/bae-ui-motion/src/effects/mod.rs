@@ -957,7 +957,9 @@ pub(crate) fn remember_menu(path: &[&'static str], levels: &[MenuPos], category:
 
 /// The category an effect is listed under: a plug-in may name none.
 fn listed_category(category: &str) -> &str {
-    if category.trim().is_empty() {
+    if category.starts_with("OpenFX/") {
+        "OpenFX"
+    } else if category.trim().is_empty() {
         "Uncategorized"
     } else {
         category
@@ -1016,7 +1018,7 @@ fn menu_categories(plugins: &[std::sync::Arc<bae_model::EffectDef>]) -> Vec<Stri
         .map(str::to_owned)
         .collect();
     all.extend(more);
-    all.sort_by_cached_key(|c| category_title(c).to_owned());
+    all.sort_by_cached_key(|c| (c == "OpenFX", category_title(c).to_owned()));
     all
 }
 
@@ -1127,7 +1129,11 @@ pub(crate) fn publish_plugin_menu(
         .into_iter()
         .map(|def| {
             let mut at = levels.clone();
-            at.push(*category);
+            at.push(if def.match_name.starts_with("ofx/") {
+                MenuPos::new(category.group, i32::MAX)
+            } else {
+                *category
+            });
             at.push(MenuPos::new(1, 0).collated(menu_sort_key));
             let mut submenu: Vec<&str> = path.clone();
             submenu.push(listed_category(&def.category));
@@ -1198,6 +1204,25 @@ mod directory_tests {
     use bae_app::Registry;
 
     use super::*;
+
+    #[test]
+    fn openfx_is_a_single_last_menu_only_with_installed_effects() {
+        assert!(!menu_categories(&[]).iter().any(|c| c == "OpenFX"));
+        let plugins = ["OpenFX", "OpenFX/Examples", "Zulu"].map(|category| {
+            std::sync::Arc::new(EffectDef {
+                match_name: format!("ofx/{category}/1/Filter"),
+                category: category.into(),
+                name: "Gain".into(),
+                plugin: None,
+                params: vec![],
+                thread_safe: false,
+                gpu: false,
+            })
+        });
+        let all = menu_categories(&plugins);
+        assert_eq!(all.last().unwrap(), "OpenFX");
+        assert_eq!(all.iter().filter(|c| c.starts_with("OpenFX")).count(), 1);
+    }
 
     /// A plug-in effect AE does not list joins the Effect menu under its
     /// category, and leaves it when it is unloaded; AE's own effects and

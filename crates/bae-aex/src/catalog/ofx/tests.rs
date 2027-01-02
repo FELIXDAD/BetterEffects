@@ -1,0 +1,149 @@
+use super::*;
+use bae_model::{AuthorId, CommandRegistry, PrimPath, Project, Stage, Value};
+use bae_render::{EffectParams, IRect, RenderEffect, testing};
+use serde_json::json;
+
+#[test]
+fn refusal_is_not_a_crash_or_an_invitation_to_retry_at_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cache.json");
+    let path = dir.path().join("effect.ofx");
+    let helper = dir.path().join("runner");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let describe: Describe = Box::new(move |_, _| {
+        seen.fetch_add(1, Ordering::Relaxed);
+        Ok(vec![Err("A separate OpenFX licence is required".into())])
+    });
+    for (index, stamp) in [(1, 41), (1, 41), (2, 42)] {
+        let cache = Mutex::new(Cache::open(&file, &helper));
+        let (effects, _) = read_file(&cache, &describe, &path, &[], (42, stamp), false, false);
+        assert!(effects[0].as_ref().unwrap_err().contains("licence"));
+        assert_eq!(calls.load(Ordering::Relaxed), index);
+        let mut cache = cache.lock();
+        assert!(cache.crashes.is_empty());
+        cache.write(&file);
+    }
+}
+
+#[test]
+#[ignore = "OFX_PLUGIN_PATH must contain only the ASWF Basic example"]
+fn installed_gain_survives_save_as_and_renders_in_the_graph() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let cache = CacheFile::new(dir.join("ae.json"));
+    let scan = || {
+        let known = Known::with_startup(Arc::new(crate::startup::Startup::new(
+            dir.join("startup.json"),
+        )));
+        let registries = AppEffectRegistries {
+            definitions: Arc::default(),
+            effects: Arc::default(),
+        };
+        let mut done = Registered::default();
+        let names = register(
+            &registries,
+            &Notices::default(),
+            &cache,
+            &known,
+            &mut done,
+            false,
+        );
+        assert_eq!(names.len(), 1, "{:?}", done.problems);
+        let id = registry_id(&names[0]);
+        let def = registries.definitions.get(&id).unwrap();
+        let effect = registries.effects.get(&id).unwrap();
+        (registries, def, effect)
+    };
+    let (registry, def, _) = scan();
+    assert_eq!(def.category, "OpenFX/Examples");
+    let warm_file = dir.join("ofx-plugins.json");
+    let written = std::fs::metadata(&warm_file).unwrap().modified().unwrap();
+    let scale = def
+        .params
+        .iter()
+        .find(|p| p.match_name.as_deref() == Some("scale"))
+        .unwrap()
+        .id;
+    let key = bae_model::effect::param_attr(scale);
+    let mut reg = CommandRegistry::with_builtins();
+    bae_motion::register_commands(&mut reg);
+    bae_motion::effect::register_effect_commands(&mut reg, registry.definitions);
+    let author = AuthorId::new("user:test").unwrap();
+    let mut stage = Stage::new();
+    let mut run = |id: &str, params| reg.execute(&mut stage, &author, id, params).unwrap().output;
+    let comp = run("comp.create", json!({"width":64,"height":64}));
+    let layer = run(
+        "layer.create",
+        json!({"kind":"solid","size":[64,64],"comp":comp["path"]}),
+    );
+    let out = run(
+        "effect.apply",
+        json!({"layers":[layer["path"]],"match_name":def.match_name}),
+    );
+    let path = PrimPath::new(out["effects"][0].as_str().unwrap()).unwrap();
+    run(
+        "attr.set",
+        json!({"path":path,"attr":key,"value":Value::Float(0.5)}),
+    );
+    let original = dir.join("ofx.bae");
+    let saved = dir.join("resaved.bae");
+    Project::from_stage(stage).save_as(&original).unwrap();
+    if let Some(editor) = std::env::var_os("OFX_RESAVE") {
+        assert!(
+            std::process::Command::new("python3")
+                .arg(editor)
+                .arg(&original)
+                .arg(&saved)
+                .status()
+                .unwrap()
+                .success()
+        );
+        eprintln!("Save As in the previous release completed");
+    } else {
+        Project::open(&original).unwrap().save_as(&saved).unwrap();
+    }
+    let stage = Project::open(&saved).unwrap().stage;
+    let p = stage.prim(&path).unwrap();
+    let plugin = def.plugin.as_ref().unwrap();
+    for (k, v) in [
+        ("match_name", &def.match_name[..]),
+        ("plugin:id", &plugin.id),
+        ("plugin:version", &plugin.version),
+        (&format!("ofx:name:{scale}"), "scale"),
+    ] {
+        assert_eq!(p.value(k).and_then(Value::as_str), Some(v), "{k}");
+    }
+    let value = p.value(&key).unwrap();
+    assert_eq!(value, &Value::Float(0.5));
+    let (_, loaded, effect) = scan();
+    assert_eq!(
+        std::fs::metadata(&warm_file).unwrap().modified().unwrap(),
+        written
+    );
+    assert_eq!(loaded, def);
+    let instance = RenderEffect {
+        path,
+        effect: def.match_name.clone(),
+        enabled: true,
+        params: vec![(scale, value.clone())],
+    };
+    let gpu =
+        bae_gpu::testing::shared_context().expect("requires a GPU or Vulkan software adapter");
+    let input = testing::upload(
+        &gpu,
+        IRect::new(0, 0, 64, 64),
+        1.,
+        &[[0.8, 0.4, 0.2, 1.]; 4096],
+    )
+    .unwrap();
+    let params = EffectParams::new(&instance);
+    let out = testing::render_effect(&gpu, &*effect, &params, &input, input.rect).unwrap();
+    let pixels = testing::read_pixels(&gpu, &out).unwrap();
+    eprintln!("rendered {:?}, {} pixels", pixels[0], pixels.len());
+    for pixel in pixels {
+        for (v, want) in pixel.into_iter().zip([0.2, 0.1, 0.05, 0.5]) {
+            assert!((v - want).abs() < 0.008, "{pixel:?}");
+        }
+    }
+}

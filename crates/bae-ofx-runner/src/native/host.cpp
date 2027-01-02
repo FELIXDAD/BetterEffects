@@ -233,7 +233,8 @@ static void configure(Fx &f, Sample s, const Value *values) {
         c.put(kOfxImageEffectPropUnmappedFrameRange, {0., std::max(0., s.duration - 1)});
         c.set(kOfxImageClipPropUnmappedPixelDepth, depths[f.depth]);
         c.set(kOfxImageClipPropUnmappedComponents, c.text(kOfxImageEffectPropComponents));
-        c.set(kOfxImageEffectPropPreMultiplication, kOfxImagePreMultiplied);
+        // The common image runner transports straight ARGB, even on a premultiplied GPU surface.
+        c.set(kOfxImageEffectPropPreMultiplication, kOfxImageUnPreMultiplied);
         c.set(kOfxImageClipPropFieldOrder, kOfxImageFieldNone);
         c.rod = {0., 0., s.width * s.par, double(s.height)};
     }

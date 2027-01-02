@@ -1437,6 +1437,7 @@ impl Plugin {
         // What it says or does for want of the graphics card's memory differs with
         // every plug-in: any of it once more, with room and without CUDA.
         if let Err(e) = &loaded
+            && !self.match_name.starts_with("ofx/")
             && (matches!(e, RunnerError::CudaCrashed | RunnerError::Unseen) || make_room(self))
         {
             tracing::info!("{}: {e}; it starts once more", self.name);
@@ -2538,6 +2539,11 @@ impl AexEffect {
         s: f64,
     ) -> ParamValue {
         match (&p.kind, value) {
+            (ParamKind::ArbitraryData { .. }, Some(Value::String(text)))
+                if params.effect.effect.starts_with("ofx/") =>
+            {
+                ParamValue::Arbitrary(text.as_bytes().to_vec())
+            }
             (ParamKind::Layer { .. }, Some(Value::PrimRef(layer))) => {
                 ParamValue::Layer(ae_layer_id(params.comp_layers, layer))
             }
