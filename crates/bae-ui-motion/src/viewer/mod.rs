@@ -2202,7 +2202,22 @@ impl Panel for CompositionViewer {
         {
             g.ask_histogram(cx.resources, cx.stage, &comp, now, resolution, view_camera);
         }
-        let image = if wireframe || frozen {
+        // Drain the component first. The overlay covers the entire image, so
+        // once a pass is available there is no reason to shade the same mesh
+        // again under it. A new scene or a disconnected component falls back
+        // to the normal path in this very frame.
+        let cycles_visible = if rendered
+            && let Some((camera, _)) = view.camera
+            && matches!(
+                camera.projection,
+                bae_render::camera::Projection::Perspective
+            ) {
+            self.cycles.update(ui, cx, &comp, camera, editing);
+            self.cycles.visible()
+        } else {
+            false
+        };
+        let image = if wireframe || frozen || cycles_visible {
             None
         } else if let Some(preview) = &render_preview {
             self.gpu
@@ -2241,7 +2256,7 @@ impl Panel for CompositionViewer {
             }
             completed
         };
-        let image = if wireframe {
+        let image = if wireframe || cycles_visible {
             None
         } else if render_preview.is_some() {
             // (Not kept: it goes with the export, and what was there before comes back.)
@@ -2267,7 +2282,7 @@ impl Panel for CompositionViewer {
             (Some(s), Some(g)) => g.show_snapshot(s).or(image),
             _ => image,
         };
-        self.on_gpu = image.is_some();
+        self.on_gpu = image.is_some() || cycles_visible;
         if let Some((of, histogram)) = self.gpu.as_mut().and_then(GpuPreview::take_histogram) {
             let mut s = session.lock();
             s.histogram_stamp = Some(of);
@@ -2349,7 +2364,7 @@ impl Panel for CompositionViewer {
         let mut vector = std::borrow::Cow::Borrowed(&*comp);
         // Whether `vector` has layers to draw on the CPU (no copy of the
         // comp is made when it has none: every frame, a big comp's worth).
-        let mut draw_vector = true;
+        let mut draw_vector = !cycles_visible;
         if let Some(img) = image {
             paint_image(&clip, &view, img, cx.resources, false);
             // Until 05's text source is registered, text layers are drawn here.
@@ -2421,15 +2436,8 @@ impl Panel for CompositionViewer {
                 session.lock().drew_preview(time);
             }
         }
-        if rendered
-            && let Some((camera, _)) = view.camera
-            && matches!(
-                camera.projection,
-                bae_render::camera::Projection::Perspective
-            )
-        {
-            self.cycles
-                .paint(ui, cx, &comp, camera, &clip, comp_rect, editing);
+        if cycles_visible {
+            self.cycles.paint(&clip, comp_rect);
         }
         if fullscreen {
             return;
