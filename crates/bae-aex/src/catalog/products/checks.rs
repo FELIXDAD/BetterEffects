@@ -75,9 +75,9 @@ fn additions_do_not_consult_the_idle_probe_but_removal_does() {
         .lock()
         .insert("Old".into(), known.source(&old));
     let registries = registry();
-    assert_eq!(known.drop_missing(&registries, &[old, new]), 0);
+    assert_eq!(known.drop_missing(&registries, &[old, new], &[]), 0);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(known.drop_missing(&registries, &[]), 1);
+    assert_eq!(known.drop_missing(&registries, &[], &[]), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
@@ -407,7 +407,7 @@ fn an_old_frame_cannot_restore_an_uninstalled_replacement() {
         .lock()
         .insert("PEDG".into(), known.source(&item));
     let old = crate::effect::dialog::find("PEDG").unwrap();
-    assert_eq!(known.drop_missing(&registries, &[]), 1);
+    assert_eq!(known.drop_missing(&registries, &[], &[]), 1);
     old.again(None);
     assert!(!registries.effects.contains("PEDG"));
     assert!(!registries.definitions.contains("PEDG"));

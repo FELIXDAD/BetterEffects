@@ -412,9 +412,7 @@ fn check(status: i32) -> Result<(), String> {
         Ok(())
     } else {
         // SAFETY: copy the helper's own string before calling another action.
-        Err(format!(
-            "OpenFX status {status}: {}",
-            string(unsafe { ofx_reason() })
-        ))
+        let why = string(unsafe { ofx_reason() });
+        Err(format!("OpenFX status {status}: {why}"))
     }
 }

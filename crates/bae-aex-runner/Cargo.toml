@@ -16,6 +16,7 @@ publish.workspace = true
 [dependencies]
 after-effects-sys.workspace = true
 bae-aex-host.workspace = true
+bae-ofx-runner.workspace = true
 bae-anim.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true

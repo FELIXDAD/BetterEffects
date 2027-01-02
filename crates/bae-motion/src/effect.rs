@@ -1122,6 +1122,18 @@ pub(crate) fn add_instance(
         )?;
     }
     for param in &def.params {
+        // Keep the original, case-sensitive OpenFX name in the ordinary Prim.
+        // Old editors retain unknown attributes even when the module is absent.
+        if def.match_name.starts_with("ofx/")
+            && let Some(name) = &param.match_name
+        {
+            set(
+                tx,
+                &path,
+                &format!("ofx:name:{}", param.id),
+                Value::String(name.clone()),
+            )?;
+        }
         if param.kind.value_type().is_none() {
             continue;
         }

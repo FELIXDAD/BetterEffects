@@ -2447,6 +2447,9 @@ impl Runner {
         if cfg!(windows) {
             set.push((ENDS_WITH_ENV, &bae));
         }
+        let mode = plugin
+            .filter(|p| p.extension().is_some_and(|ext| ext == "ofx"))
+            .map(|_| "--ofx");
         #[cfg(unix)]
         let (mut child, stdin, mut stdout, stderr, unseen) = {
             use std::os::fd::OwnedFd;
@@ -2454,6 +2457,7 @@ impl Runner {
             let (stdin, its) =
                 RunnerInput::pair().map_err(|e| RunnerError::Start(e.to_string()))?;
             let mut child = Command::new(program)
+                .args(mode)
                 .stdin(Stdio::from(OwnedFd::from(its)))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -2471,7 +2475,7 @@ impl Runner {
             mut stdout,
             stderr,
             unseen,
-        } = bae_platform::unseen::start(program, &set, unseen)
+        } = bae_platform::unseen::start_mode(program, &set, unseen, mode)
             .map_err(|e| RunnerError::Start(format!("{}: {e}", program.display())))?;
         let pid = child.id();
         // Read until the runner ends, or it would block once the pipe is

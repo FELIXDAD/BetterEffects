@@ -313,7 +313,11 @@ impl Again {
     fn search_again(&self) -> catalog::Changes {
         let (found, gone) = (self.packages).search_again(&bae_plugin::plugin_dirs(&self.dirs));
         let cache = catalog::CacheFile::new(self.dirs.cache.join("aex-plugins.json"));
-        let folders = searched(&self.dirs);
+        let folders = if cfg!(target_os = "linux") || runner_exe().is_none() {
+            vec![]
+        } else {
+            searched(&self.dirs)
+        };
         let changes = catalog::search_again(
             &self.registries,
             &self.notices,
@@ -350,9 +354,9 @@ pub enum Reading {
 /// Registers the installed AE effects, reading the plug-ins as `reading` says. Needs the
 /// plugin runtime and the app's folders in the resources.
 pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
-    // Linux ships no host for Windows or macOS AE binaries. Preserve the
-    // effects in the document and report them when that document is opened.
-    if cfg!(target_os = "linux") {
+    // Linux supports native OpenFX bundles but cannot load AE binaries.
+    let native_only = cfg!(target_os = "linux") || runner_exe().is_none();
+    if cfg!(target_os = "linux") && catalog::ofx::helper().is_none() {
         return;
     }
     // The frame passes compile at startup, not on the first plug-in frame.
@@ -372,9 +376,10 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     effect::scene::knows(&registries);
     effect::hear();
     let notices = runtime.with_host(|h| h.notices().clone());
-    let Some(runner) = runner_exe() else {
-        // (An antivirus program may have taken it away.)
+    if native_only && !cfg!(target_os = "linux") {
         notices.post(no_runner().notice());
+    }
+    let Some(runner) = runner_exe().or_else(catalog::ofx::helper) else {
         return;
     };
     bae_aex_host::ipc::keep_preferences_in(&dirs.data.join("AE plug-ins/preferences.json"));
@@ -418,7 +423,7 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     }
     let register = move || {
         let done = again.while_scanning(|| {
-            let folders = searched(&dirs);
+            let folders = if native_only { vec![] } else { searched(&dirs) };
             catalog::register_first(
                 &registries,
                 &notices,
@@ -441,9 +446,11 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
             );
         }
         if in_window {
-            stay::start(done.general, &runner, &stays, &notices, &startup);
+            if !native_only {
+                stay::start(done.general, &runner, &stays, &notices, &startup);
+            }
             startup.finish();
-        } else {
+        } else if !native_only {
             stay::cached_readers(&done.general, &runner, &stays);
         }
     };

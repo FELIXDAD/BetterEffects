@@ -17,6 +17,7 @@ pub const APP_PACKAGE: &str = "bae";
 pub const APP_BIN: &str = "bae";
 /// The process AE plug-ins run in; it ships next to the app binary.
 pub const AEX_RUNNER_BIN: &str = "bae-aex-runner";
+pub const OFX_RUNNER_BIN: &str = "bae-ofx-runner";
 
 const MIB: f64 = 1024.0 * 1024.0;
 
@@ -124,11 +125,13 @@ impl Workspace {
     }
 
     /// `cargo build --release -p bae --locked [--target <triple>]`
-    /// (plus `bae-aex-runner` on macOS and Windows).
+    /// plus the image effect runners for the target.
     pub fn build_release_app(&self, target: &Target) -> Result<()> {
         let mut cmd = self.cargo();
         cmd.args(["build", "--release", "--locked", "-p", APP_PACKAGE]);
-        if !target.is_linux() {
+        if target.is_linux() {
+            cmd.args(["-p", OFX_RUNNER_BIN]);
+        } else {
             cmd.args(["-p", AEX_RUNNER_BIN]);
         }
         target.add_arg(&mut cmd);
