@@ -52,6 +52,12 @@ struct Params {
     at: Option<Time>,
     /// Video track under the pointer.
     video: Option<PrimPath>,
+    /// Center in composition pixels when dropped in the viewer.
+    position: Option<[f64; 2]>,
+    /// Insertion slot in the layer stack.
+    index: Option<usize>,
+    /// Composition time at the drop point.
+    start: Option<Time>,
 }
 
 fn path(v: &Value) -> Result<PrimPath, CommandError> {
@@ -145,7 +151,7 @@ impl Command for Place {
                     invoke(
                         tx,
                         "layer.create",
-                        json!({"comp":comp,"source":source,"kind":"footage","index":index}),
+                        json!({"comp":comp,"source":source,"kind":"footage","index":p.index.unwrap_or(0)+index,"position":p.position,"start":p.start}),
                     )?;
                 }
                 json!(comp)

@@ -394,6 +394,9 @@ impl LayerTree {
         } else if response.clicked() {
             let keys = ui.input(|i| i.modifiers);
             side.choose(cx, rows, i, keys);
+            if bae_ui::suite::enabled(ui.ctx()) {
+                bae_ui::suite::select_for_copy(ui.ctx(), row.path.clone());
+            }
         }
     }
 

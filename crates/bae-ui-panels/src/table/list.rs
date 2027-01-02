@@ -179,6 +179,12 @@ impl Draw<'_, '_> {
         };
         let r = ui.interact(rect, id, sense);
         if board
+            && r.clicked()
+            && let Ok(path) = bae_model::PrimPath::new(&row.id)
+        {
+            bae_ui::suite::select_for_copy(ui.ctx(), path);
+        }
+        if board
             && r.drag_started()
             && let Ok(path) = bae_model::PrimPath::new(&row.id)
         {

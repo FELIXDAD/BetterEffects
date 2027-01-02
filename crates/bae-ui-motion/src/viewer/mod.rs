@@ -2974,6 +2974,12 @@ impl Panel for CompositionViewer {
         // While something is dragged in from another panel the viewer is not
         // "hovered" (egui), so drops read the pointer from the context.
         let dnd_pointer = ui.ctx().pointer_latest_pos();
+        if let Some(p) = dnd_pointer.filter(|p| area.contains(*p))
+            && bae_ui::suite::file_target(ui.ctx())
+        {
+            let at = view.to_comp(p);
+            bae_ui::suite::target_details(ui.ctx(), json!({"position":[at.x,at.y]}));
+        }
         // Items dragged from the project panel: their box where they land
         // (centred on the pointer, AE); a drop makes them layers.
         if let Some(item) = resp.dnd_hover_payload::<ItemDrag>()

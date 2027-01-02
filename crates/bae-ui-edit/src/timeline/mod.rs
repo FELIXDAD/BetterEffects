@@ -528,6 +528,17 @@ impl TimelinePanel {
         let comes = Coming::of(ui.ctx());
         let at = ui.input(|i| i.pointer.interact_pos());
         let over = |at: &Pos2| scale.area.contains(*at) && ui.rect_contains_pointer(scale.area);
+        if let Some(at) = ui.ctx().pointer_latest_pos().filter(over)
+            && bae_ui::suite::file_target(ui.ctx())
+            && let Some(row) = rows.nearest(at.y, |_| true)
+            && let Some(video) = pair(t, row.track)[0]
+        {
+            let video = &t.tracks[video].info;
+            bae_ui::suite::target_details(
+                ui.ctx(),
+                json!({"video":video.path,"at":scale.time(at.x).max(Time::ZERO)}),
+            );
+        }
         let (Some(comes), Some(at)) = (comes, at.filter(over)) else {
             self.guests = None;
             return (None, None);

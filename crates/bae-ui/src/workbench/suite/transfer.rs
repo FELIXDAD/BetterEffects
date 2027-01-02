@@ -2,6 +2,23 @@
 use super::*;
 use egui::{Event, Id, LayerId, Order, Stroke, StrokeKind};
 
+const DETAILS: &str = "suite.drop.details";
+const ROW: &str = "suite.copy.row";
+
+/// Panels can supply precise timeline times and viewer coordinates.
+pub fn file_target(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(Id::new(DETAILS)) == Some(true))
+}
+
+pub fn target_details(ctx: &Context, details: serde_json::Value) {
+    ctx.data_mut(|d| d.insert_temp(Id::new(DETAILS), details));
+}
+
+/// A Layers or Artboards panel can have its own selection distinct from the canvas.
+pub fn select_for_copy(ctx: &Context, path: PrimPath) {
+    ctx.data_mut(|d| d.insert_temp(Id::new(ROW), path));
+}
+
 pub(in crate::workbench) fn take(ctx: &Context) -> Vec<PathBuf> {
     let mut files = Vec::new();
     ctx.input_mut(|i| {
@@ -18,6 +35,9 @@ pub(in crate::workbench) fn take(ctx: &Context) -> Vec<PathBuf> {
             !known
         });
     });
+    if !files.is_empty() {
+        ctx.data_mut(|d| d.insert_temp(Id::new(DETAILS), true));
+    }
     files
 }
 
@@ -39,7 +59,7 @@ impl Workbench {
         cx: &WorkbenchContext<'_>,
         files: Vec<PathBuf>,
     ) {
-        if files.is_empty() && !ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+        if files.is_empty() && ctx.input(|i| i.raw.hovered_files.is_empty()) {
             return;
         }
         let Some(suite) = cx.resources.get::<Suite>() else {
@@ -69,11 +89,21 @@ impl Workbench {
             return;
         }
         let selection = self.craft().map(|c| c.selection()).unwrap_or_default();
-        let params = json!({"target":destination.unwrap_or("project"),"open":selection.open,"at":selection.time});
+        let mut params = json!({"target":destination.unwrap_or("project"),"open":selection.open,"at":selection.time});
+        let details = ctx.data_mut(|d| {
+            d.remove::<bool>(Id::new(DETAILS));
+            d.remove_temp::<serde_json::Value>(Id::new(DETAILS))
+        });
+        if let Some(serde_json::Value::Object(fields)) = details {
+            params.as_object_mut().unwrap().extend(fields);
+        }
         (suite.prepare)(cx.resources, files, params);
     }
 
     pub(super) fn clipboard(&mut self, ctx: &Context, stage: &Stage) {
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            ctx.data_mut(|d| d.remove::<PrimPath>(Id::new(ROW)));
+        }
         let key = |event: &Event, key: Key| matches!(event,Event::Key{key:k,pressed:true,modifiers,..} if *k==key && (modifiers.command||modifiers.ctrl));
         let copy = |e: &Event| matches!(e, Event::Copy) || key(e, Key::C);
         let paste = |e: &Event| matches!(e, Event::Paste(_)) || key(e, Key::V);
@@ -94,6 +124,11 @@ impl Workbench {
                 .filter(|p| still(p))
                 .cloned()
                 .collect();
+            if let Some(row) = ctx.data(|d| d.get_temp::<PrimPath>(Id::new(ROW)))
+                && still(&row)
+            {
+                items = vec![row];
+            }
             items.dedup();
             if items.is_empty() && matches!(index, 1 | 3) {
                 items.extend(selected.open.filter(still));

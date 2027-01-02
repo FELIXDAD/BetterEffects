@@ -887,6 +887,9 @@ impl ProjectPanel {
                 done.opened = Some((row.path.clone(), row.kind.clone()));
             }
         }
+        if resp.clicked() && bae_ui::suite::enabled(ui.ctx()) && selected.len() == 1 {
+            bae_ui::suite::select_for_copy(ui.ctx(), row.path.clone());
+        }
         // A drag takes the selected items (this one when it is not
         // selected), in list order.
         if resp.drag_started() && !selected.contains(&row.path) {
