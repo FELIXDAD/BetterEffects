@@ -569,12 +569,21 @@ fn picture_in_row(
     p.image(texture, place, uv, egui::Color32::WHITE);
     let corner = Rect::from_min_size(place.left_bottom() - vec2(0.0, 8.0), vec2(8.0, 8.0));
     p.rect_filled(corner, 0.0, egui::Color32::from_black_alpha(190));
-    media.paint(p, corner.shrink(0.5));
+    if !bae_ui::suite::enabled(p.ctx()) || !bae_ui::file_icon::paint(p, stage, item.path(), corner)
+    {
+        media.paint(p, corner.shrink(0.5));
+    }
     Some(place)
 }
 
 /// The icon of what an item is.
 fn paint_kind(p: &egui::Painter, rect: Rect, stage: &Stage, item: &PrimPath, kind: ItemKind) {
+    if kind != ItemKind::Folder
+        && bae_ui::suite::enabled(p.ctx())
+        && bae_ui::file_icon::paint(p, stage, item, rect)
+    {
+        return;
+    }
     match kind {
         ItemKind::Folder => icons::paint(p, rect, Icon::Folder, color::ICON),
         ItemKind::Comp => icons::paint(p, rect, Icon::Composition, color::ICON),
@@ -2327,6 +2336,8 @@ impl Panel for ProjectPanel {
         } else {
             self.list_ui(ui, cx, &rows, small, &mut hits, &mut rename_finished);
         }
+        let suite = bae_ui::suite::enabled(ui.ctx());
+        let target = bae_ui::suite::Source::Project.wanted(ui.ctx());
         for grid::Hit {
             i,
             resp,
@@ -2356,8 +2367,18 @@ impl Panel for ProjectPanel {
                 let mut s = session.lock();
                 self.picks
                     .click(&mut s.selected_items, &shown, &row.path, mods);
+                if suite && s.selected_items.len() == 1 && s.selected_items[0] == row.path {
+                    bae_ui::suite::select_for_copy(ui.ctx(), row.path.clone());
+                }
             }
-            if !on_nothing && bae_ui::clicks::double_clicked(&resp) {
+            let thumbnail = icon_rect.intersect(resp.interact_rect);
+            if target.as_ref() == Some(&row.path) {
+                bae_ui::suite::Source::Project.locate(ui.ctx(), &row.path, thumbnail);
+            }
+            if !on_nothing
+                && bae_ui::clicks::double_clicked(&resp)
+                && !bae_ui::suite::Source::open_project_item(ui.ctx(), cx, &row.path, thumbnail)
+            {
                 match row.kind {
                     ItemKind::Comp => open_comp = Some(row.path.clone()),
                     // AE asks where missing footage is; the other

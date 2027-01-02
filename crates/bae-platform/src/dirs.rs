@@ -310,7 +310,7 @@ impl AppDirs {
             std::fs::create_dir_all(dir)?;
         }
         // (A pack to try leaves BAE's alone.)
-        if crate::trial().is_none() || *crate::product() == crate::BAE {
+        if crate::trial().is_none() || *crate::product() == crate::BAE || crate::is_suite() {
             std::fs::create_dir_all(&self.user_plugins)?;
         }
         Ok(())
@@ -610,6 +610,13 @@ mod tests {
             assert!(!folders(&bai).contains(&folder));
         }
         assert_eq!(trial.user_plugins, bae.user_plugins);
+
+        let preview = made(&crate::SUITE, true);
+        for folder in folders(&preview) {
+            assert!(folder.starts_with(root.join("better-trial")));
+            assert!(!folders(&bae).contains(&folder));
+        }
+        assert_ne!(preview.user_plugins, bae.user_plugins);
     }
 
     #[test]

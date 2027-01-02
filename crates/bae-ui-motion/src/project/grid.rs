@@ -674,6 +674,14 @@ impl ProjectPanel {
                 }
             }
         }
+        if show_tag
+            && bae_ui::suite::enabled(p.ctx())
+            && let Some(icon) = bae_ui::file_icon::source(cx.stage, path)
+        {
+            let at = Rect::from_min_size(r.min + vec2(2., 2.), Vec2::splat(16.));
+            p.rect_filled(at.expand(1.), 2., Color32::from_black_alpha(148));
+            icon.paint(p, at);
+        }
         if !show_tag {
             return;
         }
