@@ -1964,3 +1964,69 @@ fn related_files_are_recursive_and_missing_network_links_are_reported() {
     let script = String::from_utf8(reader.read_entry("assets/code.jsx").unwrap()).unwrap();
     assert_eq!(script, "read(\"数据.csv\")");
 }
+
+#[test]
+fn repack_embedded_child_uses_the_outer_archive_without_borrowing_a_namesake() {
+    let mut fx = Fixture::empty();
+    let clip = fx.root.join("relative/take.wav");
+    write(&clip, b"child");
+    fx.create("/main", "Comp");
+    fx.asset("/clip", "footage", Some(&clip));
+    let child = fx.root.join("relative/child.baez");
+    pack(
+        &fx.source(),
+        &child,
+        &Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    fs::remove_file(clip).unwrap();
+    fx.project = Project::new();
+    fx.project
+        .save_as(fx.root.join("relative/main.bae"))
+        .unwrap();
+    fx.create("/main", "Comp");
+    fx.create("/main/ext", "Folder");
+    fx.run(
+        "prim.set_references",
+        json!({"path":"/main/ext","references":[{"project":"../child.baez","prim":"/main"}]}),
+    );
+    let take = fx.root.join("root/take.wav");
+    write(&take, b"main");
+    fx.asset("/clip", "footage", Some(&take));
+    let first = fx.root.join("first.baez");
+    pack(
+        &fx.source(),
+        &first,
+        &Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    fs::rename(fx.root.join("relative"), fx.root.join("gone")).unwrap();
+    fs::remove_file(take).unwrap();
+    let input = Project::open(first).unwrap();
+    let out = fx.root.join("second.baez");
+    pack(
+        &PackSource::project(&input),
+        &out,
+        &Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let opened = open_project(&out).unwrap();
+    let reader = opened.assets.package().unwrap();
+    let child = opened
+        .project
+        .stage
+        .attached_project("assets/child.baez")
+        .unwrap();
+    for (stage, expected) in [(&opened.project.stage, "main"), (child, "child")] {
+        let file = AssetFile::from_prim(&stage.prim(&p("/clip")).unwrap()).unwrap();
+        assert_eq!(
+            reader
+                .read_entry(file.relative.as_deref().unwrap())
+                .unwrap(),
+            expected.as_bytes()
+        );
+    }
+}
