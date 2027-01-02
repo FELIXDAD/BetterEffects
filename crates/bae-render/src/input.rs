@@ -78,6 +78,8 @@ pub struct RenderComp {
     /// The collapsed pre-comp layers whose layers are among `layers` instead of
     /// them, and their comps.
     pub merged: Vec<Dependency>,
+    /// Selected when compiling the project, shared across evaluations.
+    pub external_renderer: Option<Arc<bae_anim::ExternalRenderer>>,
 }
 
 /// Whether the project was set to do without GPU acceleration in After
@@ -140,6 +142,7 @@ impl RenderComp {
             software: false,
             placed: false,
             merged: Vec::new(),
+            external_renderer: None,
         }
     }
 
@@ -200,6 +203,10 @@ impl RenderComp {
 
     pub(crate) fn hash_content(&self, h: &mut impl Hasher, effects: Option<&crate::EffectLibrary>) {
         self.path.hash(h);
+        if let Some(selected) = &self.external_renderer {
+            selected.hash(h);
+            self.time.hash(h);
+        }
         self.width.hash(h);
         self.height.hash(h);
         self.pixel_aspect.to_bits().hash(h);

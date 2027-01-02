@@ -107,7 +107,8 @@ pub(crate) fn content_keys(graph: &RenderGraph, salt: u64) -> Vec<Option<u64>> {
                 NodeKind::DepthBlur(_)
                 | NodeKind::Mesh(_)
                 | NodeKind::Sky(_)
-                | NodeKind::ShadowMap(_) => return None,
+                | NodeKind::ShadowMap(_)
+                | NodeKind::External(_) => return None,
             }
             Some(h.finish())
         };

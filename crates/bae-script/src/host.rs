@@ -420,7 +420,7 @@ fn item(stage: &Stage, path: &PrimPath) -> R {
                 "preserveNestedResolution": on("preserve_resolution"),
                 "dropFrame": on("drop_frame"),
                 "preserveNestedFrameRate": on("preserve_frame_rate"),
-                "renderer": at("renderer").and_then(|r| r.as_str().map(str::to_owned)),
+                "renderer": query::renderer(&v),
                 "useProxy": bae_motion::proxy::proxy_enabled(stage, path),
                 "proxied": bae_model::asset::proxy_of(stage, path).is_some(),
             });
@@ -1876,7 +1876,21 @@ impl RunState<'_, '_, '_> {
             "preserveNestedResolution" => params["preserve_resolution"] = value.clone(),
             "dropFrame" => params["drop_frame"] = value.clone(),
             "preserveNestedFrameRate" => params["preserve_frame_rate"] = value.clone(),
-            "renderer" => params["renderer"] = value.clone(),
+            "renderer" => {
+                let key = value.as_str().unwrap_or_default();
+                params["renderer"] = match key {
+                    "ADBE Calder" => json!("advanced_3d"),
+                    "ADBE Ernst" => json!("cinema_4d"),
+                    key if self
+                        .installed
+                        .as_ref()
+                        .is_some_and(|all| all.renderers().iter().any(|name| name == key)) =>
+                    {
+                        json!(format!("{}{key}", query::EXTERNAL_RENDERER))
+                    }
+                    _ => json!("classic_3d"),
+                };
+            }
             "workAreaStart" | "workAreaDuration" => {
                 let info = query::comp_info(self.stage(), &comp).ok_or("expected composition")?;
                 let t = flicks(value.as_f64().ok_or("expected seconds")?);
@@ -2791,20 +2805,24 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
                 .evaluator
                 .evaluate_comp(s.tx.stage(), &comp, flicks(t))
                 .map_err(|e| e.to_string())?;
-            let layer = evaluated
+            let (index, layer) = evaluated
                 .layers
                 .iter()
-                .find(|l| l.path == p)
+                .enumerate()
+                .find(|(_, l)| l.path == p)
                 .ok_or("the layer is not in its comp")?;
             let point = arg(args, "point")?.as_array().ok_or("expected a point")?;
             let c = |i: usize| point.get(i).and_then(Json::as_f64).unwrap_or(0.0);
-            let m = if args["toComp"].as_bool() == Some(true) {
-                layer.world_matrix
-            } else {
-                layer.world_matrix.inverse()
-            };
-            let v = m.transform_point3(bae_anim::glam::DVec3::new(c(0), c(1), 0.0));
-            Ok(json!([v.x, v.y]))
+            let forward = args["toComp"].as_bool() == Some(true);
+            let m = if forward { layer.world_matrix } else { layer.world_matrix.inverse() };
+            let input = bae_anim::glam::DVec3::new(c(0), c(1), c(2));
+            let v = if let Some(renderer) = &evaluated.external_renderer && layer.switches.three_d {
+                let matrix = renderer.project(&evaluated, index, flicks(s.now(&p)), forward, m)?;
+                let v = matrix.project_point3(input);
+                if !v.is_finite() { return Err(renderer.name.clone()); }
+                v
+            } else { m.transform_point3(input) };
+            Ok(if point.len() > 2 { json!([v.x, v.y, v.z]) } else { json!([v.x, v.y]) })
         }
         // `comp.openInViewer()`.
         "openComp" => {
@@ -2940,6 +2958,7 @@ fn answer(s: &mut RunState<'_, '_, '_>, method: &str, args: &Json) -> R {
             all.retain(|p| ae_item_name(stage, p).is_some());
             Ok(parts(args, &all, |p| p, |p| ae_item(stage, p)))
         }
+        "renderers" => Ok(json!(s.installed.as_ref().map(|all| all.renderers()).unwrap_or_default())),
         // `app.effects`: AE's list of installed effects.
         "effectList" => {
             let all = s.installed.as_ref().map(|all| all.all(crate::FOUND_WITHIN));
