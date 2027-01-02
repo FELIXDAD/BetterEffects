@@ -248,28 +248,34 @@ impl CollectFilesDialog {
         let mut find = false;
         let mut comments = false;
         let shown = dialog::window(ctx, id, tr(TITLE), |ui| {
-            ui.set_min_width(360.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("Collect Source Files:"));
+            let label = tr("Collect Source Files:");
+            let column = dialog::widest(ui, &[label]);
+            ui.set_width((column + 316.0).max(400.0));
+            dialog::row(ui, column, label, |ui| {
                 let labels: Vec<&str> = SOURCES.iter().map(|(_, l)| tr(l)).collect();
                 let mut i = SOURCES
                     .iter()
                     .position(|(s, _)| *s == self.sources)
                     .unwrap_or(0);
-                if bae_ui::widgets::dropdown(ui, id.with("sources"), &mut i, &labels, 180.0)
+                let width = bae_ui::widgets::dropdown_fit_width(ui, &labels).max(194.0);
+                if bae_ui::widgets::dropdown(ui, id.with("sources"), &mut i, &labels, width)
                     .changed()
                     && self.available(SOURCES[i].0)
                 {
                     self.sources = SOURCES[i].0;
                 }
             });
-            bae_ui::widgets::checkbox(ui, &mut self.report_only, tr("Generate Report Only"));
+            dialog::row(ui, column, "", |ui| {
+                bae_ui::widgets::checkbox(ui, &mut self.report_only, tr("Generate Report Only"));
+            });
             let sources = self.sources;
-            ui.add_enabled_ui(reducible(sources), |ui| {
-                let mut reduce = self.reduce && reducible(sources);
-                if bae_ui::widgets::checkbox(ui, &mut reduce, tr("Reduce Project")).changed() {
-                    self.reduce = reduce;
-                }
+            dialog::row(ui, column, "", |ui| {
+                ui.add_enabled_ui(reducible(sources), |ui| {
+                    let mut reduce = self.reduce && reducible(sources);
+                    if bae_ui::widgets::checkbox(ui, &mut reduce, tr("Reduce Project")).changed() {
+                        self.reduce = reduce;
+                    }
+                });
             });
             let [project, report] = if cfg!(target_os = "macos") {
                 [
@@ -288,7 +294,9 @@ impl CollectFilesDialog {
                 ]
             };
             let reveal = if self.report_only { report } else { project };
-            bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
+            dialog::row(ui, column, "", |ui| {
+                bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
+            });
             ui.add_space(6.0);
             let ready = self.summary.as_ref().filter(|(s, _)| *s == self.sources);
             let missing = ready.is_some_and(|(_, s)| s.missing > 0);
@@ -297,13 +305,13 @@ impl CollectFilesDialog {
                     if !s.failed {
                         ui.label(self.summary_text().unwrap_or_default());
                     }
-                    find = super::package_project::show_details(ui, &s.details, missing);
                     if s.missing > 0 {
                         ui.label(
                             tr("Warning: {n} item(s) are missing.")
                                 .replace("{n}", &s.missing.to_string()),
                         );
                     }
+                    super::package_project::show_details(ui, &s.details);
                 }
                 None => {
                     ui.label(tr("Determining what to collect..."));
@@ -321,6 +329,7 @@ impl CollectFilesDialog {
             ui.horizontal(|ui| {
                 comments = ui.button(tr("Comments...")).clicked();
                 if missing && !self.report_only {
+                    find = ui.button(tr("Find Files...")).clicked();
                     dialog::confirm_by_click(ui, tr("Export Anyway"), tr("Cancel"))
                 } else {
                     dialog::buttons_labeled(

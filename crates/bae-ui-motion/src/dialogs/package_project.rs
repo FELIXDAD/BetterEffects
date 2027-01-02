@@ -328,69 +328,70 @@ impl PackageProjectDialog {
         let mut find = false;
         let id = Id::new("bae-ui-motion.package-project");
         let shown = dialog::window(ctx, id, tr(TITLE), |ui| {
-            ui.set_min_width(380.0);
-            ui.horizontal(|ui| {
-                ui.label(tr("Collect Source Files:"));
-                let labels: Vec<&str> = SOURCES.iter().map(|(_, l)| tr(l)).collect();
+            let [source, format, handles] =
+                ["Collect Source Files:", "Save As:", "Include Handles:"].map(tr);
+            let column = dialog::widest(ui, &[source, format, handles]);
+            let sources: Vec<_> = SOURCES.iter().map(|(_, l)| tr(l)).collect();
+            let formats = FORMATS.map(tr);
+            let width = bae_ui::widgets::dropdown_fit_width(ui, &formats)
+                .max(bae_ui::widgets::dropdown_fit_width(ui, &sources))
+                .max(194.0);
+            ui.set_width((column + width + 24.0).max(400.0));
+            dialog::row(ui, column, source, |ui| {
                 let mut i = SOURCES
                     .iter()
                     .position(|(s, _)| *s == self.sources)
                     .unwrap_or(0);
-                if bae_ui::widgets::dropdown(ui, id.with("sources"), &mut i, &labels, 180.0)
+                if bae_ui::widgets::dropdown(ui, id.with("sources"), &mut i, &sources, width)
                     .changed()
                 {
                     self.sources = SOURCES[i].0;
                 }
             });
-            ui.add_enabled_ui(self.sources != Sources::All, |ui| {
-                let mut reduce = self.reduce && self.sources != Sources::All;
-                if bae_ui::widgets::checkbox(ui, &mut reduce, tr("Reduce Project")).changed() {
-                    self.reduce = reduce;
-                }
+            dialog::row(ui, column, "", |ui| {
+                ui.add_enabled_ui(self.sources != Sources::All, |ui| {
+                    let mut reduce = self.reduce && self.sources != Sources::All;
+                    if bae_ui::widgets::checkbox(ui, &mut reduce, tr("Reduce Project")).changed() {
+                        self.reduce = reduce;
+                    }
+                });
             });
+            let outer = ui.available_rect_before_wrap().left();
             dialog::group(ui, tr("Footage"), |ui| {
-                bae_ui::widgets::checkbox(ui, &mut self.trim, tr("Consolidate and Trim"))
-                    .on_hover_text(tr(
-                        "Package only the parts of movies and image sequences the comps use.",
-                    ));
-                ui.indent(id.with("trim"), |ui| {
-                    ui.add_enabled_ui(self.trim, |ui| {
-                        ui.horizontal(|ui| {
-                            super::fields::number(
-                                ui,
-                                &mut self.handles,
-                                0.0..=100_000.0,
-                                0,
-                                tr("frames"),
-                                tr("Include Handles:"),
-                            );
-                        });
+                let inner = (column + outer - ui.available_rect_before_wrap().left()).max(0.0);
+                dialog::row(ui, inner, "", |ui| {
+                    bae_ui::widgets::checkbox(ui, &mut self.trim, tr("Consolidate and Trim"))
+                        .on_hover_text(tr(
+                            "Package only the parts of movies and image sequences the comps use.",
+                        ));
+                });
+                ui.add_enabled_ui(self.trim, |ui| {
+                    dialog::row(ui, inner, handles, |ui| {
+                        super::fields::number(
+                            ui,
+                            &mut self.handles,
+                            0.0..=100_000.0,
+                            0,
+                            tr("frames"),
+                            handles,
+                        );
+                    });
+                    dialog::row(ui, inner, "", |ui| {
                         bae_ui::widgets::checkbox(
                             ui,
                             &mut self.reencode,
                             tr("Transcode Exact Frames"),
-                        );
-                        ui.scope(|ui| {
-                            ui.set_max_width(340.0);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(tr(REENCODE_NOTE))
-                                        .small()
-                                        .color(bae_ui::theme::color::TEXT_DIM),
-                                )
-                                .wrap(),
-                            );
-                        });
+                        )
+                        .on_hover_text(tr(REENCODE_NOTE));
                     });
                 });
             });
-            bae_ui::widgets::checkbox(ui, &mut self.fonts, tr("Collect Fonts"))
-                .on_hover_text(tr(FONTS_NOTE));
-            ui.horizontal(|ui| {
-                ui.label(tr("Save As:"));
-                let labels: Vec<&str> = FORMATS.iter().map(|l| tr(l)).collect();
-                let width = bae_ui::widgets::dropdown_fit_width(ui, &labels);
-                bae_ui::widgets::dropdown(ui, id.with("format"), &mut self.format, &labels, width);
+            dialog::row(ui, column, "", |ui| {
+                bae_ui::widgets::checkbox(ui, &mut self.fonts, tr("Collect Fonts"))
+                    .on_hover_text(tr(FONTS_NOTE));
+            });
+            dialog::row(ui, column, format, |ui| {
+                bae_ui::widgets::dropdown(ui, id.with("format"), &mut self.format, &formats, width);
             });
             ui.add_space(6.0);
             match &self.summary {
@@ -411,7 +412,7 @@ impl PackageProjectDialog {
                                 .replace("{n}", &s.missing.to_string()),
                         );
                     }
-                    find = show_details(ui, &s.details, missing);
+                    show_details(ui, &s.details);
                     if s.missing_fonts > 0 {
                         ui.label(tr("Project has missing fonts."));
                     }
@@ -433,10 +434,16 @@ impl PackageProjectDialog {
             } else {
                 "Show in folder when finished"
             };
-            bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
+            dialog::row(ui, column, "", |ui| {
+                bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
+            });
             ui.add_space(6.0);
             if missing && self.options() == options {
-                dialog::confirm_by_click(ui, tr("Export Anyway"), tr("Cancel"))
+                ui.horizontal(|ui| {
+                    find = ui.button(tr("Find Files...")).clicked();
+                    dialog::confirm_by_click(ui, tr("Export Anyway"), tr("Cancel"))
+                })
+                .inner
             } else {
                 dialog::buttons_labeled(
                     ui,
@@ -688,7 +695,7 @@ pub(super) fn details(report: &PackageReport) -> String {
     messages.join("\n")
 }
 
-pub(super) fn show_details(ui: &mut egui::Ui, details: &str, missing: bool) -> bool {
+pub(super) fn show_details(ui: &mut egui::Ui, details: &str) {
     if !details.is_empty() {
         egui::ScrollArea::vertical()
             .max_height(112.0)
@@ -696,7 +703,6 @@ pub(super) fn show_details(ui: &mut egui::Ui, details: &str, missing: bool) -> b
                 ui.add(egui::Label::new(details).wrap().selectable(true));
             });
     }
-    missing && ui.button(tr("Find Files...")).clicked()
 }
 
 fn summary(report: &PackageReport) -> Summary {
