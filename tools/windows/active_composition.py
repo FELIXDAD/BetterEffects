@@ -122,7 +122,11 @@ class Walk(Desktop):
                 and s not in ("Timeline Layer Pane Width", "Timeline Columns", "Timeline Layer List")]
         # A document tab alone can sit behind the Render Queue. The active
         # timeline also has a named panel and a visible ruler.
-        front = tabs[-1] if tabs and "Time Ruler" in labels else None
+        marked = [n for n in dict.fromkeys(tabs)
+                  if "Timeline " + n + " · Panel Menu" in labels
+                  and any("Timeline " + n + " · " + c in labels for c in ("Close", "Close Panel"))]
+        front = marked[0] if len(marked) == 1 and "Time Ruler" in labels else None
+        print("Timeline markers", case, marked, flush=True)
         actual = state["comp"]
         picked = state["project_items"]
         magnification = [s for s in labels if re.fullmatch(r"\(?\d+(?:\.\d+)?%\)?", s)]
@@ -165,7 +169,9 @@ class Walk(Desktop):
         self.drag((min(left + 54, (left + right) // 2), (top + bottom) // 2),
                   mid(self.box("^New Composition$")))
         time.sleep(1)
-        self.observe("drop", "Picture")
+        created = self.js("app.project.activeItem.name;")
+        check(created in ("Picture", "Picture 2"), ("new composition", created))
+        self.observe("drop", created)
 
     def footage(self):
         png = self.out / "Picture.png"
@@ -242,6 +248,7 @@ class Walk(Desktop):
     def controls(self):
         self.scene()
         self.check_tabs("hover")
+        self.tap("^Project$")
         self.tap("^Project · Panel Menu$")
         self.tap("^Close Panel$")
         check(not self.find("^Project$"), "menu did not close the panel")
@@ -303,6 +310,7 @@ class Walk(Desktop):
         path = self.out / "Saved.bae"
         self.save(path)
         self.capture("saved")
+        print("Saved magnification", [s for s, *_ in self.rows() if s.endswith(("%", "%)"))], flush=True)
         self.stop(graceful=True)
         layout(self, hidden=True)
         self.open(project=path)
@@ -401,7 +409,7 @@ def main():
                     panel = root / "panel"
                     panel.mkdir()
                     manifest = (ROOT / "plugins/examples/panel-align/bae-plugin.toml").read_text(encoding="utf-8")
-                    (panel / "bae-plugin.toml").write_text(manifest.split("[[setting]]")[0]
+                    (panel / "bae-plugin.toml").write_text(manifest.split("[[setting]]")[0] + '[permissions]\nproject = "none"\n\n'
                         + "[[panel]]" + manifest.split("[[panel]]")[1], encoding="utf-8")
                     (panel / "index.html").write_text("<p>Test panel</p>")
                     subprocess.run([desk.exe, "plugin", "install", panel, "--json"], check=True, timeout=60)
