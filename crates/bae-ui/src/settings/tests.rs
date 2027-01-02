@@ -876,9 +876,10 @@ fn interface_size_menu_is_live_and_the_buttons_fit_a_small_window() {
     h.get_by_value("Automatic (Follow System)").click();
     h.run();
     for label in ["90%", "100%", "110%", "125%", "150%", "175%", "200%"] {
-        h.get_by_label(label);
+        h.get_by_role_and_label(egui::accesskit::Role::Button, label);
     }
-    h.get_by_label("150%").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "150%")
+        .click();
     h.run();
     let preview = h.state_mut().dialog.take_display_preview().unwrap().clone();
     assert_eq!(preview.str(keys::INTERFACE_SIZE), "150");
