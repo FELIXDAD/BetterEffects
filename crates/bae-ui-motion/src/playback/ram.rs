@@ -131,6 +131,11 @@ impl Pending {
             let bytes_per_row =
                 width * transfer::bytes_per_pixel(format).expect("validated by readback");
             let data = mapped.with_rows(|rows, stride| {
+                // A readback queued before the budget cut may finish after it.
+                #[cfg(windows)]
+                if bae_media::memory::low_commit() {
+                    return None;
+                }
                 let len = bytes_per_row as usize;
                 let mut data = Vec::new();
                 data.try_reserve_exact(len * height as usize).ok()?;

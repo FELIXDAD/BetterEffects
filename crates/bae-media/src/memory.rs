@@ -1127,7 +1127,8 @@ impl RamWatch {
             available_mib = free >> 20,
             rest_mib = outside_cache >> 20,
             limit = ?self.limit,
-            "system memory for preview"
+            "system memory for preview{}",
+            system::commit_log()
         );
     }
 }
