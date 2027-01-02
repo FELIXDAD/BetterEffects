@@ -273,10 +273,10 @@ impl Panel for Properties {
             return;
         };
         let units = super::units::Units::of(cx.stage, &comp);
-        for (label, attr, speed) in [
-            ("Location", "transform:position", 0.005),
-            ("Rotation", "transform:orientation", 0.25),
-            ("Scale", "transform:scale", 0.0025),
+        for (label, attr, speed, decimals, unit) in [
+            ("Location", "transform:position", 0.005, 3, " m"),
+            ("Rotation", "transform:orientation", 0.25, 0, "°"),
+            ("Scale", "transform:scale", 0.0025, 3, ""),
         ] {
             let value = read_vec3(&mut self.eval, cx, &layer, attr, time);
             let mut values = units.display(
@@ -287,7 +287,8 @@ impl Panel for Properties {
                     [0.; 3]
                 }),
             );
-            if let Some(live) = vec3_row(&mut col, &text(label), &mut values, speed) {
+            if let Some(live) = vec3_row(&mut col, &text(label), &mut values, speed, decimals, unit)
+            {
                 let v = Value::Vec3(units.stored(attr, values));
                 let edit = if live {
                     common::Edit::Live(v)
@@ -468,7 +469,14 @@ fn read_vec3(
     }
 }
 
-fn vec3_row(ui: &mut Ui, label: &str, values: &mut [f64; 3], speed: f64) -> Option<bool> {
+fn vec3_row(
+    ui: &mut Ui,
+    label: &str,
+    values: &mut [f64; 3],
+    speed: f64,
+    decimals: usize,
+    unit: &str,
+) -> Option<bool> {
     ui.add_space(4.0);
     widgets::text_at(
         ui,
@@ -486,7 +494,16 @@ fn vec3_row(ui: &mut Ui, label: &str, values: &mut [f64; 3], speed: f64) -> Opti
         let mut edit = None;
         for i in 0..3 {
             if let Some(live) =
-                widgets::num_cell(ui, &mut values[i], letters[i], colors[i], width, speed, 3)
+                widgets::num_cell(
+                    ui,
+                    &mut values[i],
+                    letters[i],
+                    colors[i],
+                    width,
+                    speed,
+                    decimals,
+                    unit,
+                )
             {
                 edit = Some(live);
             }

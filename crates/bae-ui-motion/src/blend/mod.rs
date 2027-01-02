@@ -26,7 +26,12 @@ mod units;
 mod viewport_ui;
 mod widgets;
 
-use crate::{Tool, common, tools, viewer::view3d::View3d};
+use crate::{
+    Tool,
+    common,
+    tools,
+    viewer::view3d::{View3d, ViewCamera},
+};
 use bae_app::AppBuilder;
 use bae_model::{PrimPath, Time};
 use bae_motion::query;
@@ -129,6 +134,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Help", "帮助"),
     ("View", "视图"),
     ("Select", "选择"),
+    ("Options", "选项"),
     ("Object", "物体"),
     ("Output", "输出"),
     ("World", "世界"),
@@ -185,54 +191,83 @@ pub(crate) fn note_region(ctx: &Context, name: &str, rect: egui::Rect) {
     });
 }
 
-/// Draw the floor in the current camera's projection behind the rendered RGBA image.
-/// Y is down in the composition, so its horizontal world plane is X/Z.
+/// Draw the floor in the current camera's projection. Y is down in the
+/// composition, so its horizontal world plane is X/Z.
 pub(crate) fn grid(p: &egui::Painter, view: &crate::render::View, blender: bool) {
     use bae_anim::glam::DVec3;
     use egui::{Color32, Stroke};
-    let Some((_, size)) = view.camera else { return };
+    let Some((camera, size)) = view.camera else { return };
     let origin = DVec3::new(size.x / 2., size.y / 2., 0.);
     let step = 100.;
-    let axis = if blender { 1. } else { 0.58 };
-    for k in -32i32..=32 {
-        let gray = if k % 5 == 0 {
-            if blender { 79 } else { 43 }
-        } else if blender {
-            62
-        } else {
-            27
-        };
-        for (dir, across, color) in [
-            (DVec3::X, DVec3::Z, theme::AXIS_X),
-            (DVec3::Z, DVec3::X, theme::AXIS_Y),
+    if !blender {
+        for k in -32i32..=32 {
+            let gray = if k % 5 == 0 { 43 } else { 27 };
+            for (dir, across, color) in [
+                (DVec3::X, DVec3::Z, theme::AXIS_X),
+                (DVec3::Z, DVec3::X, theme::AXIS_Y),
+            ] {
+                let stroke = if k == 0 {
+                    Stroke::new(1.3, color.gamma_multiply(0.58))
+                } else {
+                    Stroke::new(0.7, Color32::from_gray(gray))
+                };
+                let base = origin + across * (f64::from(k) * step);
+                let mut last = None;
+                for a in -16..=16 {
+                    let next = view
+                        .project(base + dir * (f64::from(a) * step * 2.), true)
+                        .filter(|v| v.is_finite());
+                    if let (Some(a), Some(b)) = (last, next) {
+                        p.line_segment([a, b], stroke);
+                    }
+                    last = next;
+                }
+            }
+        }
+        return;
+    }
+    let eye = camera.position();
+    // Floor axes as sampled on the factory screenshot. Theme axis colors stay
+    // saturated for the number cells.
+    let floor_x = Color32::from_rgb(186, 57, 69);
+    let floor_y = Color32::from_rgb(120, 169, 56);
+    for k in -48i32..=48 {
+        let major = k % 5 == 0;
+        for (dir, across, axis_color) in [
+            (DVec3::X, DVec3::Z, floor_x),
+            (DVec3::Z, DVec3::X, floor_y),
         ] {
-            let stroke = if k == 0 {
-                Stroke::new(1.3, color.gamma_multiply(axis))
-            } else if blender {
-                Stroke::new(
-                    0.7,
-                    if k % 5 == 0 {
-                        theme::GRID
-                    } else {
-                        theme::GRID_SOFT
-                    },
-                )
-            } else {
-                Stroke::new(0.7, Color32::from_gray(gray))
-            };
             let base = origin + across * (f64::from(k) * step);
             let mut last = None;
-            for a in -16..=16 {
-                let next = view
-                    .project(base + dir * (f64::from(a) * step * 2.), true)
-                    .filter(|v| v.is_finite());
-                if let (Some(a), Some(b)) = (last, next) {
-                    p.line_segment([a, b], stroke);
+            let mut last_world: Option<DVec3> = None;
+            for a in -24..=24 {
+                let world = base + dir * (f64::from(a) * step * 2.);
+                let next = view.project(world, true).filter(|v| v.is_finite());
+                if let (Some(a_pt), Some(b_pt), Some(prev)) = (last, next, last_world) {
+                    let mid: DVec3 = (prev + world) * 0.5;
+                    let metres = (mid - eye).length() / 100.0;
+                    // Solid across the working floor, gone only toward the horizon.
+                    let fade = (1.0_f64 - (metres - 20.0) / 36.0).clamp(0.0, 1.0) as f32;
+                    if fade > 0.04 {
+                        let stroke = if k == 0 {
+                            Stroke::new(1.0, with_fade(axis_color, fade))
+                        } else {
+                            let color = if major { theme::GRID } else { theme::GRID_SOFT };
+                            Stroke::new(if major { 1.0 } else { 0.75 }, with_fade(color, fade))
+                        };
+                        p.line_segment([a_pt, b_pt], stroke);
+                    }
                 }
                 last = next;
+                last_world = Some(world);
             }
         }
     }
+}
+
+fn with_fade(color: egui::Color32, fade: f32) -> egui::Color32 {
+    let [r, g, b, _] = color.to_array();
+    egui::Color32::from_rgba_unmultiplied(r, g, b, (fade.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
 #[derive(Clone, Default)]
@@ -250,6 +285,8 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
     ctx.data_mut(|d| d.insert_temp(Id::new("blend.nav"), blender));
     if blender {
         scene::seed(ctx, cx);
+    } else {
+        scene::restore(ctx, cx);
     }
     let id = Id::new("blend.view");
     let mut view = ctx
@@ -288,6 +325,22 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
         }
         (comp, s.selected_layers.first().cloned(), s.active_time())
     };
+    if blender
+        && let Some(p) = &comp
+    {
+        let cam_mark = Id::new(("blend.factory_cam", p.as_str()));
+        let ready = ctx.data(|d| d.get_temp::<bool>(cam_mark).unwrap_or(false));
+        if !ready
+            && let Some(info) = query::comp_info(cx.stage, p)
+        {
+            let cam = factory_user_camera(info.width, info.height, info.pixel_aspect)
+                .camera(View3d::Custom(1));
+            ctx.data_mut(|d| {
+                d.insert_temp(Id::new("blend.factory_eye"), cam);
+                d.insert_temp(cam_mark, true);
+            });
+        }
+    }
     let toggle = ctx
         .data_mut(|d| d.remove_temp::<bool>(Id::new("blend.mode_toggle")))
         .unwrap_or_default();
@@ -408,6 +461,28 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
     });
 }
 
+/// Factory user perspective. Eye offset is in Blender metres (X, Y, Z up),
+/// placed where Y is down and Z is depth. Lens is the comp's default 50 mm.
+fn factory_user_camera(width: u32, height: u32, par: f64) -> ViewCamera {
+    use bae_anim::glam::DVec3;
+    let ppm = units::DEFAULT_PPM;
+    let centre = DVec3::new(f64::from(width) / 2.0, f64::from(height) / 2.0, 0.0);
+    // Mostly the +X side, 16° toward the front, 22° above the floor, 33 m out.
+    // Far enough that the factory camera clears the tool shelf once the comp fills the view.
+    let eye_m = DVec3::new(29.415, -8.43, 12.36);
+    let position = DVec3::new(
+        centre.x + eye_m.x * ppm,
+        centre.y - eye_m.z * ppm,
+        eye_m.y * ppm,
+    );
+    let zoom = bae_anim::default_camera_zoom(width, par);
+    ViewCamera::Perspective {
+        position,
+        target: centre,
+        zoom,
+    }
+}
+
 fn shortcuts(
     ctx: &Context,
     cx: &mut PanelContext<'_>,
@@ -482,7 +557,7 @@ mod tests {
     fn exported_colors_and_units() {
         assert_eq!(super::theme::PROPS, egui::Color32::from_rgb(61, 61, 61));
         assert_eq!(super::theme::NUM, egui::Color32::from_rgb(84, 84, 84));
-        assert_eq!(super::theme::ORANGE, egui::Color32::from_rgb(237, 87, 0));
+        assert_eq!(super::theme::ORANGE, egui::Color32::from_rgb(232, 146, 68));
         assert_eq!(super::units::DEFAULT_PPM, 100.);
         assert!(
             super::ZH

@@ -64,7 +64,7 @@ impl Panel for Outliner {
         let hidden = scene::render_hidden(ui.ctx());
         let query_text = search.to_lowercase();
         egui::ScrollArea::vertical().show(&mut body, |ui| {
-            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 22.0));
+            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), theme::ROW));
             ui.allocate_exact_size(row.size(), Sense::hover());
             widgets::triangle(
                 ui,
@@ -87,7 +87,7 @@ impl Panel for Outliner {
                 }
                 let on = selected.contains(&layer);
                 let row = ui
-                    .allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click())
+                    .allocate_exact_size(vec2(ui.available_width(), theme::ROW), Sense::click())
                     .0;
                 if on {
                     ui.painter().rect_filled(row, 2.0, theme::OUTLINER_SEL);
