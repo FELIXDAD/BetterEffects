@@ -1014,7 +1014,8 @@ impl Workbench {
             requests: &mut self.requests,
             focused,
         };
-        if self.suite.is_some() {
+        if let Some(nav) = &self.suite {
+            self.dock.suite_transition = nav.transitioning(&self.active);
             self.dock.suite_paint.get_or_insert_default().clear();
         }
         self.dock.show(&mut child, &mut host);

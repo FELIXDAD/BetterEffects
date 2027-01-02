@@ -875,6 +875,7 @@ fn first_tab(node: &Node) -> Option<PanelId> {
 
 /// The dock widget and its transient interaction state.
 pub struct Dock {
+    pub(crate) suite_transition: bool,
     pub(crate) suite_paint: Option<Vec<crate::suite::Painted>>,
     pub layout: Layout,
     focused: Option<FrameId>,
@@ -933,6 +934,7 @@ impl Dock {
         layout.floating.retain(|f| !f.root.is_empty());
         layout.root.normalize();
         Dock {
+            suite_transition: false,
             suite_paint: None,
             layout,
             focused: None,
@@ -1444,7 +1446,12 @@ impl Dock {
     pub fn show(&mut self, ui: &mut Ui, host: &mut impl PanelHost) {
         let rect = ui.available_rect_before_wrap();
         ui.allocate_rect(rect, Sense::hover());
-        ui.painter().rect_filled(rect, 0.0, color::APP_BG);
+        let backdrop = if self.suite_transition {
+            ui.visuals().panel_fill
+        } else {
+            color::APP_BG
+        };
+        ui.painter().rect_filled(rect, 0.0, backdrop);
         self.area = rect;
         self.layer = ui.layer_id();
         self.targets.clear();

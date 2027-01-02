@@ -28,7 +28,7 @@ pub(super) struct Transition {
 }
 fn hero(panel: &PanelId) -> bool {
     matches!(
-        panel.as_str(),
+        panel.kind(),
         "composition" | "canvas" | "ps.canvas" | "edit_program"
     )
 }
@@ -43,7 +43,8 @@ fn edge(r: Rect, area: Rect) -> Rect {
         moves
             .into_iter()
             .min_by(|a, b| a.length_sq().total_cmp(&b.length_sq()))
-            .unwrap(),
+            .unwrap()
+            .clamp(vec2(-64., -64.), vec2(64., 64.)),
     )
 }
 fn spring(time: f32) -> f32 {
@@ -68,6 +69,11 @@ fn motion(rect: Rect, from: Rect, remaining: f32, zoom: bool) -> TSTransform {
 }
 
 impl Navigator {
+    pub(in crate::workbench) fn transitioning(&self, workspace: &str) -> bool {
+        let a = &self.animation;
+        a.start.is_some() || !a.workspace.is_empty() && a.workspace != workspace
+    }
+
     pub(in crate::workbench) fn animate(
         &mut self,
         ui: &Ui,
@@ -103,6 +109,14 @@ impl Navigator {
                 })
         }) || switched;
         let layer = ui.layer_id();
+        let duration = if reduce { 0.10 } else { 0.31 };
+        // Clear outgoing chrome before revealing the new tools. Each
+        // incoming panel is clipped to its final slot even on interruption.
+        let delay = if reduce { 0.04 } else { 0.07 };
+        let incoming = spring((seconds - delay) / (duration - delay));
+        let outgoing = 1. - spring(seconds / delay);
+        let focus = frames.iter().find(|f| hero(&f.panel)).map(|f| f.rect);
+        a.visible.clear();
         let prior = a.from.iter().find(|(id, _)| hero(id)).map(|(_, r)| *r);
         ui.ctx().graphics_mut(|g| {
             let Some(list) = g.get_mut(layer) else { return };
@@ -111,24 +125,57 @@ impl Navigator {
                 let shared = a.from.get(&f.panel).copied();
                 let main = hero(&f.panel);
                 let mut visible = target;
-                if moving && !reduce {
-                    let delay = if main || shared.is_some() { 0. } else { 0.04 };
-                    let remaining = 1. - spring((seconds - delay) / (0.31 - delay));
+                if moving {
+                    let remaining = if reduce {
+                        0.
+                    } else if main {
+                        1. - spring(seconds / duration)
+                    } else {
+                        1. - incoming
+                    };
                     let from = if main {
                         if let Some((r, false)) = a.expand {
                             r
-                        } else if let Some(r) = shared {
-                            r
                         } else {
-                            let old = prior.unwrap_or(target);
-                            Rect::from_center_size(old.center(), old.size() * 0.82)
+                            shared.or(prior).unwrap_or(target)
                         }
                     } else {
                         shared.unwrap_or_else(|| edge(target, area))
                     };
                     let tr = motion(target, from, remaining, main);
                     visible = tr.mul_rect(target);
-                    list.transform_range(f.start, f.end, tr);
+                    let slot = if main {
+                        prior
+                            .map_or(target, |old| old.lerp_towards(&target, 1. - remaining))
+                            .intersect(area)
+                    } else {
+                        target.intersect(area)
+                    };
+                    let opacity = if main || shared.is_some() {
+                        1.
+                    } else {
+                        incoming
+                    };
+                    for index in f.start.0..f.end.0 {
+                        list.mutate_shape(ShapeIdx(index), |item| {
+                            item.clip_rect = tr.mul_rect(item.clip_rect).intersect(slot);
+                            if opacity <= 0. || !item.clip_rect.is_positive() {
+                                item.shape = egui::Shape::Noop;
+                                return;
+                            }
+                            item.shape.transform(tr);
+                            if opacity < 1. {
+                                egui::epaint::shape_transform::adjust_colors(
+                                    &mut item.shape,
+                                    |c| {
+                                        if *c != egui::Color32::PLACEHOLDER {
+                                            *c = c.gamma_multiply(opacity);
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                    }
                 }
                 a.visible.insert(f.panel.clone(), visible);
                 if capture {
@@ -154,22 +201,31 @@ impl Navigator {
                 continue;
             };
             let main = hero(panel);
-            let dest = if reduce {
-                rect
-            } else if main {
-                if let Some((r, true)) = a.expand {
-                    r
-                } else {
-                    Rect::from_center_size(rect.center(), rect.size() * 0.82)
-                }
+            let opacity = if main {
+                1. - spring(((seconds - delay).max(0.)) / (duration - delay))
             } else {
-                edge(rect, area)
+                outgoing
+            };
+            if opacity <= 0. {
+                continue;
+            }
+            let dest = if !main || reduce {
+                rect
+            } else if let Some((r, true)) = a.expand {
+                r
+            } else {
+                focus.unwrap_or(rect)
             };
             let tr = motion(rect, dest, t, main);
-            let mut painter = ui.painter_at(area);
-            painter.set_opacity(1. - t);
+            let clip_bounds = if main {
+                tr.mul_rect(rect).intersect(area)
+            } else {
+                rect.intersect(area)
+            };
+            let mut painter = ui.painter_at(clip_bounds);
+            painter.set_opacity(opacity);
             for item in shapes {
-                let clip = tr.mul_rect(item.clip_rect).intersect(area);
+                let clip = tr.mul_rect(item.clip_rect).intersect(clip_bounds);
                 if clip.is_positive() {
                     let mut shape = item.shape.clone();
                     shape.transform(tr);
