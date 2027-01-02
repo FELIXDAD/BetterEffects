@@ -22,6 +22,9 @@ pub const MANIFEST_FILE: &str = "bae-plugin.toml";
 /// The manifest format version this host reads.
 pub const SCHEMA_VERSION: u32 = 1;
 
+mod settings;
+pub use settings::valid_setting_value;
+
 /// A parsed `bae-plugin.toml`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,6 +113,9 @@ pub struct PluginManifest {
     /// Read-only file contributions from API 1.2.
     #[serde(default)]
     pub data: Vec<DataDecl>,
+    /// Validated user controls, in the author's display order (API 1.3).
+    #[serde(default, rename = "setting")]
+    pub settings: Vec<serde_json::Value>,
     /// `[market]`: what the plug-in market shows beside `[plugin]`.
     #[serde(default)]
     pub market: Option<MarketInfo>,
@@ -161,7 +167,7 @@ pub struct PluginInfo {
 /// The plug-in API of manifests. (That of programs is [`ApiVersion::CURRENT`]: what came with 1.1
 /// is for things that are none.)
 pub const API: bae_plugin_sdk::HostApiSupport = bae_plugin_sdk::HostApiSupport {
-    current: ApiVersion::new(1, 2),
+    current: ApiVersion::new(1, 3),
     compatible_0x_minors: &[1],
 };
 
@@ -1333,7 +1339,7 @@ impl PluginManifest {
         if let Some((true, problem)) = other {
             return Err(problem);
         }
-        table.try_into().map_err(|e: toml::de::Error| {
+        let manifest: Self = table.try_into().map_err(|e: toml::de::Error| {
             if let Some((_, problem)) = other {
                 return problem;
             }
@@ -1345,7 +1351,9 @@ impl PluginManifest {
                 None if !key.is_empty() => error(&format!("{}: {}", key, e.message().trim()), None),
                 at => error(e.message(), at),
             }
-        })
+        })?;
+        settings::check(&manifest, text)?;
+        Ok(manifest)
     }
 
     /// Validates everything serde cannot (spec §5.4). File existence and shader

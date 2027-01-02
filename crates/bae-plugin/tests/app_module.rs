@@ -251,6 +251,74 @@ schema = "args.json"
     assert!(!stage.can_undo(&author));
 }
 
+#[test]
+fn settings_are_live_scoped_and_filtered_per_script_invocation() {
+    use bae_model::{AuthorId, DynCommand, Stage};
+    use bae_plugin::{MemorySource, settings::Local};
+    use serde_json::json;
+    let home = tempfile::tempdir().unwrap();
+    let dirs = AppDirs::under_root(home.path());
+    let saved = Local::open(&dirs.config, "org.test.reader");
+    let mut builder = AppBuilder::new();
+    builder.insert_resource(dirs);
+    builder.add_module(PluginModule);
+    let app = builder.build();
+    let runtime = app.resource::<PluginRuntime>().unwrap();
+    let package = MemorySource::new("test")
+        .with_file(
+            "bae-plugin.toml",
+            r#"
+schema_version = 1
+[plugin]
+id = "org.test.reader"
+version = "1.0.0"
+api = "1.3"
+host = ">=0.2.19"
+name = "Reader"
+[script]
+entry = "main.js"
+[[setting]]
+type = "toggle"
+key = "rounded"
+name = {en="Round", zh="取整"}
+default = false
+[[command]]
+id = "run"
+name = "Run"
+implementation = "script"
+entry = "run"
+schema = "args.json"
+"#,
+        )
+        .with_file("args.json", "{}")
+        .with_file(
+            "main.js",
+            "export function run() { bae.settings.get().rounded = 99; return bae.settings.get(); }",
+        );
+    let mut stage = Stage::new();
+    let author = AuthorId::new("user:artist").unwrap();
+    let mut read = || {
+        let cmd = app
+            .get_registry::<dyn DynCommand>()
+            .unwrap()
+            .get("plugin.org.test.reader.run")
+            .unwrap();
+        stage
+            .transact(&author, "Run", |tx| cmd.run_json(tx, json!({})))
+            .unwrap()
+            .0
+    };
+    runtime.load(&package, Scope::User).unwrap();
+    saved.change(&json!({"old":"unknown", "rounded":"stale"}), false);
+    assert_eq!(read(), json!({"rounded":false}));
+    saved.change(&json!({"rounded":true}), false);
+    assert_eq!(read(), json!({"rounded":true}));
+    runtime.load(&package, Scope::User).unwrap();
+    assert_eq!(read(), json!({"rounded":true}));
+    saved.change(&json!({"rounded":true}), true);
+    assert_eq!(read(), json!({"rounded":false}));
+}
+
 fn write_package(root: &Path, id: &str, version: &str) -> PathBuf {
     std::fs::create_dir_all(root).unwrap();
     std::fs::write(
