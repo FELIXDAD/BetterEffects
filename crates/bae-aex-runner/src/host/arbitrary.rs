@@ -264,17 +264,34 @@ impl Module {
             return false;
         };
         // SAFETY: this parameter has arbitrary data. A shared default is borrowed.
-        if old.is_null() || old == edited || old == unsafe { frame.defs[index].u.arb_d.dephault } {
+        let default = unsafe { frame.defs[index].u.arb_d.dephault };
+        if old.is_null() || old == edited || old == default {
             return false;
         }
+        // AE compares two private copies, then releases both and the previous
+        // value. Never pass the editor's live handle to a comparison callback.
+        let Some(a) = self
+            .copy(index, old)
+            .filter(|&h| h != edited && h != default)
+        else {
+            self.dispose_arbitrary([(index, old)]);
+            return false;
+        };
+        let Some(b) = self
+            .copy(index, edited)
+            .filter(|&h| h != a && h != old && h != default)
+        else {
+            self.dispose_arbitrary([(index, a), (index, old)]);
+            return false;
+        };
         let mut order = ae::PF_ArbCompare_NOT_EQUAL as ae::PF_ArbCompareResult;
         let result = self.arbitrary(index, ae::PF_Arbitrary_COMPARE_FUNC as u32, |e, refcon| {
             e.u.compare_func_params.refconPV = refcon;
-            e.u.compare_func_params.a_arbH = old;
-            e.u.compare_func_params.b_arbH = edited;
+            e.u.compare_func_params.a_arbH = a;
+            e.u.compare_func_params.b_arbH = b;
             e.u.compare_func_params.compareP = &mut order;
         });
-        self.dispose_arbitrary([(index, old)]);
+        self.dispose_arbitrary([(index, a), (index, b), (index, old)]);
         result.is_ok()
             && order == ae::PF_ArbCompare_EQUAL as ae::PF_ArbCompareResult
             && bytes == before.as_slice()

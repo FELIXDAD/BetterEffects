@@ -342,3 +342,67 @@ fn the_viewer_drag_and_stationary_layer_click_match_the_recorded_events() {
         "{log}"
     );
 }
+
+#[test]
+fn comparing_an_edit_uses_two_private_copies_and_releases_the_three_temporaries() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("supervise"), []).unwrap();
+    let file = installed(dir.path(), "arbitrary_answers");
+    let mut runner = Runner::start_for(Path::new(install::RUNNER), &file).unwrap();
+    let mut edit = |value| {
+        let request = Dialog {
+            action: DialogAction::Changed(1),
+            disabled: false,
+            instance: 1,
+            owner: 0,
+            at: FrameTime {
+                time: 0,
+                scale: 25600,
+                step: 1024,
+            },
+            layer: solid(320, 180),
+            values: vec![value],
+            controls: Default::default(),
+            comp: vec![],
+            context: Default::default(),
+        };
+        runner
+            .dialog(
+                file.clone(),
+                0,
+                request,
+                |_, _| None,
+                &mut |_, _| None,
+                &mut |_| (Err("no active project".into()), 0),
+            )
+            .unwrap()
+            .values
+    };
+    assert_eq!(
+        edit(ParamValue::None),
+        [(1, bae_model::Value::Bytes(vec![7].into()))]
+    );
+    assert!(edit(ParamValue::Arbitrary(vec![7])).is_empty());
+    let log = std::fs::read_to_string(dir.path().join("answers.tsv")).unwrap();
+    let calls = log
+        .lines()
+        .filter_map(|line| line.strip_prefix("PF_Arbitrary\t81\t"))
+        .map(|body| {
+            let mut cells = body.split('\t');
+            let op = cells.next().unwrap();
+            assert_eq!(cells.next(), Some("0"), "{body}");
+            op
+        })
+        .collect::<Vec<_>>();
+    // AE 26.2.1: copy, query size, flatten, release. Every comparison
+    // observed in the two-key project had the same six-call subsequence.
+    assert!(calls.windows(4).any(|s| s == ["2", "3", "4", "1"]), "{log}");
+    let comparisons = calls.iter().filter(|&&op| op == "7").count();
+    assert_eq!(comparisons, 1, "{log}");
+    assert!(
+        calls
+            .windows(6)
+            .any(|s| s == ["2", "2", "7", "1", "1", "1"]),
+        "{log}"
+    );
+}

@@ -208,6 +208,9 @@ pub unsafe extern "C" fn EffectMain(
             let empty = log::folder()
                 .as_ref()
                 .is_some_and(|d| d.join("empty-default").is_file());
+            if log::folder().is_some_and(|d| d.join("supervise").is_file()) {
+                def.flags = ae::PF_ParamFlag_SUPERVISE as _;
+            }
             if !empty && let Err(e) = create(u, &raw mut def.u.arb_d.dephault, 7) {
                 return e;
             }
@@ -227,6 +230,14 @@ pub unsafe extern "C" fn EffectMain(
                 drop_handle(def.u.arb_d.dephault);
             }
             return err;
+        } else if cmd as i64 == ae::PF_Cmd_USER_CHANGED_PARAM as i64 {
+            // Report the same byte as an edit. The host can suppress the
+            // redundant key only after asking the effect to compare it.
+            let def = &mut **params.add(1);
+            if read(&*(*input).utils, def.u.arb_d.value) != Ok(7) {
+                return BAD;
+            }
+            def.uu.change_flags = ae::PF_ChangeFlag_CHANGED_VALUE as _;
         } else if cmd as i64 == ae::PF_Cmd_ARBITRARY_CALLBACK as i64 {
             static SERIAL: AtomicU32 = AtomicU32::new(0);
             let Some(e) = extra.cast::<ae::PF_ArbParamsExtra>().as_ref() else {
