@@ -312,7 +312,7 @@ impl Shell {
                 continue;
             }
             let request = dialog::Request {
-                time: self.time_of(&effect),
+                time: self.at(&effect).map(|at| at.time).unwrap_or_default(),
                 effect: effect.clone(),
                 action: DialogAction::First,
                 step,

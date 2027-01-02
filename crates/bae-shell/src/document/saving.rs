@@ -1036,31 +1036,8 @@ impl Document {
             .is_some_and(|l| super::same_path(l, target));
         let unsent_offline = self.unsent_offline();
         let points = self.save_points();
-        // The project's own folder becomes one file, unless somebody else
-        // has it open (they may run an earlier version, which would lose the
-        // folder under it), or something in it could not be read (it would
-        // not be in the file).
-        let upgrade = kind == Kind::Project
-            && in_place
-            && self.folder
-            && self.unread.first().is_none()
-            && self.alone();
         let alone = self.sharing.as_ref().is_none_or(|s| !s.others_here);
         let blocks = self.blocks_to_save(alone);
-        let job = Job {
-            contents: self.contents(),
-            target: target.to_owned(),
-            in_place,
-            copy: kind == Kind::Copy,
-            upgrade,
-            footage: (is_baez(target) || !in_place)
-                .then(|| (self.shown(), self.saves.carried.clone())),
-            found: Preparation::default(),
-            left_out: None,
-            blocks: blocks.clone(),
-            missing: Needs::default(),
-            progress: Arc::default(),
-        };
         let begun = Begun {
             kind,
             target: target.to_owned(),
@@ -1125,6 +1102,8 @@ impl Document {
                 .then(|| (self.shown(), self.saves.carried.clone())),
             found: Preparation::default(),
             left_out: None,
+            blocks: begun.blocks.clone(),
+            missing: Needs::default(),
             progress: Arc::default(),
         };
         (Snapshot::Native(Box::new(job)), begun)

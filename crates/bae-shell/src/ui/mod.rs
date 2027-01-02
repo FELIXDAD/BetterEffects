@@ -28,9 +28,6 @@ pub use workspace::{
     NoticeAction, PendingAlert, PlaceholderViewer, REVEAL_PREFERENCES, StatusInfo, Workspace,
     edit_notice, edit_notice_action, failure_notice, plugin_notice, program_name, register_panels,
 };
-// (The menu bar of a Mac has About.)
-#[cfg(target_os = "macos")]
-pub use workspace::about;
 
 use bae_gpu::viewport::{ViewportTextureId, ViewportTextureRegistry};
 use bae_gpu::{GpuContext, transfer, wgpu};

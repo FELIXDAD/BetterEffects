@@ -151,7 +151,6 @@ impl Events {
         let selection_changed = self.mask & SELECTION != 0
             && (initial & SELECTION != 0
                 || self.selection.as_ref().is_none_or(|old| !same(old, &s)));
-        let selected = selection_changed.then(|| crate::shell::agent_selection(&s));
         let time = s.active_comp.as_ref().map(|p| s.time(p));
         let playing = s.is_playing();
         let changed = self.mask & TIME != 0
@@ -164,7 +163,11 @@ impl Events {
             self.clock = Some((s.active_comp.clone(), time, playing));
         }
         drop(s);
-        if let Some(selected) = selected {
+        if selection_changed {
+            let selected = crate::shell::agent_selection(
+                bae_ui::workspace::MOTION,
+                shared.craft().selection(),
+            );
             send("selectionChanged", selection(stage, &selected));
             self.selection = Some(selected);
         }

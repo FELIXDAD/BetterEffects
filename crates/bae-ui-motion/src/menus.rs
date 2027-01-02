@@ -1101,5 +1101,6 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 
 /// Registers this module's Chinese strings (`MotionUiModule::build`).
 pub(crate) fn register(_app: &mut bae_app::AppBuilder) {
+    catalog::register_mnemonics();
     bae_ui::i18n::register_table!(ZH);
 }

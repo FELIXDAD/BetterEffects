@@ -123,17 +123,6 @@ impl StatusInfo {
 /// What a notice offers to do about it: a link after its text.
 pub use bae_ui::work::Link as NoticeAction;
 
-impl NoticeAction {
-    /// The action in the parameters of a notice (`ids::NOTICE`).
-    pub fn of(params: &serde_json::Value) -> Option<Self> {
-        let action = params.get("action")?;
-        Some(Self {
-            label: action["label"].as_str()?.to_owned(),
-            invocation: Invocation::with_params(action["id"].as_str()?, action["params"].clone()),
-        })
-    }
-}
-
 /// Nothing took a command that something in BAE takes.
 const NOTHING_TO_DO: &str = "There is nothing here for “{name}” to do.";
 /// Nothing in BAE takes a command.
@@ -166,19 +155,6 @@ pub fn program_name() -> String {
             .replace("{day}", day),
         None => name.to_owned(),
     }
-}
-
-/// What it is for, in a line.
-pub fn about() -> &'static str {
-    use bae_platform::{BAI, BPR, BPS};
-    let product = bae_platform::product();
-    let text = [
-        (&BAI, "GPU-first vector drawing."),
-        (&BPR, "GPU-first video editing."),
-        (&BPS, "GPU-first painting and photo editing."),
-    ];
-    let text = text.into_iter().find(|(of, _)| *of == product);
-    tr(text.map_or("GPU-first motion graphics and compositing.", |(_, t)| t))
 }
 
 pub(super) fn about_version() -> String {

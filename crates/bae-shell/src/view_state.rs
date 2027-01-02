@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use bae_app::App;
 pub use bae_host::view::{MANIFEST_KEY, OpenComp, ViewState};
-use bae_model::{PrimPath, Stage};
+#[cfg(windows)]
+use bae_model::PrimPath;
+use bae_model::Stage;
 use bae_ui::Craft;
 use bae_ui::Invocation;
 use bae_ui_motion::SharedSession;

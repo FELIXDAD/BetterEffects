@@ -2013,61 +2013,53 @@ impl Shell {
         }
     }
 
-    fn run_and_show(&mut self, inv: &mut Invocation) -> Outcome {
-        // Activate only the result of a local UI action. Watching the stage for
-        // new tabs here would steal focus on an agent edit, undo, or sync.
+    /// Only user commands reveal the item they create. Sync and agent edits
+    /// must keep the active workspace and selection.
+    fn show_created(&mut self, inv: &Invocation, output: &serde_json::Value) {
         if !bae_platform::is_suite() {
-            return self.run_watched(inv);
+            return;
         }
         let editor = match inv.id.as_str() {
             "photo.create" | "photo.open" => Some("photo"),
             "drawing.create" | "drawing.open" => Some("draw"),
             "suite.place" | "item.import_scene" => None,
-            _ => return self.run_watched(inv),
+            _ => return,
         };
         if let Some(editor) = editor {
-            let (outcome, result) = self.document.run_with_output(inv);
-            if matches!(outcome, Outcome::Changed) {
-                let target = result
-                    .get("artboards")
-                    .and_then(|a| a.get(0))
-                    .or_else(|| result.get("layer"))
-                    .unwrap_or(&result["path"]);
-                if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(target.clone())
-                    && let Some(craft) = self.workspace.crafts().get(editor)
-                    && craft.show(self.document.stage(), &path, None)
-                    && let Some(view) = self.view.as_ref()
-                {
-                    bae_ui::suite::clear_copy_row(&view.egui_ctx);
-                }
-            }
-            return outcome;
-        }
-        let (outcome, output) = self.document.run_with_output(inv);
-        if matches!(outcome, Outcome::Changed) {
-            if inv.id == "item.import_scene" {
-                if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output)
-                    && let Some(craft) = self.workspace.crafts().get("motion")
-                {
-                    craft.show(self.document.stage(), &path, Some(bae_model::Time::ZERO));
-                }
-                return outcome;
-            }
-            if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output["show"].clone())
+            let target = output
+                .get("artboards")
+                .and_then(|a| a.get(0))
+                .or_else(|| output.get("layer"))
+                .unwrap_or(&output["path"]);
+            if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(target.clone())
+                && let Some(craft) = self.workspace.crafts().get(editor)
+                && craft.show(self.document.stage(), &path, None)
+                && let Some(view) = self.view.as_ref()
             {
-                self.pending.push(Invocation::with_params(
-                    ids::SHOW,
-                    serde_json::json!({"path":path}),
-                ));
+                bae_ui::suite::clear_copy_row(&view.egui_ctx);
             }
-            if let Some(monitor) = self.app.resource::<bae_ui::suite::SourceMonitor>()
-                && let Ok(path) =
-                    serde_json::from_value::<bae_model::PrimPath>(output["monitor"].clone())
-            {
-                (monitor.0)(&path);
-            }
+            return;
         }
-        outcome
+        if inv.id == "item.import_scene" {
+            if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output.clone())
+                && let Some(craft) = self.workspace.crafts().get("motion")
+            {
+                craft.show(self.document.stage(), &path, Some(bae_model::Time::ZERO));
+            }
+            return;
+        }
+        if let Ok(path) = serde_json::from_value::<bae_model::PrimPath>(output["show"].clone()) {
+            self.pending.push(Invocation::with_params(
+                ids::SHOW,
+                serde_json::json!({"path":path}),
+            ));
+        }
+        if let Some(monitor) = self.app.resource::<bae_ui::suite::SourceMonitor>()
+            && let Ok(path) =
+                serde_json::from_value::<bae_model::PrimPath>(output["monitor"].clone())
+        {
+            (monitor.0)(&path);
+        }
     }
 
     /// Runs a command id from a menu, shortcut, toolbar or panel: the focused
@@ -2316,6 +2308,7 @@ impl Shell {
             "motion.edit.purge" => self.purge(inv.params.get("what").and_then(|w| w.as_str())),
             _ => match self.run_to_its_end(event_loop, &mut inv) {
                 (Outcome::Changed, output) => {
+                    self.show_created(&inv, &output);
                     if let Some(recent) =
                         self.app.resource::<bae_ui_motion::import::RecentFootage>()
                     {
@@ -3604,7 +3597,7 @@ impl Shell {
         if let Some(revision) = panel {
             self.cep.after_script(&mut self.document, revision);
         }
-        if let Some(session) = session {
+        if let Some(session) = self.app.resource::<bae_ui_motion::SharedSession>() {
             session
                 .lock()
                 .agent_batch(before, self.document.stage().revision());

@@ -1375,7 +1375,7 @@ fn append_entries(
             MenuEntry::Submenu { title, entries } => {
                 if MenuEntry::literal_submenu(entries) {
                     let sub = Submenu::new(native_text(title), true);
-                    append_entries(&sub, entries, items, special)?;
+                    append_entries(&sub, entries, tree, items, special)?;
                     menu.append(&sub)?;
                     continue;
                 }

@@ -27,6 +27,17 @@ pub struct Link {
     pub invocation: Invocation,
 }
 
+impl Link {
+    /// The action in the parameters of a notice (`ids::NOTICE`).
+    pub fn of(params: &Value) -> Option<Self> {
+        let action = params.get("action")?;
+        Some(Self {
+            label: action["label"].as_str()?.to_owned(),
+            invocation: Invocation::with_params(action["id"].as_str()?, action["params"].clone()),
+        })
+    }
+}
+
 /// What is to be said to the user.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {

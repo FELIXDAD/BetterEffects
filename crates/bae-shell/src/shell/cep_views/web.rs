@@ -366,7 +366,12 @@ impl Bridge {
                 let selection = if request["name"] == "selection.get" {
                     let s = app
                         .resource::<bae_ui_motion::SharedSession>()
-                        .map(|s| crate::shell::agent_selection(&s.lock()))
+                        .map(|s| {
+                            crate::shell::agent_selection(
+                                bae_ui::workspace::MOTION,
+                                s.craft().selection(),
+                            )
+                        })
                         .unwrap_or_default();
                     events::selection(doc.stage(), &s)
                 } else {
