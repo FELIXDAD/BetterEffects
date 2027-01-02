@@ -1,0 +1,93 @@
+name: Check group selection and clipboard handling
+on:
+  push:
+    branches: [tmp/group-selection-019-2]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Reproduce group selection and paste failures
+        run: |
+          set -euo pipefail
+          git apply --reverse <<'PATCH'
+          diff --git a/crates/bae-ui-motion/src/actions.rs b/crates/bae-ui-motion/src/actions.rs
+          index 164ad76a6a4..1b95049ff68 100644
+          --- a/crates/bae-ui-motion/src/actions.rs
+          +++ b/crates/bae-ui-motion/src/actions.rs
+          @@ -4129,6 +4129,13 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+               // AE: Duplicate on a top-level group (Effects, like Contents, Masks and
+               // Transform) duplicates the layer.
+               let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
+          +    if effects_group && matches!(id, ids::COPY_WITH_LINKS | ids::COPY_WITH_RELATIVE_LINKS) {
+          +        for e in &s.selected_effects {
+          +            if !content.contains(e) {
+          +                content.push(e.clone());
+          +            }
+          +        }
+          +    }
+               let styles = s.selected_groups.iter().any(|g| g.contains("#styles"));
+               match id {
+                   ids::COPY
+          @@ -4145,6 +4152,10 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
+                       }
+                       if copied.is_empty() {
+                           copied = bae_motion::copy_content(stage, &content);
+          +            } else if !content.is_empty() {
+          +                // Refuse a mixed Cut before Clear can remove an individual
+          +                // child that was not included in the copied headings.
+          +                return false;
+                       }
+                       if styles {
+                           copied.extend(crate::layer_styles::clipboard::copy(stage, &s, &layers));
+          PATCH
+          function red() {
+            local log="$1"
+            shift
+            if cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log"; then exit 1;fi
+            grep -q '^test result: FAILED' "$log.log"
+          }
+          red old-groups -p bae-ui-motion --lib -- group_headers_never_clear_an_individual_item_left_out_of_the_clipboard --test-threads=1
+      - name: Check group selection, paste and neighboring operations
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-ui-motion/src/timeline/rows.rs crates/bae-ui-motion/src/actions.rs crates/bae-motion/src/content.rs crates/bae-motion/src/preset.rs
+          git diff --exit-code HEAD
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-groups -p bae-ui-motion --lib -- group_headers_never_clear_an_individual_item_left_out_of_the_clipboard copy_with_property_links_links_properties_and_layers --test-threads=1
+          exit "$failed"
+      - name: Lint the motion commands and timeline
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion -p bae-motion --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: group-selection-checks
+          path: '*.log'
+          retention-days: 5
