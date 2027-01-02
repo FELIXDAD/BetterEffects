@@ -1,0 +1,41 @@
+name: Build two isolated Windows preview probes
+on:
+  push:
+    branches: ['tmp/sdk-019-playback-win*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 125
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+      - run: |
+          set -eu
+          cp .github/preview.patch .github/preview-sources .github/preview-recipient.pem .github/build-only.sh "$RUNNER_TEMP/"
+          git switch --detach HEAD^
+          rustup toolchain install || rustup show
+          rustc -vV
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: x86_64-pc-windows-msvc-build
+          save-if: false
+      - name: Compile the offline benchmark without running it
+        run: bash "$RUNNER_TEMP/build-only.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-inputs-win
+          path: ${{ runner.temp }}/preview-inputs
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
