@@ -66,8 +66,23 @@ pub fn branches(stage: &Stage, main: &PrimPath) -> Option<(usize, Vec<PrimPath>)
 pub fn output(stage: &Stage, clip: &PrimPath) -> Option<PrimPath> {
     let folder = stage.prim(&root(clip)?)?;
     let name = folder.value("grade:output")?.as_str()?;
-    let node = clip.child("effects").ok()?.child(name).ok()?;
-    is_grade(stage, &node).then_some(node)
+    let (main, port) = name
+        .split_once('/')
+        .map_or((name, None), |(a, b)| (a, Some(b)));
+    let node = clip.child("effects").ok()?.child(main).ok()?;
+    if !is_grade(stage, &node) {
+        return None;
+    }
+    if let Some(port) = port {
+        let group = mixer(&node)?;
+        mode(stage, &group)?;
+        if port.is_empty() {
+            return Some(group);
+        }
+        let side = group.child("effects").ok()?.child(port).ok()?;
+        return is_grade(stage, &side).then_some(side);
+    }
+    Some(node)
 }
 
 pub fn nodes(stage: &Stage, clip: &PrimPath) -> Vec<PrimPath> {

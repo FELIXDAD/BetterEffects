@@ -1,25 +1,10 @@
 use super::*;
 
-fn tile(
-    ui: &Ui,
-    cx: &PanelContext<'_>,
-    s: &mut EditSession,
-    node: &PrimPath,
-    chosen: Option<&PrimPath>,
-    i: usize,
-    rect: Rect,
-) {
+fn tile(ui: &Ui, stage: &Stage, node: &PrimPath, chosen: Option<&PrimPath>, i: usize, rect: Rect) {
     let p = ui.painter();
     let y = rect.center().y - 3.5;
-    let input = bae_ui::suite::input::profile(4);
-    let hit = ui
-        .interact(rect, ui.id().with(node), Sense::click())
-        .on_hover_text(crate::name_of(cx.stage, node));
-    if input.gesture("node_select", "click") && hit.clicked() {
-        s.effects = vec![node.clone()];
-    }
     let selected = chosen == Some(node);
-    let on = enabled(cx.stage, node);
+    let on = enabled(stage, node);
     p.rect_filled(rect, 6., skin::BAR);
     if let Some((id, _)) = program(ui) {
         let photo = Rect::from_min_size(rect.min + vec2(5., 5.), vec2(74., 41.));
@@ -103,7 +88,7 @@ pub(super) fn actions(
     } else {
         None
     };
-    ui.menu_button("⑂", |ui| {
+    ui.menu_button("+ ▾", |ui| {
         for (i, key, name) in [
             (0, "node.parallel", "Add parallel node"),
             (1, "node.layer", "Add layer node"),
@@ -174,6 +159,102 @@ fn wire(ui: &Ui, a: egui::Pos2, b: egui::Pos2) {
         ));
 }
 
+#[derive(Clone)]
+struct Held {
+    node: PrimPath,
+    origin: egui::Pos2,
+    wire: bool,
+}
+
+fn motion(
+    ui: &Ui,
+    cx: &mut PanelContext<'_>,
+    clip: &PrimPath,
+    node: &PrimPath,
+    bounds: Rect,
+    area: Rect,
+    end: egui::Pos2,
+) -> Rect {
+    let profile = bae_ui::suite::input::profile(4);
+    let offset = match cx.stage.prim(node).and_then(|v| v.value("grade:offset")) {
+        Some(Value::Vec2([x, y])) => vec2(*x as f32, *y as f32),
+        _ => egui::Vec2::ZERO,
+    };
+    let id = ui.id().with(("grade.drag", clip));
+    let rect = bounds.translate(offset);
+    let green = pos2(rect.right(), rect.top() + 29.);
+    let (pos, start, down, cancel) = ui.input(|i| {
+        (
+            i.pointer.interact_pos(),
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.pointer.secondary_pressed() || i.key_pressed(egui::Key::Escape),
+        )
+    });
+    let hit = ui.interact(rect.expand(5.), ui.id().with(node), Sense::click_and_drag());
+    if let Some(pos) = pos
+        && start
+        && hit.is_pointer_button_down_on()
+    {
+        let wire = pos.distance(green) <= 7.0;
+        if (wire && profile.gesture("node_connect", "green_to_output"))
+            || (!wire && profile.gesture("node_move", "primary_drag"))
+        {
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    id,
+                    Held {
+                        node: node.clone(),
+                        origin: pos,
+                        wire,
+                    },
+                )
+            });
+        }
+    }
+    let Some(held) = ui
+        .data(|d| d.get_temp::<Held>(id))
+        .filter(|h| h.node == *node)
+    else {
+        return rect;
+    };
+    if cancel || pos.is_none() || !down {
+        ui.data_mut(|d| d.remove::<Held>(id));
+    }
+    let Some(pos) = pos.filter(|_| !cancel) else {
+        return rect;
+    };
+    if held.wire {
+        wire(ui, green, pos);
+        if pos.distance(end) <= 10. {
+            ui.painter()
+                .circle_stroke(end, 8., Stroke::new(1.7, C::LIGHT_GREEN));
+            if !down {
+                cx.invoke_with("grade.layout", json!({"clip":clip,"node":node}));
+            }
+        }
+        return rect;
+    }
+    let delta = pos - held.origin;
+    if delta.length() < profile.measured("node_drag").unwrap_or(1.) as f32 {
+        return rect;
+    }
+    let next = rect.translate(delta);
+    let min = next.min.clamp(
+        area.min + vec2(6., 4.),
+        area.max - next.size() - vec2(6., 4.),
+    );
+    let moved = Rect::from_min_size(min, rect.size());
+    if !down && moved.min != rect.min {
+        let d = moved.min - bounds.min;
+        cx.invoke_with(
+            "grade.layout",
+            json!({"clip":clip,"node":node,"offset":[d.x,d.y]}),
+        );
+    }
+    moved
+}
+
 pub(super) fn paint(
     ui: &mut Ui,
     cx: &mut PanelContext<'_>,
@@ -193,44 +274,109 @@ pub(super) fn paint(
     }
     let columns = groups.len() + groups.iter().filter(|g| g.len() > 1).count();
     let rows = groups.iter().map(Vec::len).max().unwrap_or(1);
-    egui::ScrollArea::both().auto_shrink([false,false]).show(ui,|ui|{
-        let (space,_)=ui.allocate_exact_size(vec2(large.width().max(columns as f32*128.+44.),large.height().max(rows as f32*84.+12.)),Sense::hover());
-        let y=space.center().y-4.;
-        let mut start=pos2(space.left()+10.,y);
-        let end=pos2(space.right()-10.,y);
-        let mut x=space.center().x-64.*columns as f32+22.;
-        for group in groups {
-            let main=&nodes[group[0]];
-            let combine=pos2(x+148.,y);
-            for (row,&i) in group.iter().enumerate(){
-                let cy=y+(row as f32-(group.len()-1) as f32*0.5)*84.;
-                let rect=Rect::from_min_size(pos2(x,cy-29.),vec2(84.,65.));
-                wire(ui,start,pos2(x,cy));
-                if group.len()>1{wire(ui,pos2(rect.right(),cy),combine);}
-                tile(ui,cx,s,&nodes[i],chosen,i,rect);
-            }
-            start=pos2(x+84.,y);
-            x+=128.;
-            if group.len()>1{
-                let Some(mode)=routing::mixer(main).and_then(|p|routing::mode(cx.stage,&p)) else {continue};
-                let r=Rect::from_center_size(combine+vec2(33.,0.),vec2(100.,29.));
-                let mut inside=skin::child(ui,r,main.as_str());
-                egui::ComboBox::from_id_salt(main).width(92.).selected_text(tr(MODES[mode])).show_ui(&mut inside,|ui|{
-                    for (n,title) in MODES.iter().enumerate(){
-                        if ui.selectable_label(mode==n,tr(title)).clicked(){
-                            cx.invoke_with("grade.mix",json!({"clip":clip,"node":main,"action":"mode","mode":routing::MODES[n]}));
+    let output = routing::output(cx.stage, clip);
+    egui::ScrollArea::both()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let size = vec2(
+                large.width().max(columns as f32 * 128. + 44.),
+                large.height().max(rows as f32 * 84. + 12.),
+            );
+            let (space, _) = ui.allocate_exact_size(size, Sense::hover());
+            let y = space.center().y - 4.;
+            let mut start = pos2(space.left() + 10., y);
+            let end = pos2(space.right() - 10., y);
+            let mut x = space.center().x - 64. * columns as f32 + 22.;
+            let mut connected = None;
+            for group in groups {
+                let main = &nodes[group[0]];
+                let combine = pos2(x + 148., y);
+                let source = start;
+                for (row, &i) in group.iter().enumerate() {
+                    let cy = y + (row as f32 - (group.len() - 1) as f32 * 0.5) * 84.;
+                    let original = Rect::from_min_size(pos2(x, cy - 29.), vec2(84., 65.));
+                    let rect = motion(ui, cx, clip, &nodes[i], original, space, end);
+                    let green = pos2(rect.right(), rect.top() + 29.);
+                    wire(ui, source, pos2(rect.left(), green.y));
+                    if group.len() > 1 {
+                        wire(ui, green, combine);
+                    }
+                    if output.as_ref() == Some(&nodes[i]) {
+                        connected = Some(green);
+                    }
+                    let hit = ui.interact(
+                        rect.expand(5.),
+                        ui.id().with(("node.hover", &nodes[i])),
+                        Sense::hover(),
+                    );
+                    hit.on_hover_text(crate::name_of(cx.stage, &nodes[i]));
+                    let pressed = ui.input(|i| {
+                        i.pointer.primary_pressed()
+                            && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))
+                    });
+                    if pressed
+                        && ui.rect_contains_pointer(rect)
+                        && bae_ui::suite::input::profile(4).gesture("node_select", "click")
+                    {
+                        s.effects = vec![nodes[i].clone()];
+                    }
+                    tile(ui, cx.stage, &nodes[i], chosen, i, rect);
+                    start = green;
+                }
+                x += 128.;
+                if group.len() > 1 {
+                    let Some(mixer) = routing::mixer(main) else {
+                        continue;
+                    };
+                    let Some(mode) = routing::mode(cx.stage, &mixer) else {
+                        continue;
+                    };
+                    let r = Rect::from_center_size(combine + vec2(33., 0.), vec2(100., 29.));
+                    let mut inside = skin::child(ui, r, main.as_str());
+                    egui::ComboBox::from_id_salt(main)
+                        .width(92.)
+                        .selected_text(tr(MODES[mode]))
+                        .show_ui(&mut inside, |ui| {
+                            for (n, title) in MODES.iter().enumerate() {
+                                if ui.selectable_label(mode == n, tr(title)).clicked() {
+                                    cx.invoke_with(
+                                        "grade.mix",
+                                        json!({
+                                            "clip": clip, "node": main, "action": "mode",
+                                            "mode": routing::MODES[n]
+                                        }),
+                                    );
+                                }
+                            }
+                        });
+                    start = pos2(r.right(), y);
+                    if output.as_ref() == Some(&mixer) {
+                        connected = Some(start);
+                    }
+                    let hit = ui.interact(
+                        Rect::from_center_size(start, vec2(14., 14.)),
+                        ui.id().with(&mixer),
+                        Sense::drag(),
+                    );
+                    ui.painter().circle_filled(start, 3.5, C::LIGHT_GREEN);
+                    if let Some(p) = hit.interact_pointer_pos() {
+                        if hit.dragged() {
+                            wire(ui, start, p);
+                        }
+                        if hit.drag_stopped() && p.distance(end) <= 10. {
+                            cx.invoke_with("grade.layout", json!({"clip":clip,"node":mixer}));
                         }
                     }
-                });
-                start=pos2(r.right(),y);
-                x+=128.;
+                    x += 128.;
+                }
             }
-        }
-        wire(ui,start,end);
-        for at in [pos2(space.left()+10.,y),end] {
-            ui.painter().circle_filled(at,6.,skin::BAR);
-            ui.painter().circle_stroke(at,5.5,Stroke::new(1.6,C::from_gray(171)));
-            ui.painter().circle_filled(at,3.,C::from_rgb(131,187,115));
-        }
-    });
+            wire(ui, connected.unwrap_or(start), end);
+            for at in [pos2(space.left() + 10., y), end] {
+                ui.painter().circle_filled(at, 6., skin::BAR);
+                ui.painter()
+                    .circle_stroke(at, 5.5, Stroke::new(1.6, C::from_gray(171)));
+                ui.painter()
+                    .circle_filled(at, 3., C::from_rgb(131, 187, 115));
+            }
+        });
 }

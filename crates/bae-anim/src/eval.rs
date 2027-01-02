@@ -2091,8 +2091,18 @@ fn compile_layer(
         let mut expanded = Vec::new();
         let output = grade::output(stage, &lpath);
         for mut main in effects {
-            let last = output.as_ref() == Some(&main.path);
+            if output.as_ref() == Some(&main.path) {
+                expanded.push(main);
+                break;
+            }
+            let last = output.is_some() && grade::mixer(&main.path) == output;
             if let Some((mode, side)) = grade::branches(stage, &main.path) {
+                if let Some(ref target) = output
+                    && side.contains(target)
+                {
+                    expanded.extend(compile_effect(target.clone()));
+                    break;
+                }
                 let mut fresh = !main.enabled;
                 mark(&mut main, grade::FORK);
                 expanded.push(main);

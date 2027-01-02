@@ -658,13 +658,14 @@ pub fn present(ctx: &egui::Context) {
 
 pub(crate) fn presenting(ctx: &egui::Context, modal: bool) -> bool {
     let mut state = viewer(ctx);
+    let toggle = active(ctx) && !modal && super::input::profile(4).pressed(ctx, "viewer.cinema");
     if !state.presenting() {
-        return false;
+        if toggle {
+            present(ctx);
+        }
+        return toggle;
     }
-    let leave = !active(ctx)
-        || (!modal
-            && !egui::Popup::is_any_open(ctx)
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)));
+    let leave = !active(ctx) || toggle;
     if leave && let Some(previous) = state.leave() {
         set_viewer(ctx, state);
         if std::env::var_os("BETTER_TOUR").is_none() {
