@@ -136,44 +136,48 @@ impl MediaFormat for Movies {
         false
     }
     fn open(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        let cancel = Arc::new(AtomicBool::new(false));
         #[cfg(windows)]
         let try_hw = crate::media_foundation::hardware_enabled();
         #[cfg(not(windows))]
         let try_hw = cfg!(target_os = "macos");
-        let reader = Reader::open(path, 0, try_hw, cancel)?;
-        let info = metadata(&reader)?;
-        let moov = crate::mp4::read_moov(path);
-        #[cfg(target_os = "linux")]
-        let (info, wait) = {
-            let mut info = info;
-            let mut wait = 0.0;
-            // A fragmented recording's header can count only the first fragment.
-            if let Some(f) = moov.as_deref().and_then(|m| crate::mp4::fragments(path, m)) {
-                let video = info.video.as_mut().unwrap();
-                video.frame_rate = crate::time::frame_rate_from_f64(f.rate()).or(video.frame_rate);
-                video.frame_count = Some(f.samples);
-                wait = f.wait(1_000_000) as f64 / 1e6;
-            }
-            (info, wait)
-        };
-        let orientation = moov
-            .as_deref()
-            .and_then(crate::mp4::orientation)
-            .unwrap_or_default();
-        let display = crate::orientation::Display::new(&info, orientation);
-        let video = info.video.as_ref().unwrap();
-        let queue = queue::Queue::new(reader, video.frame_rate.unwrap(), video.frame_count);
-        #[cfg(target_os = "linux")]
-        let queue = queue.with_wait(wait);
-        Ok(Box::new(Movie {
-            queue,
-            info,
-            display,
-            #[cfg(windows)]
-            bridge: None,
-        }))
+        movie(path, try_hw)
     }
+}
+
+pub(crate) fn movie(path: &Path, try_hw: bool) -> Result<Box<dyn MediaSource>, MediaError> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let reader = Reader::open(path, 0, try_hw, cancel)?;
+    let info = metadata(&reader)?;
+    let moov = crate::mp4::read_moov(path);
+    #[cfg(target_os = "linux")]
+    let (info, wait) = {
+        let mut info = info;
+        let mut wait = 0.0;
+        // A fragmented recording's header can count only the first fragment.
+        if let Some(f) = moov.as_deref().and_then(|m| crate::mp4::fragments(path, m)) {
+            let video = info.video.as_mut().unwrap();
+            video.frame_rate = crate::time::frame_rate_from_f64(f.rate()).or(video.frame_rate);
+            video.frame_count = Some(f.samples);
+            wait = f.wait(1_000_000) as f64 / 1e6;
+        }
+        (info, wait)
+    };
+    let orientation = moov
+        .as_deref()
+        .and_then(crate::mp4::orientation)
+        .unwrap_or_default();
+    let display = crate::orientation::Display::new(&info, orientation);
+    let video = info.video.as_ref().unwrap();
+    let queue = queue::Queue::new(reader, video.frame_rate.unwrap(), video.frame_count);
+    #[cfg(target_os = "linux")]
+    let queue = queue.with_wait(wait);
+    Ok(Box::new(Movie {
+        queue,
+        info,
+        display,
+        #[cfg(windows)]
+        bridge: None,
+    }))
 }
 struct Movie {
     queue: queue::Queue,
