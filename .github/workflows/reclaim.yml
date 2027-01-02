@@ -1,0 +1,73 @@
+name: Replay four new AE 26.2.1 observations with the plugin helper
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-linux*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          bash tools/ci/aex_linux.sh
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Check initial replies against the measured cases
+        run: |
+          set -euo pipefail
+          src=crates/bae-aex-runner/src
+          files=("$src/aegp/register.rs" "$src/aegp/script.rs" "$src/host.rs" "$src/general.rs")
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git apply tools/ci/initial-responses.patch
+          cargo build --locked -p bae-aex-runner --example window_answers
+          if cargo test --locked -p bae-aex-runner --no-fail-fast --lib --test suites -- --test-threads=1 register_six_reports_the_measured memory_reports_are_empty_by_default a_missing_depth_channel_resets touching_the_active_item_in_sequence 2>&1 |tee results/before.log; then exit 1;fi
+          grep -F '0 passed; 3 failed' results/before.log
+          grep -F '0 passed; 1 failed' results/before.log
+      - name: Match the measured replies including an acknowledged refresh
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --no-fail-fast --lib --test suites -- --test-threads=1 register_six_reports_the_measured memory_reports_are_empty_by_default a_missing_depth_channel_resets touching_the_active_item_in_sequence 2>&1 |tee results/after.log
+          grep -F '3 passed; 0 failed' results/after.log
+          grep -F '1 passed; 0 failed' results/after.log
+      - name: Lint native calls
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps --message-format short 2>&1 |tee results/lint.log
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          def warnings(file):
+              return set(re.findall(r"^(.+?):\d+:\d+: warning: (.+)",Path(file).read_text(),re.M))
+          old=warnings("tools/ci/base-warnings.txt")
+          new=warnings("results/lint.log")
+          print("Existing platform-only warnings:",len(old & new),"new:",sorted(new-old))
+          assert not new-old
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: measured-linux
+          path: results
+          retention-days: 3
+          if-no-files-found: error

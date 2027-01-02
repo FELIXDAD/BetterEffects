@@ -1,0 +1,154 @@
+diff --git a/crates/bae-aex-runner/src/aegp/register.rs b/crates/bae-aex-runner/src/aegp/register.rs
+index 9b0b3111e3b..d56cad238a2 100644
+--- a/crates/bae-aex-runner/src/aegp/register.rs
++++ b/crates/bae-aex-runner/src/aegp/register.rs
+@@ -58,12 +58,10 @@ unsafe extern "C" fn about_hook<const SLOT: usize>(
+     if hook.is_null() {
+         return bad();
+     }
+-    // Register 6 in AE 26.2.1 refuses all three valid hooks with error 20.
+-    use crate::gaps::refused_for;
+     match SLOT {
+-        3 => refused_for(20, "AEGP_RegisterVersionHook"),
+-        4 => refused_for(20, "AEGP_RegisterAboutStringHook"),
+-        _ => refused_for(20, "AEGP_RegisterAboutHook"),
++        3 => unavailable("AEGP_RegisterVersionHook"),
++        4 => unavailable("AEGP_RegisterAboutStringHook"),
++        _ => unavailable("AEGP_RegisterAboutHook"),
+     }
+ }
+ 
+@@ -395,6 +393,28 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn unavailable_version_and_about_hooks_refuse_each_slot() {
++        let none = std::ptr::null();
++        let wanted = 20;
++        type Hook =
++            unsafe extern "C" fn(ae::AEGP_PluginID, *const c_void, *const c_void) -> ae::A_Err;
++        // SAFETY: the three slots use the same registration ABI. No
++        // callback is invoked. Pass our test callback as an opaque pointer.
++        unsafe extern "C" fn hook() {}
++        for version in [6, 7, 8] {
++            for &slot in &suite(version)[3..6] {
++                // SAFETY: each function in these three slots has type Hook.
++                let register = unsafe { std::mem::transmute::<Stub, Hook>(slot) };
++                // SAFETY: the callback address is checked only for presence.
++                unsafe {
++                    assert_eq!(register(1, none, none), 3);
++                    assert_eq!(register(1, hook as *const c_void, none), wanted);
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn register_six_reports_the_measured_error_for_valid_deprecated_hooks() {
+         unsafe extern "C" fn about(_: ae::AEGP_GlobalRefcon, _: ae::AEGP_AboutRefcon) -> i32 {
+@@ -417,16 +437,6 @@ mod tests {
+         // SAFETY: Register 6, live callbacks with the three published signatures.
+         unsafe {
+             let r = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+-            let null = std::ptr::null_mut();
+-            assert_eq!(r.AEGP_RegisterAboutHook.unwrap()(52, None, null), 3);
+-            assert_eq!(
+-                r.AEGP_RegisterVersionHook.unwrap()(52, None, std::ptr::null_mut()),
+-                3
+-            );
+-            assert_eq!(
+-                r.AEGP_RegisterAboutStringHook.unwrap()(52, None, std::ptr::null_mut()),
+-                3
+-            );
+             let a = r.AEGP_RegisterAboutHook.unwrap()(52, Some(about), std::ptr::null_mut());
+             let v = r.AEGP_RegisterVersionHook.unwrap()(52, Some(version), std::ptr::null_mut());
+             let t = r.AEGP_RegisterAboutStringHook.unwrap()(52, Some(text), std::ptr::null_mut());
+diff --git a/crates/bae-aex-runner/src/aegp/script.rs b/crates/bae-aex-runner/src/aegp/script.rs
+index 1808ce34a0a..1ba35b06efa 100644
+--- a/crates/bae-aex-runner/src/aegp/script.rs
++++ b/crates/bae-aex-runner/src/aegp/script.rs
+@@ -404,10 +404,7 @@ unsafe extern "C" fn mem_stats(
+     // SAFETY: the plug-in's out values.
+     match unsafe { (fresh(count), fresh(size)) } {
+         (Some(c), Some(s)) => {
+-            // AE 26.2.1 leaves both freshly cleared outputs at zero by default.
+-            if REPORT.load(Ordering::Relaxed) {
+-                (*c, *s) = totals(Some(id));
+-            }
++            (*c, *s) = totals(Some(id));
+             ok()
+         }
+         _ => bad(),
+diff --git a/crates/bae-aex-runner/src/general.rs b/crates/bae-aex-runner/src/general.rs
+index cb62cfb7e14..19592d0d3bc 100644
+--- a/crates/bae-aex-runner/src/general.rs
++++ b/crates/bae-aex-runner/src/general.rs
+@@ -157,8 +157,10 @@ fn render_ui() -> bool {
+     *ENABLED.get_or_init(|| std::env::var_os("BAE_AEX_RENDER_UI").is_some())
+ }
+ 
+-pub(crate) fn request_refresh() -> bool {
+-    render_ui() && matches!(ask(Question::Refresh), Some(Answer::Noted))
++pub(crate) fn request_refresh() {
++    if render_ui() {
++        let _ = ask(Question::Refresh);
++    }
+ }
+ 
+ /// Older hosts do not know about panel updates. Do not send an
+diff --git a/crates/bae-aex-runner/src/host.rs b/crates/bae-aex-runner/src/host.rs
+index 454c4ec71dc..45eacc68082 100644
+--- a/crates/bae-aex-runner/src/host.rs
++++ b/crates/bae-aex-runner/src/host.rs
+@@ -856,17 +856,13 @@ fn render_refresh(cmd: u32) -> bool {
+     .contains(&cmd)
+ }
+ 
+-/// Use the edit reply or the live sequence's acknowledged refresh.
++/// An edit has a live item and a return path for its repaint. Never
++/// acknowledge a request during setup or make rendering refresh itself.
+ unsafe extern "C" fn touch_active_item() -> ae::PF_Err {
+     // SAFETY: the command thread owns the current call.
+-    if let Some(call) = unsafe { running() } {
+-        if call.dialog.is_some() {
+-            REFRESH.store(true, Ordering::Relaxed);
+-            return 0;
+-        }
+-        if call.setup_layer.is_some() && call.frame.is_some() && crate::general::request_refresh() {
+-            return 0;
+-        }
++    if unsafe { running() }.is_some_and(|c| c.dialog.is_some()) {
++        REFRESH.store(true, Ordering::Relaxed);
++        return ae::PF_Err_NONE as ae::PF_Err;
+     }
+     crate::gaps::unavailable("PF_TouchActiveItem")
+ }
+@@ -4700,24 +4696,14 @@ unsafe extern "C" fn layer_channel_none<const TYPED: bool>(
+     param: ae::PF_ParamIndex,
+     _: i32,
+     found: *mut ae::PF_Boolean,
+-    reference: *mut ae::PF_ChannelRef,
+-    desc: *mut ae::PF_ChannelDesc,
++    _: *mut ae::PF_ChannelRef,
++    _: *mut ae::PF_ChannelDesc,
+ ) -> ae::PF_Err {
+-    // SAFETY: the required result slot is writable.
++    // SAFETY: only found is meaningful when a lookup misses.
+     let Some(out) = (unsafe { found.as_mut() }) else {
+         return crate::gaps::refused(CHANNEL_PARAM);
+     };
+     *out = 0;
+-    // SAFETY: supplied result buffers are writable. No channel data is
+-    // available on a miss, including the successful typed lookup in AE.
+-    unsafe {
+-        if !reference.is_null() {
+-            reference.write_bytes(0, 1);
+-        }
+-        if !desc.is_null() {
+-            desc.write_bytes(0, 1);
+-        }
+-    }
+     let code = match plain_layer(r, param) {
+         Ok(()) if TYPED => return 0,
+         Ok(()) => NO_PROVIDER,
