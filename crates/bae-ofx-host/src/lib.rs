@@ -14,7 +14,11 @@ pub const RUNNER: &str = if cfg!(windows) {
 } else {
     "bae-ofx-runner"
 };
-pub const ARCH: &str = if cfg!(windows) {
+pub const ARCH: &str = if cfg!(all(windows, target_arch = "aarch64")) {
+    "Win-arm64"
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    "Linux-aarch64"
+} else if cfg!(windows) {
     "Win64"
 } else if cfg!(target_os = "macos") {
     "MacOS"
@@ -49,6 +53,12 @@ pub fn discover(roots: &[PathBuf]) -> Vec<(PathBuf, String)> {
     for root in roots {
         let mut todo = vec![root.clone()];
         while let Some(dir) = todo.pop() {
+            if dir
+                .file_name()
+                .is_some_and(|s| s.as_encoded_bytes().starts_with(b"@"))
+            {
+                continue;
+            }
             let Ok(key) = dir.canonicalize() else {
                 continue;
             };
@@ -100,13 +110,36 @@ pub fn identity(id: &str, major: u32, context: &str) -> String {
 
 #[derive(Deserialize)]
 pub enum Request {
-    Describe { plugin: PathBuf },
-    Load { plugin: PathBuf, effect: u32 },
+    Describe {
+        plugin: PathBuf,
+    },
+    Load {
+        plugin: PathBuf,
+        effect: u32,
+    },
+    Dialog {
+        plugin: PathBuf,
+        effect: u32,
+        dialog: Box<Edit>,
+    },
     Bounds(Sample),
     Render(Sample),
-    Forget { instance: u64 },
+    Forget {
+        instance: u64,
+    },
     Unmap,
 }
+#[derive(Deserialize)]
+pub struct Edit {
+    pub action: bae_aex_host::ipc::DialogAction,
+    pub instance: u64,
+    pub at: FrameTime,
+    pub layer: bae_aex_host::ipc::LayerInfo,
+    pub values: Vec<ParamValue>,
+    pub controls: bae_aex_host::ipc::ParamControls,
+    pub context: Context,
+}
+
 #[derive(Deserialize)]
 pub struct Context {
     #[serde(default)]
@@ -130,6 +163,7 @@ pub struct Sample {
 pub enum Reply {
     Described(Vec<Result<EffectInfo, String>>),
     Loaded(Box<EffectInfo>),
+    Dialog(Box<bae_aex_host::ipc::DialogResult>),
     Bounds(PreRendered),
     Rendered,
     RenderedAsking(Vec<f64>, Vec<bae_aex_host::ipc::SoundAsk>, Vec<f64>),
@@ -141,6 +175,30 @@ pub enum Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bundles_have_platform_code_and_ignore_disabled_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let mut installed = Vec::new();
+        for group in ["Colour/Tools", "@Ignore", "Disabled/@More", "Other"] {
+            let code = root.join(group).join("Gain.ofx.bundle/Contents");
+            let bin = code.join(if group == "Other" {
+                "Unavailable"
+            } else {
+                ARCH
+            });
+            std::fs::create_dir_all(&bin).unwrap();
+            let plugin = bin.join("Gain.ofx");
+            std::fs::write(&plugin, b"fixture").unwrap();
+            if group == "Colour/Tools" {
+                installed.push((plugin, group.to_owned()));
+            }
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root, root.join("Loop")).unwrap();
+        assert_eq!(discover(&[root.to_owned(), root.to_owned()]), installed);
+    }
+
     #[test]
     fn identities_avoid_legacy_truncation_and_ambiguous_slashes() {
         let a = identity("org.test.a.very.long.plugin.identifier/alpha", 2, "Filter");

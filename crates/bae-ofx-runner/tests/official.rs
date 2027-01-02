@@ -119,6 +119,168 @@ fn official_effects_over_the_shared_frame_protocol() {
 }
 
 #[test]
+#[ignore = "requires the remaining ASWF 1.5.1 Examples built as NAME.ofx"]
+fn remaining_examples_and_negotiated_formats() {
+    let dir = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap());
+    let exe = Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner"));
+    let mut required = vec!["ChoiceParams", "DepthConverter", "Rectangle"];
+    for name in [
+        "ChoiceParams",
+        "ColourSpace",
+        "DepthConverter",
+        "Rectangle",
+        "Custom",
+        "DrawSuite",
+        "Overlay",
+        "OpenGL",
+        "Test",
+    ] {
+        let path = dir.join(format!("{name}.ofx"));
+        let mut scanner = Runner::start_for(exe, &path).unwrap();
+        let list = match scanner.describe(&path) {
+            Ok(list) => list,
+            Err(error) => {
+                eprintln!("{name} discovery: {error}");
+                continue;
+            }
+        };
+        for (index, item) in list.into_iter().enumerate() {
+            let info = match item {
+                Ok(info) => info,
+                Err(error) => {
+                    eprintln!("{name} #{index} declined: {error}");
+                    continue;
+                }
+            };
+            let def = info.native.unwrap();
+            eprintln!(
+                "{name} #{index} {} ({} controls)",
+                def.match_name,
+                info.params.len()
+            );
+            let mut runner = Runner::start_for(exe, &path).unwrap();
+            let mut f = fixture();
+            f.scale = 0.5;
+            f.layer.bounds = [0., 0., f64::from(W) * 2., f64::from(H) * 2.];
+            f.layer.pixel_aspect = 1.5;
+            let values: Vec<_> = def
+                .params
+                .iter()
+                .map(|p| match p.match_name.as_deref() {
+                    Some("red_choice") => ParamValue::Choice(3),
+                    Some("green_choice") => ParamValue::Choice(1),
+                    Some("blue_choice") => ParamValue::Arbitrary(b"blue_0.5".to_vec()),
+                    Some("depth") => ParamValue::Choice(3),
+                    Some("colour") => ParamValue::Color([1., 0., 0., 1.]),
+                    _ => ParamValue::None,
+                })
+                .collect();
+            let input = [255, 88, 40, 100].repeat(f.input_len() / 4);
+            let at = FrameTime {
+                time: 4,
+                step: 1,
+                scale: 24,
+            };
+            let (comp, ctx) = (Default::default(), Default::default());
+            let mut run = || -> Result<Vec<u8>, bae_aex_host::ipc::RunnerError> {
+                runner.load(&path, index as u32)?;
+                runner.bounds(1, at, &values, f, &comp, &ctx)?;
+                Ok(runner
+                    .render(1, at, &values, f, &input, &[], &comp, &ctx)?
+                    .to_vec())
+            };
+            match run() {
+                Ok(data) => {
+                    let middle = f.depth.row_bytes(W) * (H as usize / 2) + (W as usize / 2) * 4;
+                    let center = &data[middle..middle + 4];
+                    eprintln!(
+                        "{name} #{index}: corner {:?}, center {center:?}",
+                        &data[..4]
+                    );
+                    let expected = match name {
+                        "ChoiceParams" => [255u8, 88, 0, 50],
+                        "DepthConverter" => [255, 88, 40, 100],
+                        "Rectangle" => [255, 255, 0, 0],
+                        _ => continue,
+                    };
+                    assert!(
+                        center
+                            .iter()
+                            .zip(expected)
+                            .all(|(&x, y)| x.abs_diff(y) <= 1),
+                        "{name} {center:?}"
+                    );
+                    required.retain(|n| *n != name);
+                }
+                Err(error) => eprintln!("{name} #{index} render: {error}"),
+            }
+        }
+    }
+    assert!(
+        required.is_empty(),
+        "Missing required CPU examples {required:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires tests/probe.cpp built as Probe.ofx"]
+fn instance_changes_return_edits_and_enabled_state() {
+    use bae_aex_host::ipc::{Dialog, DialogAction};
+    use bae_model::Value;
+    let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join("Probe.ofx");
+    let mut runner =
+        Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
+    let mut controls = Default::default();
+    for mode in [4, 0] {
+        let dialog = Dialog {
+            action: DialogAction::Changed(1),
+            disabled: false,
+            instance: 5,
+            owner: 0,
+            at: FrameTime {
+                time: 4,
+                step: 1,
+                scale: 24,
+            },
+            layer: fixture().layer,
+            values: vec![
+                ParamValue::Int(mode),
+                ParamValue::Float(0.5),
+                ParamValue::Arbitrary(vec![255, 0, 128]),
+                ParamValue::Layer(0),
+            ],
+            controls,
+            comp: vec![],
+            context: Default::default(),
+        };
+        let result = runner
+            .dialog(
+                path.clone(),
+                0,
+                dialog,
+                |_, _| None,
+                &mut |_, _| None,
+                &mut |_| unreachable!(),
+            )
+            .unwrap();
+        assert_eq!(result.controls[&2].disabled, mode == 4);
+        if mode == 4 {
+            assert_eq!(result.controls[&2].name, "Automatic");
+            assert_eq!(
+                result.values,
+                [
+                    (2, Value::Float(0.75)),
+                    (3, Value::Bytes(vec![128, 0, 255].into()))
+                ]
+            );
+        } else {
+            assert!(result.values.is_empty());
+        }
+        controls = result.controls;
+    }
+}
+
+#[test]
 #[ignore = "requires tests/probe.cpp built as Probe.ofx"]
 fn other_times_two_inputs_cancel_crash_and_timeout() {
     use bae_aex_host::ipc::{
@@ -134,7 +296,7 @@ fn other_times_two_inputs_cancel_crash_and_timeout() {
         let mut runner =
             Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
         let info = runner.load(&path, 0).unwrap();
-        assert_eq!(info.params.len(), 3);
+        assert_eq!(info.params.len(), 4);
         runner.set_patience(Patience {
             min: Duration::from_secs(2),
             limit: Duration::from_secs(3),
@@ -188,6 +350,7 @@ fn other_times_two_inputs_cancel_crash_and_timeout() {
         [
             ParamValue::Int(mode),
             ParamValue::Float(0.5),
+            ParamValue::None,
             ParamValue::Layer(2),
         ]
     };
@@ -208,7 +371,7 @@ fn other_times_two_inputs_cancel_crash_and_timeout() {
     let b = [255, 0, 91, 0].repeat(f.input_len() / 4);
     let others = [
         (other(0, previous), &a[..]),
-        (other(3, LayerTime { time: 4, scale: 24 }), &b[..]),
+        (other(4, LayerTime { time: 4, scale: 24 }), &b[..]),
     ];
     let render = |runner: &mut Runner, mode| {
         runner

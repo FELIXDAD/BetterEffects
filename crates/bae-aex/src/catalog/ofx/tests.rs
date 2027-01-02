@@ -72,10 +72,10 @@ fn installed_gain_survives_save_as_and_renders_in_the_graph() {
     let author = AuthorId::new("user:test").unwrap();
     let mut stage = Stage::new();
     let mut run = |id: &str, params| reg.execute(&mut stage, &author, id, params).unwrap().output;
-    let comp = run("comp.create", json!({"width":64,"height":64}));
+    let comp = run("comp.create", json!({"width":640,"height":360}));
     let layer = run(
         "layer.create",
-        json!({"kind":"solid","size":[64,64],"comp":comp["path"]}),
+        json!({"kind":"solid","size":[640,360],"color":[0.8,0.4,0.2,1.],"comp":comp["path"]}),
     );
     let out = run(
         "effect.apply",
@@ -86,6 +86,21 @@ fn installed_gain_survives_save_as_and_renders_in_the_graph() {
         "attr.set",
         json!({"path":path,"attr":key,"value":Value::Float(0.5)}),
     );
+    for (time, value) in [(0, 0.5), (bae_model::Time::FLICKS_PER_SECOND, 1.)] {
+        run(
+            "key.set",
+            json!({"path":path,"attr":key,"time":time,"keyframe":{"value":Value::Float(value)}}),
+        );
+    }
+    // Simulate opaque data from a newer version unavailable in either editor.
+    let opaque = Value::Bytes(vec![0, 127, 128, 255].into());
+    run(
+        "attr.set",
+        json!({"path":path,"attr":"param:4000000000","value":opaque}),
+    );
+    if let Some(dir) = std::env::var_os("OFX_PROOFS") {
+        std::fs::write(PathBuf::from(dir).join("comp.json"), comp.to_string()).unwrap();
+    }
     let original = dir.join("ofx.bae");
     let saved = dir.join("resaved.bae");
     Project::from_stage(stage).save_as(&original).unwrap();
@@ -116,6 +131,13 @@ fn installed_gain_survives_save_as_and_renders_in_the_graph() {
     }
     let value = p.value(&key).unwrap();
     assert_eq!(value, &Value::Float(0.5));
+    assert_eq!(p.value("param:4000000000"), Some(&opaque));
+    let keys = bae_motion::query::attr_spec(&stage, &path, &key).unwrap();
+    assert_eq!(keys.keyframes.len(), 2);
+    assert_eq!(
+        keys.keyframes.values().last().unwrap().value,
+        Value::Float(1.)
+    );
     let (_, loaded, effect) = scan();
     assert_eq!(
         std::fs::metadata(&warm_file).unwrap().modified().unwrap(),

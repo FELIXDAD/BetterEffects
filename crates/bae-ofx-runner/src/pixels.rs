@@ -68,7 +68,8 @@ impl Image {
         })
     }
 
-    pub fn transfer(&mut self, shared: &mut [u8], depth: Depth, writing: bool) {
+    pub fn transfer(&mut self, shared: &mut [u8], depth: Depth, output_alpha: Option<i32>) {
+        let writing = output_alpha.is_some();
         let host = match depth {
             Depth::Eight => 0,
             Depth::Sixteen => 4,
@@ -98,15 +99,56 @@ impl Image {
                         encode(1., &mut argb[..m], host);
                     }
                 }
+                let alpha = if output_alpha == Some(1) && channels == 4 {
+                    decode(&rgba[3 * n..4 * n], self.depth)
+                } else {
+                    1.
+                };
                 for (j, p) in rgba.chunks_exact_mut(n).enumerate() {
                     let at = if channels == 1 { 0 } else { (j + 1) % 4 * m };
                     let q = &mut argb[at..at + m];
                     if writing {
-                        encode(decode(p, self.depth), q, host)
+                        let mut v = decode(p, self.depth);
+                        if at == 0 && output_alpha == Some(2) {
+                            v = 1.;
+                        } else if at != 0 && alpha != 0. {
+                            v /= alpha;
+                        }
+                        encode(v, q, host)
                     } else {
                         encode(decode(q, host), p, self.depth)
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_depth_and_layout_preserves_alpha_and_float_range() {
+        for depth in 0..4 {
+            for channels in [1, 3, 4] {
+                let mut im = Image::new(depth, channels, 0, 0., [0, 0], [1, 1]).unwrap();
+                let mut pixels = vec![0; Depth::Float.row_bytes(1)];
+                let rgb = if depth >= 2 { 1.5 } else { 1. };
+                for (p, v) in pixels
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip([0.5f32, rgb, 0.25, 0.])
+                {
+                    *p = v.to_ne_bytes();
+                }
+                im.transfer(&mut pixels, Depth::Float, None);
+                pixels.fill(0);
+                im.transfer(&mut pixels, Depth::Float, Some(0));
+                let a = decode(&pixels[0..4], 3);
+                let r = decode(&pixels[4..8], 3);
+                assert!((a - if channels == 3 { 1. } else { 0.5 }).abs() < 0.003);
+                assert_eq!(r, if channels == 1 { 0. } else { rgb });
             }
         }
     }

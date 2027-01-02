@@ -3,6 +3,7 @@
 
 extern "C" int ofx_track_value(const void *, double, double *);
 struct OfxParamStruct : Props {
+    bool dirty = false;
     const void *track = nullptr;
     unsigned nkeys = 0;
     const double *times = nullptr;
@@ -34,7 +35,23 @@ struct OfxParamStruct : Props {
         }
         if (!count)
             return kOfxStatErrUnsupported;
-        if (textual) {
+        if (write)
+            dirty = true;
+        if (kind == "Bytes") {
+            if (write) {
+                auto bytes = va_arg(args, const OfxBytes *);
+                if (!bytes || (!bytes->data && bytes->length))
+                    return kOfxStatErrValue;
+                value = bytes->length
+                            ? string(reinterpret_cast<const char *>(bytes->data), bytes->length)
+                            : string();
+            } else {
+                auto bytes = va_arg(args, OfxBytes *);
+                if (!bytes)
+                    return kOfxStatErrValue;
+                *bytes = {reinterpret_cast<const unsigned char *>(value.data()), value.size()};
+            }
+        } else if (textual) {
             if (write) {
                 auto p = va_arg(args, const char *);
                 if (!p)
@@ -56,6 +73,69 @@ struct OfxParamStruct : Props {
 };
 struct OfxParamSetStruct : Props {
     std::deque<Param> params;
+
+    // Pages list individual controls, even when the controls belong to groups.
+    // Keep siblings together and close each group before adding the next clip.
+    bool layout() {
+        std::map<string, size_t> byName;
+        const auto root = params.size();
+        for (size_t i = 0; i < root; ++i)
+            byName[params[i].name] = i;
+        vector<size_t> parent(root, root);
+        for (size_t i = 0; i < root; ++i) {
+            auto where = byName.find(params[i].text(kOfxParamPropParent));
+            if (where != byName.end() && params[where->second].kind == "Group")
+                parent[i] = where->second;
+        }
+        vector<vector<size_t>> children(root + 1);
+        for (size_t i = 0; i < root; ++i) {
+            if (params[i].kind != "Page")
+                continue;
+            for (int j = 0; const auto *v = params[i].get(kOfxParamPropPageChild, j); ++j) {
+                auto where = byName.find(v->text);
+                if (where == byName.end())
+                    continue;
+                auto child = where->second;
+                size_t depth = 0;
+                while (parent[child] != root && params[parent[child]].kind == "Group") {
+                    if (++depth > 64)
+                        return false;
+                    child = parent[child];
+                }
+                if (parent[child] == root && params[child].kind != "Page") {
+                    children[i].push_back(child);
+                    parent[child] = i;
+                }
+            }
+        }
+        for (size_t i = 0; i < root; ++i)
+            if (parent[i] == root || params[parent[i]].kind != "Page")
+                children[parent[i]].push_back(i);
+        std::deque<Param> ordered;
+        size_t visited = 0;
+        auto append = [&](const auto &self, size_t parentIndex, unsigned depth) -> bool {
+            if (depth > 64)
+                return false;
+            for (auto index : children[parentIndex]) {
+                ++visited;
+                auto &p = ordered.emplace_back(std::move(params[index]));
+                if (p.kind == "Page" || p.kind == "Group") {
+                    if (!self(self, index, depth + 1))
+                        return false;
+                    auto &end = ordered.emplace_back();
+                    end.name = p.name + "/__end";
+                    end.kind = "GroupEnd";
+                    end.count = 0;
+                    end.set(kOfxPropLabel, p.name.c_str());
+                }
+            }
+            return true;
+        };
+        if (!append(append, root, 0) || visited != root)
+            return false;
+        params.swap(ordered);
+        return true;
+    }
 };
 
 static int defineParam(OfxParamSetHandle h, const char *type, const char *name, Props **out) {
@@ -78,14 +158,14 @@ static int defineParam(OfxParamSetHandle h, const char *type, const char *name, 
     else if (t == "PushButton" || t == "Group" || t == "Page")
         n = 0;
     else if (t != "Double" && t != "Integer" && t != "Boolean" && t != "Choice" && t != "String" &&
-             t != "Custom" && t != "StrChoice")
+             t != "Custom" && t != "StrChoice" && t != "Bytes")
         return kOfxStatErrUnsupported;
     auto &p = h->params.emplace_back();
     p.name = name;
     p.kind = t;
     p.count = n;
     p.integral = t.rfind("Integer", 0) == 0 || t == "Choice" || t == "Boolean";
-    p.textual = t == "String" || t == "Custom" || t == "StrChoice";
+    p.textual = t == "String" || t == "Custom" || t == "StrChoice" || t == "Bytes";
     p.set(kOfxPropName, name);
     p.set(kOfxPropLabel, name);
     p.set(kOfxPropType, kOfxTypeParameter);
@@ -124,7 +204,17 @@ static int getAt(OfxParamHandle h, double time, ...) {
     va_end(args);
     return r;
 }
-static int setAt(OfxParamHandle, double, ...) { return kOfxStatErrMissingHostFeature; }
+static int setAt(OfxParamHandle h, double time, ...) {
+    if (!h)
+        return kOfxStatErrBadHandle;
+    if (std::abs(time - h->current) > 1e-8)
+        return kOfxStatErrMissingHostFeature;
+    va_list args;
+    va_start(args, time);
+    int status = paramAccess(h, true, args);
+    va_end(args);
+    return status;
+}
 static int derivative(OfxParamHandle, double, ...) { return kOfxStatErrMissingHostFeature; }
 static int integral(OfxParamHandle, double, double, ...) { return kOfxStatErrMissingHostFeature; }
 template <class H> static int propertiesOf(H *h, Props **out) {

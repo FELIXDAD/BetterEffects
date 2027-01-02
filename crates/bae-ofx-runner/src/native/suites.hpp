@@ -9,7 +9,8 @@ struct Plane {
 };
 struct Sample {
     double time, rate, duration, scale, par;
-    int width, height;
+    int width, height, linear, sourceDepth;
+    unsigned edited;
     const unsigned char *cancel;
 };
 extern "C" int ofx_cancelled(const unsigned char *);

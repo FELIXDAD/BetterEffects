@@ -16,3 +16,6 @@ bae-aex-host.workspace = true
 bae-ipc.workspace = true
 bae-model.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

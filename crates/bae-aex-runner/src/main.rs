@@ -61,21 +61,21 @@ mod fast_card {
 fn main() {
     // A crash says where it happened and what the plug-in was doing.
     bae_aex_runner::report_crashes();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(&args[..], [command] if command == "--ofx") {
+        #[cfg(windows)]
+        ends_with_bae();
+        end(serve(true))
+    }
     #[cfg(windows)]
     find_ae_libraries();
     #[cfg(windows)]
     let gdiplus = std::mem::ManuallyDrop::new(bae_aex_runner::gdiplus::GdiPlus::start());
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match &args[..] {
         [] => {
             #[cfg(windows)]
             ends_with_bae();
             serve(false)
-        }
-        [command] if command == "--ofx" => {
-            #[cfg(windows)]
-            ends_with_bae();
-            serve(true)
         }
         [command, plugin] if command == "describe" => describe_cli(Path::new(plugin)),
         [command, plugin] if command == "try" => try_cli(Path::new(plugin), &Trial::default()),

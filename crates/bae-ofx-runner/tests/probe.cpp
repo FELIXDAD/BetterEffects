@@ -46,11 +46,42 @@ static int entry(const char *action, const void *handle, P in, P out) {
         image->getParamSet(fx, &set);
         param->paramDefine(set, kOfxParamTypeInteger, "mode", &p);
         param->paramDefine(set, kOfxParamTypeDouble, "level", &p);
+        param->paramDefine(set, kOfxParamTypeBytes, "opaque", &p);
         return kOfxStatOK;
     }
     if (is(kOfxImageEffectActionGetFramesNeeded)) {
         double range[] = {3., 3.};
         prop->propSetDoubleN(out, "OfxImageClipPropFrameRange_Source", 2, range);
+        return kOfxStatOK;
+    }
+    if (is(kOfxActionInstanceChanged)) {
+        char *name = nullptr;
+        if (prop->propGetString(in, kOfxPropName, 0, &name) || std::strcmp(name, "mode"))
+            return kOfxStatReplyDefault;
+        OfxParamSetHandle set;
+        OfxParamHandle mode, level;
+        P p;
+        image->getParamSet(fx, &set);
+        param->paramGetHandle(set, "mode", &mode, nullptr);
+        param->paramGetHandle(set, "level", &level, &p);
+        int value = 0;
+        param->paramGetValue(mode, &value);
+        if (value == 4) {
+            OfxParamHandle opaque;
+            OfxBytes original{};
+            if (param->paramGetHandle(set, "opaque", &opaque, nullptr) ||
+                param->paramGetValue(opaque, &original) || original.length != 3 ||
+                original.data[0] != 255 || original.data[1] != 0 || original.data[2] != 128)
+                return kOfxStatErrValue;
+            const unsigned char changed[] = {128, 0, 255};
+            const OfxBytes bytes{changed, sizeof(changed)};
+            if (param->paramSetValue(opaque, &bytes))
+                return kOfxStatFailed;
+            prop->propSetInt(p, kOfxParamPropEnabled, 0, 0);
+            prop->propSetString(p, kOfxPropLabel, 0, "Automatic");
+            return param->paramSetValue(level, 0.75);
+        }
+        prop->propSetInt(p, kOfxParamPropEnabled, 0, 1);
         return kOfxStatOK;
     }
     if (!is(kOfxImageEffectActionRender))

@@ -22,6 +22,13 @@ fn sample(q: &Sample, flag: Option<&AtomicU8>) -> Result<native::Sample, String>
         rate,
         duration: (f.layer.duration * rate).max(1.),
         scale: f.scale,
+        linear: i32::from(f.linear),
+        source_depth: match f.depth {
+            bae_aex_host::ipc::Depth::Eight => 0,
+            bae_aex_host::ipc::Depth::Sixteen => 1,
+            bae_aex_host::ipc::Depth::Float => 3,
+        },
+        edited: 0,
         par: f.layer.pixel_aspect,
         width: if right > x {
             (right - x).round() as i32
@@ -101,10 +108,10 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
     let mut frames = Vec::new();
     let mut add =
         |port, time, origin, size: [u32; 2], range: std::ops::Range<usize>| -> Result<(), String> {
-            let channels = module.channels(id, port);
+            let (depth, channels) = module.format(id, port);
             if channels != 0 && !size.contains(&0) {
-                let mut image = Image::new(module.depth(), channels, port, time, origin, size)?;
-                image.transfer(&mut bytes[range], f.depth, false);
+                let mut image = Image::new(depth, channels, port, time, origin, size)?;
+                image.transfer(&mut bytes[range], f.depth, None);
                 frames.push(image);
             }
             Ok(())
@@ -120,9 +127,10 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
         )?;
     }
     let r = f.output;
+    let (depth, channels) = module.format(id, u32::MAX);
     frames.push(Image::new(
-        module.depth(),
-        module.channels(id, u32::MAX),
+        depth,
+        channels,
         u32::MAX,
         s.time,
         [r.left, r.top],
@@ -134,10 +142,11 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
         return Ok(Reply::Cancelled);
     }
     status?;
-    frames
-        .last_mut()
-        .unwrap()
-        .transfer(&mut bytes[layout.output], f.depth, true);
+    frames.last_mut().unwrap().transfer(
+        &mut bytes[layout.output],
+        f.depth,
+        Some(module.output_alpha(id)),
+    );
     let asked = module.asked(id);
     if asked.is_empty() {
         Ok(Reply::Rendered)
@@ -149,6 +158,7 @@ fn render(module: &mut Module, q: &Sample, map: &mut [u8]) -> Result<Reply, Stri
 #[derive(Default)]
 pub struct State {
     module: Option<Module>,
+    editor: Option<(std::path::PathBuf, u32, Module)>,
     map: Option<Mapping>,
 }
 impl State {
@@ -166,6 +176,22 @@ impl State {
                 let info = m.info()?;
                 self.module = Some(m);
                 Ok(Reply::Loaded(Box::new(info)))
+            }
+            Request::Dialog {
+                plugin,
+                effect,
+                dialog,
+            } => {
+                if self
+                    .editor
+                    .as_ref()
+                    .is_none_or(|(p, i, _)| *p != plugin || *i != effect)
+                {
+                    let loaded = Rc::new(Bundle::open(&plugin)?).load(effect)?;
+                    self.editor = Some((plugin, effect, loaded));
+                }
+                let result = self.editor.as_mut().unwrap().2.edit(&dialog)?;
+                Ok(Reply::Dialog(Box::new(result)))
             }
             Request::Bounds(q) => bounds(module?, &q),
             Request::Render(q) => {
@@ -195,6 +221,25 @@ impl State {
             Q::Load { plugin, effect } => Request::Load { plugin, effect },
             Q::Unmap => Request::Unmap,
             Q::Forget { instance } => Request::Forget { instance },
+            Q::Dialog {
+                plugin,
+                effect,
+                dialog,
+            } => Request::Dialog {
+                plugin,
+                effect,
+                dialog: Box::new(bae_ofx_host::Edit {
+                    action: dialog.action,
+                    instance: dialog.instance,
+                    at: dialog.at,
+                    layer: dialog.layer,
+                    values: dialog.values,
+                    controls: dialog.controls,
+                    context: bae_ofx_host::Context {
+                        animation: dialog.context.animation,
+                    },
+                }),
+            },
             Q::Bounds {
                 instance,
                 at,
@@ -245,6 +290,7 @@ impl State {
             Reply::Rendered => R::Rendered,
             Reply::RenderedAsking(a, b, c) => R::RenderedAsking(a, b, c),
             Reply::Done => R::Done,
+            Reply::Dialog(result) => R::Dialog(*result),
             Reply::Cancelled => R::Cancelled,
             Reply::Failed(reason) => R::Failed(reason),
         }

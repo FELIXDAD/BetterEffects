@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 using std::string;
@@ -29,6 +30,7 @@ using Clip = OfxImageClipStruct;
 struct Slot {
     void *ptr = nullptr;
     string text;
+    OfxBytes bytes{};
     double real = 0;
     int integer = 0;
     void assign(void *p) { ptr = p; }
@@ -47,7 +49,20 @@ struct OfxPropertySetStruct {
         auto &v = props[key];
         if (v.size() <= size_t(index))
             v.resize(size_t(index) + 1);
-        v[index].assign(value);
+        auto &slot = v[index];
+        if constexpr (std::is_same_v<T, void *>) {
+            if (!std::strcmp(key, kOfxParamPropDefault) &&
+                has(kOfxParamPropType, kOfxParamTypeBytes)) {
+                // The caller can release both the wrapper and its payload immediately.
+                auto input = static_cast<const OfxBytes *>(value);
+                slot.text = input && input->length && input->data
+                                ? string(reinterpret_cast<const char *>(input->data), input->length)
+                                : string();
+                slot.ptr = nullptr;
+                return;
+            }
+        }
+        slot.assign(value);
     }
     template <typename T> void put(const char *key, std::initializer_list<T> data) {
         int i = 0;
@@ -101,7 +116,17 @@ template <typename T> static int getOne(Props *p, const char *key, int i, T *out
         return kOfxStatErrUnknown;
     if (size_t(i) >= it->second.size())
         return kOfxStatErrBadIndex;
-    it->second[i].read(*out);
+    auto &slot = it->second[i];
+    if constexpr (std::is_same_v<T, void *>) {
+        if (!std::strcmp(key, kOfxParamPropDefault) &&
+            p->has(kOfxParamPropType, kOfxParamTypeBytes)) {
+            slot.bytes = {reinterpret_cast<const unsigned char *>(slot.text.data()),
+                          slot.text.size()};
+            *out = &slot.bytes;
+            return kOfxStatOK;
+        }
+    }
+    slot.read(*out);
     return kOfxStatOK;
 }
 template <typename T> static int getMany(Props *p, const char *key, int n, T *out) {

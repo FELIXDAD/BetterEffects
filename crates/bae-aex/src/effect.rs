@@ -2539,6 +2539,11 @@ impl AexEffect {
         s: f64,
     ) -> ParamValue {
         match (&p.kind, value) {
+            (ParamKind::ArbitraryData { .. }, Some(Value::Bytes(data)))
+                if params.effect.effect.starts_with("ofx/") =>
+            {
+                ParamValue::Arbitrary(data.to_vec())
+            }
             (ParamKind::ArbitraryData { .. }, Some(Value::String(text)))
                 if params.effect.effect.starts_with("ofx/") =>
             {

@@ -633,6 +633,15 @@ pub(crate) fn search_again(
     if let Some(installed) = installed {
         installed.read_by(pending);
     }
+    if cfg!(target_os = "linux") && folders.is_empty() {
+        known.unused.lock().clear();
+        let mut done = Registered::default();
+        let names = ofx::register(registries, notices, cache_file, known, &mut done, true);
+        return Changes {
+            found: done.effects,
+            gone: known.drop_missing(registries, &[], &names),
+        };
+    }
     let describe = describer(runner_exe, false);
     let (done, gone) = register_known(
         registries,
@@ -697,6 +706,11 @@ pub(crate) fn register_first(
     background: bool,
     known: &Known,
 ) -> Registered {
+    if cfg!(target_os = "linux") && folders.is_empty() {
+        let mut done = Registered::default();
+        ofx::register(registries, notices, cache_file, known, &mut done, false);
+        return done;
+    }
     let describe = describer(runner_exe, background);
     register_known(
         registries,

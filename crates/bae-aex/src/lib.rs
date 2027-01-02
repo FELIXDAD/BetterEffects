@@ -356,7 +356,10 @@ pub enum Reading {
 pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
     // Linux supports native OpenFX bundles but cannot load AE binaries.
     let native_only = cfg!(target_os = "linux") || runner_exe().is_none();
-    if cfg!(target_os = "linux") && catalog::ofx::helper().is_none() {
+    if cfg!(target_os = "linux")
+        && (catalog::ofx::helper().is_none()
+            || !bae_ofx_host::roots().iter().any(|dir| dir.is_dir()))
+    {
         return;
     }
     // The frame passes compile at startup, not on the first plug-in frame.
@@ -399,7 +402,7 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
         dirs.config_file("plug-in-startup.json"),
     ));
     let mut known = catalog::Known::with_startup(startup.clone());
-    if let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
+    if !native_only && let Some(found) = app.resource::<bae_platform::discovered::Discoveries>() {
         known.products.attach(found.clone(), &dirs);
     }
     let again = Again {

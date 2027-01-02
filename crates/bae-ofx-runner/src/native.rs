@@ -1,5 +1,6 @@
 //! Bindings private to the helper. No OFX handle ever crosses IPC.
 mod animation;
+mod edit;
 use animation::Track;
 use bae_aex_host::caps::EffectCaps;
 use bae_aex_host::ipc::EffectInfo;
@@ -37,6 +38,7 @@ struct Definition {
     parent: Text,
     text: Text,
     coord: Text,
+    length: usize,
     values: [f64; 4],
     lo: f64,
     hi: f64,
@@ -67,14 +69,18 @@ pub struct Sample {
     pub par: f64,
     pub width: i32,
     pub height: i32,
+    pub linear: i32,
+    pub source_depth: i32,
+    pub edited: u32,
     pub cancel: *const u8,
 }
 #[repr(C)]
 struct Input {
     numbers: [f64; 4],
     text: Text,
+    length: usize,
     present: i32,
-    track: *const Track,
+    track: *const c_void,
     times: *const f64,
     nkeys: u32,
 }
@@ -101,7 +107,8 @@ unsafe extern "C" {
         values: *const Input,
         plan: *mut Plan,
     ) -> i32;
-    fn ofx_channels(module: Handle, id: u64, port: u32) -> i32;
+    fn ofx_output_alpha(module: Handle, id: u64) -> i32;
+    fn ofx_channels(module: Handle, id: u64, port: u32, depth: *mut i32) -> i32;
     fn ofx_render(module: Handle, id: u64, planes: *const Plane, n: u32) -> i32;
 }
 
@@ -116,6 +123,13 @@ fn string(s: Text) -> String {
     }
     // SAFETY: descriptor strings are terminated and live until the module is dropped.
     unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned()
+}
+fn bytes(s: Text, length: usize) -> Vec<u8> {
+    if length == 0 || s.is_null() {
+        return vec![];
+    }
+    // SAFETY: updates and descriptors borrow a live std::string and its byte count.
+    unsafe { std::slice::from_raw_parts(s.cast(), length) }.to_vec()
 }
 
 pub struct Bundle {
@@ -197,9 +211,6 @@ impl Module {
         unsafe { ofx_forget(self.handle, id) }
         self.tracks.remove(&id);
     }
-    pub fn depth(&self) -> i32 {
-        self.d.depth
-    }
     fn parameter(&self, i: u32) -> Result<(ParamDescriptor, EffectParamDef), String> {
         let mut p = Definition::default();
         // SAFETY: called only for the range 0..d.count, with a matching output struct.
@@ -256,14 +267,14 @@ impl Module {
             "Layer" => ParamKind::Layer {
                 default_self: false,
             },
-            "Group" => ParamKind::GroupStart,
-            "Page" => ParamKind::GroupEnd,
+            "Group" | "Page" => ParamKind::GroupStart,
+            "GroupEnd" => ParamKind::GroupEnd,
             "PushButton" => ParamKind::Button {
                 label: label.clone(),
             },
-            "Custom" | "String" | "StrChoice" => ParamKind::ArbitraryData {
+            "Custom" | "String" | "StrChoice" | "Bytes" => ParamKind::ArbitraryData {
                 arb_type: 0,
-                default_flat: string(p.text).into_bytes(),
+                default_flat: bytes(p.text, p.length),
             },
             _ => return Err(format!("Unsupported OpenFX parameter {t}")),
         };
@@ -278,11 +289,12 @@ impl Module {
             custom_ui_size: None,
         };
         desc.flags.cannot_time_vary = p.animate == 0;
+        desc.flags.supervise = !matches!(t.as_str(), "Group" | "Page" | "GroupEnd" | "Layer");
         desc.ui.invisible = p.hidden != 0;
         desc.ui.disabled = p.enabled == 0;
         let mut def = bae_aex_host::model::param_def(&desc).def;
         def.name = label;
-        def.match_name = Some(name);
+        def.match_name = (t != "GroupEnd").then_some(name);
         def.flags.ae_type = None;
         def.flags.relative_default = string(p.coord) == "OfxParamCoordinatesNormalised";
         match t.as_str() {
@@ -350,6 +362,7 @@ impl Module {
                 float_color: true,
                 wide_time_input: true,
                 reveals_zero_alpha: true,
+                send_update_params_ui: true,
                 ..Default::default()
             },
             commands: Vec::new(),
@@ -382,12 +395,12 @@ impl Module {
         if values.len() != self.d.count as usize {
             return Err("OpenFX parameter list changed".into());
         }
-        let mut strings = Vec::new();
         let mut args = Vec::with_capacity(values.len());
         for v in values {
             let mut item = Input {
                 numbers: [0.; 4],
                 text: ptr::null(),
+                length: 0,
                 present: 1,
                 track: ptr::null(),
                 times: ptr::null(),
@@ -403,9 +416,8 @@ impl Module {
                 ParamValue::Choice(i) => item.numbers[0] = f64::from(*i),
                 ParamValue::Layer(i) => item.present = i32::from(*i != 0),
                 ParamValue::Arbitrary(bytes) => {
-                    let text = CString::new(bytes.as_slice()).map_err(|e| e.to_string())?;
-                    item.text = text.as_ptr();
-                    strings.push(text);
+                    item.text = bytes.as_ptr().cast();
+                    item.length = bytes.len();
                 }
                 _ => item.present = 0,
             }
@@ -422,7 +434,7 @@ impl Module {
             item.nkeys = track.times.len() as u32;
             item.times = track.times.as_ptr();
             tracks.push(track);
-            item.track = ptr::from_ref(tracks.last().unwrap());
+            item.track = ptr::from_ref(tracks.last().unwrap()).cast();
         }
         self.tracks.insert(id, tracks);
         // SAFETY: corresponding C structs, one input per parameter, owned strings pinned through call.
@@ -437,9 +449,15 @@ impl Module {
         };
         check(result)
     }
-    pub fn channels(&self, id: u64, port: u32) -> usize {
-        // SAFETY: called between prepare and render on this instance.
-        unsafe { ofx_channels(self.handle, id, port) as usize }
+    pub fn output_alpha(&self, id: u64) -> i32 {
+        // SAFETY: the instance is live until forget, after the synchronous render.
+        unsafe { ofx_output_alpha(self.handle, id) }
+    }
+    pub fn format(&self, id: u64, port: u32) -> (i32, usize) {
+        let mut depth = self.d.depth;
+        // SAFETY: called between prepare and render on this instance, with a writable depth.
+        let channels = unsafe { ofx_channels(self.handle, id, port, &mut depth) };
+        (depth, channels as usize)
     }
     pub fn render(&mut self, id: u64, planes: &[Plane]) -> Result<(), String> {
         // SAFETY: all planes and their pixel storage are live until the synchronous render ends.

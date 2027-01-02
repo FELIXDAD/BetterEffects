@@ -2080,6 +2080,40 @@ mod tests {
     }
 
     #[test]
+    fn openfx_offers_a_movie_without_replacing_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Film.aep");
+        let mut doc = Document::new(None);
+        edit(&mut doc, "/Film");
+        for (command, args) in [
+            (
+                "prim.create",
+                serde_json::json!({"path":"/Film/Gain","prim_type":"Effect"}),
+            ),
+            (
+                "attr.set",
+                serde_json::json!({"path":"/Film/Gain","attr":"match_name","value":{"type":"string","value":"ofx/org.example.Gain/1/Filter"}}),
+            ),
+        ] {
+            assert!(matches!(
+                doc.run(&Invocation::with_params(command, args)),
+                Outcome::Changed
+            ));
+        }
+        let rev = doc.stage().revision();
+        let mut d = Script::default();
+        d.save.push_back(Some(file.clone()));
+        let (outcome, alerts) = ask(&mut doc, &mut d, &Invocation::new(ids::SAVE_AS));
+        assert_eq!(outcome, FileOutcome::Cancelled);
+        let button = alerts[0].then[0].as_ref().unwrap();
+        assert_eq!(button.id, bae_ui_motion::actions::ids::PRE_RENDER);
+        assert_eq!(button.params["openfx_movie"], "/Film");
+        assert!(alerts[0].then[1].is_none());
+        assert_eq!(doc.stage().revision(), rev);
+        assert!(!file.exists());
+    }
+
+    #[test]
     fn save_as_25_keeps_that_version_until_the_next_save_as() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Film.aep");

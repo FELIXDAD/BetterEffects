@@ -127,7 +127,7 @@ impl Changes {
 
 /// A registered AE plug-in, excluding built-in effects with the same name.
 pub fn registered(def: &EffectDef) -> Option<Arc<AexEffect>> {
-    if def.plugin.as_ref()?.id != crate::catalog::OWNER {
+    if def.plugin.as_ref()?.id != crate::catalog::OWNER && !def.match_name.starts_with("ofx/") {
         return None;
     }
     find(&def.match_name)
@@ -555,7 +555,10 @@ fn ask_quietly(
         let unseen = runner.is_unseen();
         runner.set_clicked(clicked);
         let answer = ask(runner, dialog.clone());
-        if !unseen || !matches!(answer, Err(RunnerError::Unseen)) {
+        if plugin.match_name.starts_with("ofx/")
+            || !unseen
+            || !matches!(answer, Err(RunnerError::Unseen))
+        {
             return answered(answer);
         }
         if !clicked {
@@ -707,6 +710,10 @@ pub fn try_new_state(name: &str) -> Result<Option<Vec<u8>>, RunnerError> {
     let Some(fx) = find(name) else {
         return Ok(None);
     };
+    // OFX persistent data is stored in named parameters, not AE sequence data.
+    if name.starts_with("ofx/") {
+        return Ok(None);
+    }
     if let Some(state) = fx.new_state.get() {
         return Ok(state.clone());
     }
