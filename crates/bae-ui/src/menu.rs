@@ -519,6 +519,12 @@ enum Node {
     Sub(String, Level),
 }
 
+/// Effect menus group categories by what the localized menu actually shows.
+/// Keep the registry paths and effect IDs intact, including names with padding.
+pub fn effect_category_key(shown: &str) -> String {
+    shown.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl Level {
     fn insert(&mut self, depth: usize, index: usize, id: &str, spec: &Arc<MenuItemSpec>) {
         let pos = spec.pos(depth);
@@ -555,29 +561,58 @@ impl Level {
         }
     }
 
+    fn literal_parent(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|(_, _, n)| matches!(n, Node::Item(_, spec) if spec.literal_parent))
+    }
+
+    fn join_effect_categories(&mut self, localize: &dyn Fn(&str) -> String) {
+        let mut first = HashMap::<String, usize>::new();
+        for (pos, i, mut node) in std::mem::take(&mut self.entries) {
+            if let Node::Sub(title, more) = &mut node {
+                let literal = more.literal_parent();
+                let key = if literal {
+                    effect_category_key(title)
+                } else {
+                    effect_category_key(&localize(title))
+                };
+                if let Some(&j) = first.get(&key)
+                    && let Node::Sub(first_title, level) = &mut self.entries[j].2
+                {
+                    // A mixed category is displayed literally too.
+                    if literal {
+                        *first_title = title.clone();
+                    }
+                    level.entries.append(&mut more.entries);
+                    continue;
+                }
+                first.insert(key, self.entries.len());
+            }
+            self.entries.push((pos, i, node));
+        }
+    }
+
     /// Entries by `(group, order, registration)`; within a group the entries
     /// marked [`MenuPos::sorted`] come first, by their title as `localize` shows
     /// it (AE sorts its panel list, workspaces and effects by the localized name:
     /// alphabetically in English, by code point in Chinese).
     fn finish(mut self, localize: &dyn Fn(&str) -> String) -> Vec<MenuEntry> {
         self.entries.cold_sort_by_cached_key(|(pos, index, node)| {
-            let title =
-                match node {
-                    Node::Item(_, spec) if pos.sorted && spec.literal_title => {
-                        spec.display_title().to_owned()
+            let title = match node {
+                Node::Item(_, spec) if pos.sorted && spec.literal_title => {
+                    spec.display_title().to_owned()
+                }
+                Node::Item(_, spec) if pos.sorted => localize(&spec.title),
+                Node::Sub(title, level) if pos.sorted => {
+                    if level.literal_parent() {
+                        title.clone()
+                    } else {
+                        localize(title)
                     }
-                    Node::Item(_, spec) if pos.sorted => localize(&spec.title),
-                    Node::Sub(title, level) if pos.sorted => {
-                        if level.entries.iter().any(
-                            |(_, _, n)| matches!(n, Node::Item(_, spec) if spec.literal_parent),
-                        ) {
-                            title.clone()
-                        } else {
-                            localize(title)
-                        }
-                    }
-                    _ => String::new(),
-                };
+                }
+                _ => String::new(),
+            };
             let title = pos.collate.map_or(title.clone(), |key| key(&title));
             let unsorted = (!pos.sorted).then_some((pos.order, *index));
             (pos.group, unsorted, title)
@@ -689,7 +724,12 @@ pub fn build_menus_localized(
     tops.cold_sort_by_key(|(t, _)| rank(t).unwrap_or(window - 1));
     tree.menus = tops
         .into_iter()
-        .map(|(title, level)| (title, level.finish(localize)))
+        .map(|(title, mut level)| {
+            if title == "Effect" && !cfg!(target_os = "macos") {
+                level.join_effect_categories(localize);
+            }
+            (title, level.finish(localize))
+        })
         .collect();
     tree
 }
@@ -722,6 +762,34 @@ mod tests {
                 MenuEntry::Submenu { title, .. } => format!("{title} ▸"),
             })
             .collect()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn effect_categories_join_by_display_name_without_changing_invocations() {
+        let r = reg(vec![
+            (
+                "native",
+                MenuItemSpec::new(&["Effect", "Blur"], "Fast", "fast"),
+            ),
+            (
+                "plugin",
+                MenuItemSpec::new(&["Effect", "模糊"], "Soft", "apply")
+                    .literal_in_group(false)
+                    .params(json!({"match_name": "Vendor Soft"})),
+            ),
+        ]);
+        let tree = build_menus_localized(&r.snapshot(), "motion", &|s| match s {
+            "Blur" => "模糊".into(),
+            "模糊" => "Wrong".into(),
+            _ => s.into(),
+        });
+        assert_eq!(titles(&tree.menus[0].1), ["模糊 ▸"]);
+        let items = tree.items();
+        assert_eq!(items.len(), 2);
+        let (_, spec) = items.iter().find(|(id, _)| *id == "plugin").unwrap();
+        assert_eq!(spec.params["match_name"], "Vendor Soft");
+        assert_eq!(spec.action, "apply");
     }
 
     #[test]

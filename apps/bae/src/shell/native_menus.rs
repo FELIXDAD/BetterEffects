@@ -106,6 +106,9 @@ fn popup(menu: &muda::Submenu, window: &winit::window::Window, at: muda::dpi::Po
         #[cfg(windows)]
         // SAFETY: the window's own handle, alive while the window is.
         Ok(RawWindowHandle::Win32(h)) => unsafe {
+            super::win_menu_colors::popup_owner(
+                windows::Win32::Foundation::HWND(h.hwnd.get() as _),
+            );
             menu.show_context_menu_for_hwnd(h.hwnd.get(), Some(at))
         },
         _ => {
