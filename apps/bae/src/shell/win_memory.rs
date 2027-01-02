@@ -233,6 +233,7 @@ unsafe impl GlobalAlloc for Checked {
         checked(unsafe { System.alloc_zeroed(layout) }, layout.size())
     }
 
+    #[inline(never)]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: delegated unchanged.
         unsafe { System.dealloc(ptr, layout) }
