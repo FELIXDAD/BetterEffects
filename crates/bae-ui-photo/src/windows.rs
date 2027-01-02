@@ -156,7 +156,9 @@ pub fn register(app: &mut AppBuilder) {
         if !i18n::has_translation(window.title.en) {
             i18n::register(&[(window.title.en, window.title.zh)]);
         }
+        let suite = app.resource::<bae_ui::suite::Suite>().is_some();
         let kind = PanelKind::new(window.title.en, move |spawn| match window.id {
+            "ps.color" if suite => Box::new(crate::palette::Color::default()) as Box<dyn Panel>,
             tools::TOOLS => {
                 Box::new(TablePanel::new(window, tools::Tools::new(spawn))) as Box<dyn Panel>
             }

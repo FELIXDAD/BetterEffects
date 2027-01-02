@@ -51,7 +51,12 @@ impl Draw<'_, '_> {
         // (Around the plate of a tool there is more room where the table says how much.)
         let suite = bae_ui::suite::enabled(ui.ctx());
         let (cell, around) = match (self.window.id, self.window.cell) {
-            ("ps.tools", _) if suite => (vec2(33., 26.), 1.),
+            ("ps.tools", _) if suite => {
+                let profile = bae_ui::suite::input::profile(3);
+                let width = profile.measured("tool_width").unwrap_or(f64::from(CELL.x));
+                let height = profile.measured("tool_height").unwrap_or(f64::from(CELL.y));
+                (vec2(width as f32, height as f32), 1.)
+            }
             (_, 0.0) => (CELL, 1.0),
             (_, side) => (Vec2::splat(side), side * 0.115),
         };
@@ -88,7 +93,7 @@ impl Draw<'_, '_> {
             on.is_some(),
         );
         let selected = match self.window.id {
-            "ai.tools" if bae_ui::suite::enabled(ui.ctx()) => Color32::from_gray(31),
+            "ai.tools" | "ps.tools" if bae_ui::suite::enabled(ui.ctx()) => Color32::from_gray(31),
             "edit_tools" if bae_ui::suite::enabled(ui.ctx()) => Color32::from_rgb(6, 108, 231),
             _ => color::TOOL_SELECTED,
         };
@@ -101,7 +106,8 @@ impl Draw<'_, '_> {
             response.hovered(),
             selected,
         );
-        let several = tools.len() > 1;
+        let several =
+            tools.len() > 1 || (tool.id == "edit_toolbar" && bae_ui::suite::enabled(ui.ctx()));
         if several {
             let c = if on.is_some() {
                 Color32::WHITE
@@ -123,7 +129,15 @@ impl Draw<'_, '_> {
         let response = response.on_hover_text(tip);
 
         let list = id.with("list");
-        let opens = several && asks_for_list(ui, &response);
+        let art = self.window.id == "ai.tools"
+            && bae_ui::suite::enabled(ui.ctx())
+            && bae_ui::suite::input::profile(1)
+                .measured("tool_height")
+                .is_some();
+        let photo = self.window.id == "ps.tools" && bae_ui::suite::enabled(ui.ctx());
+        let profile = bae_ui::suite::input::profile(if photo { 3 } else { 1 });
+        let right = !(photo || art) || profile.gesture("tool_group", "secondary_click");
+        let opens = several && asks_for_list(ui, &response, right);
         let open = egui::Popup::is_id_open(ui.ctx(), list);
         if opens && !open {
             slot.held = response.is_pointer_button_down_on();
@@ -142,11 +156,26 @@ impl Draw<'_, '_> {
                 chosen = Some(slot.at);
             }
         }
-        if clicks::double_clicked(&response) {
+        if clicks::double_clicked(&response)
+            && (!art || profile.gesture("tool_options", "double_click"))
+        {
             self.opens(tool);
         }
         if several && egui::Popup::is_id_open(ui.ctx(), list) {
-            chosen = tool_list(ui, &response, list, tools, &is, slot.at).or(chosen);
+            let size = (photo || art)
+                .then(|| {
+                    Some(vec2(
+                        profile.measured(&format!("flyout_{}", tools[0].id))? as f32,
+                        if photo {
+                            profile.measured(&format!("flyout_height_{}", tools[0].id))? as f32
+                                / tools.len() as f32
+                        } else {
+                            profile.measured("flyout_row")? as f32
+                        },
+                    ))
+                })
+                .flatten();
+            chosen = tool_list(ui, &response, list, tools, &is, slot.at, size).or(chosen);
         }
         if let Some(i) = chosen {
             slot.at = i;
@@ -179,7 +208,7 @@ fn key(tool: &Part) -> Option<String> {
 }
 
 /// A press that lasts, the other button, the corner.
-fn asks_for_list(ui: &Ui, response: &Response) -> bool {
+fn asks_for_list(ui: &Ui, response: &Response, right: bool) -> bool {
     let down = response.is_pointer_button_down_on();
     let since = ui.input(|i| Some(i.time - i.pointer.press_start_time()?));
     let held = down && since.is_some_and(|t| t >= HOLD);
@@ -189,7 +218,7 @@ fn asks_for_list(ui: &Ui, response: &Response) -> bool {
     }
     let corner = Rect::from_min_max(response.rect.max - vec2(7.0, 7.0), response.rect.max);
     let at = response.interact_pointer_pos();
-    held || response.secondary_clicked()
+    held || (right && response.secondary_clicked())
         || response.clicked() && at.is_some_and(|p| corner.contains(p))
 }
 
@@ -235,6 +264,7 @@ fn tool_list(
     tools: &[Part],
     is: &[Is],
     at: usize,
+    measured: Option<Vec2>,
 ) -> Option<usize> {
     let names = tools.iter().map(|t| {
         let key = key(t).unwrap_or_default();
@@ -247,26 +277,37 @@ fn tool_list(
     });
     let wide = names.fold([0.0f32; 2], |[a, b], [name, key]| [a.max(name), b.max(key)]);
     let mut chosen = None;
-    let shown = egui::Popup::from_response(slot)
+    let popup = egui::Popup::from_response(slot)
         .id(id)
         .kind(egui::PopupKind::Menu)
         .align(egui::RectAlign::RIGHT_START)
         .open_memory(None)
         // Closed below: the release that ends a long press must not close what it opened.
         .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
-        .gap(2.0)
-        .show(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let size = vec2(36.0 + wide[0] + 24.0 + wide[1] + 8.0, 22.0);
-            for (i, tool) in tools.iter().enumerate() {
-                let row = row(ui, size, tool, i == at, is[i] != Is::NotDone);
-                // A click, or the end of a press that began on the slot.
-                let released = ui.input(|i| i.pointer.primary_released());
-                if row.clicked() || row.contains_pointer() && released {
-                    chosen = Some(i);
-                }
+        .gap(2.0);
+    let popup = if measured.is_some() {
+        let mut frame = egui::Frame::popup(ui.style()).inner_margin(0);
+        if bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("photo") {
+            frame.fill = Color32::from_gray(50);
+            frame.stroke = egui::Stroke::new(1., Color32::from_gray(38));
+            frame.corner_radius = 0.into();
+        }
+        popup.frame(frame)
+    } else {
+        popup
+    };
+    let shown = popup.show(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let size = measured.unwrap_or_else(|| vec2(36.0 + wide[0] + 24.0 + wide[1] + 8.0, 22.0));
+        for (i, tool) in tools.iter().enumerate() {
+            let row = row(ui, size, tool, i == at, is[i] != Is::NotDone);
+            // A click, or the end of a press that began on the slot.
+            let released = ui.input(|i| i.pointer.primary_released());
+            if row.clicked() || row.contains_pointer() && released {
+                chosen = Some(i);
             }
-        });
+        }
+    });
     let list = shown.map(|r| r.response.rect);
     let (click, escape) = ui.input(|i| {
         let at = i.pointer.any_click().then(|| i.pointer.interact_pos());

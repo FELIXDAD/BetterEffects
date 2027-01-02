@@ -120,6 +120,74 @@ impl Look {
     }
 }
 
+/// Canvas rails follow the current transform, including rotation. Geometry uses
+/// the document's projected extent in points. It does not change wheel handling.
+pub fn canvas_rails(
+    ui: &Ui,
+    look: &mut Look,
+    bounds: [f64; 4],
+    area: Rect,
+    vertical: Rect,
+    horizontal: Rect,
+) {
+    let screen = look.screen(area, ui.pixels_per_point());
+    let [x0, y0, x1, y1] = bounds;
+    let mut image = Rect::NOTHING;
+    for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+        image.extend_with(screen.place_of(Point::new(x, y)));
+    }
+    for (axis, rail) in [horizontal, vertical].into_iter().enumerate() {
+        if !rail.is_positive() || !image.is_positive() {
+            continue;
+        }
+        let span = area.size()[axis];
+        let length = rail.size()[axis];
+        let extent = image.size()[axis] + span;
+        let size = (length * span / extent).max(16.).min(length);
+        let travel = length - size;
+        if travel <= 0. {
+            continue;
+        }
+        let distance = (area.center()[axis] - image.center()[axis]) / image.size()[axis];
+        let center = (0.5 + distance).clamp(0., 1.) * travel + size * 0.5;
+        let mut thumb = rail.shrink(2.5);
+        thumb.min[axis] = rail.min[axis] + center - size * 0.5;
+        thumb.max[axis] = thumb.min[axis] + size;
+        let response = ui.interact(
+            rail,
+            ui.id().with(("canvas.scroll", axis)),
+            egui::Sense::click_and_drag(),
+        );
+        let delta = if response.dragged() {
+            response.drag_delta()[axis]
+        } else if response.clicked()
+            && let Some(pt) = response.interact_pointer_pos()
+            && !thumb.contains(pt)
+        {
+            pt[axis] - thumb.center()[axis]
+        } else {
+            0.
+        };
+        if delta != 0. {
+            let mut by = egui::Vec2::ZERO;
+            by[axis] = -delta * image.size()[axis] / travel;
+            look.shift(by);
+            ui.ctx().request_repaint();
+        }
+        let color = |level| egui::Color32::from_gray(level);
+        ui.painter().rect_filled(rail, 0., color(74));
+        ui.painter().rect_filled(
+            thumb,
+            4.,
+            color(if response.hovered() || response.dragged() {
+                126
+            } else {
+                105
+            }),
+        );
+    }
+}
+
 /// Between the screen and a document.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {

@@ -1972,7 +1972,11 @@ impl Dock {
     }
 
     fn frame_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
-        if self.blend_chrome {
+        let photo = crate::suite::workspace(ui.ctx()).as_deref() == Some("photo");
+        if photo {
+            ui.painter()
+                .rect_filled(rect, 0.0, crate::suite::photo::PANEL);
+        } else if self.blend_chrome {
             ui.painter().rect_filled(rect, 0.0, color::APP_BG);
         } else {
             theme::paint_panel(ui.painter(), rect);
@@ -1994,6 +1998,18 @@ impl Dock {
         if frame.tabs.is_empty() {
             return;
         }
+        let rect = if photo {
+            let (r, select, compact) = crate::suite::photo::right(ui, rect, frame, host);
+            if let Some(panel) = select {
+                self.focus_panel(&panel);
+            }
+            if compact {
+                return;
+            }
+            r
+        } else {
+            rect
+        };
         if crate::suite::leonardo::active(ui.ctx())
             && let Some(panel) = frame.active_panel()
         {
@@ -2051,6 +2067,10 @@ impl Dock {
         tab: &FrameTab,
         host: &mut impl PanelHost,
     ) -> Rect {
+        let kind = frame.tabs[tab.panel_index].kind();
+        if self.suite_paint.is_some() && matches!(kind, "ps.tools" | "ps.rail") {
+            return crate::suite::photo::grip(ui, rect, kind);
+        }
         let (grip, content) = rect.split_top_bottom_at_y(rect.top() + geom::BARE_TOP);
         let id = self.id.with(("tab", &frame.tabs[tab.panel_index]));
         let resp = ui
@@ -2077,7 +2097,11 @@ impl Dock {
         let style = TABS.get();
         let compact = metrics::TAB_BAR_H - style.height + if frame.small_tabs { 4.0 } else { 0.0 };
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), metrics::TAB_BAR_H - compact));
-        crate::titlebar::paint_header(ui.painter(), bar, color::PANEL);
+        if crate::suite::workspace(ui.ctx()).as_deref() == Some("photo") {
+            ui.painter().rect_filled(bar, 0., crate::suite::photo::BAR);
+        } else {
+            crate::titlebar::paint_header(ui.painter(), bar, color::PANEL);
+        }
         let font = theme::body();
         let baseline = bar.top() + geom::BASELINE - compact * 0.5;
         let mut content_top = bar.bottom();
