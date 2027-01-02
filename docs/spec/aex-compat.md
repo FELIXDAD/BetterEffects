@@ -551,6 +551,8 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 
 [`plugin-interface.tsv`](../reference/ae/plugin-interface.tsv) 是总表：接口里的每一样（suite 的每个函数、回调、命令、参数类型和标志、`out_flags`、事件、传来传去的结构里的每个字段）一行，写明 BAE 怎么回应（做了、一半、和 AE 不同、假装成功、没做、AE 自己也不给）、代码在哪、有没有测试、和 AE 26.2.1 比过没有。[`aex-interface.tsv`](aex-interface.tsv) 只有 AE 的名字，分到每个版本，SDK 不换就不变。
 
+[序列数据说明](https://ae-plugins.docsforadobe.dev/effect-basics/PF_OutData/)标明 `flat_sdata_size` 已经不用。助手按自身分配的句柄长度保存，测试插件用两字节句柄分别报告 1 和 4096，检查保存与还原。此项保留待实测。[自绘事件说明](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)把单击和拖动放在 `PF_DoClickEventInfo`。没有依据把它转换成另一种指针或笔输入结构。[Premiere 源设置说明](https://ppro-plugins.docsforadobe.dev/intro/whats-new/)介绍了参数转偏好的回调，AE 的测试效果尚未收到这个命令。
+
 Mac 版 AE 26.2.1 的 [平台查询原始记录](../../crates/bae-aex-runner/tests/examiner/ae-26.2.1.tsv#L238) 中，资源编号与旧插件引用（编号 3 和 5）均返回 516。以零初始化的输出缓冲区前 8 字节仍然为零。Windows 待核。
 
 AE 26.2.1 中，一个普通图层参数和一个带 `PF_ParamFlag_LAYER_PARAM_IS_TRACKMATTE` 的参数选择同一个 64 × 64 纯色层，`checkout_layer` 都返回 0，尺寸相同，`solid` 均为 1。BAE 按图层参数选中的原始来源回答。含遮罩、效果和其他素材的组合以及 Premiere 未测。
