@@ -581,12 +581,7 @@ impl TimelinePanel {
         let mut by = scale.time(at.x).max(Time::ZERO);
         let mut edge = None;
         if session.snap {
-            let mut radius = scale.long(STICKS);
-            if measured && let Some(excluded) = profile.measured("timeline_unsnapped_frames") {
-                let limit = t.sequence.frame_rate.frame_duration().as_seconds() * excluded;
-                radius = radius.min(Time::from_seconds(limit) - Time(1));
-            }
-            (by, edge) = grip.snapped(session.playhead(), by, radius);
+            (by, edge) = grip.snapped(session.playhead(), by, scale.long(STICKS));
         }
         let held = Held {
             by,
@@ -712,7 +707,12 @@ impl TimelinePanel {
         if stays && own.more.on(keys) {
             by = Time::ZERO;
         } else if session.snap {
-            (by, edge) = grip.snapped(session.playhead(), by, scale.long(STICKS));
+            let mut radius = scale.long(STICKS);
+            if measured && let Some(excluded) = profile.measured("timeline_unsnapped_frames") {
+                let limit = t.sequence.frame_rate.frame_duration().as_seconds() * excluded;
+                radius = radius.min(Time::from_seconds(limit) - Time(1));
+            }
+            (by, edge) = grip.snapped(session.playhead(), by, radius);
         }
         let mut up = match &grip.drag {
             Drag::Move { track, .. } => tracks_up(t, *track, rows, now.y),
