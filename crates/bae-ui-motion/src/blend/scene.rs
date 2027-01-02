@@ -32,9 +32,9 @@ pub fn seed(ctx: &Context, cx: &mut PanelContext<'_>) {
         return;
     }
     if ctx.data(|d| d.get_temp::<bool>(Id::new(SEEDED)).unwrap_or(false)) {
-        pick_cube(ctx, cx, &comp);
         ensure_cast(ctx, cx, &comp);
         place_factory(ctx, cx, &comp);
+        pick_cube(ctx, cx, &comp);
         return;
     }
     let Some(comp) = comp else {
@@ -132,12 +132,25 @@ fn place_factory(ctx: &Context, cx: &mut PanelContext<'_>, comp: &Option<PrimPat
             _ => None,
         };
         if let Some(pos) = next {
-            pending.push((layer.clone(), pos));
+            let target = if kind == "camera"
+                && ctx.data(|d| d.get_temp::<bool>(Id::new(PICK)).unwrap_or_default())
+            {
+                // The startup camera aims slightly above the cube's origin.
+                let forward = [-0.6515582, 0.6141704, -0.4452714];
+                factory_point(
+                    w,
+                    h,
+                    std::array::from_fn(|i| FACTORY_CAMERA_M[i] + forward[i] * 11.269),
+                )
+            } else {
+                centre
+            };
+            pending.push((layer.clone(), pos, target));
         }
     }
     // Direct sets, not apply_edit: a new camera and light are both selected,
     // and an edit would copy one position onto every selected layer.
-    for (layer, pos) in pending {
+    for (layer, pos, target) in pending {
         let value = |v: [f64; 3]| json!({"type": "vec3", "value": v});
         cx.invoke_with(
             "attr.set",
@@ -145,7 +158,7 @@ fn place_factory(ctx: &Context, cx: &mut PanelContext<'_>, comp: &Option<PrimPat
         );
         cx.invoke_with(
             "attr.set",
-            json!({"path": layer, "attr": "transform:point_of_interest", "value": value(centre)}),
+            json!({"path": layer, "attr": "transform:point_of_interest", "value": value(target)}),
         );
     }
     if saw_camera && saw_light {

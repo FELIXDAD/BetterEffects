@@ -171,11 +171,15 @@ impl Drag {
                     } else {
                         let screen =
                             direction - camera.direction() * camera.direction().dot(direction);
-                        let projected = if screen.length_squared() > 1e-6 {
-                            movement.dot(screen) / screen.length_squared()
+                        let projected = if screen.length_squared() < 5f64.to_radians().sin().powi(2)
+                        {
+                            // Looking along the locked axis, only screen height
+                            // counts. The signed quadratic response is in metres.
+                            let down = camera.world.y_axis.truncate().normalize_or(DVec3::Y);
+                            let metres = 2. * movement.dot(down) / self.units.ppm;
+                            metres * metres.abs() * self.units.ppm
                         } else {
-                            f64::from(delta.x - delta.y) * fine
-                                / f64::from(self.projection.scale.max(0.001))
+                            movement.dot(screen) / screen.length_squared()
                         };
                         movement = direction
                             * number.map_or_else(
@@ -380,6 +384,34 @@ mod tests {
                 vertices: None,
                 objects: None,
             },
+        }
+    }
+
+    #[test]
+    fn orthographic_grabs_follow_view_axes_and_use_vertical_depth() {
+        use bae_render::camera::OrthoView::*;
+        for (view, right, up, depth) in [
+            (Front, DVec3::X, -DVec3::Y, 1),
+            (Right, DVec3::Z, -DVec3::Y, 0),
+            (Back, -DVec3::X, -DVec3::Y, 1),
+            (Bottom, DVec3::X, -DVec3::Z, 2),
+        ] {
+            let mut d = drag("transform:position");
+            d.projection.camera = Some((
+                bae_render::Camera::orthographic(view, d.target.origin, 0.370863),
+                DVec2::new(1000., 600.),
+            ));
+            let moved = |drag: &Drag, delta| {
+                DVec3::from_array(drag.value(drag.start + delta, false, false))
+            };
+            let x = egui::vec2(100., 0.);
+            let y = egui::vec2(0., -100.);
+            assert!(moved(&d, x).distance(right * 269.64) < 0.02);
+            assert!(moved(&d, y).distance(up * 269.64) < 0.02);
+            d.input(Action::Lock(depth));
+            assert!(moved(&d, x).length() < 1e-8);
+            let dir = d.axis(d.constraint.unwrap());
+            assert!((moved(&d, y).dot(dir) + 2908.26).abs() < 0.1);
         }
     }
 

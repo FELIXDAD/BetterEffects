@@ -71,6 +71,6 @@
     "cancel": null,
     "orbit_degrees_per_point": 0.4,
     "keypad_orbit_degrees": 15,
-    "ctrl_middle_top_margin": 10
+    "ctrl_middle_top_margin": 5
   }
 }

@@ -108,7 +108,7 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
     }
     if matches!(
         word,
-        "click" | "move" | "down" | "up" | "drop" | "wheel" | "scroll"
+        "click" | "move" | "down" | "up" | "drop" | "wheel" | "scroll" | "pinch"
     ) {
         let mut next = || {
             it.next()
@@ -118,7 +118,9 @@ pub(super) fn drive(ctx: &Context, input: &mut RawInput) {
         let pos = egui::pos2(next(), next());
         input.events.push(Event::PointerMoved(pos));
         input.events.push(Event::ModifiersChanged(modifiers));
-        if word == "wheel" || word == "scroll" {
+        if word == "pinch" {
+            input.events.push(Event::Zoom(next()));
+        } else if word == "wheel" || word == "scroll" {
             input.events.push(Event::MouseWheel {
                 unit: if word == "wheel" {
                     egui::MouseWheelUnit::Line

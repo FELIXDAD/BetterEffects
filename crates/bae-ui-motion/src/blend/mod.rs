@@ -28,10 +28,7 @@ mod units;
 mod viewport_ui;
 mod widgets;
 
-use crate::{
-    Tool, common, tools,
-    viewer::view3d::{View3d, ViewCamera},
-};
+use crate::{Tool, common, tools, viewer::view3d::View3d};
 use bae_app::AppBuilder;
 use bae_model::{PrimPath, Time};
 use bae_motion::query;
@@ -140,6 +137,7 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Window", "窗口"),
     ("Help", "帮助"),
     ("View", "视图"),
+    ("Orbit Around Selection", "绕选择旋转"),
     ("Select", "选择"),
     ("Options", "选项"),
     ("Object", "物体"),
@@ -343,22 +341,12 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
             let current = s.views3d.entry(p.clone()).or_default();
             view.saved = Some((p.clone(), current.current, tools.current()));
             current.switch(View3d::Active);
+            let units = units::Units::of(cx.stage, p);
+            ctx.data_mut(|d| d.insert_temp(Id::new("blend.units"), units));
             tools.lock().set(Tool::Selection);
         }
         (comp, s.selected_layers.first().cloned(), s.active_time())
     };
-    if blender && let Some(p) = &comp {
-        let cam_mark = Id::new(("blend.factory_cam", p.as_str()));
-        let ready = ctx.data(|d| d.get_temp::<bool>(cam_mark).unwrap_or(false));
-        if !ready && let Some(info) = query::comp_info(cx.stage, p) {
-            let cam = factory_user_camera(info.width, info.height, info.pixel_aspect)
-                .camera(View3d::Custom(1));
-            ctx.data_mut(|d| {
-                d.insert_temp(Id::new("blend.factory_eye"), cam);
-                d.insert_temp(cam_mark, true);
-            });
-        }
-    }
     let toggle = ctx
         .data_mut(|d| d.remove_temp::<bool>(Id::new("blend.mode_toggle")))
         .unwrap_or_default();
@@ -477,28 +465,6 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
         data.insert_temp(Id::new("blend.mesh"), active && view.mesh.is_some());
         data.insert_temp(id, view);
     });
-}
-
-/// Factory user perspective. Eye offset is in Blender metres (X, Y, Z up),
-/// placed where Y is down and Z is depth. Lens is the comp's default 50 mm.
-fn factory_user_camera(width: u32, height: u32, par: f64) -> ViewCamera {
-    use bae_anim::glam::DVec3;
-    let ppm = units::DEFAULT_PPM;
-    let centre = DVec3::new(f64::from(width) / 2.0, f64::from(height) / 2.0, 0.0);
-    // Mostly the +X side, 16° toward the front, 22° above the floor, 33 m out.
-    // Far enough that the factory camera clears the tool shelf once the comp fills the view.
-    let eye_m = DVec3::new(29.415, -8.43, 12.36);
-    let position = DVec3::new(
-        centre.x + eye_m.x * ppm,
-        centre.y - eye_m.z * ppm,
-        eye_m.y * ppm,
-    );
-    let zoom = bae_anim::default_camera_zoom(width, par);
-    ViewCamera::Perspective {
-        position,
-        target: centre,
-        zoom,
-    }
 }
 
 fn shortcuts(

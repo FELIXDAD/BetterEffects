@@ -176,7 +176,7 @@ pub(super) fn target(
         target.parent = DMat4::IDENTITY;
         target.objects = Some(Batch(parts));
         if lo.is_finite() && hi.is_finite() {
-            return Some(((lo + hi) * 0.5, (hi - lo).length() * 0.5));
+            return Some(((lo + hi) * 0.5, (hi - lo).max_element() * 0.5));
         }
         return Some((target.origin, 0.));
     }

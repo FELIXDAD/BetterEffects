@@ -289,8 +289,22 @@ pub(crate) fn select(
             vertices: None,
             objects: None,
         };
-        if !edit && let Some(bounds) = objects::target(cx, layer, &parts, &mut target) {
-            ctx.data_mut(|d| d.insert_temp(Id::new("blend.object_focus"), bounds));
+        if !edit {
+            let bounds = objects::target(cx, layer, &parts, &mut target).or_else(|| {
+                let mesh = bae_render::model::shapes::cached(layer.mesh.as_ref()?)?;
+                let [lo, hi] = mesh.bounds().map(|p| DVec3::from_array(p.map(f64::from)));
+                let half = (hi - lo) * 0.5;
+                let extent = world.x_axis.truncate().abs() * half.x
+                    + world.y_axis.truncate().abs() * half.y
+                    + world.z_axis.truncate().abs() * half.z;
+                Some((
+                    world.transform_point3((lo + hi) * 0.5),
+                    extent.max_element(),
+                ))
+            });
+            if let Some(bounds) = bounds {
+                ctx.data_mut(|d| d.insert_temp(Id::new("blend.object_focus"), bounds));
+            }
         }
         if edit
             && let Some(shape) = &layer.mesh
@@ -400,6 +414,7 @@ pub(crate) fn select(
             "mesh":layer.path, "matrix":layer.world_matrix.to_cols_array(),
             "offsets":layer.mesh.as_ref().map(|m|m.vertex_offsets.len()),
             "camera":camera.world.to_cols_array(),
+            "nav":super::navigation::inspect(ctx,view,comp),
             "ortho":matches!(camera.projection,Projection::Orthographic{..}),
             "origin":origin.map(|p| [p.x,p.y]),
             "body":[resp.rect.left(),resp.rect.top(),resp.rect.right(),resp.rect.bottom()]

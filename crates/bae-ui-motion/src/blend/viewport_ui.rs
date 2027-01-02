@@ -88,10 +88,25 @@ fn header_row(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
             .data_mut(|d| d.insert_temp(egui::Id::new("blend.mode_toggle"), true));
         ui.ctx().request_repaint();
     }
-    for name in ["View", "Select"] {
-        if widgets::header_button(&mut row, &text(name)).clicked() {
-            widgets::unfinished(cx);
+    let _menu = widgets::flat_menu(&mut row, &text("View"), |ui| {
+        let id = egui::Id::new("blend.orbit_selection");
+        let mut around = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(id).unwrap_or_default());
+        let response = ui.checkbox(&mut around, text("Orbit Around Selection"));
+        #[cfg(feature = "preview-tour")]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new("blend.orbitToggle"), response.rect.center())
+        });
+        if response.changed() {
+            ui.ctx().data_mut(|d| d.insert_temp(id, around));
         }
+    });
+    #[cfg(feature = "preview-tour")]
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("blend.viewMenu"), _menu.rect.center()));
+    if widgets::header_button(&mut row, &text("Select")).clicked() {
+        widgets::unfinished(cx);
     }
     widgets::flat_menu(&mut row, &text("Add Object"), |ui| {
         for (name, shape) in [("Cube", "cube"), ("Sphere", "sphere"), ("Plane", "plane")] {
@@ -371,11 +386,20 @@ fn nav(ui: &Ui, cx: &mut PanelContext<'_>, body: Rect) {
     p.circle_stroke(c, 22.0, Stroke::new(1.0, Color32::from_white_alpha(40)));
     let arm = 26.0;
     let dots = [
-        (theme::AXIS_X, "X", OrthoView::Right),
-        (theme::AXIS_Y, "Y", OrthoView::Front),
-        (theme::AXIS_Z, "Z", OrthoView::Top),
+        (theme::AXIS_X, "X", OrthoView::Right, OrthoView::Left),
+        (theme::AXIS_Y, "Y", OrthoView::Back, OrthoView::Front),
+        (theme::AXIS_Z, "Z", OrthoView::Top, OrthoView::Bottom),
     ];
-    for (i, (color, letter, view_name)) in dots.into_iter().enumerate() {
+    let ball = Rect::from_center_size(c, vec2(68., 68.));
+    let response = ui.interact(ball, ui.id().with("nav-ball"), Sense::click_and_drag());
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new("blend.ball"), c));
+    let click = response
+        .interact_pointer_pos()
+        .filter(|_| response.clicked());
+    let mut closest = 9.;
+    let mut picked = None;
+    for (i, (color, letter, positive, negative)) in dots.into_iter().enumerate() {
         let dir = vec2(axes[i].0, axes[i].1);
         let end = c + dir * arm;
         p.line_segment([c, end], Stroke::new(1.6, color));
@@ -388,16 +412,21 @@ fn nav(ui: &Ui, cx: &mut PanelContext<'_>, body: Rect) {
             Color32::from_rgb(20, 20, 20),
         );
         // Negative axes are hollow rings, with no stem.
-        let neg = c - dir * (arm * 0.72);
+        let neg = c - dir * arm;
         p.circle_stroke(neg, 5.5, Stroke::new(1.5, color.gamma_multiply(0.75)));
-        let dot = Rect::from_center_size(end, vec2(16.0, 16.0));
-        let resp = ui.interact(dot, ui.id().with(("nav-axis", i)), Sense::click());
-        if resp.clicked() {
-            super::navigation::enqueue(ui.ctx(), super::input::Action::Axis(view_name));
+        if let Some(pos) = click {
+            for (point, axis) in [(end, positive), (neg, negative)] {
+                let distance = point.distance(pos);
+                if distance < closest {
+                    closest = distance;
+                    picked = Some(axis);
+                }
+            }
         }
     }
-    let ball = Rect::from_center_size(c, vec2(36.0, 36.0));
-    let _ball = ui.interact(ball, ui.id().with("nav-ball"), Sense::click());
+    if let Some(axis) = picked {
+        super::navigation::click_axis(ui.ctx(), axis);
+    }
     let mut y = c.y + arm + 16.0;
     for i in 0..4 {
         let r = Rect::from_center_size(pos2(body.right() - 32.0, y + 11.0), vec2(22.0, 22.0));
@@ -418,7 +447,12 @@ fn nav(ui: &Ui, cx: &mut PanelContext<'_>, body: Rect) {
         );
         nav_glyph(ui, r.center(), i);
         if resp.clicked() {
-            widgets::unfinished(cx);
+            use super::{input::Action, navigation::enqueue};
+            match i {
+                2 => enqueue(ui.ctx(), Action::Camera),
+                3 => enqueue(ui.ctx(), Action::Projection),
+                _ => widgets::unfinished(cx),
+            }
         }
         y += 26.0;
     }
@@ -708,20 +742,15 @@ fn draw_origin(painter: &egui::Painter, view: &crate::render::View) {
 }
 
 fn store_nav_axes(ctx: &egui::Context, view: &crate::render::View) {
-    let Some((_, size)) = view.camera else { return };
-    let origin = DVec3::new(size.x / 2.0, size.y / 2.0, 0.0);
-    let Some(at) = view.project(origin, true) else {
+    let Some((camera, _)) = view.camera else {
         return;
     };
-    let mut axes = [(0.0f32, -1.0f32); 3];
-    for (i, dir) in [DVec3::X, DVec3::Z, -DVec3::Y].into_iter().enumerate() {
-        let Some(tip) = view.project(origin + dir * 80.0, true) else {
-            continue;
-        };
-        let v = tip - at;
-        let len = v.length().max(0.001);
-        axes[i] = (v.x / len, v.y / len);
-    }
+    // The gizmo shows the orthographic projection of the three unit axes.
+    let rotation = camera.view();
+    let axes = [DVec3::X, DVec3::Z, -DVec3::Y].map(|dir| {
+        let v = rotation.transform_vector3(dir);
+        (v.x as f32, v.y as f32)
+    });
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("blend.nav_axes"), axes));
 }
 
