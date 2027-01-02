@@ -38,6 +38,8 @@ const KEPT_BYTES: u64 = 64 << 20;
 pub struct Footage {
     /// Of its first artboard.
     pub size: [f64; 2],
+    /// Original layer names in file order, from the bottom up.
+    pub layers: Vec<String>,
     /// What is in it and is not drawn.
     pub lacks: BTreeSet<Lack>,
 }
@@ -57,7 +59,11 @@ pub fn read(file: &Path) -> Result<Footage, Error> {
     while read.len() > KEPT || read.len() > 1 && read.iter().map(long).sum::<u64>() > KEPT_BYTES {
         read.pop_front();
     }
-    Ok(Footage { size, lacks })
+    Ok(Footage {
+        size,
+        layers: page.layers,
+        lacks,
+    })
 }
 
 /// The artwork of the first artboard of `file`, as it is since `stamp`.

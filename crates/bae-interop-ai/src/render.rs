@@ -158,7 +158,7 @@ impl VectorFootageProvider {
         let key = file.to_owned();
         let known = self.scenes.lock().entry(key).or_default().clone();
         known.get(file, || {
-            crate::draw_page(file).map(|page| Arc::new(page.scene))
+            crate::footage::scene(file, crate::footage::stamp(file))
         })
     }
 
