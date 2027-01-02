@@ -62,6 +62,8 @@ png.workspace = true
 egui-winit = { workspace = true, features = ["accesskit"] }
 # After Effects' workspace files (already in the tree via bae-cep).
 roxmltree = "0.21.2"
+# Existing workspace decoder, also used to read compressed Premiere projects.
+flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -116,8 +118,6 @@ qrcodegen = "1.8.0"
 bae-cep = { workspace = true, features = ["test-signing"] }
 # Two documents sharing a project through a running hub (document tests).
 bae-hub = { path = "../../services/bae-hub", default-features = false, features = ["team"] }
-# Unpacks the .aep test fixtures of bae-interop-ae (already a workspace dependency).
-flate2.workspace = true
 # Glyph coverage test (ui_text.rs) reads font character maps; already linked through
 # egui's epaint, so no new code.
 skrifa.workspace = true

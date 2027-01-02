@@ -10,13 +10,18 @@ pub trait EffectFiles: Send + Sync + std::fmt::Debug {
     /// What the effect at `effect` says it needs; `None`: nothing.
     fn of(&self, stage: &Stage, effect: &PrimPath) -> Option<String>;
 
+    /// Name the plug-in separately: its binary is never redistributed.
+    fn plugin(&self, _stage: &Stage, _effect: &PrimPath) -> Option<String> {
+        None
+    }
+
     /// Let the application use its importers without pulling them into the
     /// model. The callback returns the path from the collected file.
     fn linked_files(
         &self,
         _name: &str,
         _data: &[u8],
-        _place: &mut dyn FnMut(&str, bool) -> Option<String>,
+        _place: &mut dyn FnMut(&str, bool, Option<&str>) -> Option<String>,
     ) -> Result<Option<Vec<u8>>, String> {
         Err("No reader for linked files".into())
     }
@@ -49,6 +54,11 @@ pub(crate) fn said(
         };
         if !path.ancestors().any(|p| comps.contains(&p)) {
             continue;
+        }
+        if let Some(plugin) = files.plugin(stage, &path)
+            && !all.contains(&plugin)
+        {
+            all.push(plugin);
         }
         let Some(needs) = files.of(stage, &path) else {
             continue;

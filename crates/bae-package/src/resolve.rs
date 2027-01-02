@@ -145,6 +145,7 @@ fn is_single_file(location: &Path) -> bool {
 pub struct AssetLocator {
     pub resolver: AssetResolver,
     package: Option<PackageReader>,
+    embedded_only: bool,
 }
 
 impl AssetLocator {
@@ -153,6 +154,7 @@ impl AssetLocator {
         AssetLocator {
             resolver: AssetResolver::new(base_dir, mappings),
             package: None,
+            embedded_only: false,
         }
     }
 
@@ -177,7 +179,13 @@ impl AssetLocator {
         Ok(AssetLocator {
             resolver: AssetResolver::new(base_dir.map(Path::to_owned), mappings),
             package,
+            embedded_only: false,
         })
+    }
+
+    /// For handoff verification, never consult the original or search the disk.
+    pub fn restrict_to_package(&mut self) {
+        self.embedded_only = true;
     }
 
     /// Also search these directories by name and fingerprint.
@@ -222,12 +230,12 @@ impl AssetLocator {
         {
             // On the computer it was imported on nothing has to be taken out
             // of the package, as long as the file is the one that went in.
-            if self.has_source(file) {
+            if !self.embedded_only && self.has_source(file) {
                 return Some(self.locate_source(file));
             }
             return Some(AssetLocation::Packaged { entry: rel.clone() });
         }
-        None
+        self.embedded_only.then_some(AssetLocation::Missing)
     }
 
     /// The file an asset was imported from is on this computer, as it was.

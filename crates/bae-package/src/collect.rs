@@ -208,10 +208,16 @@ pub fn collect(stage: &Stage, options: &CollectOptions) -> Inventory {
     let mut uncertain = None;
     let mut visit = |view: &PrimView<'_>, follow: &mut Vec<PrimPath>| {
         for r in view.references() {
-            if let Some(key) = &r.project
-                && !external.contains(key)
-            {
-                external.push(key.clone());
+            if let Some(key) = &r.project {
+                if !external.contains(key) {
+                    external.push(key.clone());
+                }
+            } else if let Some(&i) = asset_index.get(&r.prim) {
+                if !assets[i].users.contains(view.path()) {
+                    assets[i].users.push(view.path().clone());
+                }
+            } else {
+                follow.push(r.prim.clone());
             }
         }
         for name in view.attr_names() {
@@ -370,6 +376,15 @@ fn named_items(source: &str, names: &mut Vec<String>) -> bool {
                     return false;
                 };
                 let Some(name) = literal(arg) else {
+                    return false;
+                };
+                names.push(name);
+            }
+            "thisProject"
+                if tokens.get(i + 1..i + 4) == Some(&[".", "item", "("])
+                    && tokens.get(i + 5) == Some(&")") =>
+            {
+                let Some(name) = literal(tokens[i + 4]) else {
                     return false;
                 };
                 names.push(name);

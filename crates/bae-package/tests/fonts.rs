@@ -145,6 +145,7 @@ fn fixture() -> Fixture {
 fn embed() -> PackOptions {
     PackOptions {
         fonts: FontPolicy::Embed,
+        fail_on_missing: false,
         ..PackOptions::default()
     }
 }

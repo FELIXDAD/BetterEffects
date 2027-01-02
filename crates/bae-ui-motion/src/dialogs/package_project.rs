@@ -54,7 +54,7 @@ const SOURCES: [(Sources, &str); 4] = [
 
 const NOT_FOUND: &str = "Footage not found and not included:";
 const OTHER_PROJECTS: &str = "Other projects it refers to, not included:";
-const EFFECT_FILES: &str = "Files its effects use, not included:";
+const EFFECT_FILES: &str = "Plug-ins and files to restore at their original paths:";
 const NOT_TRIMMED: &str = "Movies that cannot be trimmed, included whole:";
 const TRIM_FAILED: &str = "Movies whose trimming failed, included whole:";
 const NOT_SMALLER: &str = "Movies that trimming does not make smaller, included whole:";
@@ -110,7 +110,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (NOT_FOUND, "找不到、没有放进去的素材:"),
     (" and {n} more", " 等，另有 {n} 个"),
     (OTHER_PROJECTS, "引用的其他项目，没有放进去:"),
-    (EFFECT_FILES, "效果自己用到的文件，没有放进去:"),
+    (EFFECT_FILES, "插件和需要放回原路径的文件："),
+    ("Find Files...", "查找文件…"),
+    ("Export Anyway", "仍然导出"),
     (NOT_TRIMMED, "这些影片不能修剪，放进去的是整个文件:"),
     (TRIM_FAILED, "这些影片修剪失败，放进去的是整个文件:"),
     (NOT_SMALLER, "这些影片修剪后不会变小，放进去的是整个文件:"),
@@ -133,8 +135,9 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 ];
 
 /// What a scan found.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Summary {
+    details: String,
     files: u64,
     bytes: u64,
     /// `bytes` is an estimate: movies are trimmed only when packaged.
@@ -195,6 +198,7 @@ pub struct PackageProjectDialog {
     /// Started on the first frame (it copies the project then).
     worker: Option<Arc<Worker>>,
     asked: u64,
+    search_dirs: Vec<PathBuf>,
     scanned_for: Option<PackOptions>,
     summary: Option<Result<Summary, String>>,
     /// Packaging: files done, files in all, the file at hand.
@@ -255,6 +259,7 @@ impl PackageProjectDialog {
             name,
             worker: None,
             asked: 0,
+            search_dirs: Vec::new(),
             scanned_for: None,
             summary: None,
             packaging: None,
@@ -273,6 +278,7 @@ impl PackageProjectDialog {
             return None;
         }
         Some(PackOptions {
+            search_dirs: self.search_dirs.clone(),
             roots,
             include_unused: self.sources == Sources::All,
             reduce: self.reduce && self.sources != Sources::All,
@@ -315,6 +321,9 @@ impl PackageProjectDialog {
                 let _ = worker.requests.send(Request::Scan(self.asked, options));
             }
         }
+        let ready = self.summary.as_ref().and_then(|s| s.as_ref().ok());
+        let missing = ready.is_some_and(|s| s.missing > 0);
+        let mut find = false;
         let id = Id::new("bae-ui-motion.package-project");
         let shown = dialog::window(ctx, id, tr(TITLE), |ui| {
             ui.set_min_width(380.0);
@@ -400,6 +409,7 @@ impl PackageProjectDialog {
                                 .replace("{n}", &s.missing.to_string()),
                         );
                     }
+                    find = show_details(ui, &s.details, missing);
                     if s.missing_fonts > 0 {
                         ui.label(tr("Project has missing fonts."));
                     }
@@ -423,11 +433,29 @@ impl PackageProjectDialog {
             };
             bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
             ui.add_space(6.0);
-            dialog::buttons_labeled(ui, options.is_some(), tr("Package..."), tr("Cancel"))
+            if missing && self.options() == options {
+                dialog::confirm_by_click(ui, tr("Export Anyway"), tr("Cancel"))
+            } else {
+                dialog::buttons_labeled(
+                    ui,
+                    ready.is_some() && self.options() == options,
+                    tr("Package..."),
+                    tr("Cancel"),
+                )
+            }
         });
+        if find {
+            if let Some(path) = find_files(cx) {
+                self.search_dirs.push(path);
+            }
+            return true;
+        }
         match shown {
             Some(Outcome::Ok) => match options {
-                Some(options) => self.start(cx, &worker, options),
+                Some(mut options) => {
+                    options.fail_on_missing = !missing;
+                    self.start(cx, &worker, options)
+                }
                 None => true,
             },
             Some(Outcome::Cancel) => false,
@@ -639,10 +667,39 @@ fn spawn(stage: &Stage, location: Option<PathBuf>, ui: egui::Context) -> Arc<Wor
     worker
 }
 
+pub(super) fn find_files(cx: &PanelContext<'_>) -> Option<PathBuf> {
+    cx.resources
+        .get::<SharedFilePicker>()?
+        .0
+        .pick_folder(tr("Find Files..."))
+}
+
+pub(super) fn details(report: &PackageReport) -> String {
+    let mut messages = warnings(report);
+    for (warning, line) in report.warnings.iter().zip(&mut messages) {
+        if warning.code == WarningCode::MissingAssets {
+            line.clone_from(&warning.message);
+        }
+    }
+    messages.join("\n")
+}
+
+pub(super) fn show_details(ui: &mut egui::Ui, details: &str, missing: bool) -> bool {
+    if !details.is_empty() {
+        egui::ScrollArea::vertical()
+            .max_height(112.0)
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(details).wrap().selectable(true));
+            });
+    }
+    missing && ui.button(tr("Find Files...")).clicked()
+}
+
 fn summary(report: &PackageReport) -> Summary {
     Summary {
         files: report.stats.files,
-        bytes: report.stats.expected_bytes,
+        bytes: report.stats.expected_bytes + report.stats.project_bytes,
+        details: details(report),
         about: report.stats.expected_bytes != report.stats.asset_bytes,
         missing: report.stats.missing,
         missing_fonts: report.missing_fonts().count(),
@@ -773,7 +830,14 @@ mod tests {
         let worker = spawn(&stage, None, egui::Context::default());
         let out = dir.path().join("Shot.baez");
         let package = || {
-            let request = Request::Package(PackOptions::default(), out.clone(), false);
+            let request = Request::Package(
+                PackOptions {
+                    fail_on_missing: false,
+                    ..Default::default()
+                },
+                out.clone(),
+                false,
+            );
             worker.requests.send(request).unwrap();
             let replies = worker.replies.lock().unwrap();
             let limit = std::time::Duration::from_secs(30);

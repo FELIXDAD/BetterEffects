@@ -15,6 +15,52 @@ use crate::Interchange;
 pub struct FoundFootage(HashMap<u32, (String, String)>);
 
 impl FoundFootage {
+    /// Relink the aliases in a collected copy, retaining the opaque AE chunks,
+    /// queued renders and trailing metadata. The callback also places sequences.
+    pub fn collected(
+        aep: &[u8],
+        name: &str,
+        place: &mut dyn FnMut(&str, bool, Option<&str>) -> Option<String>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let file = super::read_aep(aep, name).map_err(|e| e.to_string())?;
+        let mut found = Self::default();
+        for t in children(&file.prims, "assets") {
+            let Some(was) = string(t, "file:original") else {
+                continue;
+            };
+            let pattern = string(t, "sequence:pattern");
+            let Some(now) = string(t, "file:relative")
+                .and_then(|r| place(r, false, pattern))
+                .or_else(|| place(was, true, pattern))
+            else {
+                continue;
+            };
+            let id = id_in(t, bae_model::AE_ID)
+                .or(id_in(t, "ae:id"))
+                .ok_or_else(|| was.to_owned())?;
+            found.0.insert(id, (was.to_owned(), now));
+        }
+        if found.0.is_empty() {
+            return Ok(None);
+        }
+        let copy = found
+            .placed(aep, Path::new(""))
+            .ok_or_else(|| name.to_owned())?;
+        let checked = super::read_aep(&copy, name).map_err(|e| e.to_string())?;
+        for t in children(&checked.prims, "assets") {
+            if let Some(id) = id_in(t, bae_model::AE_ID).or(id_in(t, "ae:id"))
+                && let Some((_, target)) = found.0.remove(&id)
+                && string(t, "file:original").map(|s| s.replace('\\', "/")) != Some(target.clone())
+            {
+                return Err(target);
+            }
+        }
+        if !found.0.is_empty() {
+            return Err(name.to_owned());
+        }
+        Ok(Some(copy))
+    }
+
     /// Of a project that was read: `file` as its `.aep` has it, `open` as it is open.
     pub fn of(file: &Interchange, open: &Interchange) -> Self {
         Self::record(file)(open)
@@ -154,6 +200,10 @@ fn alias(pin: &Chunk<'_>, was: &str, now: &str, project: &Path) -> Option<Vec<u8
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
     // How far up from the project's file the folder of both is, and down to the file.
     let ascends = match common {
+        _ if project.is_empty() => {
+            let up = to.iter().take_while(|s| s.as_str() == "..").count();
+            (1 + up, to.len() - up + usize::from(folder))
+        }
         // (More than the root.)
         2.. => (from.len() - common, to.len() - common + usize::from(folder)),
         _ => (usize::from(!folder), usize::from(!folder)),

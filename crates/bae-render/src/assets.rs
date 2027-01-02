@@ -87,6 +87,11 @@ impl AssetFiles {
         }
     }
 
+    /// A verification render must still work when the source volumes are offline.
+    pub fn restrict_to_package(&mut self) {
+        self.locator.restrict_to_package();
+    }
+
     /// The file of the project they are of, if it has one.
     pub fn location(&self) -> Option<&Path> {
         self.location.as_deref()

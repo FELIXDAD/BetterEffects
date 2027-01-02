@@ -304,13 +304,7 @@ fn baez_opens_complete_after_the_originals_are_moved() {
     let (fx, originals) = Fixture::new();
     let out = fx.root.join("handoff/Film.baez");
     fs::create_dir_all(out.parent().unwrap()).unwrap();
-    let report = pack(
-        &fx.source(),
-        &out,
-        &PackOptions::default(),
-        WriteOptions::default(),
-    )
-    .unwrap();
+    let report = pack(&fx.source(), &out, &partial(), WriteOptions::default()).unwrap();
 
     assert_eq!(status(&report, "/assets/a"), AssetStatus::Packed);
     assert_eq!(status(&report, "/assets/c"), AssetStatus::Packed);
@@ -414,7 +408,7 @@ fn collect_files_writes_a_project_folder() {
     let (fx, originals) = Fixture::new();
     let dir = fx.root.join("collected");
     let film = dir.join("Film.bae");
-    let report = collect_files(&fx.source(), &film, &PackOptions::default()).unwrap();
+    let report = collect_files(&fx.source(), &film, &partial()).unwrap();
     assert!(film.is_file());
     assert_eq!(report.stats.packed, 4);
     originals.assert_unchanged();
@@ -448,11 +442,11 @@ fn collect_files_writes_a_project_folder() {
     assert_eq!(open_project(&baez).unwrap().missing(), [p("/assets/d")]);
 
     // Never over another project, nor among another one's footage.
-    let err = collect_files(&fx.source(), &film, &PackOptions::default()).unwrap_err();
+    let err = collect_files(&fx.source(), &film, &partial()).unwrap_err();
     assert!(matches!(err, PackageError::OutputExists(_)), "{err}");
     let other = fx.root.join("taken/Other.bae");
     write(&fx.root.join("taken/assets/a.mov"), b"another project's");
-    let err = collect_files(&fx.source(), &other, &PackOptions::default()).unwrap_err();
+    let err = collect_files(&fx.source(), &other, &partial()).unwrap_err();
     assert!(matches!(err, PackageError::OutputNotEmpty(_)), "{err}");
     assert_eq!(
         fs::read(fx.root.join("taken/assets/a.mov")).unwrap(),
@@ -536,6 +530,7 @@ fn scope_unused_and_missing_options() {
     // Trimming without a movie trimmer: planned in a scan, whole files and a
     // warning when written.
     let trim = PackOptions {
+        fail_on_missing: false,
         trim: Some(Default::default()),
         ..Default::default()
     };
@@ -563,13 +558,7 @@ fn scope_unused_and_missing_options() {
 fn repacking_an_opened_package_needs_no_originals() {
     let (fx, originals) = Fixture::new();
     let first = fx.root.join("first.baez");
-    pack(
-        &fx.source(),
-        &first,
-        &PackOptions::default(),
-        WriteOptions::default(),
-    )
-    .unwrap();
+    pack(&fx.source(), &first, &partial(), WriteOptions::default()).unwrap();
     fx.move_originals_away();
 
     let opened = open_project(&first).unwrap();
@@ -578,7 +567,7 @@ fn repacking_an_opened_package_needs_no_originals() {
     let report = pack(
         &PackSource::project(&opened.project),
         &second,
-        &PackOptions::default(),
+        &partial(),
         WriteOptions::default(),
     )
     .unwrap();
@@ -1083,7 +1072,7 @@ fn commands_pack_scan_collect_unpack() {
     let out = fx.root.join("cmd.baez");
     let report = fx.run(
         "package.pack",
-        json!({"output": out, "project": location, "include_unused": false}),
+        json!({"output": out, "fail_on_missing":false, "project": location, "include_unused": false}),
     );
     assert_eq!(report["kind"], "baez");
     assert_eq!(report["stats"]["packed"], 3);
@@ -1093,7 +1082,7 @@ fn commands_pack_scan_collect_unpack() {
     let dir = fx.root.join("cmd/cmd.bae");
     let collected = fx.run(
         "package.collect",
-        json!({"output": dir, "project": location}),
+        json!({"output": dir, "fail_on_missing":false, "project": location}),
     );
     assert_eq!(collected["kind"], "folder");
     let unpacked = fx.run(
@@ -1167,7 +1156,7 @@ fn stage_only_source_works_for_unsaved_projects() {
     let (fx, _) = Fixture::new();
     // Same stage, no location: relative paths cannot resolve, originals can.
     let stage: &Stage = &fx.project.stage;
-    let report = scan(&PackSource::stage(stage, None), &PackOptions::default()).unwrap();
+    let report = scan(&PackSource::stage(stage, None), &partial()).unwrap();
     assert_eq!(report.stats.packed, 4);
     assert_eq!(
         report.asset(&p("/assets/a")).unwrap().source.as_deref(),
@@ -1184,13 +1173,7 @@ fn assets_sharing_files_are_packed_once() {
     fx.asset("/assets/a2", "footage", Some(&a));
     fx.asset("/assets/seq2", "sequence", Some(&frame2));
     let out = fx.root.join("shared.baez");
-    let report = pack(
-        &fx.source(),
-        &out,
-        &PackOptions::default(),
-        WriteOptions::default(),
-    )
-    .unwrap();
+    let report = pack(&fx.source(), &out, &partial(), WriteOptions::default()).unwrap();
     assert_eq!(report.stats.packed, 6);
     assert_eq!(report.stats.files, 6, "no file twice");
     assert_eq!(
@@ -1242,7 +1225,10 @@ fn packing_keeps_the_manifest_fields() {
 
     // The command (MCP's package_pack) with the project's location.
     let out = fx.root.join("视图 保留.baez");
-    fx.run("package.pack", json!({"output": out, "project": location}));
+    fx.run(
+        "package.pack",
+        json!({"output": out, "fail_on_missing":false, "project": location}),
+    );
     let packed = manifest_of(&out);
     assert_eq!(
         packed.extra.get("view"),
@@ -1258,7 +1244,7 @@ fn packing_keeps_the_manifest_fields() {
     bae_package::pack(
         &bae_package::PackSource::project(&opened),
         &again,
-        &bae_package::PackOptions::default(),
+        &partial(),
         bae_package::WriteOptions::default(),
     )
     .unwrap();
@@ -1385,14 +1371,14 @@ fn a_package_says_nothing_about_the_computer_it_was_made_on() {
 
     let out = fx.root.join("handoff/Film.baez");
     fs::create_dir_all(out.parent().unwrap()).unwrap();
-    let options = PackOptions::default();
+    let options = partial();
     pack(&fx.source(), &out, &options, WriteOptions::default()).unwrap();
     let folder = fx.root.join("collected");
     collect_files(&fx.source(), &folder.join("Film.bae"), &options).unwrap();
     let alone = fx.root.join("alone");
     let project_only = PackOptions {
         project_only: true,
-        ..PackOptions::default()
+        ..partial()
     };
     collect_files(&fx.source(), &alone.join("Film.bae"), &project_only).unwrap();
     for package in [&out, &folder, &alone] {
@@ -1640,15 +1626,9 @@ fn handoff_omits_local_checkpoints(collect: bool) {
         "Film.baez"
     });
     if collect {
-        collect_files(&fx.source(), &out, &PackOptions::default()).unwrap();
+        collect_files(&fx.source(), &out, &partial()).unwrap();
     } else {
-        pack(
-            &fx.source(),
-            &out,
-            &PackOptions::default(),
-            WriteOptions::default(),
-        )
-        .unwrap();
+        pack(&fx.source(), &out, &partial(), WriteOptions::default()).unwrap();
     }
     let bytes = all_text(&out);
     for secret in [
@@ -1666,6 +1646,13 @@ fn collect_does_not_send_private_checkpoint_paths() {
 #[test]
 fn pack_does_not_send_private_checkpoint_paths() {
     handoff_omits_local_checkpoints(false);
+}
+
+fn partial() -> PackOptions {
+    PackOptions {
+        fail_on_missing: false,
+        ..Default::default()
+    }
 }
 
 fn use_only() -> PackOptions {
@@ -1896,4 +1883,84 @@ fn handoff_effect_and_literal_paths_are_portable() {
             .contains("assets/data.json")
     );
     assert_eq!(reader.read_entry("assets/data.json").unwrap(), b"{}");
+}
+
+#[test]
+fn related_files_are_recursive_and_missing_network_links_are_reported() {
+    let mut fx = Fixture::empty();
+    fx.create("/main", "Comp");
+    fx.layer("/main/title", "text", None);
+    let base = fx.root.join("input");
+    let preset = base.join("preset.ffx");
+    let psd = base.join("layers.psd");
+    let smart = base.join("对象.json");
+    let script = base.join("code.jsx");
+    let data = base.join("数据.csv");
+    let model = base.join("chair.gltf");
+    let to_slash = bae_model::asset::to_slash;
+    write(
+        &model,
+        br#"{"images":[{"uri":"tex/a.png"}],"buffers":[{"uri":"motion.bin"}]}"#,
+    );
+    write(&base.join("tex/a.png"), b"texture");
+    write(&base.join("motion.bin"), b"cache");
+    write(&data, b"x,y\n1,2");
+    write(
+        &script,
+        format!("read({})", json!(to_slash(&data))).as_bytes(),
+    );
+    write(&smart, br#"{"source":"code.jsx"}"#);
+    write(
+        &psd,
+        format!("8BPS\0lnkE\0file://{}\0", to_slash(&smart)).as_bytes(),
+    );
+    write(&preset, format!("\0{}\0", to_slash(&psd)).as_bytes());
+    fx.asset("/chair", "footage", Some(&model));
+    fx.set(
+        "/main/title",
+        "preset_file",
+        json!({"type":"string","value":to_slash(&preset)}),
+    );
+    fx.set(
+        "/main/title",
+        "cache:path",
+        json!({"type":"string","value":"//offline.invalid/archive/roto.cache"}),
+    );
+    let report = scan(&fx.source(), &Default::default()).unwrap();
+    let warnings = serde_json::to_string(&report.warnings).unwrap();
+    assert!(
+        warnings.contains("offline.invalid") && warnings.contains("/main/title"),
+        "{warnings}"
+    );
+    let output = fx.root.join("related.baez");
+    assert!(
+        pack(
+            &fx.source(),
+            &output,
+            &Default::default(),
+            Default::default()
+        )
+        .is_err()
+    );
+    let report = pack(&fx.source(), &output, &partial(), Default::default()).unwrap();
+    assert!(!report.is_self_contained());
+    fs::rename(&base, fx.root.join("hidden")).unwrap();
+    let reader = PackageReader::open(&output).unwrap();
+    for suffix in [
+        "chair.gltf",
+        "tex/a.png",
+        "motion.bin",
+        "preset.ffx",
+        "layers.psd",
+        "对象.json",
+        "code.jsx",
+        "数据.csv",
+    ] {
+        assert!(
+            reader.entries().any(|e| e.name.ends_with(suffix)),
+            "{suffix}"
+        );
+    }
+    let script = String::from_utf8(reader.read_entry("assets/code.jsx").unwrap()).unwrap();
+    assert_eq!(script, "read(\"数据.csv\")");
 }

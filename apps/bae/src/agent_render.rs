@@ -227,6 +227,15 @@ impl GpuFrames {
         stage: &Stage,
         req: &FrameRequest,
     ) -> Result<RgbaImage, bae_render::RenderError> {
+        self.draw_frame(stage, req, false)
+    }
+
+    fn draw_frame(
+        &self,
+        stage: &Stage,
+        req: &FrameRequest,
+        alpha: bool,
+    ) -> Result<RgbaImage, bae_render::RenderError> {
         let gpu = self
             .gpu()
             .map_err(|e| bae_render::RenderError::Other(e.to_string()))?;
@@ -281,7 +290,14 @@ impl GpuFrames {
             let view = bae_motion::project_settings::display_color_space(stage);
             let shown = bae_render::export::output_color_in(stage, false, &view);
             renderer.set_display_transform(shown.as_ref());
-            renderer.read_rgba8(&frame, OutputAlpha::Over([r, g, b]))
+            renderer.read_rgba8(
+                &frame,
+                if alpha {
+                    OutputAlpha::Straight
+                } else {
+                    OutputAlpha::Over([r, g, b])
+                },
+            )
         });
         evaluator.set_image_samples(None);
         let _ = evaluator.take_warnings();
@@ -302,6 +318,104 @@ impl GpuFrames {
             pixels,
         };
         Ok(rgba.resized(req.width, req.height))
+    }
+}
+
+/// Independent evaluators, media libraries and caches on the same GPU. No
+/// frames or source textures are shared between the two sides of the test.
+struct PackageFrames {
+    sources: Arc<Registry<dyn SourceProvider>>,
+    effects: Arc<Registry<dyn Effect>>,
+}
+
+pub(crate) fn install_package_check(app: &mut bae_app::AppBuilder) {
+    bae_package::pack::install_frame_check(Arc::new(PackageFrames {
+        sources: app.registry(),
+        effects: app.registry(),
+    }));
+}
+
+impl bae_package::pack::FrameCheck for PackageFrames {
+    fn check(
+        &self,
+        source: &bae_package::PackSource<'_>,
+        packed: &bae_package::PackSource<'_>,
+        comps: &[bae_model::PrimPath],
+    ) -> Result<(), bae_package::PackageError> {
+        use bae_package::PackageError;
+        if comps.is_empty() {
+            return Ok(());
+        }
+        bae_text::read_font_names();
+        let frames = |gpu, assets| GpuFrames {
+            gpu: Mutex::new(gpu),
+            sources: self.sources.clone(),
+            effects: self.effects.clone(),
+            media: None,
+            assets: Mutex::new(Some(assets)),
+            place: None,
+            prefs: None,
+            cached: Mutex::new(None),
+        };
+        let before = frames(
+            Gpu::Headless(Default::default()),
+            bae_render::AssetFiles::open(source.location),
+        );
+        let gpu = before
+            .gpu()
+            .map_err(|e| PackageError::Unsupported(e.to_string()))?;
+        let mut files = bae_render::AssetFiles::open(packed.location);
+        files.restrict_to_package();
+        let after = frames(Gpu::Own(gpu), files);
+        for comp in comps {
+            let info = bae_motion::query::comp_info(source.stage, comp)
+                .ok_or_else(|| PackageError::Unsupported(comp.to_string()))?;
+            let count = info.frame_count();
+            let mut last = None;
+            for frame in [0, count / 2, count - 1] {
+                if last == Some(frame) {
+                    continue;
+                }
+                last = Some(frame);
+                if source
+                    .cancel
+                    .is_some_and(|c| c.load(std::sync::atomic::Ordering::Acquire))
+                {
+                    return Err(PackageError::Cancelled);
+                }
+                let request = FrameRequest {
+                    comp: comp.clone(),
+                    frame,
+                    time: info.frame_rate.frame_to_time(frame),
+                    width: info.width,
+                    height: info.height,
+                    frame_count: count,
+                };
+                let read = |frames: &GpuFrames, stage: &Stage| {
+                    frames
+                        .draw_frame(stage, &request, true)
+                        .map_err(|e| PackageError::Unsupported(format!("{comp} [{frame}] {e}")))
+                };
+                let a = read(&before, source.stage)?;
+                let b = read(&after, packed.stage)?;
+                if a.pixels != b.pixels {
+                    let i = a
+                        .pixels
+                        .iter()
+                        .zip(&b.pixels)
+                        .position(|(x, y)| x != y)
+                        .unwrap_or_default()
+                        / 4;
+                    let width = info.width.max(1) as usize;
+                    return Err(PackageError::Unsupported(format!(
+                        "{comp} [{frame}] RGBA ({},{})",
+                        i % width,
+                        i / width
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

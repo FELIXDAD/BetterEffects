@@ -123,8 +123,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
 ];
 
 /// Files, bytes and missing items a choice of sources collects.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Summary {
+    details: String,
+    failed: bool,
     files: u64,
     bytes: u64,
     missing: usize,
@@ -171,6 +173,7 @@ pub struct CollectFilesDialog {
     selected_comps: Vec<PrimPath>,
     queued_comps: Vec<PrimPath>,
     source: Source,
+    search_dirs: Vec<PathBuf>,
     summary: Option<(Sources, Summary)>,
     scanning: Option<(Sources, Pending<Result<Summary, String>>)>,
     collecting: Option<Collecting>,
@@ -180,7 +183,7 @@ impl CollectFilesDialog {
     /// "N file(s) (size) will be collected." once the scan of the chosen
     /// sources is in.
     pub(crate) fn summary_text(&self) -> Option<String> {
-        let (_, s) = self.summary.filter(|(s, _)| *s == self.sources)?;
+        let (_, s) = self.summary.as_ref().filter(|(s, _)| *s == self.sources)?;
         Some(
             tr("{n} file(s) ({size}) will be collected.")
                 .replace("{n}", &s.files.to_string())
@@ -195,6 +198,7 @@ impl CollectFilesDialog {
             _ => Vec::new(),
         };
         PackOptions {
+            search_dirs: self.search_dirs.clone(),
             roots,
             include_unused: sources == Sources::All,
             reduce: self.reduce && reducible(sources),
@@ -241,6 +245,7 @@ impl CollectFilesDialog {
             return true;
         }
         let id = Id::new("bae-ui-motion.collect-files");
+        let mut find = false;
         let mut comments = false;
         let shown = dialog::window(ctx, id, tr(TITLE), |ui| {
             ui.set_min_width(360.0);
@@ -285,9 +290,14 @@ impl CollectFilesDialog {
             let reveal = if self.report_only { report } else { project };
             bae_ui::widgets::checkbox(ui, &mut self.reveal, tr(reveal));
             ui.add_space(6.0);
-            match self.summary.filter(|(s, _)| *s == self.sources) {
+            let ready = self.summary.as_ref().filter(|(s, _)| *s == self.sources);
+            let missing = ready.is_some_and(|(_, s)| s.missing > 0);
+            match ready {
                 Some((_, s)) => {
-                    ui.label(self.summary_text().unwrap_or_default());
+                    if !s.failed {
+                        ui.label(self.summary_text().unwrap_or_default());
+                    }
+                    find = super::package_project::show_details(ui, &s.details, missing);
                     if s.missing > 0 {
                         ui.label(
                             tr("Warning: {n} item(s) are missing.")
@@ -310,10 +320,27 @@ impl CollectFilesDialog {
             };
             ui.horizontal(|ui| {
                 comments = ui.button(tr("Comments...")).clicked();
-                dialog::buttons_labeled(ui, true, tr(ok), tr("Cancel"))
+                if missing && !self.report_only {
+                    dialog::confirm_by_click(ui, tr("Export Anyway"), tr("Cancel"))
+                } else {
+                    dialog::buttons_labeled(
+                        ui,
+                        ready.is_some_and(|(_, s)| !s.failed),
+                        tr(ok),
+                        tr("Cancel"),
+                    )
+                }
             })
             .inner
         });
+        if find {
+            if let Some(path) = super::package_project::find_files(cx) {
+                self.search_dirs.push(path);
+                self.summary = None;
+                self.scanning = None;
+            }
+            return true;
+        }
         if comments {
             self.editing = Some(self.comments.clone());
         }
@@ -346,9 +373,9 @@ impl CollectFilesDialog {
                     self.summary = Some((
                         *sources,
                         Summary {
-                            files: 0,
-                            bytes: 0,
-                            missing: 0,
+                            failed: true,
+                            details: e,
+                            ..Default::default()
                         },
                     ));
                     self.scanning = None;
@@ -356,7 +383,11 @@ impl CollectFilesDialog {
                 None => return,
             }
         }
-        if self.summary.is_some_and(|(s, _)| s == self.sources) {
+        if self
+            .summary
+            .as_ref()
+            .is_some_and(|(s, _)| *s == self.sources)
+        {
             return;
         }
         let sources = self.sources;
@@ -370,9 +401,7 @@ impl CollectFilesDialog {
                 let result = (|| {
                     if sources == Sources::None {
                         return Ok(Summary {
-                            files: 0,
-                            bytes: 0,
-                            missing: 0,
+                            ..Default::default()
                         });
                     }
                     let stage = read().map_err(|e| e.to_string())?;
@@ -416,7 +445,13 @@ impl CollectFilesDialog {
         let job = Job {
             sources: self.sources,
             report_only: self.report_only,
-            options: self.options(self.sources),
+            options: PackOptions {
+                fail_on_missing: !self
+                    .summary
+                    .as_ref()
+                    .is_some_and(|(s, r)| *s == self.sources && r.missing > 0),
+                ..self.options(self.sources)
+            },
             comments: self.comments.clone(),
             folder,
             progress: progress.clone(),
@@ -523,7 +558,9 @@ fn reducible(sources: Sources) -> bool {
 fn summary(report: &PackageReport) -> Summary {
     Summary {
         files: report.stats.files,
-        bytes: report.stats.asset_bytes,
+        bytes: report.stats.asset_bytes + report.stats.project_bytes,
+        details: super::package_project::details(report),
+        failed: false,
         missing: report.stats.missing,
     }
 }
@@ -595,31 +632,13 @@ fn cancelled_or(e: &PackageError) -> String {
 /// The comps a collection covers: the roots and the comps nested in them
 /// (every comp for the whole project).
 fn comps_in_scope(stage: &Stage, roots: &[PrimPath]) -> Vec<PrimPath> {
-    if roots.is_empty() {
-        return query::comps(stage);
-    }
-    let mut out: Vec<PrimPath> = Vec::new();
-    let mut todo: Vec<PrimPath> = roots.to_vec();
-    while let Some(comp) = todo.pop() {
-        if out.contains(&comp) {
-            continue;
-        }
-        for layer in query::comp_layers(stage, &comp) {
-            if let Some(src) = stage
-                .prim(&layer)
-                .and_then(|v| {
-                    v.value("source")
-                        .and_then(bae_model::Value::as_prim_ref)
-                        .cloned()
-                })
-                .filter(|s| query::comp_info(stage, s).is_some())
-            {
-                todo.push(src);
-            }
-        }
-        out.push(comp);
-    }
-    out
+    bae_package::collect::collect(
+        stage,
+        &bae_package::CollectOptions {
+            roots: roots.to_vec(),
+        },
+    )
+    .comps
 }
 
 /// AE's `<name> Report.txt`.
@@ -672,9 +691,10 @@ fn report_text(
         lines.push(format!("    {}", query::display_name_of(stage, c)));
     }
     if let Some(report) = report {
+        lines.push(super::package_project::details(report));
         let missing: Vec<_> = report.missing().collect();
         lines.push(String::new());
-        lines.push(n("Number of missing items:  {n}", &missing.len()));
+        lines.push(n("Number of missing items:  {n}", &report.stats.missing));
         for a in missing {
             let name = a.name.clone().unwrap_or_else(|| a.path.to_string());
             lines.push(format!(
@@ -759,6 +779,7 @@ pub(crate) fn open(cx: &PanelContext<'_>) {
             selected_comps,
             queued_comps,
             source: Source { location, name },
+            search_dirs: Vec::new(),
             summary: None,
             scanning: None,
             collecting: None,
