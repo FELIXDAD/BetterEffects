@@ -4151,7 +4151,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 }
             }
             if copied.is_empty() {
-                copied = bae_motion::copy_content(stage, &content);
+                copied = bae_motion::content::copy_items(stage, &content);
             } else if !content.is_empty() {
                 // Refuse a mixed Cut before Clear can remove an individual
                 // child that was not included in the copied headings.
@@ -4301,6 +4301,12 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             cx.invoke_with("effect.remove", args!({ "effects": content }));
             s.selected_groups.clear();
             s.selected_effects.clear();
+        }
+        ids::PASTE
+            if !s.content_clipboard.is_empty()
+                && s.content_clipboard.iter().all(bae_motion::content::is_mask) =>
+        {
+            crate::masks::paste(cx, &mut s, &layers, now);
         }
         ids::PASTE
             if s.content_clipboard

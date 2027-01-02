@@ -171,7 +171,10 @@ pub(crate) fn clear_whole(cx: &mut PanelContext<'_>, session: &SharedSession, ow
 
 /// The masks selected in the Timeline (their rows or properties of theirs), in order.
 fn selected_masks(stage: &Stage, session: &SharedSession) -> Vec<PrimPath> {
-    let s = session.lock();
+    mask_rows(stage, &session.lock())
+}
+
+fn mask_rows(stage: &Stage, s: &crate::session::Session) -> Vec<PrimPath> {
     let rows = s.selected_groups.iter();
     let rows = rows.filter_map(|id| crate::session::group_prim(id));
     let props = s.selected_props.iter().map(|(path, _)| path.clone());
@@ -182,6 +185,67 @@ fn selected_masks(stage: &Stage, session: &SharedSession) -> Vec<PrimPath> {
         }
     }
     out
+}
+
+/// AE replaces each selected mask in place. A single copied mask applies
+/// to every target. With several, pairs follow stack order and any spare
+/// sources are appended. Replaced masks and additions stay selected.
+pub(crate) fn paste(
+    cx: &mut PanelContext<'_>,
+    s: &mut crate::session::Session,
+    layers: &[PrimPath],
+    now: Time,
+) {
+    let stage = cx.stage;
+    let picked = mask_rows(stage, s);
+    let mut parents = Vec::new();
+    let mut before = Vec::new();
+    cx.one_step(|cx| {
+        for layer in layers {
+            let Ok(parent) = layer.child("masks") else {
+                continue;
+            };
+            let items = bae_motion::content::groups_at(stage, layer, &s.content_clipboard, now);
+            if items.is_empty() {
+                continue;
+            }
+            let mut count = 0;
+            let mut selected = false;
+            for mask in stage.children(&parent) {
+                if picked.contains(&mask) {
+                    selected = true;
+                    let i = if items.len() == 1 { 0 } else { count };
+                    if !locked(stage, &mask)
+                        && let Some(item) = items.get(i)
+                    {
+                        cx.invoke_with("content.paste", json!({"parent":mask,"items":[item]}));
+                        count += 1;
+                        continue;
+                    }
+                }
+                before.push(mask);
+            }
+            if selected && count == 0 {
+                continue;
+            }
+            if let Some(extra) = items.get(count..)
+                && !extra.is_empty()
+            {
+                cx.invoke_with("content.paste", json!({"parent":parent,"items":extra}));
+            }
+            parents.push(parent);
+        }
+    });
+    if parents.is_empty() {
+        let id = crate::actions::ids::PASTE;
+        why::say(cx, id, why::not_taken(stage, s, id));
+    } else {
+        s.selected_keys.clear();
+        s.selected_props.clear();
+        s.selected_groups.clear();
+        s.selected_effects.clear();
+        s.expect(crate::session::Pending::NewContent { parents, before });
+    }
 }
 
 /// Whether the command `id` has a selected mask to act on: a mask is selected without its layer,
