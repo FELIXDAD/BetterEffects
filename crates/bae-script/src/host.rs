@@ -1165,9 +1165,8 @@ impl RunState<'_, '_, '_> {
         // A layer's style values before it has styles: AE's are there all
         // the same, unanimated.
         let styles = path.name() == layer_styles::PRIM;
-        if !(styles && path.parent().is_some_and(|l| query::is_layer(stage, &l))) {
-            view(stage, path)?;
-        }
+        let counts = !(styles && path.parent().is_some_and(|l| query::is_layer(stage, &l)))
+            && bae_anim::schema::integer_slider(&view(stage, path)?, attr);
         let spec = query::attr_spec(stage, path, attr);
         let keys = self.keyframes(path, attr, spec, asked);
         let expr = spec.and_then(|s| s.expression.as_ref());
@@ -1197,6 +1196,7 @@ impl RunState<'_, '_, '_> {
             _ if attr == "marker" => ("MARKER", false),
             _ if self.is_layer_param(path, attr) => ("LAYER_INDEX", false),
             _ if self.is_path_param(path, attr) => ("MASK_INDEX", false),
+            Some(Value::Int(_)) if counts => ("OneD", true),
             // Menus also store integers. Only a slider counts between keys,
             // including when the instance still uses its implicit default.
             Some(Value::Int(_)) | None

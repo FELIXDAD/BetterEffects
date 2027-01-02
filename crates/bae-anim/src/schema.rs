@@ -173,6 +173,12 @@ pub fn default_value(prim_type: &PrimType, attr: &str) -> Option<Value> {
         .to_value()
 }
 
+/// Range and Wiggly selector seeds are integer sliders in AE, unlike
+/// other whole-number fields such as the Iris Shape menu.
+pub fn integer_slider(view: &bae_model::PrimView<'_>, attr: &str) -> bool {
+    attr == "random_seed" && view.is_a(&PrimType::TEXT_SELECTOR)
+}
+
 /// Whether two or three numbers of `attr` are a place, which AE moves along a path
 /// (`TwoD_SPATIAL`, `ThreeD_SPATIAL`; 26.2.1): an effect's points, where shapes, gradients,
 /// repeaters, puppet pins and text animators are. (A colour or a number is none.)
