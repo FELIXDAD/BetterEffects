@@ -67,7 +67,11 @@ impl Side for Tools {
     fn set(&mut self, _: &mut PanelContext<'_>, _: &Part, _: Shown, _: Step) {}
 
     fn press(&mut self, cx: &mut PanelContext<'_>, control: &Part) {
-        choose(cx, control.id);
+        if control.id == "edit_toolbar" {
+            cx.invoke("ps.customize_toolbar");
+        } else {
+            choose(cx, control.id);
+        }
     }
 
     fn own(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>, control: &Part) -> bool {
@@ -197,6 +201,20 @@ fn bar_of(tool: &str) -> &str {
 }
 
 /// One line over the canvas.
+pub(super) struct OptionStrip;
+impl bae_ui::Toolbar for OptionStrip {
+    fn ui(&self, ui: &mut Ui, cx: &mut PanelContext<'_>, _: &bae_ui::Keymap) {
+        let area = ui.available_rect_before_wrap();
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(area)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        row.set_clip_rect(area.intersect(ui.clip_rect()));
+        Options(state::of(cx.resources)).ui(&mut row, cx);
+    }
+}
+
 pub struct Options(SharedPhoto);
 
 impl Options {

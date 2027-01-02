@@ -1638,11 +1638,14 @@ impl Dock {
     }
 
     fn frame_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
+        let photo = crate::suite::workspace(ui.ctx()).as_deref() == Some("photo");
         let p = ui.painter();
         p.rect_filled(
             rect,
             0.0,
-            if self.blend_chrome {
+            if photo {
+                crate::suite::photo::PANEL
+            } else if self.blend_chrome {
                 color::APP_BG
             } else {
                 color::PANEL
@@ -1665,6 +1668,18 @@ impl Dock {
         if frame.tabs.is_empty() {
             return;
         }
+        let rect = if photo {
+            let (r, select, compact) = crate::suite::photo::right(ui, rect, frame, host);
+            if let Some(panel) = select {
+                self.focus_panel(&panel);
+            }
+            if compact {
+                return;
+            }
+            r
+        } else {
+            rect
+        };
         if crate::suite::leonardo::active(ui.ctx())
             && let Some(panel) = frame.active_panel()
         {
@@ -1721,6 +1736,10 @@ impl Dock {
         tab: &FrameTab,
         host: &mut impl PanelHost,
     ) -> Rect {
+        let kind = frame.tabs[tab.panel_index].kind();
+        if self.suite_paint.is_some() && matches!(kind, "ps.tools" | "ps.rail") {
+            return crate::suite::photo::grip(ui, rect, kind);
+        }
         let (grip, content) = rect.split_top_bottom_at_y(rect.top() + geom::BARE_TOP);
         let id = self.id.with(("tab", &frame.tabs[tab.panel_index]));
         let resp = ui
@@ -1746,7 +1765,11 @@ impl Dock {
     ) -> Rect {
         let compact = if frame.small_tabs { 4.0 } else { 0.0 };
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), metrics::TAB_BAR_H - compact));
-        theme::bar_fill(ui.painter(), bar, color::PANEL);
+        if crate::suite::workspace(ui.ctx()).as_deref() == Some("photo") {
+            ui.painter().rect_filled(bar, 0., crate::suite::photo::BAR);
+        } else {
+            theme::bar_fill(ui.painter(), bar, color::PANEL);
+        }
         let font = theme::body();
         let baseline = bar.top() + geom::BASELINE - compact * 0.5;
         let mut tab_rects = Vec::new();

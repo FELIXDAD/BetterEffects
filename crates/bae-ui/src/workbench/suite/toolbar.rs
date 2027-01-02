@@ -36,7 +36,7 @@ fn text(ui: &Ui, r: Rect, name: &str, ink: C) {
 impl Workbench {
     pub(super) fn application_tools(&mut self, ui: &mut Ui, mut r: Rect, face: usize) -> f32 {
         let full = r.width() > 460.;
-        let workspace = cell(&mut r, if full { 118. } else { 46. });
+        let workspace = cell(&mut r, if full && face != 3 { 118. } else { 46. });
         let menu = action(ui, workspace, "Workspace");
         let p = ui.painter();
         let loc = workspace.left_center() + vec2(13., 0.);
@@ -49,7 +49,10 @@ impl Workbench {
         );
         p.vline(loc.x + 2., loc.y - 6.5..=loc.y + 6.5, line);
         p.hline((loc.x + 2.)..=loc.x + 7., loc.y, line);
-        if full && let Some(preset) = self.preset(&self.active) {
+        if full
+            && face != 3
+            && let Some(preset) = self.preset(&self.active)
+        {
             text(
                 ui,
                 workspace
