@@ -1,0 +1,60 @@
+name: VR Glow paired pixel and time check
+'on':
+  push:
+    branches: [tmp/train-019-glow-speed1]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_RELEASE_LTO: 'off'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_DEBUG: '0'
+  CARGO_PROFILE_RELEASE_STRIP: none
+  CARGO_TERM_COLOR: never
+  BAE_GPU_VALIDATION: '0'
+  BAE_REQUIRE_GPU: '1'
+jobs:
+  compare:
+    timeout-minutes: 135
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 15}
+    - name: Compare keying, matte, VR blur, VR glow and all-white VR glow
+      run: |
+        set -euo pipefail
+        mkdir "$RUNNER_TEMP/results"
+        cp tools/ci/glow_bound.rs "$RUNNER_TEMP/glow_bound.rs"
+        if [[ "$RUNNER_OS" = Windows ]]; then
+          export WGPU_BACKEND=dx12 WGPU_DX12_COMPILER=fxc BAE_GPU_BACKEND=dx12
+        fi
+        rustc -V
+        for LABEL in base prior after; do
+          case "$LABEL" in
+            base) rev=4f9cf2edd948be1d1a32ffedc4cc5a993ddd37b6 ;;
+            prior) rev=b27159a5e0e0e8f5978ee6c9d733e0ae8c014984 ;;
+            after) rev=f6c4d6c3e9ca84e58a9e60968c87548b4adc10e1 ;;
+          esac
+          git switch --quiet --detach "$rev"
+          test "$(git rev-parse HEAD)" = "$rev"
+          export LABEL BAE_HOME="$RUNNER_TEMP/visitor-$LABEL" BAE_BUILD_SHA="$rev"
+          echo "$rev" | tee "$RUNNER_TEMP/results/$LABEL.commit"
+          dest=crates/bae-effects/tests/perf019.rs
+          test ! -f "$dest"
+          cp "$RUNNER_TEMP/glow_bound.rs" "$dest"
+          cargo test --locked --release -p bae-effects --test perf019 -- --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/results/$LABEL.log"
+          rm -- "$dest"
+          test "$(grep -c '^FX ' "$RUNNER_TEMP/results/$LABEL.log")" = 15
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/results/$LABEL.log"
+          git diff --exit-code HEAD
+        done
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: speed-${{ runner.os }}
+        retention-days: 7
+        path: ${{ runner.temp }}/results/
