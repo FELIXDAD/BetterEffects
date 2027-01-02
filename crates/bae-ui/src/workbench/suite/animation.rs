@@ -392,53 +392,60 @@ impl Scene {
         })
     }
 
-    fn paint(&self, list: &mut PaintList, full: Rect) {
+    fn emit(&self, full: Rect, mut add: impl FnMut(Rect, Shape)) {
         let base = if self.native { self.edge } else { self.fill };
-        list.add(full, Shape::rect_filled(full, 0., base));
+        add(full, Shape::rect_filled(full, 0., base));
         for pane in &self.panes {
             if !self.native {
-                if !pane.rect.is_positive() {
-                    continue;
-                }
-                let bounds = pane.rect.intersect(full);
-                if !bounds.is_positive() {
+                if !pane.rect.intersect(full).is_positive() {
                     continue;
                 }
                 // Keep each pane opaque as other panes cross underneath.
-                list.add(
-                    full,
-                    Shape::rect_filled(
-                        pane.rect.expand(crate::theme::metrics::PANEL_GAP * 0.5),
-                        0.,
-                        self.edge,
-                    ),
-                );
-                list.add(full, Shape::rect_filled(pane.rect, 0., pane.fill));
+                let border = pane.rect.expand(crate::theme::metrics::PANEL_GAP * 0.5);
+                add(full, Shape::rect_filled(border, 0., self.edge));
+                add(full, Shape::rect_filled(pane.rect, 0., pane.fill));
             }
             for s in pane.contents(true) {
-                list.add(s.clip_rect, s.shape.clone());
+                add(s.clip_rect, s.shape.clone());
             }
         }
-        for s in &self.feedback {
-            list.add(s.clip_rect, s.shape.clone());
+        self.foreground(add);
+    }
+
+    fn foreground(&self, mut add: impl FnMut(Rect, Shape)) {
+        for s in self
+            .feedback
+            .iter()
+            .chain(self.overlay.iter().flat_map(|p| &p.items))
+        {
+            add(s.clip_rect, s.shape.clone());
         }
-        if let Some(pic) = &self.overlay {
-            for s in &pic.items {
-                list.add(s.clip_rect, s.shape.clone());
+    }
+
+    fn paint(&self, list: &mut PaintList, full: Rect, mut index: usize) {
+        // Reuse the native command slots. Appending a whole second dock would
+        // grow the arena and leave thousands of empty entries to tessellate.
+        let end = list.next_idx().0;
+        self.emit(full, |clip, shape| {
+            if index < end {
+                list.set(ShapeIdx(index), clip, shape);
+            } else {
+                list.add(clip, shape);
             }
+            index += 1;
+        });
+        for i in index..end {
+            list.reset_shape(ShapeIdx(i));
         }
     }
 
     fn fade_from(mut self, previous: &Self, full: Rect, alpha: f32) -> Self {
         // Keep the composite as the origin of another reduced-motion switch.
         // No translation or zoom, including for arrivals and cancellations.
-        let mut old = PaintList::default();
-        previous.paint(&mut old, full);
-        self.feedback
-            .extend(old.all_entries().cloned().map(|mut item| {
-                opacity(&mut item.shape, alpha);
-                item
-            }));
+        previous.emit(full, |clip_rect, mut shape| {
+            opacity(&mut shape, alpha);
+            self.feedback.push(ClippedShape { clip_rect, shape });
+        });
         self
     }
 
@@ -560,7 +567,7 @@ impl Motion {
                         right.map_or(dest.fill, |(p, _)| p.fill),
                         t,
                     ),
-                    items: Vec::new(),
+                    items: Vec::with_capacity(p.items.len()),
                     picture: None,
                 };
                 let stable = left.zip(right).is_some_and(|((l, _), (r, _))| {
@@ -795,7 +802,8 @@ impl Navigator {
             let item = a.motion.as_ref().and_then(|old| {
                 a.visible.overlay.as_ref()?;
                 let elapsed = (now - old.start) as f32;
-                (elapsed >= 0.046 && elapsed < ARRIVE)
+                (0.046..ARRIVE)
+                    .contains(&elapsed)
                     .then(|| old.item.as_ref().or_else(|| old.from.image()).cloned())?
             });
             a.motion = (!a.visible.panes.is_empty()).then(|| Motion {
@@ -881,10 +889,13 @@ impl Navigator {
                 a.visible = dest;
                 return;
             }
-            for (id, _) in strips {
-                if let Some(area) = g.get_mut(id) {
-                    for i in 0..area.next_idx().0 {
-                        area.reset_shape(ShapeIdx(i));
+            let native = seconds > 0. && (reduce || (seconds >= ARRIVE && ready));
+            if !native {
+                for (id, _) in strips {
+                    if let Some(area) = g.get_mut(id) {
+                        for i in 0..area.next_idx().0 {
+                            area.reset_shape(ShapeIdx(i));
+                        }
                     }
                 }
             }
@@ -899,7 +910,7 @@ impl Navigator {
                 dest.fade_from(&motion.from, full, 1. - fade(seconds / FADE))
             } else {
                 let overlay = motion.picture(&dest, seconds);
-                let mut frame = if seconds >= ARRIVE && ready {
+                let mut frame = if native {
                     dest
                 } else {
                     motion.panels(&dest, full, seconds)
@@ -907,13 +918,18 @@ impl Navigator {
                 frame.overlay = overlay;
                 frame
             };
-            for index in frames[0].start.0 - 1..list.next_idx().0 {
-                list.reset_shape(ShapeIdx(index));
-            }
             if !reduce {
                 motion.respond(&mut shown, seconds);
             }
-            shown.paint(list, full);
+            if native {
+                // After arrival, leave the native drawing and its antialiasing
+                // completely alone. Only the fading cover remains.
+                shown.foreground(|clip, shape| {
+                    list.add(clip, shape);
+                });
+            } else {
+                shown.paint(list, full, frames[0].start.0 - 1);
+            }
             a.visible = shown;
         });
         if repaint {
@@ -988,6 +1004,24 @@ mod tests {
         }
         assert_eq!(last, end);
         assert!(flight.picture(&destination, DURATION).is_none());
+    }
+
+    #[test]
+    fn replay_preserves_earlier_ui_and_clears_surplus_native_commands() {
+        let r = Rect::from_min_size(pos2(0., 0.), vec2(400., 300.));
+        let scene = fixture(r, 18);
+        let mut list = PaintList::default();
+        let marker = Shape::rect_filled(r, 0., Color32::BLUE);
+        for _ in 0..5 {
+            list.add(r, marker.clone());
+        }
+        scene.paint(&mut list, r, 1);
+        let entries: Vec<_> = list.all_entries().collect();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0].shape, marker);
+        assert_eq!(entries[2].shape.texture_id(), TextureId::User(18));
+        assert_eq!(entries[3].shape, Shape::Noop);
+        assert_eq!(entries[4].shape, Shape::Noop);
     }
 
     #[test]
