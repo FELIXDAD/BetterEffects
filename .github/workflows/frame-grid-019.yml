@@ -1,0 +1,109 @@
+name: Compare key drags and angle entries with AE
+on:
+  push:
+    branches: [tmp/frame-grid-019-1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Replay new gestures before the changes
+        run: |
+          set -euo pipefail
+          cp crates/bae-ui/src/widgets.rs "$RUNNER_TEMP/changed.rs"
+          git restore --source HEAD~2 --worktree -- crates/bae-ui-motion/src/timeline/keys.rs crates/bae-ui-motion/src/graph.rs crates/bae-ui/src/widgets.rs crates/bae-ui-motion/src/common.rs crates/bae-ui-motion/src/dialogs/fields.rs crates/bae-ui-motion/src/dialogs/transform_value.rs
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path("crates/bae-ui/src/widgets.rs")
+          s=(Path(os.environ['RUNNER_TEMP'])/'changed.rs').read_text()
+          a=s.index('    #[test]\n    fn a_committed_sign')
+          b=s.index('    #[test]\n    fn dragged_values_lose_float',a)
+          old=p.read_text()
+          n=old.index('    #[test]\n    fn dragged_values_lose_float')
+          p.write_text(old[:n]+s[a:b]+old[n:])
+          PY
+          function red() {
+            local log="$1"
+            shift
+            if cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log"; then exit 1;fi
+            grep -q '^test result: FAILED' "$log.log"
+          }
+          red old-motion -p bae-ui-motion --lib -- a_drag_aligns_the_grabbed_key moving_several_fractional_keys the_same_comp_move_can_need_different angle_input_keeps_the_two_fields --test-threads=1
+          red old-numbers -p bae-ui --lib -- a_committed_sign_is_not_replaced --test-threads=1
+      - name: Check corrected gestures and neighboring operations
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-ui-motion/src/timeline/keys.rs crates/bae-ui-motion/src/graph.rs crates/bae-ui/src/widgets.rs crates/bae-ui-motion/src/common.rs crates/bae-ui-motion/src/dialogs/fields.rs crates/bae-ui-motion/src/dialogs/transform_value.rs
+          git diff --exit-code HEAD
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-motion -p bae-ui-motion --lib -- a_drag_aligns_the_grabbed_key moving_several_fractional_keys the_same_comp_move_can_need_different speed_graph_rounds_the_destination first_drag_frame_moves_the_mark shift_snaps_a_dragged_keyframe alt_drag_scales_the_selected snap_puts_a_dragged_key_on_the_cti shift_constrains_a_key_drag_to_one_axis value_graph_key_drag_changes_time angle_input_keeps_the_two_fields an_angle_has_one_sign dragging_degrees_past_a_turn the_properties_angle_crosses_a_turn --test-threads=1
+          check_test new-numbers -p bae-ui --lib -- a_committed_sign_is_not_replaced a_paste_without_text_leaves_the_value eval_numbers_and_chains dragged_values_lose_float_noise --test-threads=1
+          exit "$failed"
+      - name: Lint both changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion -p bae-ui --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: frame-grid-checks
+          path: '*.log'
+          retention-days: 5
+  size:
+    runs-on: windows-latest
+    timeout-minutes: 166
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Compare release sizes on the same host
+        run: |
+          set -euo pipefail
+          cp tools/ci/frame_grid_size.py "$RUNNER_TEMP/"
+          current=$(git rev-parse HEAD~1)
+          previous=$(git rev-parse HEAD~3)
+          git switch --detach "$previous"
+          python -u "$RUNNER_TEMP/frame_grid_size.py" base "$previous"
+          keys=$(git rev-parse "$current~1")
+          git switch --detach "$keys"
+          python -u "$RUNNER_TEMP/frame_grid_size.py" keys "$keys"
+          git switch --detach "$current"
+          python -u "$RUNNER_TEMP/frame_grid_size.py" product "$current"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: frame-grid-bytes
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+          retention-days: 5
