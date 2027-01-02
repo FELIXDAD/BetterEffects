@@ -376,7 +376,7 @@ impl About {
     /// Its name, what it is, the badges, and what is about this version.
     fn head(&mut self, ui: &mut Ui, pressed: &mut Option<&'static str>) {
         ui.horizontal(|ui| {
-            let name = egui::RichText::new(bae_platform::APP_NAME).font(bold(ui, 26.0));
+            let name = egui::RichText::new(bae_platform::product().name).font(bold(ui, 26.0));
             ui.label(name.color(color::TEXT_STRONG));
             let full = egui::RichText::new(FULL_NAME).size(16.0);
             ui.label(full.color(color::TEXT));

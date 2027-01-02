@@ -215,7 +215,7 @@ impl FirstLevel {
         if self.room.replace(room).is_some_and(|before| before != room) {
             dialog::center_again(ctx, id);
         }
-        let shown = dialog::window(ctx, id, bae_platform::APP_NAME, |ui| {
+        let shown = dialog::window(ctx, id, bae_platform::product().name, |ui| {
             let width = |ui: &Ui, text: &str| {
                 let font = theme::body();
                 let galley = ui

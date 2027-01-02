@@ -106,7 +106,7 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
         of_bae.push('\n');
         of_bae.push_str(&gb(&label, limit));
     }
-    let bae = |bytes| (bae_platform::APP_NAME.to_owned(), bytes, of_bae);
+    let bae = |bytes| (bae_platform::product().name.to_owned(), bytes, of_bae);
     let Some(shares) = shares else {
         // (Of the system's memory nobody says who has how much for graphics.)
         let parts = if total == 0 {

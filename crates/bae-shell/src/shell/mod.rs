@@ -645,7 +645,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
                         tr("The previous BAE instance is still saving. Please try again shortly.");
                     eprintln!("{message}");
                     rfd::MessageDialog::new()
-                        .set_title(bae_platform::APP_NAME)
+                        .set_title(bae_platform::product().name)
                         .set_description(message)
                         .show();
                     return ExitCode::FAILURE;
@@ -1261,7 +1261,7 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
         leaving::writes("the user reads why");
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title(bae_platform::APP_NAME)
+            .set_title(bae_platform::product().name)
             .set_description(words)
             .show();
     }
