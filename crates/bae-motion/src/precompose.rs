@@ -433,8 +433,14 @@ impl Command for Precompose {
             .fold((Time(i64::MAX), Time(i64::MIN)), |(s, e), (a, b)| {
                 (s.min(a), e.max(b))
             });
+        // A different source clock needs a whole number of frames. AE
+        // rounds the parent's length to the nearest frame (e.g. 5.005 s
+        // becomes 240 frames at 48 fps). Keep an explicit trim untouched.
         let duration = if p.adjust_duration && e > s {
             e - s
+        } else if rate != info.frame_rate {
+            let count = (info.duration.as_seconds() * rate.as_f64()).round() as i64;
+            rate.frame_to_time(count.max(1))
         } else {
             info.duration
         };
@@ -502,6 +508,10 @@ impl Command for Precompose {
         if !p.adjust_duration {
             let work_area = &["work_area_start", "work_area_duration"];
             keep_settings(tx, &comp, &created.path, work_area)?;
+            if duration != info.duration && info.work_area.end == info.duration {
+                let length = (duration - info.work_area.start).max(Time::ZERO);
+                set(tx, &created.path, "work_area_duration", Value::Time(length))?;
+            }
         }
         let top = layers[0].0;
         let mut moved = BTreeMap::new();
@@ -511,6 +521,29 @@ impl Command for Precompose {
                 .child(layer.name())
                 .map_err(|e| fail(e.to_string()))?;
             move_everywhere(tx, layer, &to, Some(i))?;
+            // An untrimmed AE movie can end at frame n / 29.97 in a
+            // 30 fps parent. In its own NTSC comp that same frame is at
+            // n * 1001 / 30000. Never rescale arbitrary subframe edits.
+            if rate != info.frame_rate
+                && rate.den == 1001
+                && rate.num.is_multiple_of(1000)
+                && let Some(src) = source_of(tx.stage(), &to)
+                && let Some(asset) = tx.stage().prim(&src)
+                && asset.value("duration") == Some(&Value::Time(e))
+                && !query::is_remapped(tx.stage(), &to)
+            {
+                let t = query::stored_timing(tx.stage(), &to);
+                // Decimal NTSC / exact NTSC = (999 / 1000) * (1001 / 1000).
+                let end = Time::from_seconds(e.as_seconds() * 0.999_999);
+                if t.start_time == Time::ZERO
+                    && t.stretch == 100.
+                    && t.out_point == e
+                    && rate.snap(end) == end
+                    && end > t.in_point
+                {
+                    set(tx, &to, "out_point", Value::Time(end))?;
+                }
+            }
             moved.insert(layer.clone(), to);
         }
         crate::essential::follow_moved(tx, &comp, &created.path, &moved)?;
