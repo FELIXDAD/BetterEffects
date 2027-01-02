@@ -8,7 +8,7 @@
 //! static or keyframed, in the winning opinion of an attribute.
 
 use bae_model::ColdSort as _;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use bae_model::{AssetFile, AttrSpec, PrimPath, PrimType, PrimView, Stage, Value};
@@ -132,8 +132,7 @@ pub struct Inventory {
     pub assets: Vec<AssetEntry>,
     /// Fonts used in scope, sorted by name.
     pub fonts: Vec<FontUse>,
-    /// Other projects referenced in scope (`Reference::project`). Packaging does
-    /// not embed them.
+    /// Other projects referenced in scope (`Reference::project`).
     pub external_projects: Vec<String>,
     /// The comps in scope: every comp, or the roots and the comps they nest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -191,6 +190,22 @@ pub fn collect(stage: &Stage, options: &CollectOptions) -> Inventory {
     let mut external: Vec<String> = Vec::new();
     let is_comp = |p: &PrimPath| stage.prim(p).is_some_and(|v| v.is_a(&PrimType::COMP));
     let mut comps: Vec<PrimPath> = Vec::new();
+    let mut by_name: HashMap<String, Vec<PrimPath>> = HashMap::new();
+    for path in &all {
+        if (is_comp(path) || asset_index.contains_key(path))
+            && let Some(view) = stage.prim(path)
+        {
+            let name = view
+                .value(attrs::NAME)
+                .and_then(Value::as_str)
+                .unwrap_or(path.name());
+            by_name
+                .entry(name.to_owned())
+                .or_default()
+                .push(path.clone());
+        }
+    }
+    let mut uncertain = None;
     let mut visit = |view: &PrimView<'_>, follow: &mut Vec<PrimPath>| {
         for r in view.references() {
             if let Some(key) = &r.project
@@ -203,6 +218,28 @@ pub fn collect(stage: &Stage, options: &CollectOptions) -> Inventory {
             let Some(spec) = view.attr(name) else {
                 continue;
             };
+            if let Some(expr) = &spec.expression {
+                let mut found = Vec::new();
+                if !named_items(&expr.source, &mut found) {
+                    uncertain = Some(view.path().clone());
+                }
+                for name in found {
+                    if let Some(paths) = by_name.get(&name) {
+                        for path in paths {
+                            if let Some(&i) = asset_index.get(path) {
+                                let users = &mut assets[i].users;
+                                if !users.contains(view.path()) {
+                                    users.push(view.path().clone());
+                                }
+                            } else {
+                                follow.push(path.clone());
+                            }
+                        }
+                    } else {
+                        uncertain = Some(view.path().clone());
+                    }
+                }
+            }
             for value in values(spec) {
                 match value {
                     Value::AssetRef(target) | Value::PrimRef(target) => {
@@ -236,9 +273,6 @@ pub fn collect(stage: &Stage, options: &CollectOptions) -> Inventory {
         comps = all.iter().filter(|p| is_comp(p)).cloned().collect();
         let mut ignored = Vec::new();
         for path in &all {
-            if asset_index.contains_key(path) {
-                continue;
-            }
             if let Some(view) = stage.prim(path) {
                 visit(&view, &mut ignored);
             }
@@ -272,6 +306,35 @@ pub fn collect(stage: &Stage, options: &CollectOptions) -> Inventory {
         }
     }
 
+    if let Some(user) = uncertain {
+        if !options.roots.is_empty() {
+            return collect(stage, &CollectOptions::default());
+        }
+        for a in &mut assets {
+            if !a.users.contains(&user) {
+                a.users.push(user.clone());
+            }
+        }
+    }
+    for i in 0..assets.len() {
+        let path = &assets[i].path;
+        if path.name() == bae_model::asset::PROXY_PRIM
+            && let Some(parent) = path.parent()
+        {
+            if let Some(&original) = asset_index.get(&parent) {
+                let mut users = assets[original].users.clone();
+                for user in &assets[i].users {
+                    if !users.contains(user) {
+                        users.push(user.clone());
+                    }
+                }
+                assets[original].users.clone_from(&users);
+                assets[i].users = users;
+            } else if comps.contains(&parent) {
+                assets[i].users.push(parent);
+            }
+        }
+    }
     external.cold_sort();
     Inventory {
         assets,
@@ -289,4 +352,64 @@ fn values(spec: &AttrSpec) -> impl Iterator<Item = &Value> {
     spec.value
         .iter()
         .chain(spec.keyframes.values().map(|k| &k.value))
+}
+
+/// Ask the same lexer that colours expressions. A non-literal lookup, indirect
+/// call or access by project index can select any item after a reduction.
+fn named_items(source: &str, names: &mut Vec<String>) -> bool {
+    use bae_anim::ExpressionToken;
+    let tokens: Vec<_> = bae_anim::expression_tokens(source)
+        .into_iter()
+        .filter(|(_, kind)| *kind != ExpressionToken::Comment)
+        .map(|(range, _)| &source[range])
+        .collect();
+    for (i, &token) in tokens.iter().enumerate() {
+        match token {
+            "footage" | "comp" => {
+                let ["(", arg, ")", ..] = &tokens[i + 1..] else {
+                    return false;
+                };
+                let Some(name) = literal(arg) else {
+                    return false;
+                };
+                names.push(name);
+            }
+            "thisProject" | "eval" | "Function" | "globalThis" => return false,
+            "this" if tokens.get(i + 1) == Some(&"[") => return false,
+            s if s.starts_with('\x60') && s.contains("$") => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+pub(crate) fn literal(token: &str) -> Option<String> {
+    let quote = token.chars().next()?;
+    if !matches!(quote, '\'' | '"' | '\x60') {
+        return None;
+    }
+    let inner = token.strip_prefix(quote)?.strip_suffix(quote)?;
+    if inner.contains('$') && quote == '\x60' {
+        return None;
+    }
+    if !inner.contains('\\') {
+        return Some(inner.into());
+    }
+    if quote == '"' {
+        return serde_json::from_str(token).ok();
+    }
+    let mut result = String::new();
+    let mut input = inner.chars();
+    while let Some(c) = input.next() {
+        result.push(if c == '\\' {
+            let next = input.next()?;
+            if !matches!(next, '\\' | '/' | '\'' | '"') {
+                return None;
+            }
+            next
+        } else {
+            c
+        });
+    }
+    Some(result)
 }
