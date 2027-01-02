@@ -65,6 +65,7 @@ pub mod gdiplus;
 pub mod general;
 mod gpu;
 pub mod host;
+pub mod input;
 #[cfg(test)]
 mod interface;
 pub mod interrupt;

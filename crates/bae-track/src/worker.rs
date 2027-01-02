@@ -56,6 +56,35 @@ pub enum Mode {
     },
 }
 
+/// The external interface keeps fractional layer coordinates. GPU regions
+/// are quantized independently for the built-in matcher.
+pub struct PointRegion<'a> {
+    pub reference: &'a Image,
+    pub feature: [f64; 4],
+    pub patch_offset: [f64; 2],
+    pub search: [f64; 4],
+    pub enabled: bool,
+}
+
+fn bounds(center: DVec2, size: DVec2) -> [f64; 4] {
+    let half = size * 0.5;
+    let lo = center - half;
+    let hi = center + half;
+    [lo.x, lo.y, hi.x, hi.y]
+}
+
+/// An optional point matcher supplied by the editor. Only the analysis
+/// thread touches it. Coordinates are in the same pixels as GPU matches.
+pub trait PointMatcher: Send {
+    fn find(
+        &mut self,
+        device: &bae_gpu::GpuContext,
+        image: &Image,
+        regions: &[PointRegion<'_>],
+        stop: &Arc<AtomicBool>,
+    ) -> Result<Vec<[f32; 3]>, String>;
+}
+
 /// Starts to follow `tracker` (a tracker, a mask or a stabilizer) of `stage`;
 /// `wake` is called whenever there is an update.
 pub fn launch(
@@ -64,6 +93,18 @@ pub fn launch(
     tracker: &PrimPath,
     mode: Mode,
     wake: impl Fn() + Send + 'static,
+) -> Result<Job, String> {
+    launch_with_matcher(stage, input, tracker, mode, wake, None)
+}
+
+/// Start an analysis with the selected external point matcher, if any.
+pub fn launch_with_matcher(
+    stage: &Stage,
+    input: Input,
+    tracker: &PrimPath,
+    mode: Mode,
+    wake: impl Fn() + Send + 'static,
+    matcher: Option<Box<dyn PointMatcher>>,
 ) -> Result<Job, String> {
     let source = query::owning_layer(stage, tracker).ok_or("Missing motion source")?;
     let comp = query::owning_comp(stage, &source).ok_or("Missing composition")?;
@@ -143,7 +184,7 @@ pub fn launch(
                 };
                 match mode {
                     Mode::Stabilize(quality) => run.stabilize(quality, &mut picture, emit),
-                    Mode::Point { .. } => run.track(&mut picture, emit),
+                    Mode::Point { .. } => run.track(&mut picture, emit, matcher, &stop),
                     Mode::Mask { masks, method, .. } => {
                         run.track_masks(&masks, method, &mut picture, |time, paths, sure| {
                             tx.send(Update::Mask(time, paths, sure))
@@ -304,11 +345,21 @@ pub struct Image {
 }
 
 impl Image {
+    /// Identity of a picture across successive reference checkouts.
+    pub fn picture_id(&self) -> u64 {
+        self.id
+    }
+    /// Zero for a full frame, one for even rows, two for odd rows.
+    pub fn field(&self) -> u32 {
+        self.field
+    }
+
     pub fn texture(&self) -> &wgpu::Texture {
         self.target.view().texture()
     }
 }
 struct Point {
+    enabled: bool,
     path: PrimPath,
     center: DVec2,
     velocity: DVec2,
@@ -331,6 +382,8 @@ impl Analysis<'_> {
         &self,
         picture: &mut impl FnMut(Time) -> Result<Image, String>,
         mut emit: impl FnMut(Frame) -> Result<(), String>,
+        mut external: Option<Box<dyn PointMatcher>>,
+        stop: &Arc<AtomicBool>,
     ) -> Result<(), String> {
         let stage = self.stage;
         let tracker = self.tracker;
@@ -352,7 +405,12 @@ impl Analysis<'_> {
         };
         let adapt = get("adapt") == Some(Value::Bool(true));
         let sub = get("subpixel") == Some(Value::Bool(true));
-        let low = token("low_confidence");
+        // The native confidence menu is disabled with an external method.
+        let low = if external.is_some() {
+            String::new()
+        } else {
+            token("low_confidence")
+        };
         let threshold = get("threshold").and_then(|v| v.as_f64()).unwrap_or(80.0);
         let mut t = self.start;
         if t < self.lo || t >= self.hi || t + self.stride < self.lo || t + self.stride >= self.hi {
@@ -364,6 +422,16 @@ impl Analysis<'_> {
                 .map(DVec2::from)
                 .ok_or_else(|| format!("Missing {k}"))
         };
+        // The external API measures attach offset from attachment to feature.
+        // Keep the built-in matcher's original project convention.
+        let from_attach = external.is_some();
+        let attachment = |center: DVec2, offset: DVec2| {
+            if from_attach {
+                center - offset
+            } else {
+                center + offset
+            }
+        };
         let mut pts = Vec::new();
         let mut seed = Vec::new();
         for path in tracker::points(stage, tracker) {
@@ -371,9 +439,11 @@ impl Analysis<'_> {
             seed.push(Sample {
                 center: center.to_array(),
                 confidence: 100.,
-                attach: Some((center + value(&path, "attach_offset", t)?).to_array()),
+                attach: Some(attachment(center, value(&path, "attach_offset", t)?).to_array()),
             });
             pts.push(Point {
+                enabled: external.is_none()
+                    || tracker::setting(stage, &path, "enabled") != Some(Value::Bool(false)),
                 path,
                 center,
                 velocity: DVec2::ZERO,
@@ -393,89 +463,128 @@ impl Analysis<'_> {
                 break;
             }
             let image = ahead.take().unwrap_or_else(|| picture(next))?;
-            let mut regions = Vec::new();
-            let fallback = low == "adapt" && !adapt && t != self.start;
-            for alternate in 0..=usize::from(fallback) {
+            let fallback = external.is_none() && low == "adapt" && !adapt && t != self.start;
+            let device = &*self.gpu.gpu;
+            let matches = if let Some(plugin) = external.as_mut() {
+                let mut regions = Vec::with_capacity(pts.len());
                 for p in &pts {
-                    let (reference, center) = if alternate == 1 {
-                        (&previous, p.center)
-                    } else {
-                        (&p.reference, p.ref_center)
-                    };
-                    let grid = |v: DVec2| v.round().as_ivec2().to_array();
-                    let size = |k| {
-                        value(&p.path, k, t).map(|v| {
-                            v.round()
-                                .clamp(
-                                    DVec2::splat(2.),
-                                    DVec2::new(
-                                        f64::from(image.texture().width().max(2)),
-                                        f64::from(image.texture().height().max(2)),
-                                    ),
-                                )
-                                .as_uvec2()
-                                .to_array()
-                        })
-                    };
-                    regions.push(Region {
-                        reference: reference.texture(),
-                        picture: Some(reference.id),
-                        field: reference.field,
-                        center: grid(center - reference.origin),
-                        search_center: grid(
-                            p.center + value(&p.path, "search_offset", t)? - image.origin,
-                        ),
-                        feature: size("feature_size")?,
-                        search: size("search_size")?,
+                    // Even when adaptation is off the next callback sees the
+                    // last returned rectangle. Only its sampled patch stays put.
+                    let at = p.center - image.origin;
+                    let feature = bounds(at, value(&p.path, "feature_size", t)?);
+                    let patch_offset = (p.ref_center - p.reference.origin - at).to_array();
+                    let search = bounds(
+                        p.center + value(&p.path, "search_offset", t)? - image.origin,
+                        value(&p.path, "search_size", t)?,
+                    );
+                    regions.push(PointRegion {
+                        reference: &p.reference,
+                        feature,
+                        patch_offset,
+                        search,
+                        enabled: p.enabled,
                     });
                 }
-            }
-            let options = crate::gpu::Options {
-                channel,
-                subpixel: sub,
-                field: image.field,
-                radius: get("enhance_radius")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(2.0)
-                    .round()
-                    .clamp(1., 32.) as u32,
-                enhance,
+                let points = plugin.find(device, &image, &regions, stop)?;
+                if points.len() != regions.len() {
+                    return Err("Invalid tracker result".into());
+                }
+                points
+            } else {
+                let mut regions = Vec::new();
+                for alternate in 0..=usize::from(fallback) {
+                    for p in &pts {
+                        let (reference, center) = if alternate == 1 {
+                            (&previous, p.center)
+                        } else {
+                            (&p.reference, p.ref_center)
+                        };
+                        let grid = |v: DVec2| v.round().as_ivec2().to_array();
+                        let size = |k| {
+                            value(&p.path, k, t).map(|v| {
+                                v.round()
+                                    .clamp(
+                                        DVec2::splat(2.),
+                                        DVec2::new(
+                                            f64::from(image.texture().width().max(2)),
+                                            f64::from(image.texture().height().max(2)),
+                                        ),
+                                    )
+                                    .as_uvec2()
+                                    .to_array()
+                            })
+                        };
+                        regions.push(Region {
+                            reference: reference.texture(),
+                            picture: Some(reference.id),
+                            field: reference.field,
+                            center: grid(center - reference.origin),
+                            search_center: grid(
+                                p.center + value(&p.path, "search_offset", t)? - image.origin,
+                            ),
+                            feature: size("feature_size")?,
+                            search: size("search_size")?,
+                        });
+                    }
+                }
+                let options = crate::gpu::Options {
+                    channel,
+                    subpixel: sub,
+                    field: image.field,
+                    radius: get("enhance_radius")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(2.0)
+                        .round()
+                        .clamp(1., 32.) as u32,
+                    enhance,
+                };
+                let matcher = &self.gpu.matcher;
+                let matching = matcher.begin(device, image.texture(), &regions, options)?;
+                // The next frame decodes while this one is matched.
+                if !self.single && shown(next + self.stride) {
+                    ahead = Some(picture(next + self.stride));
+                }
+                matcher.finish(device, matching)?
             };
-            let device = &*self.gpu.gpu;
-            let matcher = &self.gpu.matcher;
-            let matching = matcher.begin(device, image.texture(), &regions, options)?;
-            // The next frame decodes while this one is matched.
-            if !self.single && shown(next + self.stride) {
-                ahead = Some(picture(next + self.stride));
-            }
-            let matches = matcher.finish(device, matching)?;
             let mut samples = Vec::new();
             let n = pts.len();
             for (i, p) in pts.iter_mut().enumerate() {
+                if !p.enabled {
+                    samples.push(Sample {
+                        center: p.center.to_array(),
+                        confidence: 0.,
+                        attach: None,
+                    });
+                    continue;
+                }
                 let mut hit = matches[i];
                 if hit[2] as f64 * 100. < threshold && fallback {
                     p.reference = previous.clone();
                     p.ref_center = p.center;
                     hit = matches[n + i];
                 }
-                let confidence = f64::from(hit[2]).clamp(0., 1.) * 100.;
-                if confidence < threshold && low == "stop" {
+                let (confidence, below) = point_confidence(hit[2], external.is_some(), threshold);
+                if below && low == "stop" {
                     return Err("Tracking stopped below the confidence threshold".into());
                 }
-                let predicted = confidence < threshold && low == "extrapolate";
+                let predicted = below && low == "extrapolate";
                 let center = if predicted {
                     p.center + p.velocity
                 } else if hit[2] < -1. {
                     p.center
                 } else {
                     let reference = p.ref_center - p.reference.origin;
-                    let fraction = reference - reference.round();
+                    let fraction = if external.is_some() {
+                        DVec2::ZERO
+                    } else {
+                        reference - reference.round()
+                    };
                     image.origin + DVec2::new(f64::from(hit[0]), f64::from(hit[1])) + fraction
                 };
                 let attach = if predicted {
                     None
                 } else {
-                    Some((center + value(&p.path, "attach_offset", next)?).to_array())
+                    Some(attachment(center, value(&p.path, "attach_offset", next)?).to_array())
                 };
                 samples.push(Sample {
                     center: center.to_array(),
@@ -505,4 +614,26 @@ impl Analysis<'_> {
         }
         Ok(())
     }
+}
+
+// AE writes SetAccuracyByIndex verbatim. Compare normalized scores against
+// the percentage threshold separately from the value stored in the key.
+fn point_confidence(raw: f32, external: bool, threshold: f64) -> (f64, bool) {
+    let score = f64::from(raw);
+    let percent = score.clamp(0., 1.) * 100.;
+    (if external { score } else { percent }, percent < threshold)
+}
+
+#[test]
+fn external_tracker_accuracy_is_the_observed_key_value() {
+    assert_eq!(point_confidence(0.875, true, 80.), (0.875, false));
+    assert_eq!(point_confidence(0.875, false, 90.), (87.5, true));
+}
+
+#[test]
+fn external_tracker_regions_retain_fractional_edges() {
+    assert_eq!(
+        bounds(DVec2::new(0.25, 4.75), DVec2::new(3.5, 5.)),
+        [-1.5, 2.25, 2., 7.25]
+    );
 }

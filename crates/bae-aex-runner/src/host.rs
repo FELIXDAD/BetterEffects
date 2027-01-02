@@ -38,6 +38,7 @@ use crate::trace::{self, trace};
 
 pub(crate) mod beside;
 mod blur;
+mod channels;
 pub(crate) use blur::blur_all;
 #[cfg(test)]
 mod copy_test;
@@ -410,6 +411,11 @@ fn new_handle(size: usize) -> ae::PF_Handle {
     let Some(data) = zeroed(size) else {
         return std::ptr::null_mut();
     };
+    handle_for(data)
+}
+
+fn handle_for(data: Box<[u8]>) -> ae::PF_Handle {
+    let size = data.len();
     let block = Box::new(HandleBlock {
         data: into_data(data),
         size,
@@ -1003,7 +1009,7 @@ pub(crate) fn given(name: &[u8], version: i32) -> Option<*const c_void> {
         n if n == ae::kPFIterate16Suite => Some(padded_suite!(name, *ITERATE16_SUITE)),
         n if n == ae::kPFIterateFloatSuite => Some(padded_suite!(name, *ITERATE_FLOAT_SUITE)),
         n if n == ae::kPFEffectSequenceDataSuite => Some(padded_suite!(name, SEQUENCE_DATA_SUITE)),
-        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, *CHANNEL_SUITE)),
+        n if n == ae::kPFChannelSuite1 => Some(padded_suite!(name, channels::SUITE)),
         n if n == ae::kPFGPUDeviceSuite && version == ae::kPFGPUDeviceSuiteVersion1 as i32 => {
             Some(padded_suite!(name, crate::gpu::GPU_DEVICE_SUITE))
         }
@@ -1541,7 +1547,7 @@ pub(crate) struct FrameCall {
     pub(crate) place: Option<u32>,
     /// The effects on its layer ([`beside`]), and the calls of them it made: what they
     /// handed it goes with the frame.
-    beside: Vec<bae_aex_host::ipc::BesideEffect>,
+    beside: Option<Arc<[bae_aex_host::ipc::BesideEffect]>>,
     called: Vec<(&'static Module, Box<Call>)>,
     /// The comp's layers as BAE sent them, which outlive the frame.
     layers: *const [CompLayer],
@@ -1551,6 +1557,7 @@ pub(crate) struct FrameCall {
     pub(crate) heard: Vec<bool>,
     /// The ones it has and did not give back (BCC+ effects never do).
     pub(crate) handed: Vec<sound::Given>,
+    channels: channels::Channels,
     pub(crate) sounds_wanted: Vec<SoundAsk>,
     /// What the plug-in asked about the comp's layers and BAE did not send.
     pub(crate) layers_wanted: Option<LayerDetail>,
@@ -1765,6 +1772,15 @@ impl FrameCall {
         if k.expression.is_some() {
             return Some(self.expression_at(*def, k, t));
         }
+        let value = self.keyed_value(index, k, t, eps)?;
+        let mut copy = *def;
+        set_value(&mut copy, &value);
+        Some(copy)
+    }
+
+    /// The evaluated key value for a checkout or another effect's own clock.
+    fn keyed_value(&self, index: usize, k: &ParamKeys, t: f64, eps: f64) -> Option<ParamValue> {
+        let def = self.defs.get(index)?;
         let value = match &k.curve {
             Some(c) => {
                 let (_, curve) = self.curves().iter().find(|(p, _)| *p == k.param)?;
@@ -1777,9 +1793,7 @@ impl FrameCall {
             }
             None => known_key(&k.keys, t, eps)?.value.clone(),
         };
-        let mut copy = *def;
-        set_value(&mut copy, &value);
-        Some(copy)
+        Some(value)
     }
 
     /// `def`, a parameter driven by an expression, at layer seconds `t`: BAE
@@ -4642,46 +4656,6 @@ unsafe extern "C" fn composite_rect(
     }
 }
 
-/// AE 26.2.1 returns 0 channels on a solid, but 9985 for its first
-/// indexed lookup. Do not equate an unreadable provider with a solid.
-const NO_PROVIDER: i32 = ae::AEIO_Err_UNSUPPORTED_CALLBACK as i32;
-const CHANNEL_PARAM: i32 = ae::PF_Err_BAD_CALLBACK_PARAM as i32;
-
-fn plain_layer(r: ae::PF_ProgPtr, param: i32) -> Result<(), i32> {
-    let index = usize::try_from(param).map_err(|_| CHANNEL_PARAM)?;
-    // SAFETY: the plug-in borrows the command's effect reference.
-    let frame = unsafe { resolve(r).as_mut() }
-        .and_then(|call| call.frame.as_mut())
-        .ok_or(NO_PROVIDER)?;
-    let own = frame.own_layer(index);
-    let id = if own {
-        frame.when.layer.id
-    } else {
-        frame.layer_id(index).ok_or(CHANNEL_PARAM)?
-    };
-    let slot = frame.slot(id);
-    let layer = if own {
-        Some(&frame.when.layer)
-    } else {
-        slot.map(|s| &s.when.layer)
-    };
-    if layer.is_some_and(|l| l.solid || l.kind != LayerKind::Av) {
-        return Ok(());
-    }
-    let Some(facts) = slot.and_then(|s| s.facts.as_ref()) else {
-        frame.want_layers(LayerDetail::Facts);
-        return Err(NO_PROVIDER);
-    };
-    let Some(footage) = facts.source.as_ref().and_then(|s| s.footage.as_ref()) else {
-        return Ok(());
-    };
-    if auxiliary_format(&footage.file) {
-        Err(NO_PROVIDER)
-    } else {
-        Ok(())
-    }
-}
-
 fn auxiliary_format(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, ext)| {
         ["exr", "rla", "rpf"]
@@ -4690,66 +4664,9 @@ fn auxiliary_format(path: &str) -> bool {
     })
 }
 
-unsafe extern "C" fn layer_channel_count(
-    r: ae::PF_ProgPtr,
-    param: ae::PF_ParamIndex,
-    count: *mut ae::A_long,
-) -> ae::PF_Err {
-    // SAFETY: the count is the plug-in's writable result.
-    let Some(out) = (unsafe { count.as_mut() }) else {
-        return crate::gaps::refused(CHANNEL_PARAM);
-    };
-    *out = 0;
-    match plain_layer(r, param) {
-        Ok(()) => 0,
-        Err(code) => crate::gaps::refused_for(code, "PF_GetLayerChannelCount"),
-    }
-}
-
-unsafe extern "C" fn layer_channel_none<const TYPED: bool>(
-    r: ae::PF_ProgPtr,
-    param: ae::PF_ParamIndex,
-    _: i32,
-    found: *mut ae::PF_Boolean,
-    reference: *mut ae::PF_ChannelRef,
-    desc: *mut ae::PF_ChannelDesc,
-) -> ae::PF_Err {
-    // SAFETY: the required result slot is writable.
-    let Some(out) = (unsafe { found.as_mut() }) else {
-        return crate::gaps::refused(CHANNEL_PARAM);
-    };
-    *out = 0;
-    // SAFETY: supplied result buffers are writable. No channel data is
-    // available on a miss, including the successful typed lookup in AE.
-    unsafe {
-        if !reference.is_null() {
-            reference.write_bytes(0, 1);
-        }
-        if !desc.is_null() {
-            desc.write_bytes(0, 1);
-        }
-    }
-    let code = match plain_layer(r, param) {
-        Ok(()) if TYPED => return 0,
-        Ok(()) => NO_PROVIDER,
-        Err(code) => code,
-    };
-    if TYPED {
-        crate::gaps::refused_for(code, "PF_GetLayerChannelTypedRefAndDesc")
-    } else {
-        crate::gaps::refused_for(code, "PF_GetLayerChannelIndexedRefAndDesc")
-    }
-}
-
+#[cfg(test)]
 static CHANNEL_SUITE: std::sync::LazyLock<ae::PF_ChannelSuite1> =
-    std::sync::LazyLock::new(|| ae::PF_ChannelSuite1 {
-        PF_GetLayerChannelCount: Some(layer_channel_count),
-        PF_GetLayerChannelIndexedRefAndDesc: Some(layer_channel_none::<false>),
-        PF_GetLayerChannelTypedRefAndDesc: Some(layer_channel_none::<true>),
-        PF_CheckoutLayerChannel: missing!(ChannelSuite.PF_CheckoutLayerChannel),
-        PF_CheckinLayerChannel: missing!(ChannelSuite.PF_CheckinLayerChannel),
-    });
-
+    std::sync::LazyLock::new(|| channels::SUITE);
 static WORLD_TRANSFORM_SUITE: std::sync::LazyLock<ae::PF_WorldTransformSuite1> =
     std::sync::LazyLock::new(|| ae::PF_WorldTransformSuite1 {
         composite_rect: Some(composite_rect),
@@ -5415,6 +5332,13 @@ unsafe extern "C" fn get_platform_data(
     if data.is_null() {
         return crate::gaps::refused(ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err);
     }
+    // The Mac examiner observed 516 and no resource or SP plug-in handle.
+    // These are normal capability checks even before a module path is known.
+    if which as u32 == ae::PF_PlatData_RES_REFNUM as u32
+        || which as u32 == ae::PF_PlatData_SP_PLUG_REF as u32
+    {
+        return ae::PF_Err_BAD_CALLBACK_PARAM as ae::PF_Err;
+    }
     if which as u32 == ae::PF_PlatData_MAIN_WND as u32 {
         // (AE has none on a Mac.)
         #[cfg(not(windows))]
@@ -5673,14 +5597,14 @@ extern "C" fn unavailable_batch_callback() -> ae::PF_Err {
 }
 
 fn util_callbacks() -> ae::_PF_UtilCallbacks {
-    // SAFETY: an all-null callback table is a valid value; every slot is
-    // filled in below.
+    // SAFETY: an all-null callback table is valid. AE 26.2.1 leaves both
+    // sampling brackets null, including when subpixel sampling is available.
     let mut u: ae::_PF_UtilCallbacks = unsafe { std::mem::zeroed() };
-    u.begin_sampling = Some(crate::sample::bracket);
+    u.begin_sampling = None;
     u.subpixel_sample = Some(subpixel_sample8);
     u.area_sample = Some(area_sample8);
     u.get_batch_func_is_deprecated = unavailable_batch_callback as *mut c_void;
-    u.end_sampling = Some(crate::sample::bracket);
+    u.end_sampling = None;
     u.composite_rect = Some(composite_rect);
     u.blend = Some(blend);
     u.convolve = Some(convolve);
@@ -6719,12 +6643,13 @@ impl Module {
                 mixed: None,
                 missed: instance.missed,
                 place: context.place,
-                beside: context.beside.clone(),
+                beside: (!context.beside.is_empty()).then(|| Arc::from(context.beside.as_slice())),
                 called: Vec::new(),
                 layers: comp,
                 sounds: context.sounds.clone(),
                 heard: vec![false; context.sounds.len()],
                 handed: Vec::new(),
+                channels: Default::default(),
                 sounds_wanted: Vec::new(),
                 layers_wanted: None,
                 ahead: context.ahead,
@@ -8548,6 +8473,7 @@ fn descriptor(index: u32, def: &ae::PF_ParamDef) -> ParamDescriptor {
 }
 
 mod arbitrary;
+pub(crate) use arbitrary::key_column;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -12408,36 +12334,37 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn both_sampling_interfaces_finish_zero_edge_samples_before_returning() {
+    fn missing_batch_slots_do_not_disable_pixel_sampling() {
         let mut world = asked_picture(5, 4, ARGB32);
-        let table = util_callbacks();
-        let suite = &crate::paths::BATCH_SAMPLING_SUITE;
-        let instance = std::ptr::null_mut();
-        // SAFETY: the sampler only uses the live world and writable block.
-        // Both interfaces accept the same sampling parameters.
+        let normal = normal_callbacks();
+        let suite = given(ae::kPFBatchSamplingSuite, 1).expect("AE supplies the table");
+        // SAFETY: the acquired suite is v1. The source and result are valid
+        // through each synchronous pixel request. No batch pointer is called.
         unsafe {
-            for (begin, end) in [
-                (table.begin_sampling, table.end_sampling),
-                (suite.begin_sampling, suite.end_sampling),
-            ] {
-                let (begin, end) = (begin.unwrap(), end.unwrap());
-                assert_eq!(begin(instance, 1, 0, std::ptr::null_mut()), 0);
-                assert_eq!(end(instance, 1, 0, std::ptr::null_mut()), 0);
+            let suite = &*suite.cast::<ae::PF_BatchSamplingSuite1>();
+            assert!(suite.begin_sampling.is_none() && suite.end_sampling.is_none());
+            assert!(suite.get_batch_func.is_none() && suite.get_batch_func16.is_none());
+            for table in [&normal.real, &draft_callbacks().real] {
+                assert!(table.begin_sampling.is_none() && table.end_sampling.is_none());
                 for allow in [0, 1] {
                     let mut p: ae::PF_SampPB = std::mem::zeroed();
                     p.src = &raw mut world;
                     p.samp_behave = ae::PF_SampleEdgeBehav_ZERO as _;
                     p.allow_asynch = allow;
-                    assert_eq!(begin(instance, 1, 0, &mut p), 0);
                     let mut result: ae::PF_Pixel = std::mem::zeroed();
                     for (x, alpha) in [(0, 255), (-1, 0), (5, 0)] {
                         assert_eq!(
-                            table.subpixel_sample.unwrap()(instance, x * 65536, 0, &p, &mut result),
+                            table.subpixel_sample.unwrap()(
+                                std::ptr::null_mut(),
+                                x * 65536,
+                                0,
+                                &p,
+                                &mut result
+                            ),
                             0
                         );
                         assert_eq!(result.alpha, alpha);
                     }
-                    assert_eq!(end(instance, 1, 0, &mut p), 0);
                     assert_eq!(p.allow_asynch, allow);
                     assert_eq!(p.src, &raw mut world);
                     assert!(p.mask0.is_null() && p.fcm_table.is_null() && p.fcd_table.is_null());

@@ -186,13 +186,13 @@ impl Services {
         self.outstanding.take_if(|(p, _)| p == path).map(|(_, m)| m)
     }
 
-    pub(crate) fn signal(&mut self) -> bool {
-        if let Some((_, memory)) = &mut self.outstanding {
-            memory.signal();
-            true
-        } else {
-            false
-        }
+    /// Only a route that reserves the final byte for cancellation may use it.
+    pub(crate) fn signal_frame(&mut self, route: &str) -> bool {
+        let Some((_, memory)) = self.outstanding.as_mut().filter(|(path, _)| path == route) else {
+            return false;
+        };
+        memory.signal();
+        true
     }
 
     #[cfg(unix)]

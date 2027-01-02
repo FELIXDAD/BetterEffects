@@ -204,6 +204,7 @@ pub fn stay(
             retry_io,
             idle: effect.is_none() && (aegp::has_idle_hooks() || aegp::queue::listening()),
             preset_names,
+            trackers: Some(aegp::tracker::registered()),
             commands: aegp::commands(),
             artisans: Some(aegp::artisan::registered()),
             formats: Some(crate::aeio::registered().descriptions()),

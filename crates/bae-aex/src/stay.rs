@@ -33,6 +33,7 @@ use crate::catalog::stamp;
 use crate::effect::comp_info;
 
 mod fx_console;
+pub mod point;
 pub mod queue;
 
 /// What is known of a general plug-in's file from when it was started.
@@ -84,11 +85,12 @@ fn is_started(known: Option<&Known>, runner: (u64, u64)) -> bool {
             stays.resident()
                 || (known.runner != runner
                     && (stays.retry_io
+                        || stays.trackers.is_none()
                         || (stays.menu_updates.is_none() && !stays.commands.is_empty())
                         || stays
-                        .formats
-                        .as_ref()
-                        .is_none_or(|formats| !formats.is_empty())
+                            .formats
+                            .as_ref()
+                            .is_none_or(|formats| !formats.is_empty())
                         || stays
                             .artisans
                             .as_ref()
@@ -660,6 +662,9 @@ pub(crate) fn start(
             && known.crashes < CRASHES_BEFORE_GIVING_UP
         {
             show(path, None, stays.commands.clone());
+            if let Some(trackers) = &stays.trackers {
+                point::show(path, trackers);
+            }
         }
         if !is_started(known, runner) {
             continue;
@@ -819,6 +824,14 @@ impl Starts {
             }
         }
         if effect.is_none() {
+            point::show(
+                &path,
+                stays
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.trackers.as_deref())
+                    .unwrap_or_default(),
+            );
             let mut kept = kept.lock();
             let before = kept.files.get(&path).filter(|known| known.runner == runner);
             let crashes = before.map_or(0, |known| known.crashes) + u32::from(stays.is_err());
@@ -1065,6 +1078,7 @@ mod tests {
         let idle = |idle| {
             Ok(Stays {
                 menu_updates: Some(false),
+                trackers: Some(Vec::new()),
                 idle,
                 commands: Vec::new(),
                 retry_io: false,
@@ -1077,6 +1091,7 @@ mod tests {
             Ok(Stays {
                 menu_updates,
                 commands: vec![MenuCommand::default()],
+                trackers: Some(Vec::new()),
                 artisans: Some(Vec::new()),
                 formats: Some(Vec::new()),
                 ..Stays::default()

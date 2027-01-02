@@ -42,6 +42,8 @@ enum Has {
     Yes,
     /// It answers that it is not there ([`crate::aegp::missing_called`]).
     No,
+    /// A slot in a supplied table has no address. This is observable by plug-ins.
+    Null,
     /// The suite itself is not given.
     NoSuite,
 }
@@ -83,7 +85,7 @@ fn rows() -> Vec<(String, i32, Option<&'static str>, Has)> {
                     // SAFETY: the suite of that version has that many functions.
                     let function = unsafe { *table.cast::<usize>().add(slot) };
                     match function {
-                        0 => Has::No,
+                        0 => Has::Null,
                         f if stubs.contains(&f) => Has::No,
                         _ => Has::Yes,
                     }
@@ -100,6 +102,7 @@ fn lines() -> impl Iterator<Item = String> {
     rows().into_iter().map(|(suite, version, function, has)| {
         let has = match has {
             Has::Yes => "yes",
+            Has::Null => "null",
             Has::No => "no",
             Has::NoSuite => "no suite",
         };
@@ -149,14 +152,19 @@ fn what_was_compared_is_there() {
             continue;
         }
         let parts: Vec<&str> = line.split('\t').collect();
-        let [group, owner, name, _] = parts[..] else {
+        let [group, owner, name, observation] = parts[..] else {
             panic!("group, owner, name, where: {line}");
         };
         let one = |n: &str| name == "*" || n == "*" || n == name;
         let in_ae = |[g, o, _, n]: &[&str; 4]| *g == group && *o == owner && one(n);
         assert!(list.iter().any(in_ae), "AE has no {line}");
+        let expected = if observation.starts_with("null: ") {
+            Has::Null
+        } else {
+            Has::Yes
+        };
         let here = |(suite, _, function, has): &(String, i32, Option<&str>, Has)| {
-            suite == owner && *has == Has::Yes && function.is_none_or(one)
+            suite == owner && *has == expected && function.is_none_or(one)
         };
         assert!(
             group != "suite" || rows.iter().any(here),

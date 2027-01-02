@@ -36,6 +36,7 @@ use crate::gpu_frame::{FrameBuffers, FramePasses};
 use crate::learned::{AtOnce, Found};
 use crate::several::{CHEAP, Dearer, Of, Span, TRIAL, place, size_of};
 
+mod channels;
 pub mod dialog;
 pub mod drawn;
 mod excess;
@@ -43,6 +44,11 @@ mod hearing;
 mod idle;
 mod moments;
 mod own_blur;
+
+/// Install the same EXR reader on stand-alone test runners as on registered effects.
+pub fn enable_channels(runner: &mut Runner) {
+    channels::install(runner);
+}
 pub mod scene;
 pub mod scripts;
 
@@ -1235,6 +1241,7 @@ impl Plugin {
         // between them none does.
         static SAPPHIRE: Turns = Turns::new(Duration::from_millis(100));
         let mut runner = start(&self.runner_exe, &self.path)?;
+        enable_channels(&mut runner);
         if self.match_name.starts_with("S_") {
             runner.starts_alone(&SAPPHIRE);
         }
@@ -2426,31 +2433,47 @@ impl AexEffect {
         })
     }
 
-    /// The effects on its layer as the plug-ins they are would get them, once the plug-in
-    /// called one ([`LayerDetail::Effects`]).
+    /// Stacks are evaluated only for callers of other effects ([`LayerDetail::Effects`]).
     fn beside(params: &EffectParams<'_>) -> Vec<bae_aex_host::ipc::BesideEffect> {
-        let given = Self::own_place(params).and_then(|(layer, _)| layer.given.as_ref());
-        let given = given.map_or(&[][..], |g| g);
-        let one = |g: &bae_render::effect::GivenEffect| {
-            let Some(other) = dialog::find(&g.effect.effect) else {
-                return Default::default();
-            };
-            let params = EffectParams {
-                effect: &g.effect,
-                parameter_keys: &g.keys,
-                parameter_samples: &[],
-                seed: EffectParams::new(&g.effect).seed,
+        use bae_aex_host::ipc::BesideEffect;
+        let mut stack = Vec::new();
+        for layer in params.comp_layers {
+            let Some(given) = &layer.given else { continue };
+            let id = layer.ae_id.unwrap_or_else(|| layer_id(&layer.path));
+            let seconds = (params.comp_time - layer.start_time).as_seconds() / layer.time_scale;
+            let target = EffectParams {
+                layer_time_scale: layer.time_scale,
+                time: bae_model::Time::from_seconds(seconds),
                 ..*params
             };
-            bae_aex_host::ipc::BesideEffect {
-                plugin: Some((other.plugin.path.clone(), other.plugin.effect)),
-                instance: params.seed,
-                values: other.values(&params, 1.0 / params.scale),
-                params: other.animation(&params).params,
-                kept: Self::kept(&params),
+            let on = Some((id, Self::at(&target)));
+            for g in given.iter() {
+                let Some(other) = dialog::find(&g.effect.effect) else {
+                    // Built-in effects still occupy a slot in the layer's stack.
+                    stack.push(BesideEffect {
+                        on,
+                        ..Default::default()
+                    });
+                    continue;
+                };
+                let params = EffectParams {
+                    effect: &g.effect,
+                    parameter_keys: &g.keys,
+                    parameter_samples: &[],
+                    seed: EffectParams::new(&g.effect).seed,
+                    ..target
+                };
+                stack.push(BesideEffect {
+                    on,
+                    plugin: Some((other.plugin.path.clone(), other.plugin.effect)),
+                    instance: params.seed,
+                    values: other.values(&params, 1.0 / params.scale),
+                    params: other.animation(&params).params,
+                    kept: Self::kept(&params),
+                });
             }
-        };
-        given.iter().map(one).collect()
+        }
+        stack
     }
 
     /// Whether arbitrary data is between two keyframes now: the plug-in says
@@ -4731,7 +4754,18 @@ fn layer_facts(
             has_audio: s.has_audio,
             label: s.label as i32,
             comment: s.comment.clone(),
-            footage: s.footage.as_ref().map(footage),
+            footage: s.footage.as_ref().map(|source| {
+                let mut out = footage(source);
+                out.exr = l.exr.as_ref().and_then(|e| {
+                    Some(Arc::new(bae_aex_host::ipc::ExrFrame {
+                        file: e.file.clone()?,
+                        frame: e.sequence.map(|rate| rate.time_to_frame(e.source_time)),
+                        range: e.range,
+                        alphabetical: e.alphabetical,
+                    }))
+                });
+                out
+            }),
         }),
         light: f.light.as_ref().map(|(kind, source)| {
             let source = source.as_ref().map(|path| ae_layer_id(layers, path));
@@ -4745,6 +4779,7 @@ fn footage(f: &bae_render::effect::FootageFacts) -> bae_aex_host::ipc::Footage {
     bae_aex_host::ipc::Footage {
         picture: f.picture,
         file: f.file.clone(),
+        exr: None,
         color: f.color,
         rates: f.rates.map(|r| r.map_or(0.0, |r| r.as_f64())),
         alpha: f.alpha.clone(),

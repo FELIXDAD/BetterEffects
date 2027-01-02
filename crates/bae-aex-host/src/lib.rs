@@ -79,6 +79,7 @@ pub mod error;
 pub mod general;
 pub mod geometry;
 pub mod gpu;
+pub mod input;
 pub mod ipc;
 pub mod keys;
 pub mod layers;

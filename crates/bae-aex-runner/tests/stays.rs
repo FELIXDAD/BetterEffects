@@ -201,6 +201,272 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[test]
+fn tracker_options_survive_two_independent_runners() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut data = None;
+    for value in [1, 2] {
+        let mut runner =
+            bae_aex_host::input::Worker::start_for(Path::new(RUNNER), &plugin).unwrap();
+        runner
+            .restore_tracker(&plugin, "BAE Test Tracker".into(), data)
+            .unwrap();
+        let flat = runner.tracker_options().unwrap();
+        assert_eq!(&*flat, &[value]);
+        runner.close_tracker().unwrap();
+        data = Some(flat);
+    }
+}
+
+#[test]
+fn a_registered_point_tracker_does_not_need_an_idle_loop() {
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = Runner::start(Path::new(RUNNER)).unwrap();
+    let stays = runner.stay(&plugin, 0).unwrap();
+    assert!(!stays.idle && stays.commands.is_empty());
+    let trackers = stays.trackers.unwrap();
+    assert_eq!(trackers.len(), 1);
+    let tracker = &trackers[0];
+    assert_eq!(tracker.name, "BAE Test Tracker");
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(text.contains("AEGP_RegisterTracker\tv1\tstart\t0"));
+    assert!(!text.contains("setup\tallocate"));
+    let mut analysis = bae_aex_host::input::Worker::start_for(Path::new(RUNNER), &plugin).unwrap();
+    analysis
+        .open_tracker(&plugin, tracker.match_name.clone())
+        .unwrap();
+    analysis.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(
+        text.contains("AEGP_GetInstanceData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(
+        text.contains("AEGP_GetGlobalData\tread\ttracker\t0\ttrue"),
+        "{text}"
+    );
+    assert!(!text.contains("prepare\tallocate"));
+}
+
+#[test]
+fn tracker_preserves_fractional_bounds_and_ignores_disabled_points() {
+    use bae_aex_host::input::{TrackFrame, TrackPoint};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = bae_aex_host::input::Worker::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner
+        .open_tracker(&plugin, "BAE Test Tracker".into())
+        .unwrap();
+    let point = TrackPoint {
+        feature: [-1.25, 1.25, 2.75, 4.25],
+        search: [-3., -2., 8., 12.],
+        reference: 0,
+        patch_offset: [0.; 2],
+        enabled: true,
+    };
+    let frame = TrackFrame {
+        pictures: vec![[6, 4]],
+        current: 0,
+        points: vec![
+            TrackPoint {
+                enabled: false,
+                ..point
+            },
+            point,
+        ],
+    };
+    let located = runner
+        .track(frame, |memory, ranges, _| {
+            memory[ranges[0].clone()].fill(0);
+            let first = ranges[0].start + 6 * 4;
+            memory[first..first + 4].copy_from_slice(&[255, 11, 22, 33]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(located, [[0.75, 2.75, 0.], [1.75, 2.75, 0.875]]);
+    runner.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    assert!(
+        text.contains("feature\tworld\ttrack\t0\t3 3 Some([255, 11, 22, 33])"),
+        "{text}"
+    );
+    // AE keeps both points in the project but only supplies enabled features.
+    assert!(text.contains("source\tsize\ttrack\t0\t1 6 4"), "{text}");
+    assert!(text.contains("enabled\t0\ttrack\t0\t1"), "{text}");
+    assert!(!text.contains("enabled\t1\ttrack"), "{text}");
+    assert!(text.contains("cancelled\tvalue\ttracker\t0\t0"), "{text}");
+}
+
+#[test]
+fn point_tracking_uses_the_selected_world_and_keeps_context_between_frames() {
+    use bae_aex_host::input::{TrackFrame, TrackPoint};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut runner = bae_aex_host::input::Worker::start_for(Path::new(RUNNER), &plugin).unwrap();
+    runner
+        .open_tracker(&plugin, "BAE Test Tracker".into())
+        .unwrap();
+    let point = TrackPoint {
+        feature: [2., 4., 6., 8.],
+        search: [0., 0., 12., 16.],
+        reference: 0,
+        patch_offset: [0.; 2],
+        enabled: true,
+    };
+    for pass in 0..2 {
+        let frame = TrackFrame {
+            pictures: vec![[16, 16], [32, 24]],
+            current: 1,
+            points: vec![
+                point,
+                TrackPoint {
+                    enabled: false,
+                    ..point
+                },
+            ],
+        };
+        let result = runner
+            .track(frame, |memory, ranges, reused| {
+                assert_eq!(reused, pass != 0);
+                if !reused {
+                    memory[ranges[0].clone()].fill(42);
+                    let first = ranges[0].start + (4 * 16 + 2) * 4;
+                    memory[first..first + 4].copy_from_slice(&[255, 77, 128, 179]);
+                }
+                memory[ranges[1].clone()].fill(1 + pass);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(result, [[5., 6., 0.875], [4., 6., 0.]]);
+    }
+    runner.close_tracker().unwrap();
+    let text = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    for row in [
+        // The disabled point stays in the project but is absent from the callback.
+        "source\tsize\ttrack\t0\t1 32 24",
+        "frame\tworld\ttrack\t0\t32 24 Some([2, 2, 2, 2])",
+        "feature\tworld\ttrack\t0\t4 4 Some([255, 77, 128, 179])",
+        "AEGP_GetTrackData\tread\ttracker\t0\ttrue",
+    ] {
+        assert!(text.contains(row), "{text}");
+    }
+}
+
+/// Native 26.2.1 capture: five frames starting at frame two, a disabled
+/// second point, and a 20x20 patch from the original frame in both directions.
+#[test]
+fn the_tracker_observes_the_native_five_frame_sequence() {
+    use bae_aex_host::input::{TrackFrame, TrackPoint, Worker};
+    let _one = alone();
+    let folder = tempfile::tempdir().unwrap();
+    let plugin = install(folder.path(), "tracker_answers", true);
+    std::fs::write(
+        folder.path().join("examiner-folder.txt"),
+        folder.path().to_str().unwrap(),
+    )
+    .unwrap();
+    let mut keys = [[0.; 3]; 5];
+    keys[2] = [60., 32., 100.];
+    for order in [[3, 4], [1, 0]] {
+        let mut runner = Worker::start_for(Path::new(RUNNER), &plugin).unwrap();
+        runner
+            .open_tracker(&plugin, "BAE Test Tracker".into())
+            .unwrap();
+        let mut x = 60.;
+        for index in order {
+            let frame = TrackFrame {
+                pictures: vec![[120, 64], [120, 64]],
+                current: 1,
+                points: vec![
+                    TrackPoint {
+                        reference: 0,
+                        patch_offset: [60. - x, 0.],
+                        feature: [x - 10., 22., x + 10., 42.],
+                        search: [x - 20., 12., x + 20., 52.],
+                        enabled: true,
+                    },
+                    TrackPoint {
+                        reference: 0,
+                        patch_offset: [0.; 2],
+                        feature: [100., 22., 120., 42.],
+                        search: [90., 12., 130., 52.],
+                        enabled: false,
+                    },
+                ],
+            };
+            let result = runner
+                .track_pictures(frame, |memory, ranges, reused| {
+                    let mut fresh = Vec::new();
+                    for i in usize::from(reused)..2 {
+                        let picture = &mut memory[ranges[i].clone()];
+                        for row in picture.as_chunks_mut::<{ 120 * 4 }>().0 {
+                            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                                pixel.copy_from_slice(if x < 60 {
+                                    &[254, 0, 0, 255]
+                                } else {
+                                    &[0, 0, 254, 255]
+                                });
+                            }
+                        }
+                        fresh.push((i, 0));
+                    }
+                    Ok(fresh)
+                })
+                .unwrap();
+            keys[index] = result[0];
+            assert_eq!(result[1], [110., 32., 0.]);
+            x = f64::from(result[0][0]);
+        }
+        runner.close_tracker().unwrap();
+    }
+    assert_eq!(
+        keys,
+        [
+            [62., 32., 0.875],
+            [61., 32., 0.875],
+            [60., 32., 100.],
+            [61., 32., 0.875],
+            [62., 32., 0.875]
+        ]
+    );
+    let log = std::fs::read_to_string(folder.path().join("answers.tsv")).unwrap();
+    for row in [
+        "source\tsize\ttrack\t0\t1 120 64",
+        "frame\tworld\ttrack\t0\t120 64 Some([255, 254, 0, 0])",
+        "feature\tworld\ttrack\t0\t20 20 Some([255, 254, 0, 0])",
+        "regions\t0\ttrack\t0\tA_FloatRect { left: 51.0, top: 22.0, right: 71.0, bottom: 42.0 } A_FloatRect { left: 41.0, top: 12.0, right: 81.0, bottom: 52.0 }",
+    ] {
+        assert!(log.contains(row), "{log}");
+    }
+    assert!(!log.contains("enabled\t1\ttrack"), "{log}");
+}
+
 /// An effect can offer the same sort of menu item as a general plug-in.
 #[test]
 fn an_effect_registers_its_own_window_command() {

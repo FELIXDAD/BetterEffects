@@ -3145,6 +3145,10 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
 /// Handle a motion action. Returns `false` for ids it does not know.
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
+    if id == crate::arbitrary_keys::READY {
+        crate::arbitrary_keys::finish(session);
+        return true;
+    }
     if matches!(id, "viewer.zoom_in" | "viewer.zoom_out")
         && matches!(cx.panel.kind(), "timeline" | "effect_controls")
     {
@@ -3156,7 +3160,7 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
         return true;
     }
     if id == ids::PASTE {
-        if crate::artwork::paste(cx, session) {
+        if crate::artwork::paste(cx, session) || crate::arbitrary_keys::external_text(cx, session) {
             return true;
         }
         crate::layer_styles::clipboard::receive(&mut session.lock());
@@ -3182,6 +3186,9 @@ pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &Shar
         )
     {
         copied(session, id);
+        if id == ids::COPY {
+            let _ = crate::arbitrary_keys::copy(cx, &session.lock());
+        }
     }
     done
 }

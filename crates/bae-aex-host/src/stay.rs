@@ -165,12 +165,27 @@ impl Artisan {
     }
 }
 
+/// A point tracker, identified within its plug-in by its stable match name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tracker {
+    /// Plug-in label displayed in tracker options.
+    pub name: String,
+    /// Has a dialog and can flatten its result for the next analysis.
+    #[serde(default)]
+    pub options: bool,
+    /// Stable identifier supplied at registration.
+    pub match_name: String,
+}
+
 /// What a general plug-in asked for when it was started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stays {
     /// None until a current runner has checked the old menu cache.
     #[serde(default)]
     pub menu_updates: Option<bool>,
+    /// Analysis has its own process and lifetime, independent of idle hooks.
+    #[serde(default)]
+    pub trackers: Option<Vec<Tracker>>,
     /// Idle time.
     pub idle: bool,
     /// Its commands in the menus.

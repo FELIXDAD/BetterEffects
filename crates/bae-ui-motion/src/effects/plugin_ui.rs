@@ -108,10 +108,13 @@ struct Idle {
 }
 
 impl Idle {
+    /// AE's active cadence. One outstanding request at most, even for slow effects.
+    const ACTIVE: f64 = 1.0 / 30.0;
+
     /// Seconds until the next time; `None`: it does not care.
     fn every(&self) -> Option<f64> {
         match self.in_vain {
-            0..8 => Some(0.05),
+            0..8 => Some(Self::ACTIVE),
             8..14 => Some(0.5),
             _ => None,
         }
@@ -614,9 +617,14 @@ impl Own {
                 self.asked = Some((Pass::now(ui.ctx()), request));
             }
         }
-        if self.waiting.is_some() {
+        if let Some((_, kind)) = self.waiting {
             // (It may ask for a colour meanwhile.)
-            ui.ctx().request_repaint_after(Duration::from_millis(50));
+            let delay = if kind == UiEventKind::Idle {
+                Duration::from_secs_f64(Idle::ACTIVE)
+            } else {
+                Duration::from_millis(50)
+            };
+            ui.ctx().request_repaint_after(delay);
         }
         declined
     }
@@ -1843,7 +1851,9 @@ mod tests {
             Some(every)
         });
         let told: Vec<f64> = told.collect();
-        assert_eq!((told.len(), told[0], told[13]), (14, 0.05, 0.5));
+        assert_eq!(told.len(), 14);
+        assert!(told[..8].iter().all(|&delay| delay == 1.0 / 30.0));
+        assert_eq!(told[8..], [0.5; 6]);
 
         let event = |kind, _, _| UiEvent {
             screen_origin: None,

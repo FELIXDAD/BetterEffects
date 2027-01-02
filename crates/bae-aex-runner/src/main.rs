@@ -1256,6 +1256,9 @@ fn serve() -> u8 {
         });
     }
     drop(turn);
+    if std::env::var_os("BAE_AEX_INPUT").is_some() {
+        return bae_aex_runner::input::run();
+    }
     loop {
         let Ok(bytes) = read_message(&mut input) else {
             return 0;
