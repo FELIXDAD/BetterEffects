@@ -28,11 +28,20 @@ pub struct MemoryBar {
     pub free: Option<(String, u64)>,
 }
 
-fn gb(bytes: u64) -> String {
-    format!("{:.1}", bytes as f64 / (1_u64 << 30) as f64)
-}
-
 impl MemoryBar {
+    /// Round the endpoints, so adjacent amounts at one decimal add up to the total.
+    pub fn gib(from: u64, bytes: u64) -> f64 {
+        let tenths = |n: u64| (n as f64 * 10. / (1_u64 << 30) as f64).round();
+        (tenths(from.saturating_add(bytes)) - tenths(from)) / 10.
+    }
+
+    fn amount(&self, index: usize, bytes: u64) -> f64 {
+        let from = self.parts[..index]
+            .iter()
+            .fold(0u64, |sum, p| sum.saturating_add(p.1));
+        Self::gib(from, bytes)
+    }
+
     /// Where the parts are in a bar of `width`: from and to.
     fn places(&self, width: f32) -> Vec<(f32, f32)> {
         let mut from = 0.0;
@@ -52,7 +61,7 @@ impl MemoryBar {
     pub(super) fn show(&self, ui: &mut Ui, left: f32) {
         let whole = match self.total {
             0 => "—".to_owned(),
-            total => format!("{} GB", gb(total)),
+            total => format!("{:.1} GB", Self::gib(0, total)),
         };
         let row = ui.spacing().interact_size.y;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), row), Sense::hover());
@@ -84,12 +93,18 @@ impl MemoryBar {
                 let (mark, _) = ui.allocate_exact_size(vec2(8.0, row), Sense::hover());
                 let mark = Rect::from_center_size(mark.center(), vec2(8.0, 8.0));
                 ui.painter().rect_filled(mark, 2.0, COLORS[i.min(2)]);
-                let text = ui.label(format!("{name} {}", gb(*bytes)));
+                let text = ui.label(format!("{name} {:.1}", self.amount(i, *bytes)));
                 text.on_hover_text(self.said(i));
                 ui.add_space(12.0);
             }
             if let Some((name, bytes)) = &self.free {
-                ui.label(RichText::new(format!("{name} {}", gb(*bytes))).color(color::TEXT_DIM));
+                ui.label(
+                    RichText::new(format!(
+                        "{name} {:.1}",
+                        self.amount(self.parts.len(), *bytes)
+                    ))
+                    .color(color::TEXT_DIM),
+                );
             }
         });
     }
@@ -97,7 +112,7 @@ impl MemoryBar {
     /// Part `i` in words.
     fn said(&self, i: usize) -> String {
         let (name, bytes, more) = &self.parts[i];
-        let own = format!("{name}: {} GB", gb(*bytes));
+        let own = format!("{name}: {:.1} GB", self.amount(i, *bytes));
         match more.is_empty() {
             true => own,
             false => format!("{own}\n{more}"),
@@ -123,6 +138,21 @@ pub(super) fn row(ui: &mut Ui, column: f32, bar: &MemoryBar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amounts_add_up_at_the_precision_shown() {
+        let mib = 1u64 << 20;
+        // Independent rounding would show 0.4 + 1.6 for this 1.9 GB card.
+        let bar = MemoryBar {
+            total: 1960 * mib,
+            parts: vec![(String::new(), 370 * mib, String::new())],
+            free: Some((String::new(), 1590 * mib)),
+        };
+        assert_eq!(MemoryBar::gib(0, bar.total), 1.9);
+        assert_eq!(bar.amount(0, 370 * mib), 0.4);
+        assert_eq!(bar.amount(1, 1590 * mib), 1.5);
+        assert!(bar.said(0).contains("0.4 GB"));
+    }
 
     #[test]
     fn the_parts_fill_the_bar_as_they_fill_the_card() {
