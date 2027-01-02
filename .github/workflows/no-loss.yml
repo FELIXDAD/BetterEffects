@@ -1,0 +1,25 @@
+name: Check project handoff check1
+on:
+  push:
+    branches: ['tmp/baez-no-loss-check1']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install || rustup show
+      - name: Handoff
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-package -p bae-model --all-targets --message-format short -- -D warnings
