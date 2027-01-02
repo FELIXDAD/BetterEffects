@@ -249,10 +249,17 @@ pub(crate) fn navigate(
             rig = initial();
         }
         nav.active = false;
-        let focus = ctx
-            .data(|d| d.get_temp::<DVec3>(Id::new("blend.object_focus")))
-            .or(focus);
-        rig.command(command, view, focus);
+        let bounds = ctx.data(|d| d.get_temp::<(DVec3, f64)>(Id::new("blend.object_focus")));
+        rig.command(command, view, bounds.map(|(centre, _)| centre).or(focus));
+        if command == Action::Frame
+            && let Some((_, radius)) = bounds
+            && radius > 0.
+        {
+            let short = f64::from(area.width().min(area.height()).max(1.));
+            let fit = rig.zoom * f64::from(view.scale) * 2.4 / short;
+            rig.distance =
+                (radius * if rig.ortho { fit } else { fit.hypot(1.) }).clamp(0.01, 1.0e8);
+        }
     }
     let hover = input::hovered(ctx);
     let transforming = ctx.data(|d| {

@@ -1047,12 +1047,9 @@ impl AnimEvaluator {
         out.pace = l.pace;
         if let LayerSource::Asset { asset, info, .. } = &l.source
             && info.kind == "model"
-            && let Some(view) = stage.prim(asset)
+            && let Some(reads) = self.frame_reads.as_mut()
         {
-            out.paint = crate::model::Paint::from_asset(&view);
-            if let Some(reads) = self.frame_reads.as_mut() {
-                reads.sample_layer(asset, l.layer_time);
-            }
+            reads.sample_layer(asset, l.layer_time);
         }
         out.sound = l.kind == LayerKind::Audio;
         // Advanced 3D extrudes 3D text and shape layers.

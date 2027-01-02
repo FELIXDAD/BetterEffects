@@ -311,6 +311,7 @@ pub fn register_commands(r: &mut CommandRegistry) {
         r.register(SetAt),
         r.register(SetMany),
         r.register(model_objects::EditObjects),
+        r.register(model_objects::MigratePaint),
         r.register(ResetMany),
         r.register(Constrain),
         r.register(EaseKeys),

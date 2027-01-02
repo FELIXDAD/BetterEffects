@@ -389,7 +389,6 @@ impl Dependency {
 /// One evaluated layer.
 #[derive(Clone, Debug)]
 pub struct RenderLayer {
-    pub paint: crate::model::Paint,
     /// The `Layer` prim.
     pub path: PrimPath,
     /// How what it draws goes along with time. Whatever it says, the picture is the same:
@@ -658,7 +657,6 @@ impl RenderLayer {
         Self {
             path,
             pace: bae_anim::Pace::Unknown,
-            paint: Default::default(),
             time: Time::ZERO,
             start_time: Time::ZERO,
             time_scale: 1.0,
@@ -730,9 +728,6 @@ impl RenderLayer {
     pub(crate) fn hash_content(&self, h: &mut impl Hasher, effects: Option<&crate::EffectLibrary>) {
         self.in_point.hash(h);
         self.content.hash_into(h, effects);
-        if matches!(self.content, LayerContent::Model(_)) {
-            self.paint.hash(h);
-        }
         self.masks.len().hash(h);
         for m in &self.masks {
             m.hash_into(h);

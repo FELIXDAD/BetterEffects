@@ -54,6 +54,29 @@ impl ObjectKey {
     }
 }
 
+/// The ordinal disambiguates equal names on the same object.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct MaterialKey {
+    pub name: String,
+    #[serde(default)]
+    pub ordinal: u32,
+}
+impl MaterialKey {
+    pub const TYPE: &'static str = "ModelMaterialOverride";
+    pub fn read(view: &PrimView<'_>) -> Option<Self> {
+        if view.prim_type()?.as_str() != Self::TYPE {
+            return None;
+        }
+        let Value::Int(id) = view.value("source:ordinal")? else {
+            return None;
+        };
+        Some(Self {
+            name: view.value("source:name")?.as_str()?.to_owned(),
+            ordinal: u32::try_from(*id).ok()?,
+        })
+    }
+}
+
 /// Attribute names on `Asset` prims.
 pub mod attrs {
     pub const RELATIVE: &str = "file:relative";
