@@ -159,7 +159,7 @@ fn mesh_layer(
         return None;
     };
     let playing = crate::anim::playing(stage, l, *time);
-    let key = hash((&file, model::loaded_stamp(&file), &playing));
+    let key = hash((&file, model::loaded_stamp(&file)));
     let matrix = l.world_matrix * model.layer_matrix();
     Some(MeshLayer {
         model,
@@ -182,6 +182,40 @@ pub fn selected(stage: &Stage, comp: &PrimPath, instance: Option<&PrimPath>) -> 
     instance
         .and_then(|path| stage.prim(path)?.value("cycles:enabled")?.as_bool())
         .unwrap_or_else(|| enabled(stage, comp))
+}
+
+/// Retain the original buffer during rigid animation, including on seek.
+/// Edits are already composed on top of the animated frame in item.world.
+fn rigid_clip(model: &model::Model, instances: &mut [model::objects::Instance]) -> bool {
+    let tree = &model.objects;
+    if tree.owners.len() != model.parts.len()
+        || model.motion.as_ref().is_none_or(|m| {
+            m.bodies.iter().any(|b| {
+                !b.shapes.is_empty()
+                    || !b.pulls.is_empty()
+                    || b.joints.len() != 1
+                    || b.own.node != b.joints[0].node
+                    || b.own.bind != b.joints[0].bind
+            })
+        })
+        || tree
+            .nodes
+            .iter()
+            .any(|n| !n.parts.is_empty() && n.world.determinant().abs() < 1e-12)
+    {
+        return false;
+    }
+    for (node, item) in tree.nodes.iter().zip(instances) {
+        if !node.parts.is_empty() {
+            let rest = tree.to_model * node.world;
+            item.delta = if item.world == rest {
+                DMat4::IDENTITY
+            } else {
+                item.world * rest.inverse()
+            };
+        }
+    }
+    true
 }
 
 /// Blender stores world matrices in Z-up metres. Convert the displacement of
@@ -402,9 +436,22 @@ impl Scene {
                 .zip(playing.as_ref())
                 .and_then(|(m, c)| c.pose(m))
                 .map(Arc::new);
-            let instances = model
+            let mut instances = model
                 .objects
                 .instances(&l.objects, pose.as_ref().map(|p| p.world.as_slice()));
+            let (mesh_key, pose) = if pose.is_some() {
+                if rigid_clip(&model, &mut instances) {
+                    (mesh_key, None)
+                } else {
+                    // A skin or morph really changes vertices. An imported
+                    // package only accepts rigid transforms, so stream the pose.
+                    scene.external = None;
+                    basis = None;
+                    (hash((mesh_key, &playing)), pose)
+                }
+            } else {
+                (mesh_key, None)
+            };
             let slots = model.slots(&l.objects, &instances);
             if let Some(basis) = basis {
                 if let Some(fields) = package_edits(&model.objects, &instances, &l.objects, basis) {
@@ -610,7 +657,9 @@ mod tests {
         use bae_anim::model_objects::{ObjectState, Slot};
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("parts.gltf");
-        let points = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.];
+        let points = [
+            0f32, 0., 0., 1., 0., 0., 0., 1., 0., 0., 1., 0., 0., 0., 0., 2., 0.,
+        ];
         std::fs::write(tmp.path().join("tri.bin"), bytemuck::cast_slice(&points)).unwrap();
         std::fs::write(
             &file,
@@ -619,9 +668,14 @@ mod tests {
                 "nodes":[{"name":"Rig","children":[1]},{"name":"Wheel","mesh":0}],
                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
                 "materials":[{"name":"Rim"}],
-                "buffers":[{"uri":"tri.bin","byteLength":36}],
-                "bufferViews":[{"buffer":0,"byteLength":36}],
-                "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]
+                "buffers":[{"uri":"tri.bin","byteLength":68}],
+                "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":8},
+                    {"buffer":0,"byteOffset":44,"byteLength":24}],
+                "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                    {"bufferView":1,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+                    {"bufferView":2,"componentType":5126,"count":2,"type":"VEC3"}],
+                "animations":[{"name":"Raise","channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}],
+                    "samplers":[{"input":1,"output":2,"interpolation":"LINEAR"}]}]
             })
             .to_string(),
         )
@@ -643,7 +697,9 @@ mod tests {
             ..Default::default()
         });
         let edits = [parent, wheel];
-        let instances = tree.instances(&edits, None);
+        let pose = model.motion.as_ref().unwrap().pose(Some(0), 0.5);
+        let mut instances = tree.instances(&edits, Some(&pose.world));
+        assert!(rigid_clip(&model, &mut instances));
         let fields = package_edits(tree, &instances, &edits, tree.to_model.inverse()).unwrap();
         let (stage, ec, camera) = super::super::tests::walkthrough();
         let make = |overrides| {
@@ -663,6 +719,7 @@ mod tests {
         assert_eq!(word(&msg, 24), 1);
         assert_eq!(&msg[32..37], b"Wheel");
         assert_eq!(word(&msg, 53), 2f32.to_bits());
+        assert_eq!(word(&msg, 69), 1f32.to_bits());
         assert_eq!(word(&msg, 89), 1);
         assert_eq!(&msg[97..100], b"Rim");
         assert_eq!(word(&msg, 104), 2);
