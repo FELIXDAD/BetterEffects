@@ -353,7 +353,8 @@ impl Widget for HotNumber<'_> {
                 let escape = ui.input(|i| i.key_pressed(Key::Escape));
                 if escape {
                     ui.data_mut(|d| d.insert_temp(id, HotState::default()));
-                } else if enter || resp.lost_focus() {
+                } else if enter || resp.lost_focus() || crate::clicks::finish_number(&resp) {
+                    resp.surrender_focus();
                     if let Some(v) = self.parse.map_or_else(|| eval(&buf), |p| p(&buf)) {
                         let v = v.clamp(*self.range.start(), *self.range.end());
                         if v != *self.value || self.mixed {

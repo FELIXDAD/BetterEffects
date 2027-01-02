@@ -76,6 +76,9 @@ struct Buttons {
     /// Events kept for the next pass ([`split_passes`]), and when they came.
     held: Vec<Event>,
     held_since: f64,
+    /// Only the active editor can have an uncommitted number in this window.
+    number: Option<(egui::Id, egui::Rect)>,
+    finish: Option<egui::Id>,
     /// Query the previous touch state only in viewports that saw touch input.
     touch: bool,
 }
@@ -133,9 +136,35 @@ impl Counter {
             Some(_) => now,
             None => at.map_or(now, |at| came(at, view.held_since)),
         };
-        if let Some(next) = whole_way.or(at.map(|at| at + 1))
-            && next < events.len()
-        {
+        let mut next = whole_way.or(at.map(|at| at + 1)).unwrap_or(events.len());
+        view.finish = None;
+        if let Some((id, rect)) = view.number.take() {
+            // Tabbing moves focus before TextEdit reads its input. Deliver the
+            // last keystrokes first, even if they came in the same frame.
+            for (i, event) in events[..next].iter().enumerate() {
+                match event {
+                    Event::Key {
+                        key: egui::Key::Tab,
+                        pressed: true,
+                        ..
+                    } => {
+                        next = if i == 0 { 1 } else { i };
+                        break;
+                    }
+                    // A scroll or layer change can remove the editor altogether.
+                    // Let its original panel issue the command before that event.
+                    Event::PointerButton {
+                        pressed: true, pos, ..
+                    } if !rect.contains(*pos) => {}
+                    Event::MouseWheel { .. } | Event::WindowFocused(false) => {}
+                    _ => continue,
+                }
+                view.finish = Some(id);
+                next = i;
+                break;
+            }
+        }
+        if next < events.len() {
             view.held_since = came(next, view.held_since);
             view.held = events.split_off(next);
             ctx.request_repaint_of(viewport);
@@ -308,6 +337,24 @@ pub fn configure(ctx: &Context, distance_px: Option<f32>) {
 pub fn split_passes(ctx: &Context) {
     ctx.add_plugin(Counter::default());
     ctx.with_plugin::<Counter, _>(|c| c.split = true);
+}
+
+/// Register a focused number for the next input pass, or finish it now
+/// before its panel is scrolled away or the selection changes.
+pub(crate) fn finish_number(r: &Response) -> bool {
+    let viewport = r.ctx.viewport_id();
+    r.ctx
+        .with_plugin::<Counter, _>(|counter| {
+            let Some(view) = counter.views.get_mut(&viewport) else {
+                return false;
+            };
+            if view.finish == Some(r.id) {
+                return true;
+            }
+            view.number = Some((r.id, r.interact_rect));
+            false
+        })
+        .unwrap_or_default()
 }
 
 /// Where the pointer went in this pass with `button` down, in order: a slow
