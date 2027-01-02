@@ -975,6 +975,7 @@ impl Workbench {
         // The status line (GPU, frame time) is drawn only while
         // STATUS_H is non-zero.
         // The Blender face keeps a thin status strip; the AE faces still have none.
+        let pages = self.suite.as_ref().map(|_| suite::mark(ui));
         let status_h = if blender_face { 22.0 } else { STATUS_H };
         let status_rect = Rect::from_min_max(pos2(full.left(), full.bottom() - status_h), full.max);
         if blender_face {
@@ -1000,7 +1001,6 @@ impl Workbench {
         }
 
         let mut bottom = status_rect.top();
-        let pages = self.suite.as_ref().map(|_| suite::mark(ui));
         if leo {
             bottom -= suite::leonardo::BOTTOM_H;
             self.leo_pages(
@@ -1052,7 +1052,7 @@ impl Workbench {
                 self.dock.suite_paint.get_or_insert_default(),
                 start,
                 pages,
-                dock_rect,
+                dock_rect.with_min_y(toolbar.bottom()),
             );
         }
         self.dock.blend_chrome = blender_face;

@@ -14,7 +14,6 @@ use egui::{
     layers::{PaintList, ShapeIdx},
     vec2,
 };
-use std::sync::Arc;
 
 const DURATION: f32 = 0.38;
 const ARRIVE: f32 = 0.31;
@@ -161,6 +160,40 @@ fn fade(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Ink {
+    icon: Color32,
+    accent: Color32,
+}
+
+impl Ink {
+    fn towards(self, next: Self, t: f32) -> Self {
+        Self {
+            icon: lerp(self.icon, next.icon, t),
+            accent: lerp(self.accent, next.accent, t),
+        }
+    }
+
+    fn apply(self, target: Self, shape: &mut Shape) {
+        if self == target {
+            return;
+        }
+        match shape {
+            // Document colors, thumbnails and glyph atlases are not theme tokens.
+            Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {}
+            Shape::Text(_) => {}
+            Shape::Vec(group) => group.iter_mut().for_each(|s| self.apply(target, s)),
+            _ => egui::epaint::shape_transform::adjust_colors(shape, move |c| {
+                if *c == self.icon {
+                    *c = target.icon;
+                } else if *c == self.accent {
+                    *c = target.accent;
+                }
+            }),
+        }
+    }
+}
+
 fn opacity(shape: &mut Shape, alpha: f32) {
     if alpha >= 1. {
         return;
@@ -237,7 +270,7 @@ impl Pane {
             .chain(&self.items[index..])
     }
 
-    fn append(&mut self, src: &Pane, crop: Rect, alpha: f32, image: bool) {
+    fn append(&mut self, src: &Pane, crop: Rect, alpha: f32, image: bool, ink: (Ink, Ink)) {
         if alpha <= 0. {
             return;
         }
@@ -264,6 +297,7 @@ impl Pane {
                 _ if delta != Vec2::ZERO => shape.translate(delta),
                 _ => {}
             }
+            ink.0.apply(ink.1, &mut shape);
             opacity(&mut shape, alpha);
             self.items.push(ClippedShape { clip_rect, shape });
         }
@@ -275,21 +309,38 @@ struct Scene {
     native: bool,
     panes: Vec<Pane>,
     overlay: Option<Picture>,
+    feedback: Vec<ClippedShape>,
     edge: Color32,
     fill: Color32,
+    ink: Ink,
 }
 
 impl Scene {
     fn capture(list: &PaintList, frames: &[Painted], display: Option<Display>, leo: bool) -> Self {
         let mut scene = Self {
             native: true,
+            ink: if leo {
+                Ink {
+                    icon: leonardo::MUTED,
+                    accent: leonardo::RED,
+                }
+            } else {
+                Ink {
+                    icon: color::ICON,
+                    accent: color::ACCENT,
+                }
+            },
             edge: if leo { leonardo::EDGE } else { color::APP_BG },
             fill: if leo { leonardo::PANEL } else { color::PANEL },
             ..Default::default()
         };
-        for frame in frames {
+        for (i, frame) in frames.iter().enumerate() {
             let start = frame.start.0;
-            let end = frame.end.0;
+            // Keep the dock backing and splitter marks between groups too.
+            // At rest and at the first sample, replay the exact native order.
+            let end = frames
+                .get(i + 1)
+                .map_or_else(|| list.next_idx().0, |f| f.start.0);
             let mut items: Vec<_> = list
                 .all_entries()
                 .skip(start)
@@ -297,7 +348,9 @@ impl Scene {
                 .cloned()
                 .collect();
             let picture = display
-                .filter(|d| d.start >= start && d.end <= end && role(&frame.panel) == "viewer")
+                .filter(|d| {
+                    d.start >= start && d.end <= frame.end.0 && role(&frame.panel) == "viewer"
+                })
                 .map(|d| {
                     (
                         d.start - start,
@@ -342,36 +395,51 @@ impl Scene {
     fn paint(&self, list: &mut PaintList, full: Rect) {
         let base = if self.native { self.edge } else { self.fill };
         list.add(full, Shape::rect_filled(full, 0., base));
-        for pane in self.panes.iter().filter(|_| !self.native) {
-            if !pane.rect.is_positive() {
-                continue;
-            }
-            let bounds = pane.rect.intersect(full);
-            if !bounds.is_positive() {
-                continue;
-            }
-            // The common surface covers even a change in dock topology. Paint
-            // separators behind panes so no later one erases its neighbour.
-            list.add(
-                full,
-                Shape::rect_filled(
-                    pane.rect.expand(crate::theme::metrics::PANEL_GAP * 0.5),
-                    0.,
-                    self.edge,
-                ),
-            );
-            list.add(full, Shape::rect_filled(pane.rect, 0., pane.fill));
-        }
         for pane in &self.panes {
+            if !self.native {
+                if !pane.rect.is_positive() {
+                    continue;
+                }
+                let bounds = pane.rect.intersect(full);
+                if !bounds.is_positive() {
+                    continue;
+                }
+                // Keep each pane opaque as other panes cross underneath.
+                list.add(
+                    full,
+                    Shape::rect_filled(
+                        pane.rect.expand(crate::theme::metrics::PANEL_GAP * 0.5),
+                        0.,
+                        self.edge,
+                    ),
+                );
+                list.add(full, Shape::rect_filled(pane.rect, 0., pane.fill));
+            }
             for s in pane.contents(true) {
                 list.add(s.clip_rect, s.shape.clone());
             }
+        }
+        for s in &self.feedback {
+            list.add(s.clip_rect, s.shape.clone());
         }
         if let Some(pic) = &self.overlay {
             for s in &pic.items {
                 list.add(s.clip_rect, s.shape.clone());
             }
         }
+    }
+
+    fn fade_from(mut self, previous: &Self, full: Rect, alpha: f32) -> Self {
+        // Keep the composite as the origin of another reduced-motion switch.
+        // No translation or zoom, including for arrivals and cancellations.
+        let mut old = PaintList::default();
+        previous.paint(&mut old, full);
+        self.feedback
+            .extend(old.all_entries().cloned().map(|mut item| {
+                opacity(&mut item.shape, alpha);
+                item
+            }));
+        self
     }
 
     fn group(&self, key: &str) -> Vec<&Pane> {
@@ -451,6 +519,7 @@ impl Motion {
         let src = &self.from;
         let t = spring(seconds / ARRIVE);
         let mut out = Scene {
+            ink: src.ink.towards(dest.ink, t),
             edge: lerp(src.edge, dest.edge, t),
             fill: lerp(src.fill, dest.fill, t),
             ..Default::default()
@@ -509,6 +578,7 @@ impl Motion {
                         a,
                         1. - fade((seconds - 0.025) / 0.155),
                         entering || src.overlay.is_some(),
+                        (src.ink, out.ink),
                     );
                 }
                 if let Some((r, _)) = right {
@@ -517,7 +587,13 @@ impl Motion {
                     } else {
                         fade((seconds - 0.045) / 0.145)
                     };
-                    pane.append(r, b, alpha, returning || src.image().is_none());
+                    pane.append(
+                        r,
+                        b,
+                        alpha,
+                        returning || src.image().is_none(),
+                        (dest.ink, out.ink),
+                    );
                 }
                 out.panes.push(pane);
             }
@@ -561,8 +637,9 @@ impl Motion {
         let rect = start.lerp_towards(&end, t);
         if let Some(time) = self.handoff {
             if seconds >= time
-                && self.item.is_some()
-                && dest.image().is_some_and(|p| p.ready && p.rect == rect)
+                && dest.image().is_some_and(|p| {
+                    p.ready && p.rect == rect && p.rect == picture.rect && p.items == picture.items
+                })
             {
                 return None;
             }
@@ -571,7 +648,7 @@ impl Motion {
         (alpha > 0.).then(|| picture.at(rect, alpha))
     }
 
-    fn respond(&self, ui: &Ui, seconds: f32) {
+    fn respond(&self, shown: &mut Scene, seconds: f32) {
         let Some((anchor, back)) = &self.origin else {
             return;
         };
@@ -588,23 +665,70 @@ impl Motion {
         } else {
             1. - fade(t)
         };
-        let raised = anchor.rect.translate(vec2(0., -2. * pulse));
-        let painter = ui.painter();
-        painter.rect_filled(raised, 2., Color32::from_white_alpha((37. * pulse) as u8));
-        painter.rect_stroke(
-            raised,
-            2.,
-            egui::Stroke::new(1., Color32::from_white_alpha((112. * pulse) as u8)),
-            egui::StrokeKind::Inside,
-        );
+        let delta = vec2(0., -2. * pulse);
+        let raised = anchor.rect.translate(delta);
+        let scene = if *back { &*shown } else { &self.from };
+        let mut feedback = Vec::new();
+        // Lift the actual clipped row (including its text), not just an outline.
+        for pane in &scene.panes {
+            if !pane.rect.intersects(anchor.rect) {
+                continue;
+            }
+            for item in pane.contents(true) {
+                let clip_rect = item.clip_rect.intersect(anchor.rect);
+                if clip_rect.is_positive()
+                    && item.shape.visual_bounding_rect().intersects(clip_rect)
+                {
+                    let mut shape = item.shape.clone();
+                    shape.translate(delta);
+                    opacity(&mut shape, pulse);
+                    feedback.push(ClippedShape {
+                        clip_rect: clip_rect.translate(delta),
+                        shape,
+                    });
+                }
+            }
+        }
+        feedback.push(ClippedShape {
+            clip_rect: raised,
+            shape: Shape::rect_filled(raised, 2., Color32::from_white_alpha((37. * pulse) as u8)),
+        });
+        feedback.push(ClippedShape {
+            clip_rect: raised,
+            shape: Shape::rect_stroke(
+                raised,
+                2.,
+                egui::Stroke::new(1., Color32::from_white_alpha((112. * pulse) as u8)),
+                egui::StrokeKind::Inside,
+            ),
+        });
+        shown.feedback = feedback;
     }
 }
 
 #[derive(Default)]
 pub(super) struct Transition {
     workspace: String,
+    previous: String,
     motion: Option<Motion>,
     visible: Scene,
+}
+
+impl Transition {
+    pub(super) fn previous_workspace(&self) -> Option<&str> {
+        self.motion
+            .as_ref()?
+            .origin
+            .is_none()
+            .then_some(&self.previous)
+    }
+
+    pub(super) fn opening(&self) -> bool {
+        matches!(
+            self.motion.as_ref().and_then(|m| m.origin.as_ref()),
+            Some((_, false))
+        )
+    }
 }
 
 impl Navigator {
@@ -614,7 +738,7 @@ impl Navigator {
         frames: &mut Vec<Painted>,
         start: ShapeIdx,
         pages: ShapeIdx,
-        dock: Rect,
+        strips: Rect,
     ) {
         let full = ui.max_rect();
         frames.clear();
@@ -622,7 +746,7 @@ impl Navigator {
         // independently of the dock; their heights vary by workspace.
         frames.push(Painted {
             panel: TOP.into(),
-            rect: full.with_max_y(dock.top() - crate::theme::metrics::TOOLBAR_GAP),
+            rect: full.with_max_y(strips.top()),
             start: ShapeIdx(start.0 + 1),
             end: pages,
         });
@@ -630,7 +754,7 @@ impl Navigator {
         if pages != end {
             frames.push(Painted {
                 panel: BOTTOM.into(),
-                rect: full.with_min_y(dock.bottom() + 1.),
+                rect: full.with_min_y(strips.bottom() + 1.),
                 start: pages,
                 end,
             });
@@ -666,14 +790,22 @@ impl Navigator {
                 .origin
                 .take()
                 .filter(|(anchor, _)| anchor.rect.is_finite() && anchor.rect.is_positive());
+            // Use the original texture and UVs on reversal. Repeatedly fitting
+            // an already cropped aperture would permanently lose its margins.
+            let item = a.motion.as_ref().and_then(|old| {
+                a.visible.overlay.as_ref()?;
+                let elapsed = (now - old.start) as f32;
+                (elapsed >= 0.046 && elapsed < ARRIVE)
+                    .then(|| old.item.as_ref().or_else(|| old.from.image()).cloned())?
+            });
             a.motion = (!a.visible.panes.is_empty()).then(|| Motion {
                 start: now,
                 from: std::mem::take(&mut a.visible),
                 origin,
-                item: None,
+                item,
                 handoff: None,
             });
-            a.workspace = workspace.into();
+            a.previous = std::mem::replace(&mut a.workspace, workspace.into());
         }
         let (display, landing) = ui.ctx().data(|d| {
             (
@@ -684,10 +816,32 @@ impl Navigator {
         let layer = ui.layer_id();
         let mut repaint = false;
         ui.ctx().graphics_mut(|g| {
-            let Some(list) = g.get_mut(layer) else {
+            let Some(list) = g.get(layer) else {
                 return;
             };
-            let dest = Scene::capture(list, frames, display, workspace.starts_with("leonardo"));
+            let mut dest = Scene::capture(list, frames, display, workspace.starts_with("leonardo"));
+            // These three Blender controls use their own foreground Areas.
+            // Reparent only the paint. Their native hit targets stay live.
+            let strips = [
+                ("blend.top", TOP),
+                ("blend.status", BOTTOM),
+                ("blend.timeline", "timeline"),
+            ]
+            .map(|(id, panel)| {
+                (
+                    egui::LayerId::new(egui::Order::Foreground, Id::new(id)),
+                    panel,
+                )
+            });
+            if workspace == "blender" {
+                for (id, panel) in strips {
+                    if let Some(area) = g.get(id)
+                        && let Some(pane) = dest.panes.iter_mut().find(|p| role(&p.panel) == panel)
+                    {
+                        pane.items.extend(area.all_entries().cloned());
+                    }
+                }
+            }
             let Some(motion) = &mut a.motion else {
                 a.visible = dest;
                 return;
@@ -727,24 +881,22 @@ impl Navigator {
                 a.visible = dest;
                 return;
             }
-            // Once at rest, publication by the native viewer wakes the UI.
-            repaint = seconds < DURATION || ready;
-            if reduce {
-                let alpha = 1. - fade(seconds / FADE);
-                for pane in &motion.from.panes {
-                    for s in pane.contents(true) {
-                        let mut shape = s.shape.clone();
-                        opacity(&mut shape, alpha);
-                        list.add(s.clip_rect, shape);
+            for (id, _) in strips {
+                if let Some(area) = g.get_mut(id) {
+                    for i in 0..area.next_idx().0 {
+                        area.reset_shape(ShapeIdx(i));
                     }
                 }
-                a.visible = dest;
-                return;
             }
-            let shown = if seconds == 0. {
+            let list = g.entry(layer);
+            // Once at rest, publication by the native viewer wakes the UI.
+            repaint = seconds < DURATION || ready;
+            let mut shown = if seconds == 0. {
                 // In particular, keep the current overlay and the ordering of
                 // handles on a reversal. Do not slice the starting frame twice.
                 motion.from.clone()
+            } else if reduce {
+                dest.fade_from(&motion.from, full, 1. - fade(seconds / FADE))
             } else {
                 let overlay = motion.picture(&dest, seconds);
                 let mut frame = if seconds >= ARRIVE && ready {
@@ -758,15 +910,13 @@ impl Navigator {
             for index in frames[0].start.0 - 1..list.next_idx().0 {
                 list.reset_shape(ShapeIdx(index));
             }
+            if !reduce {
+                motion.respond(&mut shown, seconds);
+            }
             shown.paint(list, full);
             a.visible = shown;
         });
         if repaint {
-            if let Some(motion) = &a.motion
-                && !reduce
-            {
-                motion.respond(ui, (now - motion.start) as f32);
-            }
             ui.ctx().request_repaint();
         }
     }
@@ -838,6 +988,38 @@ mod tests {
         }
         assert_eq!(last, end);
         assert!(flight.picture(&destination, DURATION).is_none());
+    }
+
+    #[test]
+    fn slow_destination_only_takes_over_after_publication() {
+        let start = Rect::from_min_size(pos2(40., 82.), vec2(640., 360.));
+        let end = Rect::from_min_size(pos2(96., 77.), vec2(800., 450.));
+        let mut flight = motion(fixture(start, 5));
+        let mut dest = fixture(end, 9);
+        dest.overlay.as_mut().unwrap().ready = false;
+        flight.handoff = None;
+        let held = flight.picture(&dest, 1.).unwrap();
+        assert_eq!(held.rect, end);
+        assert_eq!(held.items[0].shape.texture_id(), TextureId::User(5));
+        dest.overlay.as_mut().unwrap().ready = true;
+        flight.handoff = Some(1.);
+        assert_eq!(flight.picture(&dest, 1.).unwrap().items, held.items);
+        assert!(flight.picture(&dest, 1.08).is_none());
+    }
+
+    #[test]
+    fn reduced_motion_carries_the_visible_mix_across_an_interruption() {
+        let r = Rect::from_min_size(pos2(0., 0.), vec2(400., 300.));
+        let start = fixture(r, 12);
+        let mid = Scene::default().fade_from(&start, r, 0.5);
+        let again = Scene::default().fade_from(&mid, r, 0.5);
+        let last = again.feedback.last().unwrap();
+        assert_eq!(last.shape.texture_id(), TextureId::User(12));
+        assert_eq!(last.shape.visual_bounding_rect(), r);
+        let Shape::Mesh(mesh) = &last.shape else {
+            unreachable!()
+        };
+        assert_eq!(mesh.vertices[0].color.a(), 64);
     }
 
     #[test]
