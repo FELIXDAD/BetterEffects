@@ -86,10 +86,7 @@ fn plug_ins() -> Vec<u32> {
 }
 
 fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
-    let gb = |name: &str, bytes: u64| {
-        let gb = bytes as f64 / (1_u64 << 30) as f64;
-        format!("{name}: {gb:.1} GB")
-    };
+    let amount = |name: &str, bytes: u64| format!("{name}: {:.1} GiB", MemoryBar::gib(0, bytes));
     let Usage {
         used,
         total,
@@ -98,13 +95,18 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
     } = own.unwrap_or_default();
     let mut of_bae = format!(
         "{}\n{}",
-        gb(tr("Drawn layers"), rendered),
-        gb(tr("Decoded footage"), footage)
+        amount(tr("Drawn layers"), rendered),
+        amount(tr("Decoded footage"), footage)
     );
     if total != 0 {
-        let label = tr("Current budget at {n}%").replace("{n}", &percent.to_string());
-        of_bae.push('\n');
-        of_bae.push_str(&gb(&label, limit));
+        let label = tr("BAE budget now ({n}% setting)").replace("{n}", &percent.to_string());
+        let left = MemoryBar::gib(limit, total.saturating_sub(limit));
+        of_bae.push_str(&format!(
+            "\n{}\n{}: {left:.1} GiB\n{}",
+            amount(tr("Total reported by the system"), total),
+            tr("Left for the system and other uses"),
+            amount(&label, limit)
+        ));
     }
     let bae = |bytes| (bae_platform::APP_NAME.to_owned(), bytes, of_bae);
     let Some(shares) = shares else {
@@ -119,7 +121,7 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
     };
     let most = shares.most.as_ref();
     let most = most.map_or_else(String::new, |(name, bytes)| {
-        gb(&tr("Most: {program}").replace("{program}", name), *bytes)
+        amount(&tr("Most: {program}").replace("{program}", name), *bytes)
     });
     MemoryBar {
         total,
@@ -135,6 +137,22 @@ fn bar((own, shares): Seen, rendered: u64, footage: u64) -> MemoryBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_budget_is_not_the_percentage_of_the_advertised_capacity() {
+        let mib = 1u64 << 20;
+        let usage = Usage {
+            used: 370 * mib,
+            total: 1960 * mib,
+            percent: 95,
+            limit: 1680 * mib / 100 * 92,
+        };
+        let details = bar((Some(usage), None), 0, 0);
+        let text = &details.parts[0].2;
+        for value in ["1.9 GiB", "0.4 GiB", "1.5 GiB", "95%"] {
+            assert!(text.contains(value), "{text}");
+        }
+    }
 
     #[test]
     fn everybody_has_a_part_of_the_bar() {
@@ -158,11 +176,11 @@ mod tests {
         let bytes: Vec<u64> = whole.parts.iter().map(|part| part.1).collect();
         assert_eq!(bytes, [3 * gib, gib / 2, 5 * gib / 2]);
         assert_eq!(whole.free.map(|free| free.1), Some(2 * gib));
-        assert!(whole.parts[0].2.contains("1.0 GB") && whole.parts[2].2.contains("chrome"));
+        assert!(whole.parts[0].2.contains("1.0 GiB") && whole.parts[2].2.contains("chrome"));
         // The configured share and the effective budget are different from
         // the size and occupancy of the card. Only BAE has this setting.
         assert!(whole.parts[0].2.contains("80%"));
-        assert!(whole.parts[0].2.contains("4.5 GB"));
+        assert!(whole.parts[0].2.contains("4.5 GiB"));
         assert!(!whole.parts[2].2.contains('%'));
         // A Mac's graphics memory is the system's; before the first look nothing is known.
         let mac = bar(
@@ -177,7 +195,7 @@ mod tests {
             0,
             0,
         );
-        assert!(mac.parts[0].2.contains("4.5 GB"));
+        assert!(mac.parts[0].2.contains("4.5 GiB"));
         assert_eq!((mac.parts.len(), mac.free), (1, None));
         assert_eq!(bar((None, None), 0, 0), MemoryBar::default());
     }

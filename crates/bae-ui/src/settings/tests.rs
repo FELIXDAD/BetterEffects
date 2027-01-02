@@ -689,6 +689,14 @@ fn preference_columns_align_across_groups_and_languages() {
             aligned(bar.center().y, text("GPU Memory:").center().y);
             h.get_by_label(tr("Details")).click();
             h.run_steps(6);
+            let max_note = tr("Up to 95% to leave room for the display");
+            assert!(
+                h.output().shapes.iter().any(|s| matches!(&s.shape,
+                    egui::Shape::Text(t) if t.galley.text() == max_note && t.pos.x > left
+                        && t.galley.rows.len() == 1 && !t.galley.elided
+                )),
+                "{lang:?}, {scale}x"
+            );
             let expanded: Vec<_> = h
                 .root()
                 .children_recursive()
