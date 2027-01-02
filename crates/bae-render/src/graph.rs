@@ -8928,6 +8928,13 @@ mod tests {
         }));
         let selected = comp.content_hash();
         assert_ne!(selected, builtin);
+        comp.shutter[1] += 1.;
+        assert_ne!(comp.content_hash(), selected);
+        comp.shutter[1] -= 1.;
+        comp.layers[0].start_time = Time::from_seconds(1.);
+        assert_ne!(comp.content_hash(), selected);
+        comp.layers[0].start_time = Time::ZERO;
+        assert_eq!(comp.content_hash(), selected);
         let result = build(&comp, &req, &mut NoSources, &EffectLibrary::new());
         assert!(
             matches!(result, Err(RenderError::MissingProvider(name)) if name == "Missing Renderer")

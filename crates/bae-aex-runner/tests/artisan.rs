@@ -5,6 +5,19 @@ use bae_aex_host::ipc::Runner;
 use install::{RUNNER, install};
 use std::path::Path;
 
+/// Install the same test binary for the separate compositor test process.
+#[test]
+#[ignore = "requires an empty BAE_ARTISAN_FIXTURE directory"]
+fn install_artisan_for_the_compositor() {
+    let dir = std::path::PathBuf::from(std::env::var_os("BAE_ARTISAN_FIXTURE").unwrap());
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+    let plugin = install(&dir, "artisan", true);
+    std::fs::write(dir.join("examiner-folder.txt"), dir.to_str().unwrap()).unwrap();
+    std::fs::write(dir.join("textures"), b"1").unwrap();
+    std::fs::write(dir.join("plugin"), plugin.to_str().unwrap()).unwrap();
+}
+
 #[test]
 fn discovery_reports_both_renderers_without_menu_or_idle_hooks() {
     let dir = tempfile::tempdir().unwrap();

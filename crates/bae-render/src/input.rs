@@ -206,6 +206,12 @@ impl RenderComp {
         if let Some(selected) = &self.external_renderer {
             selected.hash(h);
             self.time.hash(h);
+            // Canvas exposes these even when ordinary compositing can
+            // skip them, for example on a static unblurred solid.
+            self.frame_rate.hash(h);
+            self.shutter.map(f64::to_bits).hash(h);
+            self.background.map(f32::to_bits).hash(h);
+            self.motion_blur.is_some().hash(h);
         }
         self.width.hash(h);
         self.height.hash(h);
@@ -213,11 +219,18 @@ impl RenderComp {
         self.working_space.hash(h);
         self.software.hash(h);
         self.layers.len().hash(h);
-        let mut scene_used = false;
+        let mut scene_used = self.external_renderer.is_some();
         let has_scene = self.camera.is_some() || !self.lights.is_empty();
         let mut any_blur = false;
         for layer in &self.layers {
             layer.hash_composite(h, effects);
+            if self.external_renderer.is_some() {
+                layer.time.hash(h);
+                layer.start_time.hash(h);
+                layer.out_point.hash(h);
+                layer.time_scale.to_bits().hash(h);
+                layer.effects_off.hash(h);
+            }
             if layer.blend_mode == BlendMode::DancingDissolve {
                 self.frame_rate.time_to_frame(self.time).hash(h);
             }

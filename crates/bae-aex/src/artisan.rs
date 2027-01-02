@@ -193,6 +193,7 @@ use std::sync::Arc;
 
 #[derive(Clone, PartialEq)]
 struct Instance {
+    project: Option<String>,
     comp: bae_model::PrimPath,
     renderer: Arc<bae_anim::ExternalRenderer>,
     purpose: RenderPurpose,
@@ -261,6 +262,7 @@ pub(crate) fn prepare(group: Group<'_>) -> Result<Box<dyn Work>, RenderError> {
     };
     Ok(Box::new(Job {
         instance: Instance {
+            project: scene.comp.project.take(),
             comp: comp.path.clone(),
             renderer: selected.clone(),
             purpose: group.purpose,

@@ -188,7 +188,10 @@ macro_rules! packet {
             pub(crate) fn pack(self) -> Packet {
                 let mut dst = Vec::new();
                 self.put(&mut dst);
-                Box::new((self.scene.comp, dst.into()))
+                // Scene queries need composition facts, never a project path.
+                let mut comp = self.scene.comp;
+                comp.project = None;
+                Box::new((comp, dst.into()))
             }
 
             /// Decode a complete message from the host.
@@ -224,6 +227,7 @@ impl Transform {
 fn scene_packet_preserves_bits_and_rejects_partial_messages() {
     let mut scene = Scene::default();
     scene.comp.name = "Scene 🎬".into();
+    scene.comp.project = Some("private.aep".into());
     scene.time = -1001;
     scene.bins.push(Bin {
         three_d: true,
@@ -269,6 +273,7 @@ fn scene_packet_preserves_bits_and_rejects_partial_messages() {
     .pack();
     let t = Transform::unpack(packet.clone()).unwrap();
     assert_eq!(t.scene.comp.name, "Scene 🎬");
+    assert!(t.scene.comp.project.is_none());
     assert_eq!(t.scene.layers[0].info, info);
     assert_eq!(t.scene.layers[0].info.start.to_bits(), (-0.0f64).to_bits());
     assert_eq!(t.scene.layers[0].keys, [None, Some(u64::MAX)]);

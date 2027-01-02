@@ -133,6 +133,98 @@ mod tests {
     use super::super::{Stays, is_started};
     use super::*;
     #[test]
+    #[ignore = "requires the installed Artisan fixture, native runner, and GPU"]
+    fn external_renderer_round_trip_matches_pixels_in_the_view_and_the_export() {
+        use crate::artisan::{Viewport, with_view};
+        use bae_model::PrimPath;
+        use bae_render::{
+            LayerContent, OutputAlpha, RenderComp, RenderLayer, RenderPurpose, RenderRequest,
+        };
+        use std::sync::Arc;
+        let dir = PathBuf::from(std::env::var_os("BAE_ARTISAN_FIXTURE").unwrap());
+        let path = PathBuf::from(std::fs::read_to_string(dir.join("plugin")).unwrap());
+        let exe = crate::runner_exe().unwrap();
+        let stays = Runner::start(&exe).unwrap().stay(&path, 0).unwrap();
+        let known = Known {
+            stamp: super::super::stamp(&path),
+            runner: super::super::stamp(&exe),
+            stays: Ok(stays),
+            crashes: 0,
+        };
+        publish(
+            std::slice::from_ref(&path),
+            &BTreeMap::from([(path.clone(), known)]),
+        );
+        let reg = renderers();
+        let selected = reg
+            .choices()
+            .find(|r| r.match_name == "BAE Test Scene")
+            .unwrap();
+        assert_eq!(reg.interactive(&selected.match_name).unwrap().0, path);
+        let options = reg
+            .dialog(&selected.match_name, false, Default::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(options, b"BAE3DR01\x01");
+        let mut comp = RenderComp::new(PrimPath::new("/comps/check").unwrap(), 65, 33);
+        let mut layer = RenderLayer::new(
+            PrimPath::new("/comps/check/layers/solid").unwrap(),
+            LayerContent::Solid {
+                width: 31,
+                height: 17,
+                color: [1., 0., 0., 1.],
+            },
+        );
+        layer.matrix_3d = Some(bae_anim::glam::DMat4::IDENTITY);
+        comp.layers.push(layer);
+        comp.external_renderer = Some(Arc::new(bae_anim::ExternalRenderer {
+            name: selected.match_name.clone(),
+            options: options.into(),
+        }));
+        let gpu = bae_gpu::testing::shared_context().expect("GPU required to check the compositor");
+        let mut renderer = bae_render::Renderer::new(gpu);
+        let mut draw = |purpose, expected: [u8; 4]| {
+            let frame = renderer
+                .render_frame(
+                    &comp,
+                    &RenderRequest {
+                        purpose,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert!(!frame.incomplete && frame.effect_failures.is_empty());
+            let rgba = renderer.read_rgba8(&frame, OutputAlpha::Straight).unwrap();
+            assert_eq!((rgba.width, rgba.height), (65, 33));
+            assert!(
+                rgba.data.chunks_exact(4).all(|p| p == expected),
+                "{:?}",
+                &rgba.data[..4]
+            );
+        };
+        let view = Arc::new(Viewport {
+            scale: [1f32.to_bits(); 2],
+            size: [65, 33],
+            cell: 8,
+            ..Default::default()
+        });
+        let green = [0, 255, 0, 255];
+        draw(RenderPurpose::Preview, green);
+        with_view(view, || {
+            draw(RenderPurpose::Preview, [0, 0, 255, 255]);
+            draw(RenderPurpose::Final, green);
+        });
+        draw(RenderPurpose::Preview, green);
+        let events = std::fs::read_to_string(dir.join("answers.tsv")).unwrap();
+        assert!(
+            events
+                .lines()
+                .any(|e| e.ends_with("\t0\tTexture [255, 255, 0, 0]")),
+            "{events}"
+        );
+    }
+
+    #[test]
     fn pre_artisan_cache_is_probed_once_on_upgrade() {
         let mut cached: Known = serde_json::from_str(
             r#"{"stamp":[1,1],"runner":[2,2],"stays":{"Ok":{"idle":false,"commands":[],"formats":[]}}}"#,
