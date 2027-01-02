@@ -619,7 +619,9 @@ mod tests {
         let now = crate::audio::sample_to_time(480, 48_000);
         assert!(!mix.is_ready_at(now));
         // The slow one turns out to be none: still the others play.
-        std::fs::write(&slow, b"no sound").unwrap();
+        // Opening the writing end releases the reader. Closing it signals EOF
+        // even on systems where the decoder rejects a pipe before reading.
+        drop(std::fs::OpenOptions::new().write(true).open(&slow).unwrap());
         for _ in 0..400 {
             mix.render(960, 48_000, &mut out).unwrap();
             if mix.tracks[0].goes.failed {
