@@ -76,6 +76,10 @@ pub(super) fn scene(doc: &mut Document, workspace: &mut Workspace) {
         "clip.place",
         json!({"source":c,"at":0,"video":seq["video_tracks"][0],"source_in":0,"source_out":bae_model::Time::from_seconds(5.)}),
     );
+    run(
+        "effect.apply",
+        json!({"layers":[clip["clips"][0]],"match_name":"ADBE Lumetri"}),
+    );
     for (key, path) in [
         ("motion", c),
         ("draw", &drawing["path"]),

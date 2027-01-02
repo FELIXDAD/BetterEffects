@@ -475,10 +475,18 @@ impl ScopesPanel {
 impl Panel for ScopesPanel {
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
         let session = common::session(cx.resources);
-        let (frame, source) = {
-            let s = session.lock();
-            (s.scope_frame.clone(), s.scope_source.clone())
-        };
+        let (frame, source) =
+            if bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("leonardo_color") {
+                (
+                    ui.ctx().data(|d| {
+                        d.get_temp::<(bae_gpu::wgpu::Texture, u64)>(egui::Id::new("grade.scope"))
+                    }),
+                    None,
+                )
+            } else {
+                let s = session.lock();
+                (s.scope_frame.clone(), s.scope_source.clone())
+            };
         let area = ui.max_rect();
         let strip = Rect::from_min_max(
             pos2(area.left(), (area.bottom() - 24.0).max(area.top())),

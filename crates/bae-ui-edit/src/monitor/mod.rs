@@ -287,6 +287,21 @@ impl MonitorPanel {
         };
         screen.want(&wanted, ui.ctx());
         if let Some(picture) = screen.picture() {
+            if session.deck == Deck::Program
+                && bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("leonardo_color")
+                && let Some(texture) = screen.program_texture()
+            {
+                use std::hash::{Hash, Hasher};
+                let mut key = std::collections::hash_map::DefaultHasher::new();
+                (cx.stage.revision(), session.playhead(), &s.path, &texture).hash(&mut key);
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new("grade.image"),
+                        (picture, frame.intersect(room)),
+                    );
+                    d.insert_temp(egui::Id::new("grade.scope"), (texture, key.finish()));
+                });
+            }
             let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(picture, frame, all, Color32::WHITE);
         }

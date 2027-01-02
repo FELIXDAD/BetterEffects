@@ -214,7 +214,7 @@ fn workspace() -> WorkspacePreset {
         ),
     ]);
     let middle = Node::row(vec![
-        (44.0, Node::tabs(&[tools::TOOLS])),
+        (76.0, Node::tabs(&[tools::TOOLS])),
         (1390.0, Node::tabs(&[CANVAS])),
         (290.0, right),
     ]);

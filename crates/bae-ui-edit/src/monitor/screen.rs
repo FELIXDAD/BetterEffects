@@ -197,6 +197,9 @@ impl Screen {
         Some(egui::TextureId::User(handle))
     }
 
+    pub(super) fn program_texture(&self) -> Option<wgpu::Texture> {
+        Some(self.shown.as_ref()?.target.view().texture().clone())
+    }
     /// Pictures left out since it plays.
     pub fn late(&self) -> u32 {
         self.shared.lock().late

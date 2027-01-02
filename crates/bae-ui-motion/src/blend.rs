@@ -241,18 +241,21 @@ impl Panel for Properties {
                     ) else {
                         continue;
                     };
-                    ui.label(tr(name));
-                    let edit = common::value_editor(
-                        ui,
-                        ui.id().with((&layer, attr)),
-                        attr,
-                        &value,
-                        3,
-                        tr(name),
-                        false,
-                        common::value_range(cx.stage, &layer, attr),
-                    );
-                    common::apply_edit(cx, &session, &layer, attr, time, edit);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_min_height(20.);
+                        ui.add_sized([72., 18.], egui::Label::new(tr(name)).truncate());
+                        let edit = common::value_editor(
+                            ui,
+                            ui.id().with((&layer, attr)),
+                            attr,
+                            &value,
+                            3,
+                            tr(name),
+                            false,
+                            common::value_range(cx.stage, &layer, attr),
+                        );
+                        common::apply_edit(cx, &session, &layer, attr, time, edit);
+                    });
                 }
             }
         });

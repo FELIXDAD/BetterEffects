@@ -13,6 +13,7 @@ mod effects;
 mod export;
 mod face;
 pub mod habits;
+mod leonardo;
 mod markers;
 mod meters;
 mod mixer;
@@ -69,6 +70,9 @@ impl AppModule for EditUiModule {
         bae_ui_panels::import::register_text();
         bae_ui_panels::thumbnails::register(app);
         app.insert_resource(session.clone());
+        if app.resource::<bae_ui::suite::Suite>().is_some() {
+            leonardo::register(app);
+        }
         actions::register(app, habits);
         let everywhere = std::sync::Arc::new(actions::Everywhere(session.clone()));
         if let Err(error) = app.register_arc::<dyn bae_ui::ActionHandler>("bae-ui-edit", everywhere)
