@@ -62,7 +62,13 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             "请放到合成、视频轨道或源监视器",
         ),
         ("This track cannot accept video", "该轨道不能放视频"),
-        ("Open a composition first", "请先打开合成"),
+        ("This layer is locked", "图层已锁定"),
+        (
+            "This layer has no source to replace",
+            "此图层没有可替换的来源",
+        ),
+        ("This panel cannot accept files", "这个面板不能接收文件"),
+        ("No project", "未打开项目"),
         ("Replace layer source", "替换图层来源"),
     ]);
     leonardo::translations();
@@ -398,7 +404,17 @@ impl Workbench {
         ));
     }
     pub(super) fn suite_keys(&mut self, ctx: &Context, stage: &Stage) {
-        if self.suite.is_none() || ctx.text_edit_focused() {
+        let Some(nav) = &mut self.suite else {
+            return;
+        };
+        if ctx.text_edit_focused() {
+            if ctx.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut))
+            }) {
+                nav.copied.clear();
+            }
             return;
         }
         self.clipboard(ctx, stage);

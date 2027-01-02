@@ -2094,11 +2094,27 @@ impl TimelinePanel {
                 let items = item.layer_items(cx.stage, &info.path);
                 (!layers.is_empty() && !items.is_empty()).then_some((*rect, layers, items))
             });
+        let denied = if let Some((_, pointer)) = &project_drop
+            && ui.input(|i| i.modifiers.alt)
+            && media.is_none()
+            && bae_ui::suite::enabled(ui.ctx())
+            && let Some((_, layer)) = layer_rows.iter().find(|(r, _)| r.contains(*pointer))
+        {
+            if query::is_locked(cx.stage, layer) {
+                Some("This layer is locked")
+            } else if replace.is_none() {
+                Some("This layer has no source to replace")
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let target = media
             .as_ref()
             .map(|(rect, ..)| *rect)
             .or_else(|| replace.as_ref().map(|(rect, ..)| *rect));
-        if let Some(rect) = target {
+        if let Some(rect) = target.filter(|_| denied.is_none()) {
             crate::drag_feedback::accept(ui.ctx());
             ui.painter().with_clip_rect(body).rect_stroke(
                 rect,
@@ -2107,7 +2123,9 @@ impl TimelinePanel {
                 egui::StrokeKind::Inside,
             );
         }
-        if let Some((_, layer, attr, item)) = media {
+        if let Some(why) = denied {
+            bae_ui::drag::reject(ui.ctx(), why);
+        } else if let Some((_, layer, attr, item)) = media {
             if ui.input(|i| i.pointer.primary_released()) {
                 crate::common::replace_media(cx, &layer, &attr, &item);
             }

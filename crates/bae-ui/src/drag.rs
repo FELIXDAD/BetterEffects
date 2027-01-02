@@ -118,6 +118,11 @@ pub fn accept(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(accepted_id(), true));
 }
 
+/// An explanation from the specific target under the pointer.
+pub fn reject(ctx: &Context, reason: &'static str) {
+    ctx.data_mut(|d| d.insert_temp(accepted_id(), reason));
+}
+
 /// Installs the feedback (sources do it when a drag starts; for tests).
 pub fn install(ctx: &Context) {
     ctx.add_plugin(Feedback);
@@ -137,7 +142,10 @@ impl egui::Plugin for Feedback {
     }
 
     fn on_begin_pass(&mut self, ui: &mut Ui) {
-        ui.ctx().data_mut(|d| d.remove::<bool>(accepted_id()));
+        ui.ctx().data_mut(|d| {
+            d.remove::<bool>(accepted_id());
+            d.remove::<&'static str>(accepted_id());
+        });
     }
 
     fn on_end_pass(&mut self, ui: &mut Ui) {
@@ -166,7 +174,9 @@ impl egui::Plugin for Feedback {
             && egui::DragAndDrop::has_payload_of_type::<ItemDrag>(&ctx)
             && crate::suite::enabled(&ctx)
         {
-            let text = crate::tr("Drop on a composition, video track or source monitor");
+            let why = ctx.data(|d| d.get_temp::<&'static str>(accepted_id()));
+            let text =
+                crate::tr(why.unwrap_or("Drop on a composition, video track or source monitor"));
             let label = painter.layout_no_wrap(text.into(), crate::theme::small(), Color32::WHITE);
             let area = ctx.content_rect().shrink(4.);
             let mut r = Rect::from_min_size(pos + vec2(15., 22.), label.size() + vec2(14., 8.));
