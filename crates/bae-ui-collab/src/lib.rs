@@ -186,6 +186,18 @@ pub fn present_invitation(
     }
 }
 
+/// Do not start resolving linked media until the join dialog has applied local matches.
+pub fn setup_open(resources: &Resources) -> bool {
+    resources.get::<Arc<Dialogs>>().is_some_and(|dialogs| {
+        dialogs
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|d| matches!(&d.what, panel::Ask::Setup(_)))
+    })
+}
+
 /// Only mark a join as reviewed when no other modal would be replaced.
 pub fn present_setup(resources: &Resources, setup: setup::Setup) -> bool {
     let Some(dialogs) = resources.get::<Arc<Dialogs>>() else {

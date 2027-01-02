@@ -288,6 +288,11 @@ impl AnimEvaluator {
         self
     }
 
+    /// Discard this frame's offline fallback before the next request.
+    pub fn used_offline_copy(&self) -> bool {
+        self.assets.used_offline_copy()
+    }
+
     /// Finds footage files with `assets` from now on.
     pub fn set_assets(&mut self, assets: AssetFiles) {
         self.assets = assets;

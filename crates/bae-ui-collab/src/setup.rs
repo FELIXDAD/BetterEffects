@@ -256,6 +256,13 @@ impl Form {
                                 folder = choose_folder(cx.resources);
                                 again = folder.is_some();
                             }
+                            ui.label(tr("Choose a shared folder or relink these files before exporting originals."));
+                            egui::ScrollArea::vertical().id_salt("missing-originals")
+                                .max_height(90.).show(ui, |ui| {
+                                    for name in &report.footage {
+                                        ui.label(name);
+                                    }
+                                });
                         }
                         let speed = report.minutes().map_or_else(
                             || {
@@ -383,6 +390,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Installed", "已安装"),
     ("Install failed. Retry or skip.", "安装失败，可重试或跳过。"),
     ("Footage", "素材"),
+    (
+        "Choose a shared folder or relink these files before exporting originals.",
+        "导出原片前请选择共享文件夹，或重新链接以下文件。",
+    ),
     ("{n} missing", "缺 {n} 个"),
     ("Choose Folder", "选择文件夹"),
     ("Network", "网速"),

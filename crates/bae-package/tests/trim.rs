@@ -579,3 +579,42 @@ fn a_cut_that_is_not_smaller_packs_the_whole_movie_and_says_so() {
         .unwrap();
     assert_eq!(pkg.read_entry(&packed).unwrap().len(), 100_000);
 }
+
+#[test]
+fn queued_range_only_requires_the_originals_sampled_in_that_interval() {
+    let mut fx = Fx::new();
+    fx.comp("/comps/main", Time(4 * SEC), 25);
+    for (i, name) in ["a", "b", "c"].iter().enumerate() {
+        let path = format!("/assets/{name}");
+        let file = fx.file(&format!("{name}.mov"), 3000);
+        fx.asset(&path, "footage", &file);
+        fx.set_time(&path, "duration", Time(3 * SEC));
+        fx.layer(
+            &format!("/comps/main/layers/{name}"),
+            &path,
+            (Time(i as i64 * SEC), Time((i as i64 + 2) * SEC)),
+        );
+    }
+    let stage = &fx.project.stage;
+    let files = bae_package::AssetLocator::for_project(&fx.project).unwrap();
+    let plan = bae_package::FootagePlan::scan(
+        stage,
+        &files,
+        Some(&[(p("/comps/main"), Time::ZERO, Time(SEC))]),
+    );
+    let used: Vec<_> = plan.references.keys().cloned().collect();
+    assert_eq!(used, [p("/assets/a")], "only the first second is queued");
+    assert_eq!(plan.bytes(), 3000);
+    assert_eq!(plan.peak_bytes_per_second, 1000);
+    let all = bae_package::FootagePlan::scan(stage, &files, None);
+    assert_eq!(all.peak_bytes_per_second, 2000);
+    assert_eq!(all.bytes(), 9000);
+    let dir = fx.root.join("cache");
+    assert!(all.available(&dir).is_none());
+    for file in plan.files.values() {
+        let folder = bae_package::FootagePlan::directory(&dir, &file.source);
+        file.fetch(&folder, |_| true).unwrap();
+    }
+    assert!(plan.available(&dir).unwrap()[&p("/assets/a")].is_file());
+    assert_eq!(all.pending(&dir), (2, 6000));
+}

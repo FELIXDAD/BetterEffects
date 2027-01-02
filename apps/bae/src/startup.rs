@@ -129,6 +129,53 @@ pub fn run(mut app: App, dirs: AppDirs) -> ExitCode {
         desktop.use_preferences(&prefs);
     }
     bae_host::prefs::apply(&prefs);
+    {
+        let render = matches!(&invocation, Invocation::Subcommand {name,..} if name=="render");
+        let agent = bae_ui_motion::AgentCopies::default();
+        app.insert_resource(agent.clone());
+        fn progress(n: usize) {
+            eprintln!(
+                "{}",
+                crate::i18n::tr("Copying originals, {n} left").replace("{n}", &n.to_string())
+            );
+        }
+        let announce = matches!(
+            &invocation,
+            Invocation::Subcommand { name, matches, .. }
+                if name == "render" && !matches.get_flag("quiet")
+        );
+        let prefs = prefs.clone();
+        let dirs = dirs.clone();
+        app.insert_resource(bae_render::PrepareOriginals(std::sync::Arc::new(
+            move |stage, span, files| {
+                if !render && agent.active(stage, files) {
+                    return Ok(());
+                }
+                let Some(path) = files.location() else {
+                    return Ok(());
+                };
+                let Ok(path) = std::path::absolute(path) else {
+                    return Ok(());
+                };
+                if !render {
+                    agent.prepare(
+                        stage,
+                        &path,
+                        &prefs.current().preview_cache_dir(&dirs.cache),
+                        files,
+                    );
+                    return Ok(());
+                }
+                bae_ui_motion::Mounted::with_cache(
+                    &path,
+                    &dirs,
+                    crate::shell::network::current,
+                    &prefs.current().preview_cache_dir(&dirs.cache),
+                )
+                .prepare_saved(stage, span, files, announce.then_some(progress))
+            },
+        )));
+    }
     if !is_subcommand {
         crate::i18n::init_for_plugins(prefs.current().str(bae_prefs::keys::LANGUAGE));
     }

@@ -511,6 +511,7 @@ pub struct Workspace {
     /// Retire the local source with its discarded draft, even if the
     /// imported file is never edited again.
     pub(crate) skin_watch: Option<crate::shell::skin_files::Watch>,
+    mounted_settings: bool,
     /// The page Preferences showed last.
     settings_page: Option<&'static str>,
     /// The first start with performance levels asks for one.
@@ -608,6 +609,7 @@ impl Workspace {
             host_requests: Vec::new(),
             aep_query: false,
             skin_watch: None,
+            mounted_settings: false,
             settings_page: None,
             first_level: None,
             card_memory: Default::default(),
@@ -627,6 +629,7 @@ impl Workspace {
                 )
                 .with_installed_ram(bae_platform::memory::total_bytes())
                 .with_host_buttons(&[
+                    "project.mounted",
                     "appearance.reset_coachmarks",
                     REVEAL_PREFERENCES,
                     "startup_repair.start_in_safe_mode",
@@ -756,6 +759,10 @@ impl Workspace {
             self.settings_in_market = true;
         }
         requests.retain(|id| {
+            if id == "project.mounted" {
+                self.mounted_settings = true;
+                return false;
+            }
             if id == "appearance.reset_coachmarks" {
                 self.workbench.reset_coachmarks();
                 return false;
@@ -1669,6 +1676,15 @@ impl Workspace {
                 && self.settings_in_market)
         {
             self.settings_in_market = false;
+            let mounted = resources
+                .get::<bae_ui_motion::Mounted>()
+                .filter(|m| m.configurable());
+            self.settings
+                .set_button_enabled("project.mounted", mounted.is_some());
+            if self.mounted_settings {
+                self.mounted_settings = mounted.is_some_and(|m| m.preferences(ui.ctx()));
+                return out;
+            }
             let outcome = self.settings.show(ui.ctx());
             let apply_size = |prefs: &bae_prefs::Preferences| {
                 let ctx = ui.ctx();

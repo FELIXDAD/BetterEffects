@@ -34,6 +34,8 @@ use bae_model::ColdSort as _;
 use links::HowToLeave;
 pub use links::{NotPutAway, PuttingAway};
 #[cfg(test)]
+mod originals_tests;
+#[cfg(test)]
 mod package_tests;
 pub mod put_away;
 mod retention;
@@ -2605,6 +2607,16 @@ impl Document {
     /// snapshots that can wait, wait (`bae_sync::Activity`, #1110).
     pub fn note_activity(&self) {
         self.activity.touch();
+    }
+
+    /// A solo document also has a folder connection. Only live peers count.
+    pub fn footage_team(&self) -> Option<&Sharing> {
+        self.sharing.as_ref().filter(|s| {
+            s.online
+                && s.others_here
+                && !s.setup_pending
+                && !s.peer.as_ref().is_some_and(|p| p.hosted)
+        })
     }
 
     /// The shared folder's link, while the project is shared.

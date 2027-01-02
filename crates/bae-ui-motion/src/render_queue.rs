@@ -2865,8 +2865,10 @@ pub(crate) fn render_over(cx: &PanelContext<'_>) {
 /// Starts the queued items; the panel says when that fails.
 pub(crate) fn render_now(cx: &PanelContext<'_>) {
     let queue = shared(cx.resources);
-    let error = start(&queue, cx.stage, cx.resources).err();
-    queue.lock().error = error;
+    queue.lock().error = None;
+    if let Err(error) = start_batch(&queue, cx.stage, cx.resources, true) {
+        queue.lock().error = Some(error);
+    }
 }
 
 /// Starts rendering the queued items on a background thread, one after
@@ -2875,6 +2877,15 @@ pub fn start(
     queue: &SharedRenderQueue,
     stage: &Stage,
     resources: &Resources,
+) -> Result<(), String> {
+    start_batch(queue, stage, resources, false)
+}
+
+fn start_batch(
+    queue: &SharedRenderQueue,
+    stage: &Stage,
+    resources: &Resources,
+    interactive: bool,
 ) -> Result<(), String> {
     let gpu = resources
         .get::<Arc<GpuContext>>()
@@ -2936,17 +2947,58 @@ pub fn start(
     let worker_queue = queue.clone();
     let actions = resources.get::<bae_ui::Actions>().cloned();
     let batch = queue.lock().batch.clone();
+    let check = resources.get::<crate::Mounted>().map(|mounted| {
+        let q = queue.lock();
+        let (ranges, proxies): (Vec<_>, Vec<_>) = q
+            .items
+            .iter()
+            .filter(|item| batch.contains(&item.id))
+            .map(|item| {
+                (
+                    (
+                        item.comp.clone(),
+                        item.rate.frame_to_time(item.start),
+                        item.rate.frame_to_time(item.end.saturating_add(1)),
+                    ),
+                    item.proxy_use,
+                )
+            })
+            .unzip();
+        (mounted.check(interactive).with_proxies(proxies), ranges)
+    });
     let worker = std::thread::Builder::new()
         .name("bae-render-queue".into())
         .spawn(move || {
             // No text goes to a file in another font because the fonts are still looked for.
             bae_text::read_font_names();
-            let evaluator = AnimEvaluator::new(None)
-                .with_assets(bae_render::AssetFiles::open(project.as_deref()))
-                .only_seen();
+            let mut files = bae_render::AssetFiles::open(project.as_deref());
+            let shared;
+            let snapshot = if let Some((check, ranges)) = check {
+                shared = Arc::new(snapshot);
+                if let Err(error) = check.prepare(shared.clone(), &ranges, &mut files, || {
+                    worker_queue.lock().batch.is_empty()
+                }) {
+                    let mut q = worker_queue.lock();
+                    q.running = false;
+                    q.batch.clear();
+                    q.error = (!error.is_empty()).then_some(error);
+                    if let Some(ctx) = &q.repaint {
+                        ctx.request_repaint();
+                    }
+                    drop(q);
+                    if let Some(feedback) = feedback {
+                        (feedback.0)(RenderEvent::Finished { succeeded: false });
+                    }
+                    return;
+                }
+                shared.as_ref()
+            } else {
+                &snapshot
+            };
+            let evaluator = AnimEvaluator::new(None).with_assets(files).only_seen();
             run_worker(
                 &worker_queue,
-                &snapshot,
+                snapshot,
                 gpu,
                 &providers,
                 effects.as_deref(),
@@ -3679,9 +3731,21 @@ impl RenderQueuePanel {
         let started = current.as_ref().and_then(|c| c.1).map(crate::dates::moment);
         // (Nothing while nothing renders.)
         let ram = q.running.then(chrome::ram).flatten();
+        let remaining = cx
+            .resources
+            .get::<crate::Mounted>()
+            .map_or(0, crate::Mounted::remaining);
+        let copying;
         chrome::footer(
             ui,
-            if q.running { tr("Rendering") } else { "" },
+            if q.running && remaining != 0 {
+                copying = tr("Copying originals, {n} left").replace("{n}", &remaining.to_string());
+                &copying
+            } else if q.running {
+                tr("Rendering")
+            } else {
+                ""
+            },
             ram.as_deref(),
             started.as_deref(),
             current.as_ref().map(|c| c.2.2),
