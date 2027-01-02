@@ -572,8 +572,10 @@ pub struct TabInfo {
     pub label: Option<Color32>,
     /// Lock toggle on viewer tabs; `None` hides it.
     pub locked: Option<bool>,
-    /// Viewers (Composition, Layer, Footage, Timeline) always show the close button.
+    /// Viewers (Composition, Layer, Footage, Timeline) resize with the window.
     pub viewer: bool,
+    /// The Render Queue shows a close button in its leading padding on hover.
+    pub close_on_hover: bool,
     /// The hamburger offers a Close Other Panels submenu; tab context menus keep the group command.
     pub close_submenu: bool,
     /// The smallest content area (below the tabs) that shows the panel
@@ -698,6 +700,10 @@ impl FrameTab {
 
     fn title(&self) -> &str {
         &self.info.title
+    }
+
+    fn close_slot(&self) -> bool {
+        self.info.viewer && (!self.info.close_submenu || self.document.is_some())
     }
 
     fn close_label(&self) -> &'static str {
@@ -1379,6 +1385,49 @@ impl Dock {
         }
     }
 
+    /// Keep a locked viewer on its own comp. An unlocked one follows the
+    /// active timeline, including when either group is in a floating window.
+    pub(crate) fn show_composition(&mut self, host: &mut impl PanelHost) {
+        self.maximized = None;
+        let mut panels = self.layout.panel_ids();
+        let timeline = panels
+            .iter()
+            .find(|p| p.kind() == "timeline")
+            .cloned()
+            .unwrap_or_else(|| PanelId::from("timeline"));
+        panels.retain(|p| p.kind() == "composition");
+        let mut viewer = panels
+            .iter()
+            .find(|p| host.tab(p).locked != Some(true))
+            .cloned()
+            .unwrap_or_else(|| PanelId::from("composition"));
+        let mut index = 0;
+        while host.tab(&viewer).locked == Some(true) {
+            index += 1;
+            viewer = PanelId::new(format!("composition:active-{index}"));
+        }
+        panels.extend([PanelId::from("footage"), PanelId::from("layer")]);
+        self.open_near(
+            timeline.clone(),
+            &[PanelId::from("render_queue"), viewer.clone()],
+        );
+        self.open_near(viewer.clone(), &panels);
+        // Reopening the last two closed groups can put both in the same strip.
+        if let Some(frame) = self.frame_of(&viewer)
+            && self.frame_of(&timeline) == Some(frame)
+        {
+            self.move_panel(&timeline, frame, DropZone::Bottom, None);
+            self.focus_panel(&viewer);
+        }
+        // With neither group left the focused Project strip was the fallback.
+        if let Some(frame) = self.frame_of(&PanelId::from("project"))
+            && self.frame_of(&viewer) == Some(frame)
+        {
+            self.move_panel(&viewer, frame, DropZone::Right, None);
+        }
+        self.focus_panel(&timeline);
+    }
+
     /// Bring a panel to front, or add it to the focused frame if it is closed.
     pub fn open(&mut self, panel: PanelId) {
         self.open_near(panel, &[]);
@@ -1433,7 +1482,7 @@ impl Dock {
                 self.add_window(Node::Frame(f), pos, size);
                 return;
             }
-            let frame = frame.or_else(|| near.iter().find_map(|n| self.layout.root.frame_of(n)));
+            let frame = frame.or_else(|| near.iter().find_map(|n| self.frame_of(n)));
             if let Some(f) = frame.and_then(|f| self.frame_mut(f)) {
                 let i = index.unwrap_or(f.tabs.len()).min(f.tabs.len());
                 f.tabs.insert(i, panel);
@@ -1973,11 +2022,8 @@ impl Dock {
             .position(|tab| tab.selected && (frame.stacked || tab.panel_index == frame.active))
             .unwrap_or(0);
         // AE starts the first tab 13 pt in, 3 pt less while another tab is
-        // the active one, unless it keeps a × slot (viewers, lockable
-        // panels): that stays put (AE 26).
-        let slot = tabs
-            .first()
-            .is_some_and(|t| t.info.viewer || t.info.locked.is_some());
+        // the active one, unless it keeps a × slot (AE 26).
+        let slot = tabs.first().is_some_and(FrameTab::close_slot);
         let mut x = bar.left()
             + if active_index == 0 || slot {
                 13.0
@@ -1998,9 +2044,7 @@ impl Dock {
             .map(|tab| {
                 let info = &tab.info;
                 let mut w = 0.0;
-                // AE keeps a × slot only on viewers and lockable panels; the
-                // others show their × in the padding on hover.
-                if info.viewer || info.locked.is_some() {
+                if tab.close_slot() {
                     w += geom::CLOSE_W + geom::CLOSE_GAP;
                 }
                 if info.label.is_some() {
@@ -2034,10 +2078,7 @@ impl Dock {
             };
             let info = &tab.info;
             let active = i == active_index;
-            // AE: viewers and lockable panels (Effect Controls) keep their ×
-            // on the active tab too.
-            let pinned_close = info.viewer || info.locked.is_some();
-            let close_slot = pinned_close;
+            let close_slot = tab.close_slot();
             let galley = if title_w + 0.5 < titles[i] {
                 // Shortened with an ellipsis; the full title is in the » menu.
                 let mut job = egui::text::LayoutJob::simple_singleline(
@@ -2126,36 +2167,39 @@ impl Dock {
             }
             let mid_y = bar.top() + 12.5 - compact * 0.5;
             let mut cx = x;
-            // Close button: always on viewers, on hover (in the padding) for
-            // the rest.
+            // Only the queue keeps a hover-only close button in its padding.
+            // Other panel titles have no hidden click or accessibility target.
             let close_x = if close_slot { cx } else { x - style.pad + 3.0 };
             if close_slot {
                 cx += geom::CLOSE_W + geom::CLOSE_GAP;
             }
-            let close_rect = Rect::from_center_size(pos2(close_x + 0.5, mid_y), Vec2::splat(10.0));
-            let close_resp = ui
-                .interact(
-                    close_rect.intersect(strip),
-                    tab_id.with("close"),
-                    Sense::click(),
-                )
-                .labeled(
-                    egui::WidgetType::Button,
-                    &crate::a11y::context(&[info.spoken(), tab.close_label()]),
-                );
-            if (active && pinned_close) || hovered || close_resp.hovered() {
-                let c = if close_resp.hovered() {
-                    color::TEXT_STRONG
-                } else {
-                    color::TAB_CLOSE
-                };
-                paint_close(&painter, close_rect.center(), c);
-            }
-            if close_resp.clicked() {
-                if let Some(key) = &tab.document {
-                    host.document_tab_action(panel, key, DocumentTabAction::Close);
-                } else {
-                    self.actions.push(Action::Close(panel.clone()));
+            if close_slot || info.close_on_hover {
+                let close_rect =
+                    Rect::from_center_size(pos2(close_x + 0.5, mid_y), Vec2::splat(10.0));
+                let close_resp = ui
+                    .interact(
+                        close_rect.intersect(strip),
+                        tab_id.with("close"),
+                        Sense::click(),
+                    )
+                    .labeled(
+                        egui::WidgetType::Button,
+                        &crate::a11y::context(&[info.spoken(), tab.close_label()]),
+                    );
+                if (active && close_slot) || hovered || close_resp.hovered() {
+                    let c = if close_resp.hovered() {
+                        color::TEXT_STRONG
+                    } else {
+                        color::TAB_CLOSE
+                    };
+                    paint_close(&painter, close_rect.center(), c);
+                }
+                if close_resp.clicked() {
+                    if let Some(key) = &tab.document {
+                        host.document_tab_action(panel, key, DocumentTabAction::Close);
+                    } else {
+                        self.actions.push(Action::Close(panel.clone()));
+                    }
                 }
             }
             if let Some(label) = info.label {

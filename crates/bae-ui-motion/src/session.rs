@@ -911,6 +911,9 @@ pub struct Session {
     /// A comp was opened or a layer added for the user: the Timeline comes in front of the
     /// Project panel, so that the next key is for that.
     pub(crate) timeline_front: bool,
+    /// Explicit navigation also needs a visible, unlocked viewer. Scripts can
+    /// change the current comp without taking either panel from the user.
+    reveal_comp: bool,
     /// Layer contents on the clipboard (Copy with groups selected); the last copy
     /// wins over the other clipboards.
     pub content_clipboard: Vec<bae_motion::CopiedContent>,
@@ -1137,6 +1140,7 @@ impl Session {
             layer_clipboard: _,
             item_clipboard: _,
             timeline_front: _,
+            reveal_comp: _,
             pending: _,
             queue_comps: _,
             reserved: _,
@@ -1890,6 +1894,28 @@ impl Session {
         self.plugin_columns.as_ref()?.read(comp, slot)
     }
 
+    pub fn activate_comp(&mut self, comp: &PrimPath) {
+        self.open_comp(comp);
+        if self.selected_items.as_slice() != std::slice::from_ref(comp) {
+            self.selected_items.clear();
+            self.selected_items.push(comp.clone());
+            self.reveal_in_project = Some(comp.clone());
+        }
+        self.reveal_comp = true;
+    }
+
+    /// A newly created comp can arrive while both of its panels are closed.
+    pub fn take_comp_activation(&mut self, stage: &Stage) -> bool {
+        if self
+            .pending
+            .iter()
+            .any(|(p, _)| matches!(p, Pending::Comp(_) | Pending::NewComps { .. }))
+        {
+            self.sync(stage);
+        }
+        std::mem::take(&mut self.reveal_comp) && self.active_comp.is_some()
+    }
+
     pub fn open_comp(&mut self, comp: &PrimPath) {
         if self.active_comp.as_ref() != Some(comp) {
             self.last_comp = self.active_comp.clone();
@@ -1915,7 +1941,7 @@ impl Session {
             None => self.comp_flow = vec![parent.clone()],
         }
         self.comp_flow.push(comp.clone());
-        self.open_comp(comp);
+        self.activate_comp(comp);
     }
 
     /// The timeline tab of `comp` goes before the one that is at `to` now (behind the last
@@ -1928,7 +1954,7 @@ impl Session {
         let comp = self.open_comps.remove(from);
         self.open_comps
             .insert(to.min(self.open_comps.len()), comp.clone());
-        self.open_comp(&comp);
+        self.activate_comp(&comp);
     }
 
     /// Close a timeline tab. The one that takes its place comes to the front, else the one
@@ -1941,6 +1967,9 @@ impl Session {
             let next = at.and_then(|at| self.open_comps.get(at));
             let next = next.or(self.open_comps.last()).cloned();
             self.change_tab(next.as_ref());
+            if self.selected_items.as_slice() == std::slice::from_ref(comp) {
+                self.selected_items = next.iter().cloned().collect();
+            }
             self.active_comp = next;
             self.stop();
         }
@@ -2029,7 +2058,7 @@ impl Session {
                     self.selected_items.clone_from(&added);
                     self.selected_layers = query::comp_layers(stage, first);
                     self.selected_keys.clear();
-                    self.timeline_front = !*queue;
+                    self.reveal_comp = !*queue;
                     if *queue {
                         self.queue_comps.extend(added);
                     }
@@ -2188,8 +2217,11 @@ impl Session {
             if stage.has_prim(path) {
                 match what {
                     Pending::Comp(c) => {
-                        self.open_comp(&c);
-                        self.timeline_front = true;
+                        if self.active_comp.as_ref() != Some(&c) {
+                            self.activate_comp(&c);
+                        } else {
+                            self.timeline_front = true;
+                        }
                     }
                     Pending::Layer(l) => {
                         self.timeline_front = true;

@@ -1430,6 +1430,9 @@ impl Workspace {
             self.audio_page_visible = audio_page;
             session.keep_sound();
             let mut s = session.lock();
+            if s.take_comp_activation(doc.stage()) {
+                self.workbench.show_composition();
+            }
             s.sync_playback(doc.stage());
             let now = std::time::Instant::now();
             s.tick(now);

@@ -100,23 +100,20 @@ pub fn restore(app: &mut App, doc: &Document) {
             .origin()
             .and_then(std::path::Path::parent)
             .map(std::path::Path::to_owned);
-        let mut opened = false;
         for comp in saved.iter().flat_map(|v| &v.comps) {
             if let Some(info) = query::comp_info(stage, &comp.path) {
                 s.open_comp(&comp.path);
                 s.set_time(&info, comp.time);
-                opened = true;
             }
         }
         s.times_restored();
-        match saved.as_ref().and_then(|v| v.active.clone()) {
-            Some(active) if opened && s.open_comps.contains(&active) => s.open_comp(&active),
-            _ if opened => {}
-            _ => {
-                if let Some(first) = first_comp(stage) {
-                    s.open_comp(&first);
-                }
-            }
+        let active = saved
+            .and_then(|v| v.active)
+            .or_else(|| s.active_comp.clone())
+            .filter(|path| query::comp_info(stage, path).is_some())
+            .or_else(|| first_comp(stage));
+        if let Some(active) = active {
+            s.activate_comp(&active);
         }
         if let Some(tabs) = doc
             .manifest_field(MANIFEST_KEY)
@@ -447,13 +444,15 @@ fn stop_rendering(app: &App, dialogs: &mut dyn FileDialogs) -> bool {
 }
 
 fn remember(app: &App, doc: &mut Document) {
-    if let Some(view) = capture(app) {
-        let mut view = view.to_record();
-        if let Some(session) = app.resource::<SharedSession>() {
-            view["timelines"] = session.lock().tab_state();
-        }
+    if let Some(view) = record(app) {
         doc.set_manifest_field(MANIFEST_KEY, Some(view));
     }
+}
+
+pub(crate) fn record(app: &App) -> Option<serde_json::Value> {
+    let mut view = capture(app)?.to_record();
+    view["timelines"] = app.resource::<SharedSession>()?.lock().tab_state();
+    Some(view)
 }
 
 #[cfg(test)]
@@ -795,10 +794,7 @@ mod tests {
         let mut auto = crate::autosave::AutoSave::default();
         let prefs = bae_prefs::Preferences::default();
         let due = auto.deadline(&prefs).unwrap();
-        let copy = auto
-            .tick(due, &prefs, &doc, app.resource())
-            .unwrap()
-            .unwrap();
+        let copy = auto.tick(due, &prefs, &doc, Some(&app)).unwrap().unwrap();
         let mut recovered = Document::new(None);
         recovered.open(&copy).unwrap();
         restore(&mut app, &recovered);
