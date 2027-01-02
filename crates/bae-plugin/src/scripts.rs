@@ -188,6 +188,7 @@ struct Services {
 }
 
 struct ScriptCommand {
+    settings: Option<Arc<crate::settings::Controls>>,
     info: CommandInfo,
     export: String,
     module: Arc<bae_script::CompiledModule>,
@@ -278,6 +279,7 @@ impl DynCommand for ScriptCommand {
             time_limit: Some(Duration::from_secs(10)),
         };
         let entry = ModuleEntry {
+            settings: self.settings.as_ref().map(|s| s.values().to_string()),
             module: &self.module,
             export: &self.export,
             args: &params,
@@ -321,6 +323,7 @@ impl ScriptCommands {
         id: &str,
         package: Option<&ScriptPackage>,
         scope: crate::Scope,
+        settings: Option<&Arc<crate::settings::Controls>>,
     ) -> Result<(), Diagnostic> {
         let owner = Owner::plugin(id);
         self.registry.batch(|tx| {
@@ -344,6 +347,7 @@ impl ScriptCommands {
                 for entry in &p.entries {
                     let info = &entry.info;
                     let command = ScriptCommand {
+                        settings: settings.cloned(),
                         info: info.clone(),
                         export: entry.export.clone(),
                         module: p.module.clone(),

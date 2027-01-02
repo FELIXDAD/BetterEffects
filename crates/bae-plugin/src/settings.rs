@@ -1,7 +1,45 @@
 //! What the user decided about plug-ins, from one start to the next.
 
+pub use bae_prefs::plugin::Local;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
+
+/// The immutable schema of an installed package and its current overrides.
+#[derive(Debug)]
+pub struct Controls {
+    /// The editor is the only writer. Scripts and panels receive snapshots.
+    pub local: Arc<Local>,
+    items: Vec<Value>,
+}
+
+impl Controls {
+    /// Project-supplied scripts get defaults, even for an installed id.
+    pub fn new(dir: Option<&Path>, manifest: &crate::PluginManifest) -> Self {
+        Self {
+            local: dir
+                .map(|d| Local::open(d, &manifest.plugin.id))
+                .unwrap_or_default(),
+            items: manifest.settings.clone(),
+        }
+    }
+
+    /// Keep obsolete keys on disk, but never expose them or host-only keys.
+    pub fn values(&self) -> Value {
+        let mut values = Value::Object(Default::default());
+        for item in &self.items {
+            let key = item["key"].as_str().unwrap();
+            let saved = self.local.get(key);
+            values[key] = if crate::manifest::valid_setting_value(item, &saved) {
+                saved
+            } else {
+                item["default"].clone()
+            };
+        }
+        values
+    }
+}
 
 use bae_platform::settings::{SettingsFile, VersionedSettings};
 use serde::{Deserialize, Serialize};
