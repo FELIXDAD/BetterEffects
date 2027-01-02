@@ -95,6 +95,7 @@ pub(super) unsafe extern "C" fn checkout(
         return refused(ae::PF_Err_BAD_CALLBACK_PARAM as i64);
     }
     let ask = SoundAsk {
+        item: None,
         param: index as u32,
         start: i64::from(start),
         duration: i64::from(duration.max(0)),
@@ -193,6 +194,7 @@ mod tests {
     #[test]
     fn samples_are_in_the_form_asked_for() {
         let ask = SoundAsk {
+            item: None,
             param: 2,
             start: 0,
             duration: 3,

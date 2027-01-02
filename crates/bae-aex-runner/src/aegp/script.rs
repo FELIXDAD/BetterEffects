@@ -273,7 +273,6 @@ pub(super) unsafe fn bytes_of(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
 }
 
 /// Transfer one of our blocks to the host without copying its bytes.
-#[cfg(test)]
 pub(super) fn take_flat(handle: ae::AEGP_MemHandle) -> Option<Vec<u8>> {
     blocks().remove(&(handle as usize))?;
     // SAFETY: removing this live entry gives us exclusive ownership of

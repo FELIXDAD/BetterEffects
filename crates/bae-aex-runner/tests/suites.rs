@@ -226,6 +226,56 @@ fn draw_size(
     Ok(drawn.to_vec())
 }
 
+#[test]
+fn legacy_and_render_item_suites_borrow_the_same_480_stereo_samples() {
+    use bae_aex_host::ipc::{CompInfo, Pcm, Sound, SoundAsk};
+    let temp = tempfile::tempdir().unwrap();
+    install::install_as(temp.path(), "item_audio", "Audio", "BAE Item Audio");
+    let file = temp.path().join(if cfg!(windows) {
+        "Audio.aex"
+    } else {
+        "Audio.plugin"
+    });
+    let mut runner = Runner::start_for(Path::new(RUNNER), &file).unwrap();
+    runner.load(&file, 0).unwrap();
+    let mut context = FrameContext {
+        comp: Some(CompInfo {
+            id: 21,
+            width: 16,
+            height: 4,
+            frame_rate: [30, 1],
+            pixel_aspect: 1.,
+            duration: 1.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = [255, 0, 0, 0].repeat(16 * 4);
+    let render = |runner: &mut Runner, ctx: &FrameContext| draw_in(runner, &input, &[], &[], ctx);
+    let Err(RunnerError::NeedsSounds(asks)) = render(&mut runner, &context) else {
+        panic!("no item audio request")
+    };
+    let ask = SoundAsk {
+        param: SoundAsk::COMP,
+        item: None,
+        start: 0,
+        duration: 480,
+        scale: 48000,
+        rate: 48000,
+    };
+    assert_eq!(asks, [ask]);
+    context.sounds.push(Sound {
+        ask,
+        samples: 480,
+        pcm: Pcm([0.25, 0.5].repeat(480)),
+    });
+    assert_eq!(
+        render(&mut runner, &context).unwrap(),
+        [255, 32, 64, 0].repeat(16 * 4)
+    );
+    assert!(runner.take_unheard().is_empty());
+}
+
 /// A plug-in polling abort can stop a stale preview without losing its process.
 /// The next frame reuses the same mapping with a fresh cancellation state.
 #[test]
