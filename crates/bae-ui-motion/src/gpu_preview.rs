@@ -2198,7 +2198,7 @@ fn copy_of(gpu: &GpuContext, texture: &wgpu::Texture) -> wgpu::Texture {
     copy
 }
 
-fn tracing_warn(message: &str) {
+pub(super) fn tracing_warn(message: &str) {
     // Once per distinct message: the viewer calls this every frame.
     thread_local! {
         static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
