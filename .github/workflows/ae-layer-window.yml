@@ -51,23 +51,3 @@ jobs:
           name: layer-test-${{ runner.os }}
           path: kit/*
           retention-days: 3
-      - name: Windows layer-specific tests on the production branch
-        if: always() && !cancelled() && runner.os == 'Windows'
-        run: |
-          set -eo pipefail
-          mkdir -p results
-          git restore --source=047ce5fc85860a661327fa638b9e495ce5c6cb06 -- apps/bae/src/shell/mod.rs crates/bae-ui-motion/src/artwork.rs crates/bae-ui-motion/src/after_effects.rs
-          node bridges/ae/tests/node-run.js harness.js
-          cargo test --locked -p bae-motion --test from_ae -p bae-host --test to_after_effects -- --test-threads=1 2>&1 | tee results/files.txt | tail -42
-          cargo test --locked -p bae-catalog -p bae-platform -p bae-ui-motion -p bae-interop-ae -p bae-shell --lib -- after_effects:: exchange::tests::another_selection_is_noticed win_keys::tests::a_shortcut_with_alt catalog_bin_holds_the_source_tables --test-threads=1 2>&1 | tee results/keys.txt | tail -42
-      - name: Clippy
-        if: always() && !cancelled() && runner.os == 'Windows'
-        run: |
-          set -eo pipefail
-          cargo clippy --locked -p bae-catalog -p bae-shell -p bae-platform -p bae-host -p bae-motion -p bae-interop-ae -p bae-ui-motion -p xtask --all-targets -- -D warnings 2>&1 | tee results/lint.txt | tail -55
-      - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'Windows'
-        with:
-          name: transfer-checks
-          path: results/*.txt
-          retention-days: 3

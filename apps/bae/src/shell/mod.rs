@@ -5289,7 +5289,7 @@ impl Shell {
                 match chord.as_str() {
                     "Alt+Shift+E" => {
                         let modifiers = egui::Modifiers::ALT | egui::Modifiers::SHIFT;
-                        input.modifiers = modifiers;
+                        input.events.push(egui::Event::ModifiersChanged(modifiers));
                         for pressed in [true, false] {
                             input.events.push(egui::Event::Key {
                                 key: egui::Key::E,
@@ -5299,6 +5299,9 @@ impl Shell {
                                 modifiers,
                             });
                         }
+                        input
+                            .events
+                            .push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
                     }
                     _ => {}
                 }
