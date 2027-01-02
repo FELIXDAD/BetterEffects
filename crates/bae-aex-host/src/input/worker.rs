@@ -67,6 +67,7 @@ impl TrackFrame {
 /// nor request a picture belonging to another analysis.
 pub struct Worker {
     runner: Runner,
+    plugin: std::path::PathBuf,
     state: Arc<Mutex<Work>>,
 }
 
@@ -118,7 +119,11 @@ impl Worker {
                 .map_err(|_| UNAVAILABLE)?
                 .answer(call, memory)
         });
-        Ok(Self { runner, state })
+        Ok(Self {
+            runner,
+            state,
+            plugin: plugin.to_owned(),
+        })
     }
 
     /// Let a stopped analysis signal the active callback.
@@ -142,6 +147,22 @@ impl Worker {
             .ok_or_else(|| RunnerError::Failed("missing input result".into()))
     }
 
+    /// Convert one complete key column in the worker. The worker resolves the
+    /// stable disk identifier against the plug-in it actually loaded.
+    pub fn key_column(
+        &mut self,
+        effect: u32,
+        disk: u32,
+        labels: &[String; 2],
+        values: Value,
+    ) -> Result<Value, RunnerError> {
+        self.call(
+            "keys",
+            json!([self.plugin, effect, disk, labels, values]),
+            false,
+        )
+    }
+
     /// Start a point tracker with default options.
     pub fn open_tracker(&mut self, plugin: &Path, key: String) -> Result<(), RunnerError> {
         self.restore_tracker(plugin, key, None)
@@ -154,6 +175,9 @@ impl Worker {
         key: String,
         data: Option<bae_model::Bytes>,
     ) -> Result<(), RunnerError> {
+        if plugin != self.plugin {
+            return Err(RunnerError::Failed("wrong tracker library".into()));
+        }
         self.call("open", json!([plugin, key, data]), false)
             .map(drop)
     }
