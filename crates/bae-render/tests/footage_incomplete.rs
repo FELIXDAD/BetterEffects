@@ -21,6 +21,7 @@ use bae_render::{
 #[derive(Clone)]
 struct Movie {
     fault: Arc<AtomicBool>,
+    pressure: Arc<AtomicBool>,
     kind: MediaKind,
     software: Arc<AtomicUsize>,
     recover: bool,
@@ -106,7 +107,11 @@ impl MediaSource for Decoder {
                 // A failed copy leaves zeroed blocks. Signal the fault on
                 // this decoder thread, without provoking a real driver error.
                 pixels[layout.luma_len()..].fill(0);
-                bae_gpu::simulate_error();
+                if self.1.pressure.load(Ordering::Acquire) {
+                    bae_gpu::simulate_out_of_memory();
+                } else {
+                    bae_gpu::simulate_error();
+                }
             }
         }
         gpu.upload_yuv(
@@ -124,25 +129,33 @@ impl MediaSource for Decoder {
 
 #[test]
 fn an_unwritten_plane_never_replaces_the_displayed_frame() {
-    exercise(MediaKind::Movie, None);
+    exercise(MediaKind::Movie, None, false);
 }
 
 #[test]
 fn the_fifth_rejected_picture_ends_the_wait_even_on_the_first_frame() {
-    exercise(MediaKind::Movie, Some(true));
-    exercise(MediaKind::Movie, Some(false));
-    exercise(MediaKind::Still, Some(false));
+    exercise(MediaKind::Movie, Some(true), false);
+    exercise(MediaKind::Movie, Some(false), false);
+    exercise(MediaKind::Still, Some(false), false);
 }
 
-fn exercise(kind: MediaKind, persistent: Option<bool>) {
+#[test]
+fn memory_pressure_never_marks_a_file_as_broken() {
+    exercise(MediaKind::Still, None, true);
+    exercise(MediaKind::Movie, Some(false), true);
+}
+
+fn exercise(kind: MediaKind, persistent: Option<bool>, low_memory: bool) {
     let Some(ctx) = bae_gpu::testing::shared_context() else {
         return;
     };
     let failed = Arc::new(AtomicBool::new(true));
+    let pressure = Arc::new(AtomicBool::new(low_memory));
     let software = Arc::new(AtomicUsize::new(0));
     let formats = MediaFormats::from_formats([Arc::new(Movie {
         kind,
         fault: failed.clone(),
+        pressure: pressure.clone(),
         software: software.clone(),
         recover: persistent == Some(true),
     }) as Arc<dyn MediaFormat>]);
@@ -194,6 +207,27 @@ fn exercise(kind: MediaKind, persistent: Option<bool>) {
             .unwrap()
             .data
     };
+    if low_memory {
+        for attempt in 1..=20 {
+            let (f, _) = display(1, None);
+            assert!(
+                f.incomplete && f.footage_failures.is_empty(),
+                "out of memory on attempt {attempt}"
+            );
+            assert!(library.open_error(&path, None).is_none());
+            assert_eq!(software.load(Ordering::Relaxed), 0);
+        }
+        pressure.store(false, Ordering::Release);
+        if persistent.is_none() {
+            failed.store(false, Ordering::Release);
+            let (f, shown) = display(1, None);
+            assert!(!f.incomplete && f.footage_failures.is_empty());
+            let next = pixels(&shown);
+            assert!(next[0] > 170 && next[1].abs_diff(next[0]) < 3);
+            assert!(library.unread(&path).is_none());
+            return;
+        }
+    }
     if let Some(recover) = persistent {
         for attempt in 1..5 {
             let (f, _) = display(1, None);
@@ -230,6 +264,14 @@ fn exercise(kind: MediaKind, persistent: Option<bool>) {
             );
             let (again, _) = display(1, None);
             assert!(!again.incomplete);
+            if low_memory {
+                failed.store(false, Ordering::Release);
+                let (f, shown) = display(1, None);
+                assert!(!f.incomplete && f.footage_failures.is_empty());
+                assert!(pixels(&shown)[0] > 170);
+                assert!(library.unread(&path).is_none());
+                assert!(library.open_error(&path, None).is_none());
+            }
         }
         assert_eq!(
             software.load(Ordering::Relaxed),
