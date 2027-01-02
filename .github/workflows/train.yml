@@ -1,0 +1,64 @@
+name: Check sharing with the packaged application
+'on':
+  push:
+    branches: ['tmp/train-019-sharing-linux2']
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {contents: write}
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: ['folder-and-protocol']
+    defaults: {run: {shell: bash}}
+    env:
+      PYTHONUTF8: '1'
+      BAE_GPU_VALIDATION: '0'
+      PAIR: ${{ matrix.pair }}
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, fetch-depth: 2}
+    - name: Verify the draft and download immutable inputs
+      env: {GH_TOKEN: '${{ github.token }}'}
+      run: |
+        set -euo pipefail
+        test "$RUNNER_ENVIRONMENT" = github-hosted
+        test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        test "$(gh release view cand-0.2.19-2 --json isDraft,isPrerelease,targetCommitish --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+        mkdir archive results
+        gh release download cand-0.2.19-2 -p 'BAE-0.2.19-x86_64-linux.tar.gz' -D archive
+        file_digest() {
+          if [ "$RUNNER_OS" = macOS ]; then shasum -a 256 -c -; else sha256sum -c -; fi
+        }
+        if [[ "$PAIR" == *18* ]]; then
+          gh release download v0.2.18 -p 'BAE-0.2.18-x86_64-windows.zip' -D archive
+          echo '9405679e0f619a45929f652c21e1f4b72b08591a9c852aaa7bcc24945692a7a8  archive/BAE-0.2.18-x86_64-windows.zip' | file_digest
+        fi
+        echo '87239aa44d6a79086ece7ba4a0b8dfabb868adab2f99d2c921160744e9945885  archive/BAE-0.2.19-x86_64-linux.tar.gz' | file_digest
+        printf 'commit=%s\ncandidate=%s\npackages=%s\n' '054b08da6c847362c24e6e1b2479e83590171cf2' '87239aa44d6a79086ece7ba4a0b8dfabb868adab2f99d2c921160744e9945885' "$PAIR" >results/source.txt
+    - name: Verify the Linux package and build only the standalone Hub test
+      run: |
+        set -euo pipefail
+        mkdir subject
+        tar -xzf 'archive/BAE-0.2.19-x86_64-linux.tar.gz' --strip-components=1 -C subject
+        test "$(stat -c %s subject/bae)" = 62072064
+        echo 'e398d980ca9792ba16da90dd91358c061800d89941a2cd202c61b97d1708f5db  subject/bae' | sha256sum -c -
+        sudo apt-get -q update
+        sudo apt-get -q install -y xvfb xauth xdotool mesa-vulkan-drivers libvulkan1 \
+          libxkbcommon-x11-0 fonts-noto-cjk dbus-x11 iproute2 pkg-config libfontconfig1-dev
+        cargo test --locked -p bae-hub --test separate --no-run --message-format=json >messages.ndjson
+        jq -sr 'map(select(.target.name=="separate" and .executable!=null))|if length==1 then .[0].executable else error("test") end' messages.ndjson >exe.txt
+    - name: Test the hub separately and use one folder from two window processes
+      run: |
+        set -euo pipefail
+        bash tools/windows/namespaces.sh "$(cat exe.txt)" "$PWD/subject/bae" | tee results/checks.txt
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: share-linux-${{ matrix.pair }}
+        path: |
+          results/source.txt
+          results/checks.txt
+        retention-days: 7
