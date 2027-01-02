@@ -42,12 +42,13 @@ def mid(rect):
 
 class Mac:
     """The same endpoint protocol as bae_window.Bae, plus macOS system events."""
-    def __init__(self, exe, folder, home, log="info"):
+    def __init__(self, exe, folder, home, log="info", project=None):
         self.home = home
         self.log = (folder / "bae.txt").open("ab")
         self.session = None
         self.n = 0
-        self.process = subprocess.Popen([exe, "--log", log], stdout=self.log, stderr=self.log,
+        args = [exe, "--log", log] + ([project] if project else [])
+        self.process = subprocess.Popen(args, stdout=self.log, stderr=self.log,
                                         env={**os.environ, "BAE_HOME": str(home)})
         apple.ours.pid = self.process.pid
 
@@ -119,7 +120,7 @@ class Desktop:
         self.app, self.started = None, False
         os.environ.update(BAE_LANG="zh" if self.zh else "en", BAE_HOME=str(self.home))
 
-    def open(self, exe=None, theme="darkest"):
+    def open(self, exe=None, theme="darkest", project=None):
         exe = exe or self.exe
         settings = self.home / "config/preferences.json"
         if not settings.exists():
@@ -129,9 +130,9 @@ class Desktop:
             settings.write_text(json.dumps({"kind": "bae-preferences", "version": 1, "data": values}))
         print("Opening", exe.name, theme, flush=True)
         if MAC:
-            self.app = Mac(exe, self.out, self.home)
+            self.app = Mac(exe, self.out, self.home, project=project)
         else:
-            self.app = Bae(str(exe), str(self.out), home=str(self.home))
+            self.app = Bae(str(exe), str(self.out), home=str(self.home), project=project)
         wait(self.app.endpoint, "desktop agent", 65)
         if MAC:
             apple.osa(f"""tell application "System Events" to tell (first process whose unix id is {self.app.process.pid})
@@ -342,7 +343,7 @@ end tell""", "AppleScript")
     def key(self, chord):
         if MAC:
             apple.ours()
-            codes = {"Space": 49, "Esc": 53, "Enter": 36, "Delete": 117, "Backspace": 51, "M": 46, "O": 31, "I": 34,
+            codes = {"N": 45, "Tab": 48, "C": 8, "Space": 49, "Esc": 53, "Enter": 36, "Delete": 117, "Backspace": 51, "M": 46, "O": 31, "I": 34,
                      "S": 1, "Z": 6, "D": 2, "F4": 118, "A": 0, "V": 9, "G": 5, "U": 32, "Y": 16, "Backtick": 50, "Right": 124, "W": 13}
             mods = (0x100000 if "Ctrl+" in chord else 0) | (0x20000 if "Shift+" in chord else 0)
             apple.osa(apple.EVENTS + f'key({codes[chord.split("+")[-1]]},{mods});')
