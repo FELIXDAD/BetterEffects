@@ -41,7 +41,7 @@ fn save(name: &str, data: &[u8]) {
     if let Some(dir) = std::env::var_os("OFX_PROOFS") {
         let mut ppm = format!("P6\n{W} {H}\n255\n").into_bytes();
         for row in data.chunks_exact(Depth::Eight.row_bytes(W)) {
-            for argb in row.chunks_exact(4).take(W as usize) {
+            for argb in row.as_chunks::<4>().0.iter().take(W as usize) {
                 ppm.extend_from_slice(&argb[1..]);
             }
         }
@@ -57,7 +57,13 @@ fn official_effects_over_the_shared_frame_protocol() {
     let mut input = vec![0; f.input_len()];
     let stride = f.depth.row_bytes(W);
     for (y, row) in input.chunks_exact_mut(stride).enumerate() {
-        for (x, p) in row.chunks_exact_mut(4).take(W as usize).enumerate() {
+        for (x, p) in row
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .take(W as usize)
+            .enumerate()
+        {
             let stripe = if (x / 32 + y / 32) % 2 == 0 { 44 } else { 132 };
             p.copy_from_slice(&[
                 255,
