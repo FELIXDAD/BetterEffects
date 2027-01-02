@@ -351,6 +351,46 @@ fn write_curve(u: &mut UniformWriter, table: usize, k: usize, value: f64) {
     u.bytes[at..at + 2].copy_from_slice(&half::f16::from_f64(value).to_le_bytes());
 }
 
+/// Low and high limits followed by the two knee widths, normalized to 0..1.
+/// Kept in the native effect so the monitor and export share the exact same LUT.
+const NO_CLIP: [f64; 4] = [0.5, 0.5, 0., 0.];
+
+fn clip_settings(v: Params<'_>, ch: usize) -> [f64; 4] {
+    if ch == 0 || ch > 3 {
+        return NO_CLIP;
+    }
+    std::array::from_fn(|i| match v.value(1024 + i as u32) {
+        Some(Value::Color(rgb)) => rgb[ch - 1],
+        _ => NO_CLIP[i],
+    })
+}
+
+/// Mix a curve with identity, then round the two clipping corners with
+/// quadratics tangent to both the flat and the linear sections.
+pub fn lumetri_curve_output(x: f64, sample: f64, strength: f64, clip: [f64; 4]) -> f64 {
+    fn knee(distance: f64, width: f64) -> f64 {
+        if width <= 0. || distance.abs() >= width {
+            distance.max(0.)
+        } else {
+            (distance + width).powi(2) / (4. * width)
+        }
+    }
+    let y = if strength >= 100. {
+        sample
+    } else {
+        x + (sample - x) * strength.max(0.) / 100.
+    };
+    if clip == NO_CLIP {
+        return y;
+    }
+    let [low, high, toe, shoulder] = clip.map(|c| c.clamp(0., 1.));
+    let lo = low - 0.5;
+    let hi = 0.5 + high;
+    let width = (hi - lo) * 0.5;
+    let y = lo + knee(y - lo, width * toe);
+    hi - knee(hi - y, width * shoulder)
+}
+
 fn curves(v: Params<'_>, u: &mut UniformWriter) -> u32 {
     let mut mask = 0;
     for (id, enabled, first, channels) in CURVES {
@@ -368,7 +408,17 @@ fn curves(v: Params<'_>, u: &mut UniformWriter) -> u32 {
                 .filter(|p| p[0] == ch as f64 && p[1].is_finite() && p[2].is_finite())
                 .map(|p| [p[1], p[2]])
                 .collect::<Vec<_>>();
-            if points.is_empty() {
+            let clip = if id == 39 {
+                clip_settings(v, ch)
+            } else {
+                NO_CLIP
+            };
+            let strength = if id == 39 {
+                v.f(1020 + ch as u32)
+            } else {
+                100.
+            };
+            if (points.is_empty() || strength == 0.) && clip == NO_CLIP {
                 continue;
             }
             let table = first + ch;
@@ -378,9 +428,18 @@ fn curves(v: Params<'_>, u: &mut UniformWriter) -> u32 {
                 4..=6 => Through::Around,
                 _ => Through::Along,
             };
-            let samples = curve_samples(&mut points, through);
+            let samples = if points.is_empty() {
+                std::array::from_fn(|k| k as f64 / 255.)
+            } else {
+                curve_samples(&mut points, through)
+            };
             for (k, value) in samples.into_iter().enumerate() {
-                write_curve(u, table, k, value);
+                write_curve(
+                    u,
+                    table,
+                    k,
+                    lumetri_curve_output(k as f64 / 255., value, strength, clip),
+                );
             }
         }
     }
@@ -590,9 +649,10 @@ impl TargetEffect for Lumetri {
                 || color(v, 1016) != [0.5; 3]);
         let vignette = v.b(50) && v.f(51) != 0.;
         let has_curves = v.b(37)
-            && CURVES.iter().any(|&(id, enabled, _, _)| {
-                v.b(enabled) && matches!(v.value(id),Some(Value::FloatList(p)) if !p.is_empty())
-            });
+            && ((v.b(118) && (1..=3).any(|ch| clip_settings(v, ch) != NO_CLIP))
+                || CURVES.iter().any(|&(id, enabled, _, _)| {
+                    v.b(enabled) && matches!(v.value(id),Some(Value::FloatList(p)) if !p.is_empty())
+                }));
         let graded = creative || wheels || key || vignette || has_curves;
         let look = LumetriLut::Look.bytes(p).filter(|_| v.b(23));
         let basic = v.b(3)

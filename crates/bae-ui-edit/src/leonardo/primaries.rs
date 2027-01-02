@@ -160,7 +160,7 @@ fn field(
 
 // A field and its drag share a single scrub in the editing session. A
 // released drag or an accepted text edit commits one model command.
-fn number(
+pub(crate) fn number(
     ui: &mut Ui,
     cell: Rect,
     id: egui::Id,

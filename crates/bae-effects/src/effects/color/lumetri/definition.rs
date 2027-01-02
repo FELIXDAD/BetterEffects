@@ -115,6 +115,24 @@ fn curves(mut b: DefBuilder) -> DefBuilder {
     b = b.checkbox(118, "Active", "现用", true);
     b = scalar(b, 65, "HDR Range", "HDR 范围", 100., 100., 10000.);
     curve(&mut b, 39, "RGB Curve", "RGB 曲线");
+    // Native controls stay separate from the imported spline. A reset of
+    // strength or the knees never destroys authored control points.
+    for (id, name, zh) in [
+        (1020, "Master curve strength", "主曲线强度"),
+        (1021, "Red curve strength", "红色曲线强度"),
+        (1022, "Green curve strength", "绿色曲线强度"),
+        (1023, "Blue curve strength", "蓝色曲线强度"),
+    ] {
+        b = scalar(b, id, name, zh, 100., 0., 100.);
+    }
+    for (id, name, zh, default) in [
+        (1024, "Low clip", "低区", 0.5),
+        (1025, "High clip", "高区", 0.5),
+        (1026, "Low soft", "低区柔化", 0.),
+        (1027, "High soft", "高区柔化", 0.),
+    ] {
+        color(&mut b, id, name, zh, [default, default, default, 1.]);
+    }
     b.push(40, "", "", ParamKind::GroupEnd, None);
     b.push(
         41,

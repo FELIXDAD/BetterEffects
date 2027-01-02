@@ -1,6 +1,6 @@
 //! The color page controls the effects on the selected timeline clip. The program
 //! monitor, scopes and timeline all see the same clip time and uncommitted scrub.
-mod primaries;
+pub(crate) mod primaries;
 use crate::{EditSession, SharedEdit, pictures::Pictures};
 use bae_app::AppBuilder;
 use bae_edit::query::{Clip, TrackKind};
@@ -709,6 +709,20 @@ impl GradeEdit<'_, '_> {
 fn rgb(h: f32) -> [f32; 3] {
     [0., -std::f32::consts::TAU / 3., std::f32::consts::TAU / 3.].map(|d| 0.5 + 0.5 * (h + d).cos())
 }
+fn curve_strength(e: &GradeEdit<'_, '_>, channel: usize) -> f64 {
+    e.get(1020 + channel as u32)
+        .and_then(|v| v.as_f64())
+        .unwrap_or(100.)
+}
+
+fn soft_clip(e: &GradeEdit<'_, '_>, i: usize) -> [f64; 4] {
+    match e.get(1024 + i as u32) {
+        Some(Value::Color(clip)) => clip,
+        _ if i < 2 => [0.5, 0.5, 0.5, 1.],
+        _ => [0., 0., 0., 1.],
+    }
+}
+
 fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
     let all = ui.max_rect();
     let body = skin::title(ui, all, "Curves – Custom");
@@ -807,6 +821,8 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
             true,
         );
     }
+    let clip_id = ui.id().with(("soft.channel", &e.path));
+    let mut clip_channel = ui.data(|d| d.get_temp::<usize>(clip_id));
     if split > 0. {
         let step = ((side.height() - 45.) / 9.).min(25.);
         for (i, ink) in colors.iter().enumerate() {
@@ -816,22 +832,48 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
                 pos2(side.right() - 65., y + 7.),
             );
             p.hline(rail.x_range(), y, Stroke::new(1.5, *ink));
-            p.circle_filled(rail.right_center(), 4., skin::MUTED);
+            let id = 1020 + i as u32;
+            let strength = curve_strength(e, i);
+            let scaled = rail.width() * strength as f32 * 0.01;
+            p.circle_filled(rail.left_center() + vec2(scaled, 0.), 4., skin::MUTED);
             let field = Rect::from_center_size(
                 side.right_top() + vec2(-40., y - side.top()),
                 vec2(33., 17.),
             );
             p.rect_filled(field, 2., skin::BAR);
-            skin::center(ui, field, "100", 10., skin::TEXT);
+            if let Some((v, commit)) = primaries::number(
+                ui,
+                field,
+                ui.id().with(("strength", &e.path, id)),
+                strength,
+                0,
+                skin::TEXT,
+            ) {
+                e.put(id, Value::Float(v.clamp(0., 100.)), commit);
+            }
             let reset = Rect::from_center_size(pos2(side.right() - 11., y), vec2(20., 18.));
             skin::glyph(ui, reset.center(), "reset", skin::MUTED, 0.68);
             let hit = ui.interact(
-                rail.union(reset),
+                rail.expand2(vec2(3., 1.)),
                 ui.id().with(("curve.strength", i)),
                 Sense::click_and_drag(),
             );
-            if hit.clicked() || hit.drag_started() {
-                e.cx.notice(tr("Not implemented yet."));
+            if (hit.clicked() || hit.dragged() || hit.drag_stopped())
+                && let Some(at) = hit.interact_pointer_pos()
+            {
+                let v = ((at.x - rail.left()) / rail.width()).clamp(0., 1.);
+                e.put(
+                    id,
+                    Value::Float((f64::from(v) * 100.).round()),
+                    !hit.dragged(),
+                );
+            }
+            if ui
+                .interact(reset, ui.id().with(("curve.reset", i)), Sense::click())
+                .on_hover_text(tr("Reset"))
+                .clicked()
+            {
+                e.put(id, Value::Float(100.), true);
             }
         }
         let y = side.top() + 42. + step * 4.4;
@@ -846,8 +888,35 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
         );
         for (i, ch) in ["R", "G", "B"].iter().enumerate() {
             let at = pos2(side.right() - 72. + i as f32 * 21., y);
-            p.circle_stroke(at, 8., Stroke::new(1., colors[i + 1]));
-            skin::label(ui, at, Align2::CENTER_CENTER, ch, 10., colors[i + 1]);
+            let r = Rect::from_center_size(at, vec2(19., 19.));
+            if ui.interact(r, clip_id.with(i), Sense::click()).clicked() {
+                clip_channel = if clip_channel == Some(i) {
+                    None
+                } else {
+                    Some(i)
+                };
+                ui.data_mut(|d| {
+                    if let Some(ch) = clip_channel {
+                        d.insert_temp(clip_id, ch);
+                    } else {
+                        d.remove::<usize>(clip_id);
+                    }
+                });
+            }
+            let ink = colors[i + 1];
+            p.circle_stroke(at, 8., Stroke::new(1., ink));
+            let on = clip_channel.is_none_or(|ch| ch == i);
+            if on {
+                p.circle_filled(at, 8., ink);
+            }
+            skin::label(
+                ui,
+                at,
+                Align2::CENTER_CENTER,
+                ch,
+                10.,
+                if on { skin::BAR } else { ink },
+            );
         }
         for (i, key) in ["Low", "High", "Low soft", "High soft"].iter().enumerate() {
             let x = side.left() + 5. + side.width() * 0.5 * (i % 2) as f32;
@@ -856,21 +925,32 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
             let field =
                 Rect::from_center_size(at + vec2(side.width() * 0.5 - 28., 0.), vec2(36., 18.));
             p.rect_filled(field, 2., skin::BAR);
-            skin::center(
+            let mut values = soft_clip(e, i);
+            let selected = clip_channel.unwrap_or(0);
+            let id = ui.id().with(("soft.field", &e.path, i));
+            let label = Rect::from_min_max(pos2(at.x, field.top()), field.left_bottom());
+            let reset = ui
+                .interact(label, id.with("reset"), Sense::click())
+                .double_clicked()
+                && bae_ui::suite::input::profile(4).gesture("reset_label", "double_click");
+            let edit = primaries::number(
                 ui,
                 field,
-                if i < 2 { "50.0" } else { "0.0" },
-                10.,
-                skin::TEXT,
+                id,
+                values[selected] * 100.,
+                1,
+                clip_channel.map_or(skin::TEXT, |c| colors[c + 1]),
             );
-        }
-        let hit = ui.interact(
-            side.with_min_y(y - 9.),
-            ui.id().with("curve.soft"),
-            Sense::click_and_drag(),
-        );
-        if hit.clicked() || hit.drag_started() {
-            e.cx.notice(tr("Not implemented yet."));
+            if let Some((v, commit)) =
+                edit.or_else(|| reset.then_some((if i < 2 { 50. } else { 0. }, true)))
+            {
+                for (idx, value) in values[..3].iter_mut().enumerate() {
+                    if clip_channel.is_none_or(|ch| ch == idx) {
+                        *value = (v * 0.01).clamp(0., 1.);
+                    }
+                }
+                e.put(1024 + i as u32, Value::Color(values), commit);
+            }
         }
     }
     let ui = &mut skin::child(ui, graph.shrink(5.), "custom.curves");
@@ -897,11 +977,23 @@ fn curve(ui: &mut Ui, e: &mut GradeEdit<'_, '_>, channel: &mut usize) {
         p.line_segment([pos([0., v]), pos([1., v])], LINE);
         p.line_segment([pos([v, 0.]), pos([v, 1.])], LINE);
     }
+    let strength = curve_strength(e, *channel);
+    let clip = if *channel == 0 {
+        [0.5, 0.5, 0., 0.]
+    } else {
+        std::array::from_fn(|i| soft_clip(e, i)[*channel - 1])
+    };
     let samples = bae_effects::lumetri_rgb_samples(&points);
     let line = samples
         .iter()
         .enumerate()
-        .map(|(x, y)| pos([x as f64 / 255., *y]))
+        .map(|(x, y)| {
+            let input = x as f64 / 255.;
+            pos([
+                input,
+                bae_effects::lumetri_curve_output(input, *y, strength, clip),
+            ])
+        })
         .collect();
     p.add(egui::Shape::line(line, Stroke::new(1.6, colors[*channel])));
     for pt in &points {
