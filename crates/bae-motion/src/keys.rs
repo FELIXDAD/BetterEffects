@@ -620,6 +620,7 @@ impl Command for ResetMany {
                     attr: e.attr,
                     time: e.time,
                     value: e.value,
+                    exact: false,
                 };
                 SetAt.run(tx, edit)?;
             }

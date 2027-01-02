@@ -98,6 +98,7 @@ impl Command for EditObjects {
                         time: p.time,
                         value,
                         auto_key: p.auto_key,
+                        exact: false,
                     },
                 )?;
             }

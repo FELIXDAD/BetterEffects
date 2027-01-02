@@ -148,6 +148,8 @@ impl Command for ImportScene {
                 comp: Some(comp.clone()),
                 parent: None,
                 create_comp: false,
+                comp_fps: None,
+                comp_duration: None,
                 precompose: false,
                 folder_label: None,
                 footage_markers: None,
