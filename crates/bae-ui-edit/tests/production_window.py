@@ -81,6 +81,7 @@ def check(name, ok, state):
     if not ok:
         print("FAIL", name, {k: state.get(k) for k in
                             ("parts", "cursor", "time", "revision", "hover", "workspace")},
+              {p: v for p, v in state.get("values", {}).items() if "/video_2/" in p},
               [row for row in state["labels"] if row[2] > 535 and row[1] > 451][:16], flush=True)
 
 
@@ -218,12 +219,20 @@ def editing():
         if actual != base:
             s = inspect("Cmd+Z")
             check(f"restore razor {offset}", bounds(s) == base, s)
-    # PR-TOOLS-148. Shorten the first clip and ripple the following ones.
-    s = inspect("B", "down 850 657", "move 809 657", "up 809 657")
+    # The demo has continuous video on V1. Sync Lock prevents closing
+    # a gap on V2 until the other track is excluded (PR-TOOLS-148).
+    ripple = ("B", "down 850 657", "move 809 657", "up 809 657")
+    s = inspect(*ripple)
+    check("sync lock protects video", bounds(s) == [(0, 80), (100, 200), (200, 300)], s)
+    if bounds(s) != base:
+        s = inspect("Cmd+Z")
+        check("one undo protected trim", bounds(s) == base, s)
+    s = inspect("click 540 706", *ripple)
     check("ripple downstream", bounds(s) == [(0, 80), (80, 180), (180, 280)], s)
     if bounds(s) != base:
         s = inspect("Cmd+Z")
         check("one undo ripple", bounds(s) == base, s)
+    send("Cmd+Z")  # restore V1 sync lock
     s = inspect("V", "down 850 657", "move 809 657", "up 809 657")
     check("regular trim keeps gap", bounds(s) == [(0, 80), (100, 200), (200, 300)], s)
     if bounds(s) != base:
