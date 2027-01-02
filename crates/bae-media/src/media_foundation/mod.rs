@@ -124,6 +124,10 @@ impl MediaFormat for MediaFoundationFormat {
     }
 }
 
+pub(crate) fn software_frame(path: &Path, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
+    Source::open_with_hardware(path, false)?.decode_cpu(request)
+}
+
 struct Source {
     reader: IMFSourceReader,
     info: MediaInfo,
@@ -171,6 +175,8 @@ struct Source {
     share_failed: bool,
     /// Opened with hardware decoding allowed.
     hardware: bool,
+    /// Ask for an earlier sync sample on the next seek after a broken picture.
+    retry_earlier: bool,
     /// [`Self::keyframes`], once read.
     keyframes: Option<Vec<i64>>,
     platform: Platform,
@@ -196,6 +202,13 @@ struct Picture {
     from: i64,
     until: i64,
     sample: IMFSample,
+}
+
+/// CleanPoint describes random access, not whether a decoded picture is
+/// usable. A normal inter frame need not be a clean point.
+fn corrupt(sample: &IMFSample) -> bool {
+    // SAFETY: a read-only UINT32 attribute on the live output sample.
+    unsafe { sample.GetUINT32(&MFSampleExtension_FrameCorruption) }.is_ok_and(|v| v != 0)
 }
 
 /// Frames a seek costs beyond decoding from the keyframe (flushing and
@@ -450,6 +463,7 @@ impl Source {
                 shared: None,
                 share_failed: false,
                 hardware,
+                retry_earlier: false,
                 keyframes: None,
                 platform,
             })
@@ -688,12 +702,13 @@ impl Source {
         // The software HEVC decoder needs the preceding GOP for reference
         // pictures after a discontinuity at a CRA. Starting at the CRA can
         // produce no samples at all until the following random access point.
-        let preroll = !self.hardware
-            && self
-                .info
-                .video
-                .as_ref()
-                .is_some_and(|video| video.codec == "hevc");
+        let preroll = std::mem::take(&mut self.retry_earlier)
+            || !self.hardware
+                && self
+                    .info
+                    .video
+                    .as_ref()
+                    .is_some_and(|video| video.codec == "hevc");
         let keys = self.keyframes();
         let end = keys.partition_point(|&k| k <= index);
         let start = end.saturating_sub(if preroll { 2 } else { 1 });
@@ -765,6 +780,9 @@ impl Source {
             if let Some(sample) = sample {
                 self.late = (time + self.wait - self.start).max(0);
                 self.start += self.late;
+                if corrupt(&sample) {
+                    return Err(self.reject_picture(time));
+                }
                 self.ahead = Some((0, sample));
                 self.next = Some(1);
             }
@@ -772,11 +790,27 @@ impl Source {
         Ok(())
     }
 
+    #[cold]
+    fn warn(&self, message: std::fmt::Arguments<'_>) {
+        tracing::warn!(path = %self.info.path.display(), "{message}");
+    }
+
+    fn reject_picture(&mut self, pts: i64) -> MediaError {
+        self.next = None;
+        self.retry_earlier = true;
+        self.warn(format_args!(
+            "Media Foundation reported a corrupt frame at {pts}, discarding it"
+        ));
+        MediaError::Canceled
+    }
+
     // A failed cache must not prevent access to the reader's current
     // sample, including its normal CPU readback path. Stop trying for this reader.
     fn disable_preroll(&mut self, error: MediaError) {
         self.preroll = None;
-        tracing::warn!("disabling the DXVA preroll cache for this decoder: {error}");
+        self.warn(format_args!(
+            "disabling the DXVA preroll cache for this decoder: {error}"
+        ));
     }
 
     fn can_retain_preroll(&self, gpu: &MediaGpu) -> bool {
@@ -882,6 +916,17 @@ impl Source {
                     let mut n = frame_index(pts - self.start, self.rate);
                     if self.wait > 0 {
                         n = n.max(0);
+                    }
+                    // Never save a rejected surface, even for a short rewind.
+                    // A leading picture passed on the way may be expendable.
+                    if corrupt(&sample) {
+                        if n < index
+                            && self.times == Times::Even
+                            && flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 == 0
+                        {
+                            continue;
+                        }
+                        return Err(self.reject_picture(pts));
                     }
                     // Skip the rest of the GOP before touching the GPU cache.
                     // Include the target only if we passed pictures on the way:
@@ -1201,10 +1246,9 @@ impl MediaSource for Source {
                 Ok(Some(frame)) => return Ok(frame),
                 Ok(None) => {}
                 Err(error) => {
-                    tracing::warn!(
-                        path = %self.info.path.display(),
+                    self.warn(format_args!(
                         "decoded frames cannot be shared with the renderer ({error}); reading them back"
-                    );
+                    ));
                     self.share_failed = true;
                     self.preroll = None;
                     self.shared_picture = None;
@@ -1249,7 +1293,13 @@ fn texture(
     } else {
         DXGI_FORMAT_NV12
     };
-    if desc.Format != format || desc.Width < layout.width || desc.Height < layout.height {
+    if desc.Format != format
+        || desc.Width < layout.width
+        || desc.Height < layout.height
+        || desc.MipLevels != 1
+        || index >= desc.ArraySize
+        || desc.SampleDesc.Count != 1
+    {
         return Err(MediaError::Unsupported(format!(
             "decoder texture {:?} {}×{}, expected {format:?} of at least {}×{}",
             desc.Format, desc.Width, desc.Height, layout.width, layout.height

@@ -437,6 +437,23 @@ fn continue_window(info: &MediaInfo) -> i64 {
     (rate.ceil() as i64).max(READ_AHEAD_SKIP)
 }
 
+/// A preview can wait for work in progress and let the decoder read on.
+/// A single request needs neither the queue nor a shared GPU handle.
+#[derive(Clone, Copy)]
+enum Delivery<'a> {
+    Single(&'a MediaGpu),
+    Preview { gpu: &'a Arc<MediaGpu>, plays: bool },
+}
+
+impl<'a> Delivery<'a> {
+    fn gpu(self) -> &'a MediaGpu {
+        match self {
+            Self::Single(gpu) => gpu,
+            Self::Preview { gpu, .. } => gpu,
+        }
+    }
+}
+
 /// Which decoder [`MediaLibrary::session`] may hand out.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pick {
@@ -563,13 +580,15 @@ impl FrameJob {
         } else {
             // Only a real, visible request goes through movie admission.
             // Each movie keeps its own cursor, quota and sequential read-ahead.
-            library.decode_playback(
+            library.deliver(
                 &self.source.path,
                 &self.source.options,
                 self.file.clone(),
                 self.request,
-                false,
-                &self.gpu,
+                Delivery::Preview {
+                    gpu: &self.gpu,
+                    plays: false,
+                },
             )?;
         }
         Ok(())
@@ -954,21 +973,21 @@ impl QueueState {
     }
 }
 
-/// What `make` puts on the graphics card. Where that has no memory for all it takes, what
-/// comes of it is black, or no picture at all: it is given up and nobody keeps it, which says
-/// nothing about the file.
+/// A texture handle can outlive a rejected copy or conversion. Even a single
+/// missing plane invalidates the picture, independently of memory pressure.
 fn whole<T>(make: impl FnOnce() -> Result<T, MediaError>) -> Result<T, MediaError> {
     let faults = bae_gpu::Faults::begin();
-    let made = make()?;
-    if faults.any() {
+    let made = make();
+    if faults.count() != 0 {
         REFUSED.refused(Instant::now());
         return Err(MediaError::Canceled);
     }
+    let made = made?;
     REFUSED.made();
     Ok(made)
 }
 
-/// Pictures the graphics card had no memory for ([`whole`]). They are asked for again with
+/// Pictures the graphics card could not upload ([`whole`]). They are asked for again with
 /// every frame that is drawn: the queue does not decode them each time, only to throw them
 /// away, but tries one a second until one finds room, then all.
 static REFUSED: Refused = Refused(Mutex::new(None));
@@ -979,8 +998,12 @@ struct Refused(Mutex<Option<Instant>>);
 impl Refused {
     const REST: Duration = Duration::from_secs(1);
 
+    #[cold]
     fn refused(&self, now: Instant) {
-        *self.0.lock() = Some(now + Self::REST);
+        // A shared read may be retried immediately with a private decoder.
+        if self.0.lock().replace(now + Self::REST).is_none() {
+            tracing::warn!("discarding incomplete footage after a GPU error");
+        }
     }
 
     fn made(&self) {
@@ -1946,6 +1969,53 @@ impl MediaLibrary {
         alone(source.as_mut())
     }
 
+    /// This source has no other users. A canceled delivery here cannot
+    /// have been a scrub or a playhead interrupting another one.
+    #[cold]
+    fn last_frame(
+        &self,
+        source: &mut dyn MediaSource,
+        path: &Path,
+        options: &OpenOptions,
+        request: &FrameRequest,
+        time: Time,
+        gpu: &MediaGpu,
+    ) -> Result<GpuFrame, MediaError> {
+        let index = clamp_index(source.info(), frame_at(source.info(), time));
+        let request = FrameRequest { index, ..*request };
+        let file = self.file(path, options)?;
+        let key = FrameKey::new(file.id, &request);
+        let movie = file.info.kind == MediaKind::Movie;
+        let result = whole(|| source.decode_gpu(&request, gpu));
+        let frame = match result {
+            Err(MediaError::Canceled) => {
+                let attempts = self.cache.rejected(key);
+                if attempts < 5 {
+                    return Err(MediaError::Canceled);
+                }
+                if movie
+                    && attempts == 5
+                    && let Ok(picture) = software_frame(source, path, &request)
+                    && let Ok(frame) = whole(|| gpu.upload(&picture, &request))
+                {
+                    frame
+                } else {
+                    let why = if movie {
+                        "Five frame requests failed. Software decoding could not recover the frame."
+                    } else {
+                        "The GPU could not load this image after five attempts."
+                    };
+                    let error = MediaError::Reader(why.into());
+                    self.failed(path, options, &error);
+                    return Err(error);
+                }
+            }
+            other => other?,
+        };
+        self.cache.insert(key, frame.clone(), movie);
+        Ok(frame)
+    }
+
     /// The GPU frame shown at footage time `time` (see [`Self::frame_index`]),
     /// from the cache or decoded. `request.index` is ignored.
     pub fn frame_at(
@@ -1956,39 +2026,7 @@ impl MediaLibrary {
         time: Time,
         gpu: &MediaGpu,
     ) -> Result<GpuFrame, MediaError> {
-        self.whoever_interrupts(
-            path,
-            options,
-            || self.shared_frame_at(path, options, request, time, gpu),
-            |source| shown_at(source, request, time, gpu),
-        )
-    }
-
-    fn shared_frame_at(
-        &self,
-        path: &Path,
-        options: &OpenOptions,
-        request: &FrameRequest,
-        time: Time,
-        gpu: &MediaGpu,
-    ) -> Result<GpuFrame, MediaError> {
-        let file = self.file(path, options)?;
-        let index = clamp_index(&file.info, frame_at(&file.info, time));
-        let request = FrameRequest { index, ..*request };
-        file.observe(request);
-        let key = FrameKey::new(file.id, &request);
-        if let Some(frame) = self.cache.get(&key) {
-            return Ok(frame);
-        }
-        #[cfg(windows)]
-        if let Some(frame) = self.preroll_frame(&file, key, &request, gpu) {
-            return Ok(frame);
-        }
-        let (session, _) = self
-            .session(&file, path, options, index, Pick::Open)?
-            .expect("opens a decoder");
-        decode(&session, &self.cache, key, &request, gpu)
-            .inspect_err(|e| self.failed(path, options, e))
+        self.gpu_frame(path, options, request, time, Delivery::Single(gpu))
     }
 
     /// Submit all visible sources of the same render before drawing the
@@ -2218,11 +2256,12 @@ impl MediaLibrary {
         time: Time,
         gpu: &Arc<MediaGpu>,
     ) -> Result<GpuFrame, MediaError> {
-        self.whoever_interrupts(
+        self.gpu_frame(
             path,
             options,
-            || self.shared_frame_at_ahead(path, options, request, time, false, gpu),
-            |source| shown_at(source, request, time, gpu),
+            request,
+            time,
+            Delivery::Preview { gpu, plays: false },
         )
     }
 
@@ -2236,49 +2275,66 @@ impl MediaLibrary {
         time: Time,
         gpu: &Arc<MediaGpu>,
     ) -> Result<GpuFrame, MediaError> {
-        self.whoever_interrupts(
+        self.gpu_frame(
             path,
             options,
-            || self.shared_frame_at_ahead(path, options, request, time, true, gpu),
-            |source| shown_at(source, request, time, gpu),
+            request,
+            time,
+            Delivery::Preview { gpu, plays: true },
         )
     }
 
-    fn shared_frame_at_ahead(
+    fn gpu_frame(
         &self,
         path: &Path,
         options: &OpenOptions,
         request: &FrameRequest,
         time: Time,
-        plays: bool,
-        gpu: &Arc<MediaGpu>,
+        delivery: Delivery<'_>,
     ) -> Result<GpuFrame, MediaError> {
-        let file = self.file(path, options)?;
-        let index = clamp_index(&file.info, frame_at(&file.info, time));
-        let request = FrameRequest { index, ..*request };
-        file.observe(request);
-        let key = FrameKey::new(file.id, &request);
-        let started = Instant::now();
-        if !self.cache.contains(&key)
-            && (self.queue.wait(key)).inspect_err(|e| self.failed(path, options, e))?
-        {
-            crate::timing::waited(started.elapsed());
-        }
-        self.decode_playback(path, options, file, request, plays, gpu)
+        self.whoever_interrupts(
+            path,
+            options,
+            || {
+                let file = self.file(path, options)?;
+                let index = clamp_index(&file.info, frame_at(&file.info, time));
+                let request = FrameRequest { index, ..*request };
+                file.observe(request);
+                if matches!(delivery, Delivery::Preview { .. }) {
+                    let key = FrameKey::new(file.id, &request);
+                    let started = Instant::now();
+                    if !self.cache.contains(&key)
+                        && self
+                            .queue
+                            .wait(key)
+                            .inspect_err(|e| self.failed(path, options, e))?
+                    {
+                        crate::timing::waited(started.elapsed());
+                    }
+                }
+                self.deliver(path, options, file, request, delivery)
+            },
+            |source| self.last_frame(source, path, options, request, time, delivery.gpu()),
+        )
     }
 
-    fn decode_playback(
+    fn deliver(
         &self,
         path: &Path,
         options: &OpenOptions,
         file: Arc<OpenFile>,
         request: FrameRequest,
-        plays: bool,
-        gpu: &Arc<MediaGpu>,
+        delivery: Delivery<'_>,
     ) -> Result<GpuFrame, MediaError> {
+        let gpu = delivery.gpu();
         let index = request.index;
         let key = FrameKey::new(file.id, &request);
         let cached = self.cache.get(&key);
+        if matches!(delivery, Delivery::Single(_))
+            && let Some(frame) = cached
+        {
+            return Ok(frame);
+        }
         #[cfg(windows)]
         if cached.is_none()
             && let Some(frame) = self.preroll_frame(&file, key, &request, gpu)
@@ -2298,19 +2354,23 @@ impl MediaLibrary {
         let frame = match cached {
             Some(frame) => frame,
             None => {
-                let started = Instant::now();
+                let started = matches!(delivery, Delivery::Preview { .. }).then(Instant::now);
                 let frame = decode(&session, &self.cache, key, &request, gpu)
                     .inspect_err(|e| self.failed(path, options, e))?;
-                crate::timing::waited(started.elapsed());
+                if let Some(started) = started {
+                    crate::timing::waited(started.elapsed());
+                }
                 frame
             }
         };
         // Forward playback, also when it skips frames to keep up with the
         // clock (the decoder reads on through those).
-        let forward =
-            asked != NOT_ASKED && (1..=READ_AHEAD_SKIP).contains(&file.step(asked, index));
-        if forward || plays {
-            self.read_on(session, file, request, gpu);
+        if let Delivery::Preview { gpu, plays } = delivery {
+            let forward =
+                asked != NOT_ASKED && (1..=READ_AHEAD_SKIP).contains(&file.step(asked, index));
+            if forward || plays {
+                self.read_on(session, file, request, gpu);
+            }
         }
         Ok(frame)
     }
@@ -2705,15 +2765,22 @@ fn same_sequence(key: &SourceKey, path: &Path) -> bool {
     }
 }
 
-/// The frame `source` shows at `time`.
-fn shown_at(
+/// CPU readback from a hardware decoder would still use the same broken
+/// reference pictures. Only this last attempt gets a software decoder.
+#[cold]
+fn software_frame(
     source: &mut dyn MediaSource,
+    path: &Path,
     request: &FrameRequest,
-    time: Time,
-    gpu: &MediaGpu,
-) -> Result<GpuFrame, MediaError> {
-    let index = clamp_index(source.info(), frame_at(source.info(), time));
-    source.decode_gpu(&FrameRequest { index, ..*request }, gpu)
+) -> Result<CpuFrame, MediaError> {
+    match source.info().format.as_str() {
+        #[cfg(windows)]
+        "mediafoundation" => crate::media_foundation::software_frame(path, request),
+        #[cfg(target_os = "macos")]
+        "avfoundation" => crate::apple::software_frame(path, request),
+        "ffmpeg" => crate::component::movie(path, false)?.decode_cpu(request),
+        _ => source.decode_cpu(request),
+    }
 }
 
 fn clamp_index(info: &MediaInfo, index: i64) -> i64 {
@@ -3623,6 +3690,27 @@ mod tests {
             let state = library.queue.state.lock();
             assert!(state.failures.is_empty(), "{ext}: {:?}", state.failures);
         }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_last_attempt_reads_the_requested_video_frame_in_software() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-192x128.mp4");
+        let read = |index| {
+            let req = FrameRequest::new(index);
+            #[cfg(windows)]
+            let frame = crate::media_foundation::software_frame(&path, &req);
+            #[cfg(target_os = "macos")]
+            let frame = crate::apple::software_frame(&path, &req);
+            let frame = frame.unwrap();
+            assert_eq!((frame.width, frame.height), (192, 128));
+            let [r, g, b, _] = frame.pixel_f32(110, 60);
+            assert!(r > 0.85 && g < 0.15 && b < 0.15);
+            let top = (24 + index * 41 % 208) as f32;
+            assert!((frame.pixel_f32(0, 0)[0] * 255.0 - top).abs() < 6.0);
+        };
+        read(21);
+        read(4);
     }
 
     /// A decoder that is interrupted, whoever by, is asked again; one that
