@@ -680,9 +680,32 @@ pub fn run(mut app: App, global: &GlobalOptions, prefs: Arc<bae_prefs::PrefsStor
     document.set_display_name(prefs.current().str(bae_prefs::keys::COLLABORATOR_NAME));
     apply_collab_prefs(&mut document, &prefs.current());
     let mut workspace = Workspace::new(&mut app, workbench_state);
-    #[cfg(feature = "preview-tour")]
-    if tour::active() && global.open.is_empty() {
-        tour::scene(&mut document, &mut workspace);
+    if bae_platform::is_suite()
+        && startup.is_none()
+        && global.smoke_test.is_none()
+        && !global.safe_mode
+    {
+        match document.orbit() {
+            Ok(views) => {
+                for (key, path) in views {
+                    if let Some(craft) = workspace.crafts().get(key) {
+                        craft.show(document.stage(), &path, None);
+                    }
+                }
+                #[cfg(feature = "preview-tour")]
+                if tour::active()
+                    && let Some(target) = std::env::var_os("BETTER_SAMPLE")
+                    && !std::path::Path::new(&target).exists()
+                    && let Err(error) = document.save_a_copy(std::path::Path::new(&target))
+                {
+                    tracing::warn!("Sample project: {error:#}");
+                }
+            }
+            Err(error) => {
+                tracing::warn!("Cannot create the preview sample: {error:#}");
+                document.new_project();
+            }
+        }
     }
     workspace.restore_project_workspace(&document);
     #[cfg(target_os = "macos")]
