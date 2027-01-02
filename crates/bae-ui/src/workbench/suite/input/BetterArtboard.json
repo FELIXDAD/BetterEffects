@@ -2,13 +2,355 @@
   "switch_to": "Cmd+Alt+2",
   "base": "ai",
   "bindings": {},
-  "pointer": {},
+  "pointer": {
+    "tool_group": "secondary_click",
+    "tool_options": "double_click"
+  },
   "measurements": {
     "threshold": null,
     "wheel": null,
     "middle": null,
     "modifiers": null,
     "cursor": null,
-    "cancel": null
-  }
+    "cancel": null,
+    "flyout_direct_selection": 172.67,
+    "flyout_pen": 186.0,
+    "flyout_type": 212.0,
+    "flyout_line": 166.0,
+    "flyout_rectangle": 152.67,
+    "flyout_paintbrush": 212.0,
+    "flyout_shaper": 204.67,
+    "flyout_eraser": 198.67,
+    "flyout_rotate": 146.67,
+    "flyout_scale": 172.67,
+    "flyout_width": 186.0,
+    "flyout_free_transform": 172.67,
+    "flyout_shape_builder": 238.0,
+    "flyout_perspective_grid": 212.0,
+    "flyout_eyedropper": 146.67,
+    "flyout_symbol_sprayer": 212.0,
+    "flyout_column_graph": 166.0,
+    "flyout_slice": 186.0,
+    "flyout_hand": 212.0,
+    "flyout_row": 24,
+    "flyout_border": 0.67,
+    "toolbar_width": 41,
+    "tool_height": 24,
+    "flyout_hold": null
+  },
+  "sources": [
+    "docs/reference/ai/interaction/tool-flyouts.md",
+    "docs/reference/ai/interaction/tool-double-click.md",
+    "crates/bae-ui-draw/windows/tools.txt"
+  ],
+  "commands": [
+    {
+      "key": "V",
+      "action": "draw.tool",
+      "params": {
+        "id": "selection"
+      }
+    },
+    {
+      "key": "A",
+      "action": "draw.tool",
+      "params": {
+        "id": "direct_selection"
+      }
+    },
+    {
+      "key": "Y",
+      "action": "draw.tool",
+      "params": {
+        "id": "magic_wand"
+      }
+    },
+    {
+      "key": "Q",
+      "action": "draw.tool",
+      "params": {
+        "id": "lasso"
+      }
+    },
+    {
+      "key": "P",
+      "action": "draw.tool",
+      "params": {
+        "id": "pen"
+      }
+    },
+    {
+      "key": "+",
+      "action": "draw.tool",
+      "params": {
+        "id": "add_anchor"
+      }
+    },
+    {
+      "key": "=",
+      "action": "draw.tool",
+      "params": {
+        "id": "add_anchor"
+      }
+    },
+    {
+      "key": "Shift+=",
+      "action": "draw.tool",
+      "params": {
+        "id": "add_anchor"
+      }
+    },
+    {
+      "key": "-",
+      "action": "draw.tool",
+      "params": {
+        "id": "delete_anchor"
+      }
+    },
+    {
+      "key": "Shift+C",
+      "action": "draw.tool",
+      "params": {
+        "id": "anchor_point"
+      }
+    },
+    {
+      "key": "Shift+`",
+      "action": "draw.tool",
+      "params": {
+        "id": "curvature"
+      }
+    },
+    {
+      "key": "T",
+      "action": "draw.tool",
+      "params": {
+        "id": "type"
+      }
+    },
+    {
+      "key": "Shift+T",
+      "action": "draw.tool",
+      "params": {
+        "id": "touch_type"
+      }
+    },
+    {
+      "key": "\\",
+      "action": "draw.tool",
+      "params": {
+        "id": "line"
+      }
+    },
+    {
+      "key": "M",
+      "action": "draw.tool",
+      "params": {
+        "id": "rectangle"
+      }
+    },
+    {
+      "key": "L",
+      "action": "draw.tool",
+      "params": {
+        "id": "ellipse"
+      }
+    },
+    {
+      "key": "B",
+      "action": "draw.tool",
+      "params": {
+        "id": "paintbrush"
+      }
+    },
+    {
+      "key": "Shift+B",
+      "action": "draw.tool",
+      "params": {
+        "id": "blob_brush"
+      }
+    },
+    {
+      "key": "Shift+N",
+      "action": "draw.tool",
+      "params": {
+        "id": "shaper"
+      }
+    },
+    {
+      "key": "N",
+      "action": "draw.tool",
+      "params": {
+        "id": "pencil"
+      }
+    },
+    {
+      "key": "Shift+E",
+      "action": "draw.tool",
+      "params": {
+        "id": "eraser"
+      }
+    },
+    {
+      "key": "C",
+      "action": "draw.tool",
+      "params": {
+        "id": "scissors"
+      }
+    },
+    {
+      "key": "R",
+      "action": "draw.tool",
+      "params": {
+        "id": "rotate"
+      }
+    },
+    {
+      "key": "O",
+      "action": "draw.tool",
+      "params": {
+        "id": "reflect"
+      }
+    },
+    {
+      "key": "S",
+      "action": "draw.tool",
+      "params": {
+        "id": "scale"
+      }
+    },
+    {
+      "key": "Shift+W",
+      "action": "draw.tool",
+      "params": {
+        "id": "width"
+      }
+    },
+    {
+      "key": "Shift+R",
+      "action": "draw.tool",
+      "params": {
+        "id": "warp"
+      }
+    },
+    {
+      "key": "E",
+      "action": "draw.tool",
+      "params": {
+        "id": "free_transform"
+      }
+    },
+    {
+      "key": "Shift+M",
+      "action": "draw.tool",
+      "params": {
+        "id": "shape_builder"
+      }
+    },
+    {
+      "key": "K",
+      "action": "draw.tool",
+      "params": {
+        "id": "live_paint"
+      }
+    },
+    {
+      "key": "Shift+L",
+      "action": "draw.tool",
+      "params": {
+        "id": "live_paint_select"
+      }
+    },
+    {
+      "key": "Shift+P",
+      "action": "draw.tool",
+      "params": {
+        "id": "perspective_grid"
+      }
+    },
+    {
+      "key": "Shift+V",
+      "action": "draw.tool",
+      "params": {
+        "id": "perspective_selection"
+      }
+    },
+    {
+      "key": "U",
+      "action": "draw.tool",
+      "params": {
+        "id": "mesh"
+      }
+    },
+    {
+      "key": "G",
+      "action": "draw.tool",
+      "params": {
+        "id": "gradient"
+      }
+    },
+    {
+      "key": "I",
+      "action": "draw.tool",
+      "params": {
+        "id": "eyedropper"
+      }
+    },
+    {
+      "key": "W",
+      "action": "draw.tool",
+      "params": {
+        "id": "blend"
+      }
+    },
+    {
+      "key": "Shift+S",
+      "action": "draw.tool",
+      "params": {
+        "id": "symbol_sprayer"
+      }
+    },
+    {
+      "key": "J",
+      "action": "draw.tool",
+      "params": {
+        "id": "column_graph"
+      }
+    },
+    {
+      "key": "Shift+O",
+      "action": "draw.tool",
+      "params": {
+        "id": "artboard"
+      }
+    },
+    {
+      "key": "Shift+K",
+      "action": "draw.tool",
+      "params": {
+        "id": "slice"
+      }
+    },
+    {
+      "key": "H",
+      "action": "draw.tool",
+      "params": {
+        "id": "hand"
+      }
+    },
+    {
+      "key": "Shift+H",
+      "action": "draw.tool",
+      "params": {
+        "id": "rotate_view"
+      }
+    },
+    {
+      "key": "Z",
+      "action": "draw.tool",
+      "params": {
+        "id": "zoom"
+      }
+    }
+  ]
 }

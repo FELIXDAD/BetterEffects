@@ -246,7 +246,17 @@ impl ActionHandler for Views {
 
 /// Illustrator's Essentials workspace, with the tools in two columns.
 fn workspace(suite: bool) -> WorkspacePreset {
-    let (tools, dock) = if suite { (42.67, 252.) } else { (86., 280.) };
+    let (tools, dock) = if suite {
+        (
+            bae_ui::suite::input::profile(1)
+                .measured("toolbar_width")
+                .unwrap_or(41.) as f32
+                - bae_ui::theme::metrics::PANEL_GAP,
+            253.,
+        )
+    } else {
+        (86., 280.)
+    };
     WorkspacePreset::new(
         TITLE,
         KEYMAP,
@@ -284,6 +294,23 @@ fn keymap() -> Keymap {
 const ZH: &[(&str, &str)] = &[
     (TITLE, "基本功能"),
     ("Canvas", "画布"),
+    (
+        "Click to select. Drag around objects to select several.",
+        "单击选择对象，拖出选框可选择多个对象。",
+    ),
+    (
+        "Click to add an anchor. Drag to shape the curve.",
+        "单击添加锚点，拖动调整曲线。",
+    ),
+    (
+        "Drag to draw. Hold Shift to constrain proportions.",
+        "拖动绘制，按住 Shift 限制比例。",
+    ),
+    ("Drag to pan the canvas.", "拖动平移画布。"),
+    (
+        "Click to zoom in. Alt-click to zoom out.",
+        "单击放大，按住 Alt 单击缩小。",
+    ),
     ("Layers", "图层"),
     ("View", "视图"),
     ("Preview", "预览"),

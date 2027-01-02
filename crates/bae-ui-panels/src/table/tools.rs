@@ -51,6 +51,12 @@ impl Draw<'_, '_> {
         // (Around the plate of a tool there is more room where the table says how much.)
         let suite = bae_ui::suite::enabled(ui.ctx());
         let (cell, around) = match (self.window.id, self.window.cell) {
+            ("ai.tools", _) if suite => {
+                let height = bae_ui::suite::input::profile(1)
+                    .measured("tool_height")
+                    .unwrap_or(f64::from(CELL.y));
+                (vec2(CELL.x, height as f32), 1.)
+            }
             ("ps.tools", _) if suite => {
                 let profile = bae_ui::suite::input::profile(3);
                 let width = profile.measured("tool_width").unwrap_or(f64::from(CELL.x));
@@ -129,11 +135,7 @@ impl Draw<'_, '_> {
         let response = response.on_hover_text(tip);
 
         let list = id.with("list");
-        let art = self.window.id == "ai.tools"
-            && bae_ui::suite::enabled(ui.ctx())
-            && bae_ui::suite::input::profile(1)
-                .measured("tool_height")
-                .is_some();
+        let art = self.window.id == "ai.tools" && bae_ui::suite::enabled(ui.ctx());
         let photo = self.window.id == "ps.tools" && bae_ui::suite::enabled(ui.ctx());
         let profile = bae_ui::suite::input::profile(if photo { 3 } else { 1 });
         let right = !(photo || art) || profile.gesture("tool_group", "secondary_click");
