@@ -4,8 +4,26 @@ use bae_aex_host::ipc::FrameContext;
 #[test]
 #[ignore = "requires tests/opencl.cpp and a system OpenCL implementation"]
 fn opencl_queue_and_float_frame() {
-    let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join("OpenCL.ofx");
-    let exe = Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner"));
+    verify_device("OpenCL.ofx");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires tests/device.cpp built as Objective-C++ and a Metal device"]
+fn metal_command_queue_and_float_frame() {
+    verify_device("Metal.ofx");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires tests/device.cpp and the NVIDIA driver"]
+fn cuda_stream_and_float_frame() {
+    verify_device("CUDA.ofx");
+}
+
+fn verify_device(file: &str) {
+    let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join(file);
+    let exe = test_runner();
     let mut runner = Runner::start_for(exe, &path).unwrap();
     let info = runner.load(&path, 0).unwrap();
     assert!(info.native.unwrap().gpu && info.caps.gpu_render_f32);
@@ -40,7 +58,7 @@ fn opencl_queue_and_float_frame() {
 #[ignore = "requires tests/opencl.cpp built with TEST_CPU_FALLBACK and an OpenCL ICD"]
 fn failed_gpu_frame_retries_on_cpu_after_the_queue_finishes() {
     let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join("Retry.ofx");
-    let exe = Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner"));
+    let exe = test_runner();
     let mut runner = Runner::start_for(exe, &path).unwrap();
     let info = runner.load(&path, 0).unwrap();
     assert!(info.caps.gpu_render_f32);

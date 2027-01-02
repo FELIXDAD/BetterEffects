@@ -700,5 +700,6 @@ pub fn install_ofx_device() {
         devices.push(m as &dyn bae_ofx_runner::gpu::Device);
     }
     bae_ofx_runner::gpu::install(devices);
-    bae_ofx_runner::gpu::set_gl(crate::opengl::offscreen());
+    // SAFETY: offscreen retains its CGL context for the process lifetime.
+    unsafe { bae_ofx_runner::gpu::set_gl(crate::opengl::offscreen()) };
 }

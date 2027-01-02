@@ -4,6 +4,16 @@ use bae_aex_host::ipc::{Depth, Frame, FrameTime, LayerInfo, Rect, Runner};
 use bae_aex_host::params::ParamValue;
 use std::path::{Path, PathBuf};
 
+// Desktop tests exercise the packaged dual-mode executable via --ofx.
+fn test_runner() -> &'static Path {
+    static RUNNER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    RUNNER.get_or_init(|| {
+        std::env::var_os("BAE_OFX_TEST_RUNNER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_bae-ofx-runner")))
+    })
+}
+
 const W: u32 = 317;
 const H: u32 = 184;
 
@@ -76,7 +86,7 @@ fn official_effects_over_the_shared_frame_protocol() {
     save("Input", &input);
     for name in ["Gain", "Invert"] {
         let path = dir.join(format!("{name}.ofx"));
-        let mut runner = Runner::start(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner"))).unwrap();
+        let mut runner = Runner::start_for(test_runner(), &path).unwrap();
         let info = runner.describe(&path).unwrap().remove(0).unwrap();
         let def = info.native.as_ref().unwrap();
         eprintln!("{name}: {} ({:?})", def.match_name, def.plugin);
@@ -122,7 +132,7 @@ fn official_effects_over_the_shared_frame_protocol() {
 #[ignore = "requires the remaining ASWF 1.5.1 Examples built as NAME.ofx"]
 fn remaining_examples_and_negotiated_formats() {
     let dir = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap());
-    let exe = Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner"));
+    let exe = test_runner();
     let mut required = vec!["ChoiceParams", "DepthConverter", "Rectangle"];
     if std::env::var_os("OFX_REQUIRE_GL").is_some() {
         required.push("OpenGL");
@@ -298,16 +308,14 @@ fn instance_changes_return_edits_and_enabled_state() {
     use bae_model::Value;
     use std::time::{Duration, Instant};
     let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join("Probe.ofx");
-    let mut runner =
-        Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
+    let mut runner = Runner::start_for(test_runner(), &path).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let marker = temp.path().join("frame");
     let draw = {
         let path = path.clone();
         let prefix = marker.to_str().unwrap().as_bytes().to_vec();
         move |mode, value| {
-            let mut worker =
-                Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
+            let mut worker = Runner::start_for(test_runner(), &path).unwrap();
             worker.load(&path, 0).unwrap();
             let mut frame = fixture();
             frame.output = Rect::sized(1, 1);
@@ -417,8 +425,7 @@ fn other_times_two_inputs_cancel_crash_and_timeout() {
     };
     let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join("Probe.ofx");
     let start = || {
-        let mut runner =
-            Runner::start_for(Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner")), &path).unwrap();
+        let mut runner = Runner::start_for(test_runner(), &path).unwrap();
         let info = runner.load(&path, 0).unwrap();
         assert_eq!(info.params.len(), 4);
         runner.set_patience(Patience {

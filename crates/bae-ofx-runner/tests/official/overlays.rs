@@ -56,7 +56,7 @@ fn edit(
 }
 fn plugin(name: &str) -> (Runner, PathBuf) {
     let path = PathBuf::from(std::env::var_os("OFX_EXAMPLES").unwrap()).join(format!("{name}.ofx"));
-    let exe = Path::new(env!("CARGO_BIN_EXE_bae-ofx-runner"));
+    let exe = test_runner();
     let mut scan = Runner::start_for(exe, &path).unwrap();
     let info = scan.describe(&path).unwrap().remove(0).unwrap();
     assert!(info.caps.custom_ui);

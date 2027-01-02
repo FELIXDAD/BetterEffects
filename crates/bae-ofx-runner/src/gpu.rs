@@ -66,7 +66,10 @@ use crate::gpu as ofx_api;
 mod native;
 
 #[cfg(target_os = "macos")]
-pub fn set_gl(context: *mut c_void) {
+/// Borrow the shared offscreen context on the render thread.
+/// # Safety
+/// The pointer must be null or a CGL context retained until process exit.
+pub unsafe fn set_gl(context: *mut c_void) {
     unsafe extern "C" {
         fn ofx_set_gl(context: *mut c_void);
     }
