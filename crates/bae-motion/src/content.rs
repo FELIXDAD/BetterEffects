@@ -32,6 +32,151 @@ pub fn copy_content(stage: &Stage, prims: &[PrimPath]) -> Vec<CopiedContent> {
         .collect()
 }
 
+/// A whole Timeline heading carries only the properties it owns. The
+/// source layer path is kept for references, never as a layer to insert.
+pub fn copy_group(stage: &Stage, layer: &PrimPath, group: &str) -> Option<CopiedContent> {
+    let source = stage.prim(layer)?;
+    let mut tree = PrimTree {
+        name: group.to_owned(),
+        spec: bae_model::PrimSpec::def(PrimType::LAYER),
+        children: Vec::new(),
+    };
+    for name in source.attr_names() {
+        if in_group(group, name)
+            && let Some(attr) = source.attr(name)
+        {
+            tree.spec.attrs.insert(name.into(), attr.clone());
+        }
+    }
+    if let Some(folder) = group_folder(group) {
+        for p in stage.children(&layer.child(folder).ok()?) {
+            tree.children.push(composed_tree(stage, &p));
+        }
+    }
+    if tree.spec.attrs.is_empty() && tree.children.is_empty() {
+        return None;
+    }
+    let timing = query::key_timing(stage, layer);
+    crate::preset::retime(&mut tree, &|t| timing.comp_time(t));
+    Some(CopiedContent {
+        path: layer.clone(),
+        tree,
+    })
+}
+
+fn in_group(group: &str, name: &str) -> bool {
+    match group {
+        "text" => name.starts_with("text:"),
+        "transform" => name.starts_with("transform:"),
+        _ => false,
+    }
+}
+
+fn group_folder(group: &str) -> Option<&str> {
+    match group {
+        "text" => Some(crate::text_animators::ANIMATORS),
+        "effects" | "masks" | "contents" => Some(group),
+        _ => None,
+    }
+}
+
+/// Whether the clipboard entry represents a heading rather than a child.
+pub fn is_group(item: &CopiedContent) -> bool {
+    item.tree.spec.prim_type.as_ref() == Some(&PrimType::LAYER)
+}
+
+/// A whole group replaces the matching group. The first copied key lands
+/// at the playhead, preserving offsets between groups and layer stretches.
+pub fn groups_at(
+    stage: &Stage,
+    layer: &PrimPath,
+    items: &[CopiedContent],
+    time: Time,
+) -> Vec<CopiedContent> {
+    let timing = query::key_timing(stage, layer);
+    let kind = query::layer_kind(stage, layer).unwrap_or_default();
+    let mut groups = Vec::new();
+    let mut first: Option<Time> = None;
+    for item in items {
+        if is_group(item) && takes_group(&kind, &item.tree.name) {
+            first = first
+                .into_iter()
+                .chain(crate::preset::first_key(&item.tree))
+                .min();
+            groups.push(item.clone());
+        }
+    }
+    if let Some(start) = first {
+        for item in &mut groups {
+            crate::preset::retime(&mut item.tree, &|t| timing.layer_time(time + (t - start)));
+        }
+    }
+    groups
+}
+
+fn takes_group(kind: &str, group: &str) -> bool {
+    match group {
+        "text" => kind == "text",
+        "transform" => kind != "audio",
+        "effects" => !matches!(kind, "camera" | "light"),
+        "masks" => crate::shape::takes_masks(kind),
+        "contents" => kind == "shape",
+        _ => false,
+    }
+}
+
+fn paste_groups(
+    tx: &mut Transaction<'_>,
+    layer: &PrimPath,
+    items: Vec<CopiedContent>,
+) -> Result<ContentOutput, CommandError> {
+    let kind = query::layer_kind(tx.stage(), layer).unwrap_or_default();
+    let mut prims = Vec::new();
+    for CopiedContent { path, mut tree } in items {
+        let group = tree.name.as_str();
+        if tree.spec.prim_type.as_ref() != Some(&PrimType::LAYER) || !takes_group(&kind, group) {
+            return Err(fail("expected a compatible layer property group"));
+        }
+        crate::util::retarget_refs(&mut tree, &path, layer);
+        let group = tree.name.as_str();
+        // An unauthored default (e.g. zero rotation) replaces an authored
+        // value or animation too. No other layer attributes are writable.
+        let mut attrs = tree.spec.attrs;
+        let view = tx.stage().require_prim(layer)?;
+        for name in view.attr_names() {
+            if in_group(group, name) {
+                attrs.entry(name.into()).or_default();
+            }
+        }
+        for (attr, spec) in attrs {
+            if !in_group(group, &attr) {
+                return Err(fail("attribute outside the copied property group"));
+            }
+            crate::util::write_attr(tx, layer, &attr, spec)?;
+        }
+        let Some(folder) = group_folder(group) else {
+            continue;
+        };
+        let parent = child(layer, folder)?;
+        let old = tx.stage().children(&parent);
+        if folder == "masks" && old.iter().any(|m| query::is_locked(tx.stage(), m)) {
+            return Err(fail("cannot replace a locked mask"));
+        }
+        if !old.is_empty() {
+            DeleteContent.run(tx, DeleteContentParams { prims: old })?;
+        }
+        if !tree.children.is_empty() && !tx.stage().has_prim(&parent) {
+            create(tx, &parent, PrimType::FOLDER, None)?;
+        }
+        for item in tree.children {
+            let at = child(&parent, &item.name)?;
+            crate::util::insert(tx, &at, item, None, Place::Last)?;
+            prims.push(at);
+        }
+    }
+    Ok(ContentOutput { prims })
+}
+
 /// "Rectangle 2" → "Rectangle" (AE numbers copies from the base name).
 pub(crate) fn base_name(name: &str) -> &str {
     match name.rsplit_once(' ') {
@@ -242,6 +387,9 @@ impl Command for PasteContent {
         p: Self::Params,
     ) -> Result<ContentOutput, CommandError> {
         ensure_unlocked(tx.stage(), [&p.parent])?;
+        if query::is_layer(tx.stage(), &p.parent) && p.items.iter().any(is_group) {
+            return paste_groups(tx, &p.parent, p.items);
+        }
         if !tx.stage().has_prim(&p.parent) {
             // A layer's first mask, effect, text animator or shape.
             let folder = p.parent.name();

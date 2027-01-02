@@ -898,3 +898,179 @@ fn split_delete_preserves_both_originals_through_undo() {
         assert!(query::layer_timing(&h.stage, layer).out_point > at);
     }
 }
+
+fn click_header(h: &mut H, tl: &mut TimelinePanel, row: &str, mods: Modifiers) {
+    h.frame(tl, Vec::new(), Modifiers::NONE);
+    let at = tl.last_groups.iter().find(|r| r.0 == row).unwrap().2;
+    h.click(tl, at, mods);
+}
+
+#[test]
+fn group_headers_select_the_visible_range_and_toggle_the_effects_group() {
+    let (mut h, layer, _) = text();
+    h.layer = layer.clone();
+    let effect = layers::slider(&mut h);
+    let mut tl = TimelinePanel::default();
+    tl.expanded.insert(layer.to_string());
+    let rows = ["text", "effects", "transform"].map(|g| format!("{layer}#{g}"));
+    click_header(&mut h, &mut tl, &rows[0], Modifiers::NONE);
+    click_header(&mut h, &mut tl, &rows[2], Modifiers::SHIFT);
+    let session = h.session();
+    assert_eq!(session.lock().selected_groups, rows);
+    assert_eq!(session.lock().selected_effects, [effect]);
+    click_header(&mut h, &mut tl, &rows[1], Modifiers::COMMAND);
+    assert_eq!(
+        session.lock().selected_groups,
+        [rows[0].clone(), rows[2].clone()]
+    );
+    assert!(session.lock().selected_effects.is_empty());
+    click_header(&mut h, &mut tl, &rows[1], Modifiers::COMMAND);
+    assert!(session.lock().selected_groups.contains(&rows[1]));
+}
+
+#[test]
+fn group_headers_shift_across_layers_keeps_both_targets() {
+    let (mut h, first, _) = text();
+    let last = h.layer.clone();
+    let mut tl = TimelinePanel::default();
+    tl.expanded.extend([first.to_string(), last.to_string()]);
+    let start = format!("{last}#transform");
+    let end = format!("{first}#text");
+    click_header(&mut h, &mut tl, &start, Modifiers::NONE);
+    click_header(&mut h, &mut tl, &end, Modifiers::SHIFT);
+    let session = h.session();
+    let s = session.lock();
+    assert!(s.selected_layers.contains(&first) && s.selected_layers.contains(&last));
+    assert!(s.selected_groups.contains(&start) && s.selected_groups.contains(&end));
+    assert!(s.selected_groups.contains(&format!("{first}#transform")));
+}
+
+#[test]
+fn group_headers_replace_text_animation_effects_and_transform_but_keep_the_mask() {
+    let (mut h, src, _) = text();
+    h.layer = src.clone();
+    layers::slider(&mut h);
+    h.keys(ROT, &[(1.0, float(30.)), (2.0, float(80.))]);
+    let dst = path(
+        &h.run(
+            "text.create",
+            json!({"comp":h.comp, "text":"Other", "position":[321,142]}),
+        )["path"],
+    );
+    h.layer = dst.clone();
+    let m = mask(&mut h);
+    layers::slider(&mut h);
+    layers::slider(&mut h);
+    h.keys(ROT, &[(0.0, float(40.)), (5.0, float(50.))]);
+    let old = h.spec(ROT);
+    let mut tl = TimelinePanel::default();
+    style_select(&h, std::slice::from_ref(&src), Vec::new());
+    style_action(&mut h, &mut tl, ids::COPY);
+    assert!(!h.session().lock().layer_clipboard.is_empty());
+    let rows = ["text", "effects", "transform"].map(|g| format!("{src}#{g}"));
+    style_select(&h, std::slice::from_ref(&src), rows.into());
+    style_action(&mut h, &mut tl, ids::COPY);
+    assert!(h.session().lock().layer_clipboard.is_empty());
+    style_select(&h, std::slice::from_ref(&dst), vec![]);
+    let info = query::comp_info(&h.stage, &h.comp).unwrap();
+    h.session().lock().set_time(&info, Time(2 * SEC));
+    let before = query::comp_layers(&h.stage, &h.comp);
+    style_action(&mut h, &mut tl, ids::PASTE);
+    assert_eq!(query::comp_layers(&h.stage, &h.comp), before);
+    assert!(h.stage.has_prim(&m));
+    assert_eq!(
+        h.spec("text:source"),
+        *query::attr_spec(&h.stage, &src, "text:source").unwrap()
+    );
+    assert_eq!(
+        bae_motion::text_animators::animators_of(&h.stage, &dst).len(),
+        1
+    );
+    assert_eq!(bae_motion::effect::effects_of(&h.stage, &dst).len(), 1);
+    assert_eq!(
+        h.spec(ROT).keyframes.keys().copied().collect::<Vec<_>>(),
+        [Time(2 * SEC), Time(3 * SEC)]
+    );
+    h.undo();
+    assert_eq!(h.spec(ROT), old);
+    assert_eq!(bae_motion::effect::effects_of(&h.stage, &dst).len(), 2);
+    assert!(bae_motion::text_animators::animators_of(&h.stage, &dst).is_empty());
+}
+
+#[test]
+fn group_headers_cut_a_mask_or_contents_without_cutting_the_layer() {
+    for group in ["masks", "contents"] {
+        let mut h = H::new();
+        let create = |h: &mut H| {
+            if group == "masks" {
+                h.layer = h.layer("solid");
+                return (h.layer.clone(), mask(h));
+            }
+            let item = h.run(
+                "shape.add",
+                json!({"comp":h.comp,"kind":"rect","position":[0,0],"size":[100,50]}),
+            );
+            (path(&item["layer"]), path(&item["group"]))
+        };
+        let (src, item) = create(&mut h);
+        let (dst, other) = create(&mut h);
+        h.run(
+            "attr.set",
+            json!({"path":item,"attr":"name","value":Value::String("Source".into())}),
+        );
+        let mut tl = TimelinePanel::default();
+        let before = query::comp_layers(&h.stage, &h.comp);
+        style_select(
+            &h,
+            std::slice::from_ref(&src),
+            vec![format!("{src}#{group}")],
+        );
+        style_action(&mut h, &mut tl, ids::CUT);
+        assert!(h.stage.has_prim(&src) && !h.stage.has_prim(&item));
+        assert!(h.session().lock().layer_clipboard.is_empty());
+        style_select(&h, std::slice::from_ref(&dst), vec![]);
+        style_action(&mut h, &mut tl, ids::PASTE);
+        assert_eq!(query::comp_layers(&h.stage, &h.comp), before);
+        let children = h.stage.children(&dst.child(group).unwrap());
+        assert_eq!(children.len(), 1);
+        assert_eq!(query::display_name_of(&h.stage, &children[0]), "Source");
+        h.undo();
+        assert!(h.stage.has_prim(&other));
+        h.undo();
+        assert!(h.stage.has_prim(&item));
+    }
+}
+
+#[test]
+fn group_headers_cut_only_removable_contents_and_skip_incompatible_targets() {
+    let (mut h, src, animator) = text();
+    let dst = h.layer.clone();
+    h.layer = src.clone();
+    let fx = layers::slider(&mut h);
+    let mut tl = TimelinePanel::default();
+    let rows = ["text", "effects", "transform"].map(|g| format!("{src}#{g}"));
+    style_select(&h, std::slice::from_ref(&src), rows.into());
+    style_action(&mut h, &mut tl, ids::CUT);
+    assert!(h.stage.has_prim(&animator) && !h.stage.has_prim(&fx));
+    style_select(&h, std::slice::from_ref(&dst), vec![]);
+    style_action(&mut h, &mut tl, ids::PASTE);
+    assert!(query::attr_spec(&h.stage, &dst, "text:source").is_none());
+    assert_eq!(
+        query::attr_spec(&h.stage, &src, POS),
+        query::attr_spec(&h.stage, &dst, POS)
+    );
+    assert_eq!(bae_motion::effect::effects_of(&h.stage, &dst).len(), 1);
+    h.undo();
+    h.undo();
+    assert!(h.stage.has_prim(&fx));
+    for name in ["transform", "text"] {
+        style_select(
+            &h,
+            std::slice::from_ref(&src),
+            vec![format!("{src}#{name}")],
+        );
+        style_action(&mut h, &mut tl, ids::CUT);
+        assert!(h.stage.has_prim(&src) && h.stage.has_prim(&animator));
+        assert!(h.session().lock().layer_clipboard.is_empty());
+    }
+}

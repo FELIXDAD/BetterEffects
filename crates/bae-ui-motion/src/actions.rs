@@ -4113,9 +4113,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                             .into_iter()
                             .filter(|m| !crate::masks::locked(stage, m)),
                     ),
-                    "effects" if s.selected_effects.is_empty() => {
-                        content.extend(bae_motion::effect::effects_of(stage, layer))
-                    }
+                    "effects" => content.extend(bae_motion::effect::effects_of(stage, layer)),
                     "contents" => {
                         if let Ok(folder) = layer.child(query::CONTENTS) {
                             content.extend(stage.children(&folder));
@@ -4133,8 +4131,21 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
     let effects_group = s.selected_groups.iter().any(|g| g.ends_with("#effects"));
     let styles = s.selected_groups.iter().any(|g| g.contains("#styles"));
     match id {
-        ids::COPY if keys.is_empty() && (!content.is_empty() || styles) => {
-            let mut copied = bae_motion::copy_content(stage, &content);
+        ids::COPY
+            if keys.is_empty() && !s.selected_groups.is_empty() && s.selected_props.is_empty() =>
+        {
+            let mut copied = Vec::new();
+            for row in &s.selected_groups {
+                if let Some((owner, group)) = row.split_once('#')
+                    && let Some(layer) = layers.iter().find(|l| l.as_str() == owner)
+                    && let Some(item) = bae_motion::content::copy_group(stage, layer, group)
+                {
+                    copied.push(item);
+                }
+            }
+            if copied.is_empty() {
+                copied = bae_motion::copy_content(stage, &content);
+            }
             if styles {
                 copied.extend(crate::layer_styles::clipboard::copy(stage, &s, &layers));
             }
@@ -4279,6 +4290,42 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             cx.invoke_with("effect.remove", args!({ "effects": content }));
             s.selected_groups.clear();
             s.selected_effects.clear();
+        }
+        ids::PASTE
+            if s.content_clipboard
+                .iter()
+                .any(bae_motion::content::is_group) =>
+        {
+            let mut pasted = Vec::new();
+            cx.one_step(|cx| {
+                for layer in &layers {
+                    let items =
+                        bae_motion::content::groups_at(stage, layer, &s.content_clipboard, now);
+                    if !items.is_empty() {
+                        for item in &items {
+                            let row = format!("{layer}#{}", item.tree.name);
+                            if !pasted.contains(&row) {
+                                pasted.push(row);
+                            }
+                        }
+                        cx.invoke_with("content.paste", args!({"parent":layer,"items":items}));
+                    }
+                }
+                if s.content_clipboard
+                    .iter()
+                    .any(crate::layer_styles::clipboard::is_style)
+                {
+                    crate::layer_styles::clipboard::paste(cx, &s, &layers);
+                }
+            });
+            if pasted.is_empty() {
+                why::say(cx, id, why::not_taken(stage, &s, id));
+            } else {
+                s.selected_groups = pasted;
+                s.selected_props.clear();
+                s.selected_keys.clear();
+                s.selected_effects.clear();
+            }
         }
         ids::PASTE
             if s.content_clipboard
