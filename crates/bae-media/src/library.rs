@@ -1329,6 +1329,8 @@ pub struct MediaLibrary {
 
 /// Why a file did not open.
 struct Failure {
+    /// A rejected frame has a retry deadline and is cleared by a successful upload.
+    frame: Option<FrameKey>,
     why: String,
     /// The file type was unknown while the background scan was running.
     awaiting_reader: bool,
@@ -1384,7 +1386,9 @@ impl MediaLibrary {
         let of = (path.to_owned(), layer);
         let mut failed = self.failed.lock();
         let failure = failed.get(&of)?;
-        if failure.awaiting_reader && self.formats.added_for(path) {
+        if (failure.awaiting_reader && self.formats.added_for(path))
+            || failure.frame.is_some_and(|key| !self.cache.failed(key))
+        {
             failed.remove(&of);
             return None;
         }
@@ -1396,7 +1400,10 @@ impl MediaLibrary {
     pub fn unread(&self, path: &Path) -> Option<bool> {
         let failed = self.failed.lock();
         let of_it = failed.iter().filter(|((of, _), f)| {
-            of == path && !f.gone && !(f.awaiting_reader && self.formats.added_for(path))
+            of == path
+                && !f.gone
+                && !(f.awaiting_reader && self.formats.added_for(path))
+                && f.frame.is_none_or(|key| self.cache.failed(key))
         });
         of_it.map(|(_, f)| f.held).reduce(|a, b| a || b)
     }
@@ -1431,7 +1438,7 @@ impl MediaLibrary {
     }
 
     fn failed(&self, path: &Path, options: &OpenOptions, error: &MediaError) {
-        self.remember_failure(path, options, error, false);
+        self.remember_failure(path, options, error, false, None);
     }
 
     fn remember_failure(
@@ -1440,12 +1447,14 @@ impl MediaLibrary {
         options: &OpenOptions,
         error: &MediaError,
         awaiting_reader: bool,
+        frame: Option<FrameKey>,
     ) {
         if matches!(error, MediaError::Canceled) {
             return;
         }
         let layer = options.psd_layer.map(|layer| layer.key);
         let failure = Failure {
+            frame,
             why: error.to_string(),
             awaiting_reader,
             component: error.needs_component(),
@@ -1653,7 +1662,7 @@ impl MediaLibrary {
             Err(error) => {
                 if self.generation.load(Ordering::Acquire) == generation {
                     let awaiting = scanning && matches!(error, MediaError::UnsupportedFormat(_));
-                    self.remember_failure(path, options, &error, awaiting);
+                    self.remember_failure(path, options, &error, awaiting, None);
                 }
                 return Err(error);
             }
@@ -1986,9 +1995,16 @@ impl MediaLibrary {
         let file = self.file(path, options)?;
         let key = FrameKey::new(file.id, &request);
         let movie = file.info.kind == MediaKind::Movie;
+        let faults = bae_gpu::Faults::begin();
         let result = whole(|| source.decode_gpu(&request, gpu));
         let frame = match result {
-            Err(MediaError::Canceled) => {
+            // The private MF reader cancels only explicitly corrupt samples.
+            // Neither memory pressure nor another reader's ordinary cancellation
+            // says anything about the contents of the file.
+            Err(MediaError::Canceled)
+                if !faults.refused()
+                    && (faults.count() != 0 || source.info().format == "mediafoundation") =>
+            {
                 let attempts = self.cache.rejected(key);
                 if attempts < 5 {
                     return Err(MediaError::Canceled);
@@ -2000,13 +2016,17 @@ impl MediaLibrary {
                 {
                     frame
                 } else {
+                    if faults.refused() {
+                        self.cache.retry_upload(key);
+                        return Err(MediaError::Canceled);
+                    }
                     let why = if movie {
                         "Five frame requests failed. Software decoding could not recover the frame."
                     } else {
                         "The GPU could not load this image after five attempts."
                     };
                     let error = MediaError::Reader(why.into());
-                    self.failed(path, options, &error);
+                    self.remember_failure(path, options, &error, false, Some(key));
                     return Err(error);
                 }
             }
