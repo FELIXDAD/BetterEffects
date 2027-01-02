@@ -1,0 +1,67 @@
+name: Selected layers between applications
+on:
+  push:
+    branches: ['tmp/ae-copy-020-*']
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: ae-copy-020, cache-on-failure: true }
+      - name: Verify the read-only preflight with an existing directory
+        shell: bash
+        run: |
+          set -eu
+          mkdir results
+          python -m py_compile tools/ae/clipboard/{clipboard,round_trip}.py ae_keys.py
+          if [[ "$RUNNER_OS" == 'Windows' ]]; then
+            echo sentinel > results/keep.txt
+            ! python tools/ae/clipboard/round_trip.py missing.exe results > results/preflight.txt 2>&1
+            grep 'new empty output folder' results/preflight.txt
+            grep sentinel results/keep.txt
+          fi
+      - name: Clipboard, script exchange, shortcuts and alerts
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          mkdir -p results
+          cargo test --locked -p bae-shell -p bae-ui-motion --lib -- after_effects:: win_keys::tests::a_shortcut_with_alt --test-threads=1 |& tee results/layers.txt | tail -55
+      - name: Clippy
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          cargo clippy --locked -p bae-shell -p bae-ui-motion --all-targets -- -D warnings |& tee results/lint.txt | tail -65
+      - name: Native key dispatch without AE
+        if: always() && !cancelled() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          python -m pip install --quiet pillow comtypes
+          cargo build --locked -p bae
+          if ($LASTEXITCODE) { exit 1 }
+          python -u ae_keys.py target/debug/bae.exe results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layers-${{ runner.os }}
+          path: |
+            results/*.txt
+            results/*.png
+          retention-days: 3
