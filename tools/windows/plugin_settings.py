@@ -112,9 +112,7 @@ def actor(image, edge):
     mask = ImageChops.multiply(green.point(lambda x: 255 if x > 222 else 0),
                                red.point(lambda x: 255 if 86 <= x <= 116 else 0))
     mask = ImageChops.multiply(mask, blue.point(lambda x: 255 if 188 < x < 216 else 0))
-    box = mask.getbbox()
-    check(box, "No live actor found in viewer")
-    return box
+    return mask.getbbox()
 
 
 def exercise(desk, out, scale, width, before, baseline):
@@ -132,12 +130,20 @@ def exercise(desk, out, scale, width, before, baseline):
             desk.d.settle()
             time.sleep(2)
 
-    def touch():
-        # An enlarged sidebar may leave under 320 pixels for the viewer.
+    def live_shot(name):
+        # Use separate edits. Restoring the original position within one
+        # transaction may not produce a change after the pointer has faded.
         x = 56 if edge < 350 else 320
-        desk.js(f'var l=app.project.activeItem.layer(1);l.position.setValue([{x - 1},240]);'
-                f'l.position.setValue([{x},240]);1;')
+        for position in (x - 1, x):
+            desk.js(f'app.project.activeItem.layer(1).position.setValue([{position},240]);1;')
         time.sleep(1.05)
+
+        def presented():
+            image = shot(name)
+            box = actor(image, edge)
+            return (box, image) if box else None
+
+        return wait(presented, "live Agent in viewer", 8)
 
     def shot(name):
         return capture(desk, out / f"{name}.png")
@@ -156,9 +162,7 @@ def exercise(desk, out, scale, width, before, baseline):
         image = shot("installed")
         edge = int(image.width - width * scale / 100) - 6
         if before:
-            touch()
-            image = shot("agent-100")
-            return actor(image, edge), image
+            return live_shot("agent-100")
         slider = open_editor()
         print("Size slider", slider, "screen", image.size, flush=True)
         l, t, r, b = slider
@@ -169,9 +173,7 @@ def exercise(desk, out, scale, width, before, baseline):
                 desk.drag(mid(slider), (l + 1 if percent == 50 else r - 1, y))
                 wait(lambda: saved().get(":size") == percent, f"saved {percent}%")
                 wait_for_display(percent)
-            touch()
-            image = shot(f"agent-{percent}")
-            box = actor(image, edge)
+            box, image = live_shot(f"agent-{percent}")
             sizes[percent] = box[2] - box[0]
             print("Visible actor", percent, box, flush=True)
             if baseline and percent == 100:
@@ -203,8 +205,7 @@ def exercise(desk, out, scale, width, before, baseline):
         desk.click(mid(min(toggle, key=lambda a: a[2] - a[0])))
         wait(lambda: saved().get(":show-name") is False, "hidden name")
         wait_for_display(200)
-        touch()
-        shot("no-name")
+        live_shot("no-name")
         from seal_dialogs import wheel
         wheel(desk, slider, True)
         desk.tap(RESET)
