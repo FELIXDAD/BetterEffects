@@ -4152,7 +4152,7 @@ impl Shell {
             .app
             .resource::<Arc<bae_aex::startup::Startup>>()
             .map_or(0, |s| s.take_new_count());
-        if (count > 0 || ordinary) && !bae_platform::is_suite() {
+        if count > 0 || ordinary {
             let (text, action) = if count > 0 {
                 crate::plugin_failures::PluginFailures::line(count, crate::plugin_failures::MANAGE)
             } else {
