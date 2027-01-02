@@ -6589,7 +6589,7 @@ impl Builder<'_, '_> {
             Some(coverage) => {
                 let of = |id: NodeId| self.nodes[id.index()].key;
                 let cover = match coverage {
-                    MixCoverage::Alpha(id) => Some(of(id)),
+                    MixCoverage::Alpha(id) | MixCoverage::Grade(id, _) => Some(of(id)),
                     MixCoverage::Weight(_) => None,
                 };
                 let key = (
