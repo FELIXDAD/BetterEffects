@@ -374,8 +374,8 @@ fn the_tracker_observes_the_native_five_frame_sequence() {
                     let mut fresh = Vec::new();
                     for i in usize::from(reused)..2 {
                         let picture = &mut memory[ranges[i].clone()];
-                        for row in picture.chunks_exact_mut(120 * 4) {
-                            for (x, pixel) in row.chunks_exact_mut(4).enumerate() {
+                        for row in picture.as_chunks_mut::<{ 120 * 4 }>().0 {
+                            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                                 pixel.copy_from_slice(if x < 60 {
                                     &[254, 0, 0, 255]
                                 } else {

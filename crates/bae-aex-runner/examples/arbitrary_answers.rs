@@ -205,12 +205,23 @@ pub unsafe extern "C" fn EffectMain(
             let Some(add) = i.inter.add_param else {
                 return BAD;
             };
-            if let Err(e) = create(u, &raw mut def.u.arb_d.dephault, 7) {
+            let empty = log::folder()
+                .as_ref()
+                .is_some_and(|d| d.join("empty-default").is_file());
+            if !empty && let Err(e) = create(u, &raw mut def.u.arb_d.dephault, 7) {
                 return e;
             }
             (*out).num_params = 2;
             let err = add(i.effect_ref, -1, &mut def);
+            log::note(
+                "add_param",
+                if empty { "empty" } else { "provided" },
+                "setup",
+                err,
+                "",
+            );
             if err != 0
+                && !empty
                 && let Some(drop_handle) = u.host_dispose_handle
             {
                 drop_handle(def.u.arb_d.dephault);
