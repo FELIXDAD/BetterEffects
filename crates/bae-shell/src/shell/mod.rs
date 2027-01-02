@@ -6289,10 +6289,20 @@ impl Shell {
             let ppp = output.pixels_per_point;
             if let Some(image) = screenshot(view, shapes, [width, height], ppp, background) {
                 #[cfg(feature = "preview-tour")]
-                if let Some(path) = capture
-                    && let Err(e) = tour::capture(&path, &image)
-                {
-                    tracing::warn!("tour screenshot: {e}");
+                if let Some(path) = capture {
+                    if let Err(e) = tour::capture(&path, &image) {
+                        tracing::warn!("tour screenshot: {e}");
+                    } else if !presented
+                        && self.play_report.is_none()
+                        && let Some(craft) = self.workspace.craft()
+                        && craft.playback().every_picture
+                    {
+                        // A covered window has no drawable on macOS. In a tour,
+                        // the PNG consumer saw this picture, so ordered playback
+                        // can advance. Never count it in the native play report.
+                        craft.frame_presented(Instant::now());
+                        tracing::debug!("tour consumed a preview frame offscreen");
+                    }
                 }
                 answer_screenshots(view, egui::ViewportId::ROOT, screenshots, image);
             }

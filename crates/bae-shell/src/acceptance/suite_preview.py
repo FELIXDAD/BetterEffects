@@ -54,6 +54,49 @@ class Window:
             time.sleep(0.12)
         raise AssertionError((path.name, s.get("file"), s.get("notice"), s.get("workspace")))
 
+    def resource_warnings(self, path, state):
+        # A project without its footage or fonts can still test transport.
+        # Report missing resources and leave every other modal visible.
+        for _ in range(2):
+            messages = [text for text, _, _ in state["labels"] if
+                        "file(s) missing since" in text or "个文件丢失。" in text or
+                        text.startswith(("These fonts are missing", "此电脑上缺少以下字体"))]
+            if not messages:
+                break
+            print("missing resources", path.name, messages, flush=True)
+            self.send("Escape", 0.4)
+            state = self.inspect()
+        return state
+
+    def check_preview(self, path, state):
+        self.send("Space")
+        # A fully covered Metal window may have no drawable. Consume the actual
+        # rendered pictures via the tour instead of measuring wall-clock speed.
+        deadline = time.monotonic() + 40
+        frames = set()
+        image = self.path.with_suffix(".capture.png")
+        while time.monotonic() < deadline:
+            image.unlink(missing_ok=True)
+            self.send("capture", 0.1)
+            while not image.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not image.exists():
+                break
+            with image.open("rb") as png:
+                assert png.read(8) == b"\x89PNG\r\n\x1a\n"
+            during = self.inspect()
+            if during["playing"] and during["time"] is not None:
+                frames.add(during["time"])
+            if len(frames) >= 3 or not during["playing"]:
+                break
+        end = self.inspect()
+        if end["playing"]:
+            self.send("Space", 0.3)
+            end = self.inspect()
+        print("play", path.name, state["workspace"], state["open"], len(state["items"]),
+              sorted(frames), end["time"], end["notice"], flush=True)
+        return len(frames) >= 3 and not end["playing"] and path.samefile(end["file"])
+
 
 def run(binary, temp, additional):
     base = Path(__file__).resolve().parents[4] / "docs/trial/demo"
@@ -71,7 +114,9 @@ def run(binary, temp, additional):
             w = Window(tour, process)
             previous = w.opened(paths[0], True)
             reminders = {"Preview build. Keep a backup of important projects.", "预览版，重要工程先留一份"}
-            limit = time.monotonic() + 8
+            # An actionable startup warning, e.g. a missing optional plug-in
+            # runner in an unpackaged build, occupies the status bar for 12 s.
+            limit = time.monotonic() + 18
             while previous["notice"] not in reminders and time.monotonic() < limit:
                 time.sleep(0.1)
                 previous = w.inspect()
@@ -101,27 +146,7 @@ def run(binary, temp, additional):
             print("native round trips, reminder count", len(markers), flush=True)
             stalled = []
             for p in additional:
-                first = w.opened(p)
-                # A cold project can still be building its first preview. Sample
-                # the running clock, since Stop can restore the original time.
-                w.send("keydown Space", 0.16)
-                w.send("keyup Space", 0.24)
-                deadline = time.monotonic() + 40
-                frames = set()
-                during = w.inspect()
-                while time.monotonic() < deadline:
-                    if during["playing"] and during["time"] is not None:
-                        frames.add(during["time"])
-                    if len(frames) >= 3:
-                        break
-                    time.sleep(0.2)
-                    during = w.inspect()
-                if during["playing"]:
-                    w.send("Space", 0.3)
-                end = w.inspect()
-                print("play", p.name, first["workspace"], first["open"], len(first["items"]),
-                      sorted(frames), during["playing"], end["time"], end["notice"], flush=True)
-                if len(frames) < 3 or not p.samefile(end["file"]):
+                if not w.check_preview(p, w.resource_warnings(p, w.opened(p))):
                     stalled.append(p.name)
             assert not stalled, stalled
             assert len(markers) == 1, markers
