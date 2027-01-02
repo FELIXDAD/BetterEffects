@@ -920,7 +920,14 @@ impl Workbench {
             } else {
                 cx.title
             };
-            self.leo_bar(ui, toolbar, name, cx.dirty, caption.is_some());
+            self.leo_bar(
+                ui,
+                toolbar,
+                name,
+                cx.dirty,
+                caption.is_some(),
+                self.active == "leonardo_color",
+            );
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
         } else if self.suite.is_some() {

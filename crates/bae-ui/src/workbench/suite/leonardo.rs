@@ -424,13 +424,13 @@ impl Workbench {
         name: &str,
         dirty: bool,
         caption: bool,
+        color: bool,
     ) {
         ui.painter().rect_filled(r, 0., TOP);
         if !caption {
             crate::titlebar::page_controls(ui, r, dirty);
         }
         let k = (r.width() / 1728.).min(1.0);
-        let color = self.active == "leonardo_color";
         let items: &[(f32, f32, &str, &str, &str)] = if color {
             &[
                 (95., 65., "gallery", "Gallery", "grade.stills"),

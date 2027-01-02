@@ -818,7 +818,46 @@ fn dock_area(ctx: &Context, full: Rect, id: &str) -> Rect {
     Rect::from_min_max(full.min + vec2(1., top), full.max - vec2(1., bottom + 1.))
 }
 
+fn measuring_ui(ctx: &Context, id: Id, rect: Rect) -> Ui {
+    Ui::new(
+        ctx.clone(),
+        id,
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .invisible()
+            .layer_id(egui::LayerId::new(egui::Order::Background, id)),
+    )
+}
+
 impl super::Workbench {
+    // These controls live outside the dock. Run them disabled on the same
+    // font atlas, before the first frame that needs their labels.
+    fn measure_chrome(&mut self, ui: &Ui, workspace: &str, title: &str) {
+        let full = ui.max_rect();
+        let mut hidden = measuring_ui(ui.ctx(), Id::new(("suite.bars", workspace)), full);
+        if workspace.starts_with("leonardo") {
+            let at = full.top() + super::caption::height(ui.ctx());
+            let top = full.with_min_y(at).with_max_y(at + leonardo::TOP_H);
+            let bottom = full.with_min_y(full.bottom() - leonardo::BOTTOM_H);
+            self.leo_bar(
+                &mut hidden,
+                top,
+                title,
+                false,
+                true,
+                workspace == "leonardo_color",
+            );
+            self.leo_pages(&hidden, bottom);
+        } else if matches!(workspace, "blend" | "blender") {
+            // The transform cells only appear after an object is selected.
+            let _ = hidden.painter().layout_no_wrap(
+                "XYZ -0123456789.".into(),
+                crate::theme::font(10.),
+                color::TEXT,
+            );
+        }
+    }
+
     pub(in crate::workbench) fn prelayout(
         &mut self,
         ui: &Ui,
@@ -855,6 +894,20 @@ impl super::Workbench {
             return;
         }
 
+        let start = Instant::now();
+        let workspace = if warm.pending.is_empty() {
+            let Some(index) = next else { return };
+            warm.visited[index] = true;
+            let name = nav.last[index]
+                .clone()
+                .unwrap_or_else(|| super::FACES[index].0.into());
+            self.measure_chrome(ui, &name, cx.title);
+            Some(name)
+        } else {
+            None
+        };
+        let warm = &mut self.suite.as_mut().unwrap().animation.warm;
+
         // All requests from the measurement pass stay local. Keep using the real
         // panel instances, so their renderers and font caches survive the visit.
         let kinds = self.kinds.snapshot();
@@ -868,11 +921,7 @@ impl super::Workbench {
             requests: &mut super::PanelRequests::default(),
             focused: None,
         };
-        let start = Instant::now();
-        if warm.pending.is_empty() {
-            let Some(index) = next else { return };
-            warm.visited[index] = true;
-            let name = nav.last[index].as_deref().unwrap_or(super::FACES[index].0);
+        if let Some(name) = workspace.as_deref() {
             let Some((_, preset)) = self.workspaces.iter().find(|(id, _)| id == name) else {
                 ui.ctx().request_repaint();
                 return;
@@ -898,14 +947,14 @@ impl super::Workbench {
                 if self.dock.contains(panel) {
                     continue;
                 }
-                let top = if name == "blender" || panel.kind() == "ps.options" {
-                    0.
-                } else if name.starts_with("leonardo") {
-                    24.
+                let content = if name.starts_with("leonardo") {
+                    let mut hidden = measuring_ui(ui.ctx(), Id::new(("suite.pane", panel)), *rect);
+                    leonardo::pane(&mut hidden, *rect, panel.as_str())
+                } else if name == "blender" || panel.kind() == "ps.options" {
+                    *rect
                 } else {
-                    metrics::TAB_BAR_H
+                    rect.with_min_y(rect.top() + metrics::TAB_BAR_H)
                 };
-                let content = rect.with_min_y(rect.top() + top);
                 if content.is_positive() {
                     warm.pending.push((panel.clone(), content));
                 }
@@ -924,14 +973,7 @@ impl super::Workbench {
                     break;
                 };
                 let id = Id::new(("suite.measure", &slot.id, &panel));
-                let mut hidden = Ui::new(
-                    ui.ctx().clone(),
-                    id,
-                    egui::UiBuilder::new()
-                        .max_rect(rect)
-                        .invisible()
-                        .layer_id(egui::LayerId::new(egui::Order::Background, id)),
-                );
+                let mut hidden = measuring_ui(ui.ctx(), id, rect);
                 host.ui(&mut hidden, &panel);
             }
             ui.ctx()
