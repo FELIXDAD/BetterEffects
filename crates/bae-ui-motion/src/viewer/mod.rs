@@ -433,6 +433,8 @@ pub struct CompositionViewer {
     zoom_edit: Option<String>,
     /// Fitted with AE's Fit (any magnification) rather than Fit up to 100%.
     fit_all: bool,
+    /// View Options affects display coordinates only, including during playback.
+    correct_aspect: bool,
     /// Legacy magnification: the part of a wheel notch not yet stepped.
     wheel_rest: f32,
     /// A Zoom tool drag: where it started (screen).
@@ -692,11 +694,21 @@ impl CompositionViewer {
         view: &View,
         opts: guides::ViewOptions,
     ) {
-        guides::paint_overlays(cx.resources, painter, clip, comp_rect, view.scale, &opts);
+        guides::paint_overlays(cx.resources, painter, clip, comp_rect, view, &opts);
+    }
+
+    fn display_aspect(&self, info: &CompInfo) -> f32 {
+        let ratio = info.pixel_aspect as f32;
+        if self.correct_aspect && ratio.is_finite() && ratio > 0. {
+            ratio
+        } else {
+            1.
+        }
     }
 
     fn view(&self, area: Rect, info: &CompInfo, ppp: f32) -> (View, f32) {
-        let (w, h) = (info.width as f32, info.height as f32);
+        let aspect = self.display_aspect(info);
+        let (w, h) = (info.width as f32 * aspect, info.height as f32);
         // AE 26 leaves 4 pt around a fitted comp (47.2 % in its Default
         // workspace at 1920 x 960).
         let fit = ((area.width() - 8.0) / w)
@@ -721,7 +733,7 @@ impl CompositionViewer {
         (
             View {
                 origin,
-                aspect: 1.0,
+                aspect,
                 scale,
                 point,
                 camera: None,
@@ -1396,7 +1408,11 @@ impl Panel for CompositionViewer {
             s.view_options.safe = safe;
             s.view_options.grid = grid;
         }
-        let opts = session.lock().view_options;
+        let opts = {
+            let session = session.lock();
+            self.correct_aspect = session.layer_controls.pixel_aspect;
+            session.view_options
+        };
         self.saved = opts;
         self.prefs = prefs::ViewerPrefs::current(cx.resources);
         let moves = session.lock().items_moved(&mut self.moves_seen).to_vec();
@@ -1538,7 +1554,7 @@ impl Panel for CompositionViewer {
         if std::mem::take(&mut self.pending_resize) {
             // The whole comp with the 4 pt AE leaves around a fitted one.
             let (view, _) = self.view(area, &info, ppp);
-            let want = vec2(info.width as f32, info.height as f32) * view.scale + vec2(8.0, 8.0);
+            let want = render::comp_rect(&view, info.width, info.height).size() + vec2(8.0, 8.0);
             self.pan = Vec2::ZERO;
             cx.grow_window(want - area.size());
         }
@@ -1623,7 +1639,7 @@ impl Panel for CompositionViewer {
         }
         let (mut view, mut mag) = self.view(area, &info, ppp);
         if fullscreen {
-            let size = vec2(info.width as f32, info.height as f32);
+            let size = vec2(info.width as f32 * view.aspect, info.height as f32);
             view.scale = (area.width() / size.x).min(area.height() / size.y);
             view.origin = area.center() - size * view.scale * 0.5;
             mag = ppp * view.scale;

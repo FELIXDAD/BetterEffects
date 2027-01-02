@@ -593,7 +593,11 @@ fn paint_ruler(
     pointer: Option<Pos2>,
 ) {
     painter.rect_filled(strip, 0.0, color::PANEL);
-    let s = step(view.scale);
+    let s = step(if horizontal {
+        view.scale * view.aspect
+    } else {
+        view.scale
+    });
     let (lo, hi) = if horizontal {
         (
             view.to_comp(strip.left_top()).x,
@@ -884,19 +888,19 @@ pub(crate) fn frame(
 }
 
 /// The grid, proportional grid and title/action safe zones over `frame` (the
-/// item's screen rect, `scale` points per item pixel), as the options ask.
+/// item's screen rect, with the current display correction), as the options ask.
 pub(crate) fn paint_overlays(
     resources: &bae_app::Resources,
     painter: &Painter,
     clip: &Painter,
     frame: Rect,
-    scale: f32,
+    view: &View,
     opts: &ViewOptions,
 ) {
     // Preferences > Grids & Guides.
     let guides = bae_ui::settings::GridGuides::current(resources);
     if opts.grid {
-        guides.paint_grid(clip, frame, scale);
+        guides.paint_grid_with_aspect(clip, frame, view.scale, view.aspect);
     }
     if opts.proportional {
         paint_proportional(clip, frame, guides.proportional, guides.grid_color);

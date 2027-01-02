@@ -689,14 +689,7 @@ impl Panel for LayerPanel {
             session.lock().drew_layer(&info.path, at, ready);
             let frame = render::comp_rect(&view, one.width, one.height);
             let clip = ui.painter_at(area);
-            crate::viewer::guides::paint_overlays(
-                cx.resources,
-                &clip,
-                &clip,
-                frame,
-                view.scale,
-                &opts,
-            );
+            crate::viewer::guides::paint_overlays(cx.resources, &clip, &clip, frame, &view, &opts);
             let selection =
                 crate::tools::shared(cx.resources).current() == crate::tools::Tool::Selection;
             let guide_busy = crate::viewer::guides::frame(
