@@ -17,6 +17,7 @@ struct Popup {
     previous: MENUINFO,
     brush: HBRUSH,
     font: HFONT,
+    text_height: i32,
     rows: Vec<Row>,
     height: i32,
     light: bool,
@@ -39,6 +40,7 @@ struct Row {
     height: i32,
     key: Option<u16>,
     submenu: bool,
+    plain: bool,
     has_divider: bool,
     starts_column: bool,
 }
@@ -122,6 +124,7 @@ pub(super) fn open(
             light,
             height,
             font: CreateFontIndirectW(&metrics.lfMenuFont),
+            text_height: 0,
             brush: CreateSolidBrush(gray(if light { 0xf9 } else { 0x2b })),
             rows: Vec::with_capacity(items.len()),
         };
@@ -134,6 +137,10 @@ pub(super) fn open(
             return;
         }
         let old = SelectObject(dc, popup.font.into());
+        let mut font = TEXTMETRICW::default();
+        if GetTextMetricsW(dc, &mut font).as_bool() {
+            popup.text_height = font.tmHeight;
+        }
         let mut left = width;
         let mut from = 0;
         for end in starts.iter().copied().chain([items.len()]) {
@@ -172,6 +179,10 @@ pub(super) fn open(
                         cchWText: len as u32,
                         pszWText: windows::core::PWSTR(text.as_mut_ptr()),
                     },
+                    plain: len != 0
+                        && text[..len]
+                            .iter()
+                            .all(|&c| (32..=126).contains(&c) && c != 38),
                     text,
                     has_divider: from != 0,
                     starts_column: from != 0 && from == i,
@@ -322,13 +333,6 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
             let tone = |dark, light| gray(if p.light { light } else { dark });
             // SAFETY: WM_DRAWITEM lends this DC and rectangle only for this paint.
             unsafe {
-                let saved = SaveDC(dc);
-                if saved == 0 {
-                    return false;
-                }
-                SelectObject(dc, p.font.into());
-                SetBkMode(dc, TRANSPARENT);
-                let stock = HBRUSH(GetStockObject(DC_BRUSH).0);
                 let bg = if hot {
                     tone(0x41, 0xe6)
                 } else {
@@ -343,8 +347,6 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                 if row.has_divider {
                     r.left += 1;
                 }
-                SetDCBrushColor(dc, bg);
-                FillRect(dc, &r, stock);
                 if row.submenu || row.starts_column {
                     let mut pending = p.details.borrow_mut();
                     if pending.is_empty() {
@@ -362,6 +364,37 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                         pending.push(Detail::Arrow(r, bg, fg));
                     }
                 }
+                // Most plug-in names need neither mnemonic processing nor a shortcut
+                // column. Paint the text and the full background in one GDI operation.
+                let checked = state.0 & ODS_CHECKED.0 != 0;
+                if row.plain && !checked && p.text_height > 0 {
+                    let old_font = SelectObject(dc, p.font.into());
+                    let old_bg = SetBkColor(dc, bg);
+                    let old_fg = SetTextColor(dc, fg);
+                    let drawn = ExtTextOutW(
+                        dc,
+                        r.left + h + h / 3,
+                        (r.top + r.bottom - p.text_height) / 2,
+                        ETO_OPAQUE | ETO_CLIPPED,
+                        Some(&r),
+                        windows::core::PCWSTR(row.text.as_ptr()),
+                        row.access.cchWText,
+                        None,
+                    );
+                    SetTextColor(dc, old_fg);
+                    SetBkColor(dc, old_bg);
+                    SelectObject(dc, old_font);
+                    if drawn.as_bool() {
+                        return true;
+                    }
+                }
+                let saved = SaveDC(dc);
+                if saved == 0 {
+                    return false;
+                }
+                let stock = HBRUSH(GetStockObject(DC_BRUSH).0);
+                SetDCBrushColor(dc, bg);
+                FillRect(dc, &r, stock);
                 if row.kind.contains(MFT_SEPARATOR) {
                     r.top = (r.top + r.bottom) / 2;
                     r.bottom = r.top + 1;
@@ -370,14 +403,21 @@ pub(super) fn draw(item: &DRAWITEMSTRUCT) -> bool {
                     SetDCBrushColor(dc, p.separator());
                     FillRect(dc, &r, stock);
                 } else {
+                    SelectObject(dc, p.font.into());
+                    SetBkMode(dc, TRANSPARENT);
                     SetTextColor(dc, fg);
                     let flags = DT_SINGLELINE | DT_VCENTER;
-                    if state.0 & ODS_CHECKED.0 != 0 {
-                        let mut check = RECT {
-                            right: r.left + h,
-                            ..r
-                        };
-                        DrawTextW(dc, &mut [0x2713], &mut check, flags | DT_CENTER);
+                    if checked {
+                        // The menu font may lack U+2713. Avoid a font fallback search
+                        // on the first checked row, usually Effect Controls.
+                        SelectObject(dc, GetStockObject(DC_PEN));
+                        SetDCPenColor(dc, fg);
+                        let x = r.left + h / 2;
+                        let y = (r.top + r.bottom) / 2;
+                        let d = h / 5;
+                        let _ = MoveToEx(dc, x - d, y, None);
+                        let _ = LineTo(dc, x - d / 4, y + d * 3 / 4);
+                        let _ = LineTo(dc, x + d + 1, y - d - 1);
                     }
                     r.left += h + h / 3;
                     r.right -= h / 2;
