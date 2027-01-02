@@ -255,9 +255,21 @@ impl GridGuides {
     /// points per composition pixel: gridlines every `spacing` pixels, fainter
     /// subdivisions in between, in the grid style.
     pub fn paint_grid(&self, painter: &egui::Painter, comp: egui::Rect, scale: f32) {
+        self.paint_grid_with_aspect(painter, comp, scale, 1.);
+    }
+
+    /// Keep a grid cell on the same composition pixels as the corrected picture.
+    pub fn paint_grid_with_aspect(
+        &self,
+        painter: &egui::Painter,
+        comp: egui::Rect,
+        scale: f32,
+        aspect: f32,
+    ) {
         let major = self.spacing * scale;
         let minor = major / self.subdivisions as f32;
-        if minor < 3.0 {
+        let across = minor * aspect;
+        if minor < 3.0 || across < 3.0 {
             return;
         }
         let strong = egui::Stroke::new(1.0, self.grid_color);
@@ -275,7 +287,7 @@ impl GridGuides {
                 [egui::pos2(x, comp.top()), egui::pos2(x, comp.bottom())],
                 s,
             );
-            x += minor;
+            x += across;
             i += 1;
         }
         let mut i = 0u32;
