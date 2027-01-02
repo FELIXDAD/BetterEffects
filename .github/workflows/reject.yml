@@ -1,0 +1,45 @@
+name: Check Puppet outline at creation
+on:
+  push:
+    branches: ['tmp/puppet-019-*']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: "1"
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libasound2-dev libxkbcommon-dev libwayland-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+      - run: |
+          rustup toolchain install || rustup show
+          rustc -vV
+          cargo fmt -p bae-effects -p bae-anim -p bae-motion -p bae-ui-motion -- --check
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Check that a locked layer consumes its trace once
+        run: |
+          cargo test --locked -p bae-effects --test puppet a_rejected_mesh_store -- --test-threads=1 --nocapture
+          cargo clippy --locked -p bae-ui-motion -p bae-effects --all-targets -- -D warnings
