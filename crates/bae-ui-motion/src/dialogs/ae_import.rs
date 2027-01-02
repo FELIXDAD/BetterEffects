@@ -654,6 +654,8 @@ fn disabled_effects_are_not_reported_as_uninstalled() {
     let report = ImportReport {
         folder: bae_model::PrimPath::root(),
         comps: vec![],
+        sequences: vec![],
+        timeline: false,
         assets: vec![],
         counts: Default::default(),
         changed_footage: vec![],
@@ -676,6 +678,8 @@ fn unavailable_effect_is_named_without_asking_to_install_it() {
     let report = ImportReport {
         folder: bae_model::PrimPath::root(),
         comps: vec![],
+        sequences: vec![],
+        timeline: false,
         assets: vec![],
         counts: Default::default(),
         changed_footage: vec![],
