@@ -28,8 +28,37 @@ pub fn overlay(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
     add_popup(ui, cx, pos2(rect.left() + 160.0, header.bottom()));
 }
 
+fn button_width(ui: &Ui, label: &str) -> f32 {
+    ui.painter()
+        .layout_no_wrap(
+            label.to_owned(),
+            FontId::proportional(theme::FONT),
+            theme::TEXT,
+        )
+        .size()
+        .x
+        + 12.0
+}
+
 fn header_row(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
-    let right_w = 440.0_f32.min(rect.width() * 0.48);
+    // English labels are wider than the Chinese ones. Measure this row and
+    // keep the transform menus in their own lane so they cannot paint across
+    // Object. A nested layout here used to claim the whole lane and shove
+    // Global leftward onto that menu.
+    let gap = 2.0;
+    let shade_w = 18.0 * 4.0 + gap * 3.0;
+    let mut right_w = shade_w + 12.0;
+    for name in [
+        "Perspective",
+        "Overlays",
+        "Proportional Editing",
+        "Snap",
+        "Median Point",
+        "Global",
+    ] {
+        right_w += button_width(ui, &text(name)) + gap;
+    }
+    let right_w = right_w.min((rect.width() - 8.0).max(0.0));
     let left = Rect::from_min_max(
         rect.min,
         pos2((rect.right() - right_w).max(rect.left()), rect.bottom()),
@@ -40,6 +69,7 @@ fn header_row(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
             .max_rect(left.shrink2(vec2(4.0, 0.0)))
             .layout(egui::Layout::left_to_right(Align::Center)),
     );
+    row.set_clip_rect(left);
     row.spacing_mut().item_spacing.x = 2.0;
     if widgets::header_button(&mut row, &text("3D Viewport")).clicked() {
         widgets::unfinished(cx);
@@ -87,6 +117,7 @@ fn header_row(ui: &mut Ui, cx: &mut PanelContext<'_>, rect: Rect) {
             .max_rect(right.shrink2(vec2(4.0, 0.0)))
             .layout(egui::Layout::right_to_left(Align::Center)),
     );
+    end.set_clip_rect(right);
     end.spacing_mut().item_spacing.x = 2.0;
     shading(&mut end, cx);
     if widgets::header_button(&mut end, &text("Perspective")).clicked() {
@@ -149,39 +180,45 @@ fn shading(ui: &mut Ui, cx: &mut PanelContext<'_>) {
         Color32::from_rgb(190, 120, 90),
         Color32::from_rgb(230, 180, 120),
     ];
-    // The header's right cluster is laid out right to left. Keep wire, solid,
-    // material, rendered in Blender's left-to-right order.
-    ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
-        for (i, color) in colors.into_iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(18.0, theme::HEADER), Sense::click());
-            let p = ui.painter();
-            let mid = rect.center();
-            if i == if rendered { 3 } else { 1 } {
-                p.rect_filled(
-                    rect.shrink2(vec2(0., 2.)),
-                    3.,
-                    Color32::from_rgb(55, 101, 149),
-                );
-            }
-            if i == 0 {
-                p.circle_stroke(mid, 6.0, Stroke::new(1.2, color));
+    // Right-to-left parent. An inner left-to-right layout would take the whole
+    // remaining lane and park these circles on its left edge, pushing Global
+    // into Object. Take only the four buttons, then draw them left to right.
+    let gap = 2.0;
+    let width = 18.0 * colors.len() as f32 + gap * (colors.len() - 1) as f32;
+    let (band, _) = ui.allocate_exact_size(vec2(width, theme::HEADER), Sense::hover());
+    for (i, color) in colors.into_iter().enumerate() {
+        let rect = Rect::from_min_size(
+            pos2(band.left() + i as f32 * (18.0 + gap), band.top()),
+            vec2(18.0, band.height()),
+        );
+        let resp = ui.interact(rect, ui.id().with(("shade", i)), Sense::click());
+        let p = ui.painter();
+        let mid = rect.center();
+        if i == if rendered { 3 } else { 1 } {
+            p.rect_filled(
+                rect.shrink2(vec2(0., 2.)),
+                3.,
+                Color32::from_rgb(55, 101, 149),
+            );
+        }
+        if i == 0 {
+            p.circle_stroke(mid, 6.0, Stroke::new(1.2, color));
+        } else {
+            p.circle_filled(mid, 6.0, color);
+            p.circle_stroke(mid, 6.0, Stroke::new(1.0, theme::TOP));
+        }
+        if i == 3 {
+            super::note_region(ui.ctx(), "cycles", rect);
+            resp.clone().on_hover_text(text("Rendered · Cycles"));
+        }
+        if resp.clicked() {
+            if i == 1 || i == 3 {
+                super::cycles::select(ui, cx, i == 3);
             } else {
-                p.circle_filled(mid, 6.0, color);
-                p.circle_stroke(mid, 6.0, Stroke::new(1.0, theme::TOP));
-            }
-            if i == 3 {
-                super::note_region(ui.ctx(), "cycles", rect);
-                resp.clone().on_hover_text(text("Rendered · Cycles"));
-            }
-            if resp.clicked() {
-                if i == 1 || i == 3 {
-                    super::cycles::select(ui, cx, i == 3);
-                } else {
-                    widgets::unfinished(cx);
-                }
+                widgets::unfinished(cx);
             }
         }
-    });
+    }
 }
 
 /// Select, cursor, transform, annotate, and add cube. Each control is its own
@@ -482,11 +519,12 @@ pub fn outline(
     view: &crate::render::View,
     layers: &[bae_anim::EvaluatedLayer],
     selected: &[PrimPath],
+    solid: bool,
 ) {
     store_nav_axes(painter.ctx(), view);
     for layer in layers {
         match layer.kind {
-            LayerKind::Mesh => shade_mesh(painter, view, layer, selected),
+            LayerKind::Mesh => shade_mesh(painter, view, layer, selected, solid),
             LayerKind::Camera => draw_camera(painter, view, layer),
             LayerKind::Light => draw_light(painter, view, layer),
             _ => {}
@@ -502,6 +540,7 @@ fn shade_mesh(
     view: &crate::render::View,
     layer: &bae_anim::EvaluatedLayer,
     selected: &[PrimPath],
+    solid: bool,
 ) {
     let (hx, hy, hz) = layer.mesh.as_ref().map_or((100.0, 100.0, 100.0), |m| {
         (m.width / 2.0, m.height / 2.0, m.depth / 2.0)
@@ -519,7 +558,7 @@ fn shade_mesh(
     }
     let projected: Vec<egui::Pos2> = corners.iter().copied().flatten().collect();
     let hull = convex_hull(&projected);
-    if hull.len() >= 3 {
+    if solid && hull.len() >= 3 {
         painter.add(egui::Shape::convex_polygon(
             hull.clone(),
             Color32::from_rgb(150, 150, 150),
@@ -542,7 +581,7 @@ fn shade_mesh(
             continue;
         }
         let face: Vec<egui::Pos2> = idx.iter().filter_map(|&i| corners[i]).collect();
-        if face.len() < 3 {
+        if !solid || face.len() < 3 {
             continue;
         }
         let lit = 0.38 + 0.62 * n.dot(light).clamp(0.0, 1.0);
