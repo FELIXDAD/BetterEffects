@@ -1,0 +1,26 @@
+name: Check the 1200 pixel desktop
+on:
+  push:
+    branches: ['tmp/diag-menu-019-height']
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  modes:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [windows-latest]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: |
+          python -m pip install --quiet pywin32 pillow comtypes
+          python -u menu_window.py modes
