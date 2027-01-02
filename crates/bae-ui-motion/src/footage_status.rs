@@ -294,7 +294,7 @@ struct State {
     tried: Arc<Tried>,
     /// What cannot be read is to be tried again ([`FootageStatus::try_again`]).
     again: bool,
-    /// A movie turned out to need the component: the next scan is not to wait.
+    /// A component or source changed: the next scan is not to wait.
     soon: bool,
     /// What another program was saving when it was read, and when it is read again.
     saving: Arc<Mutex<saving::Tries>>,
@@ -328,6 +328,11 @@ impl FootageStatus {
             silent: vec![(item, sound)],
             ..Snapshot::default()
         });
+    }
+
+    /// A source was saved. Rescan without discarding the current preview.
+    pub fn look_soon(&self) {
+        self.state.lock().unwrap().soon = true;
     }
 
     /// The next to ask finds the files looked at too long ago.
