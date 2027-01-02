@@ -3623,7 +3623,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                 .clone()
                 .filter(|c| query::comp_info(stage, c).is_some())
             {
-                s.open_comp(&last);
+                s.activate_comp(&last);
             }
             return true;
         }
@@ -3642,7 +3642,7 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
                     (at + n - 1) % n
                 };
                 let comp = s.open_comps[next].clone();
-                s.open_comp(&comp);
+                s.activate_comp(&comp);
             }
             return true;
         }

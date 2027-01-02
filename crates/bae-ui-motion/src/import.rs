@@ -455,8 +455,6 @@ pub(crate) fn open_imported_comp(cx: &mut PanelContext<'_>, session: &SharedSess
         before: query::comps(cx.stage),
         queue: false,
     });
-    cx.open_panel("timeline");
-    cx.open_panel("composition");
 }
 
 /// The open panel, then the chosen files come in; `create_comp` makes a

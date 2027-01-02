@@ -405,12 +405,11 @@ impl Gui {
                 false => self.pending.push(inv),
             }
         }
-        let queue = self.app.resource::<bae_ui_motion::SharedRenderQueue>();
         if let Some(result) = self.autosave.tick(
             std::time::Instant::now(),
             &self.prefs.current(),
             &self.doc,
-            queue,
+            Some((&self.app, Some(&self.workspace))),
         ) {
             result.expect("workbench auto-save");
         }
