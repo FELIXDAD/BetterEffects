@@ -10,6 +10,29 @@ pub fn total_bytes() -> Option<u64> {
 
 pub use platform::{available_bytes, resident_bytes, under_pressure};
 
+/// Private bytes can be committed without ever becoming resident. Sample
+/// system and process commit together, only when writing a memory record.
+#[cfg(windows)]
+pub fn commit_log() -> String {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+    };
+    let mut info = PERFORMANCE_INFORMATION::default();
+    // SAFETY: the output buffer is writable and its size is passed in bytes.
+    let ok = unsafe { K32GetPerformanceInfo(&mut info, size_of_val(&info) as u32) } != 0;
+    let pages = |n: usize| ok.then_some((n * info.PageSize) as u64);
+    let mib = |n: Option<u64>| n.map_or(-1, |b| (b >> 20) as i64);
+    let helpers = crate::unseen::committed();
+    format!(
+        ", commit MiB: system {}/{}, BAE {}, helpers {}, largest {}",
+        mib(pages(info.CommitTotal)),
+        mib(pages(info.CommitLimit)),
+        mib(crate::process::memory_of_pid(std::process::id())),
+        mib(helpers.map(|v| v.0)),
+        mib(helpers.map(|v| v.1)),
+    )
+}
+
 /// Memory the system can give to a program that needs it for a moment: on macOS programs'
 /// memory that has not been used for a while too, which it compresses then
 /// ([`available_bytes`] leaves that out: what is to be kept, as the preview's frames, goes by
