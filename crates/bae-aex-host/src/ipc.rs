@@ -3130,15 +3130,19 @@ impl Runner {
                 let reply = self.reply(message);
                 if signalled && matches!(reply, Err(RunnerError::Cancelled)) {
                     // Only a runner that mapped this frame can have polled its flag.
-                    self.mapped = true;
+                    self.mapped = self.shm.is_some();
                     return Err(RunnerError::Superseded);
                 }
                 return reply;
             }
             let now = std::time::Instant::now();
             if cancellable && !signalled && self.wanted.as_ref().is_some_and(|wanted| !wanted()) {
-                self.shm.as_mut().unwrap().signal();
-                signalled = true;
+                signalled = if let Some(memory) = &mut self.shm {
+                    memory.signal();
+                    true
+                } else {
+                    self.services.signal()
+                };
             }
             if now < check {
                 continue;

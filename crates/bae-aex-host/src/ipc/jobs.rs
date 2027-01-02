@@ -1,6 +1,6 @@
 //! An operation on a dedicated general plug-in process. Only this operation's
 //! input and one reply are available while its request is in flight.
-use super::{Path, Reply, Request, Runner, RunnerError, Shm};
+use super::{Path, Reply, Request, Runner, RunnerError};
 use crate::canvas::{Draw, Transform};
 use crate::service::{Op, UNAVAILABLE};
 use bae_model::Bytes;
@@ -22,7 +22,7 @@ impl Runner {
         &mut self,
         path: &'static str,
         data: Value,
-        memory: Option<Shm>,
+        frame: bool,
     ) -> Result<Value, RunnerError> {
         let request = Request::Stay {
             plugin: self.plugin.clone().ok_or_else(invalid)?,
@@ -30,16 +30,17 @@ impl Runner {
             owner: 0,
             job: Some(path.into()),
         };
-        let frame = memory.is_some();
-        let mut input = Some((data, memory));
-        let result = Arc::new(Mutex::new(None));
+        let memory = if frame { self.shm.take() } else { None };
+        let mut input = Some(data);
+        let result = Arc::new(Mutex::new((None, memory)));
         let output = result.clone();
         self.set_service("scene", move |call, returned| {
             if call.path != path {
                 return Err(UNAVAILABLE);
             }
+            let mut slot = output.lock().map_err(|_| UNAVAILABLE)?;
             if call.op == if frame { Op::Frame } else { Op::Read } {
-                return input.take().ok_or(UNAVAILABLE);
+                return Ok((input.take().ok_or(UNAVAILABLE)?, slot.1.take()));
             }
             if input.is_some()
                 || !matches!(
@@ -49,32 +50,30 @@ impl Runner {
             {
                 return Err(UNAVAILABLE);
             }
-            let mut slot = output.lock().map_err(|_| UNAVAILABLE)?;
-            if slot.is_some() || frame != returned.is_some() {
+            if slot.0.is_some() || frame != returned.is_some() {
                 return Err(UNAVAILABLE);
             }
-            *slot = Some((call.data, returned));
+            *slot = (Some(call.data), returned);
             Ok((Value::Null, None))
         });
         let reply = if self.for_user && path == "scene/dialog" {
             self.loads(&request)
+        } else if frame {
+            self.send(&request).and_then(|_| self.receive_frame(true))
         } else {
             self.exchange_frame(&request)
         };
-        // Revoke the input and any unsubmitted frame, even after a crash.
+        // A direct GPU buffer can still refer to the mapping after a crash.
+        // Restore ownership on every exit. Only a submitted frame is readable.
+        let mut slot = result.lock().unwrap_or_else(|e| e.into_inner());
+        if frame {
+            self.shm = slot.1.take().or_else(|| self.services.reclaim(path));
+        }
         self.set_service("scene", |_, _| Err(UNAVAILABLE));
         if !matches!(reply?, Reply::Done) {
             return Err(invalid());
         }
-        let (data, returned) = result
-            .lock()
-            .map_err(|_| invalid())?
-            .take()
-            .ok_or_else(invalid)?;
-        if frame {
-            self.shm = returned;
-        }
-        Ok(data)
+        slot.0.take().ok_or_else(invalid)
     }
 
     /// Start exactly the renderer selected from this plug-in's registration.
@@ -90,7 +89,7 @@ impl Runner {
         self.scene_job(
             "scene/open",
             encode(&(Bytes::from(renderer.identity()), flat))?,
-            None,
+            false,
         )?;
         Ok(())
     }
@@ -102,7 +101,7 @@ impl Runner {
                 "plug-in dialog requires a user action".into(),
             ));
         }
-        let value = self.scene_job("scene/dialog", Value::Bool(about), None)?;
+        let value = self.scene_job("scene/dialog", Value::Bool(about), false)?;
         serde_json::from_value::<Option<Bytes>>(value)
             .map(|v| v.map(Bytes::into_vec))
             .map_err(|_| invalid())
@@ -119,14 +118,13 @@ impl Runner {
         shm.map[layout.output].fill(0);
         *shm.map.last_mut().ok_or_else(invalid)? = 0;
         let data = encode(&draw.pack())?;
-        let memory = self.shm.take();
-        self.scene_job("scene/frame", data, memory)?;
+        self.scene_job("scene/frame", data, true)?;
         Ok(())
     }
 
     /// Resolve a transform using this composition's actual renderer.
     pub fn artisan_transform(&mut self, query: Transform) -> Result<[[f64; 4]; 4], RunnerError> {
-        let value = self.scene_job("scene/transform", encode(&query.pack())?, None)?;
+        let value = self.scene_job("scene/transform", encode(&query.pack())?, false)?;
         let bytes: Bytes = serde_json::from_value(value).map_err(|_| invalid())?;
         Transform::read_matrix(&bytes)
             .filter(|m| m.iter().flatten().all(|n| n.is_finite()))

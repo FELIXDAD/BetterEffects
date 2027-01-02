@@ -274,6 +274,249 @@ fn renderer_writes_the_shared_destination_in_each_depth() {
     }
 }
 
+// AE 26.2.1, a 65 by 33 composition at 24 fps. Exercise the callbacks
+// through the plug-in, including a texture and its separately placed result.
+#[test]
+fn scene_probe_observes_bin_geometry_receipts_and_the_two_source_pixels() {
+    use bae_aex_host::canvas::{Bin, Draw, Layer, Picture, Scene, Space, Transform};
+    use bae_aex_host::ipc::{Depth, IDENTITY, LayerInfo, LayerKind, Rect};
+
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = install(dir.path(), "artisan", true);
+    std::fs::write(
+        dir.path().join("examiner-folder.txt"),
+        dir.path().to_str().unwrap(),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("textures"), b"1").unwrap();
+    let entries = Runner::start(Path::new(RUNNER))
+        .unwrap()
+        .stay(&plugin, 0)
+        .unwrap()
+        .artisans
+        .unwrap();
+    let mut child = Runner::start_for(Path::new(RUNNER), &plugin).unwrap();
+    child
+        .open_artisan(
+            &plugin,
+            entries.iter().find(|r| !r.interactive).unwrap(),
+            Default::default(),
+        )
+        .unwrap();
+
+    let mut world = IDENTITY;
+    world[3] = [1.5, 7.5, 5., 1.];
+    let mut flat = world;
+    flat[3][2] = 0.;
+    let layer = Layer {
+        info: LayerInfo {
+            start: 0.,
+            in_point: 0.,
+            out_point: 1.,
+            duration: 1.,
+            stretch: 1.,
+            draft: false,
+            pixel_aspect: 1.,
+            adjustment: false,
+            three_d: true,
+            solid: true,
+            bounds: [0., 0., 31., 17.],
+            comp_background: [0.; 3],
+            to_world: Some(world),
+            kind: LayerKind::Av,
+            id: 29,
+        },
+        flat: Some(flat),
+        parent: None,
+        matte: None,
+        source_time: 0.25,
+        opacity: 1.,
+        active: true,
+        effects: 0,
+        flatten: false,
+        keys: [Some(51), Some(52)],
+    };
+    let mut camera = layer.clone();
+    camera.info.kind = LayerKind::Camera;
+    camera.info.id = 30;
+    camera.info.solid = false;
+    let mut scene = Scene {
+        bins: vec![Bin {
+            three_d: true,
+            layers: vec![0],
+        }],
+        layers: vec![layer, camera],
+        time: 6144,
+        roi: Rect {
+            left: 0,
+            top: 0,
+            right: 65,
+            bottom: 33,
+        },
+        bits: 8,
+        downsample: [1; 2],
+        ..Default::default()
+    };
+    scene.comp.frame_rate = [24576, 1024];
+    scene.comp.shutter = [135., -60.];
+    scene.comp.motion_blur = true;
+    scene.comp.width = 65;
+    scene.comp.height = 33;
+    scene.comp.id = 48;
+    let matrix = child
+        .artisan_transform(Transform {
+            scene: scene.clone(),
+            spaces: [Space::Layer, Space::World],
+            layer: 0,
+            camera: Some(1),
+            view_time: 6144,
+            matrix: world,
+        })
+        .unwrap();
+    assert_eq!(matrix, world);
+    scene.time = 5120;
+    let output = Picture {
+        index: 0,
+        whole: true,
+        size: [65, 33],
+        origin: [0; 2],
+    };
+    let draw = Draw {
+        scene,
+        depth: Depth::Eight,
+        inputs: vec![
+            Picture {
+                whole: false,
+                size: [31, 17],
+                ..output
+            },
+            output,
+        ],
+        output,
+    };
+    let layout = draw.layout().unwrap();
+    let memory = child.frame_memory(layout.len).unwrap();
+    for (range, color) in layout
+        .others
+        .iter()
+        .zip([[255u8, 41, 7, 0], [255, 0, 29, 57]])
+    {
+        // SAFETY: disjoint mapped inputs, still exclusively held by this caller.
+        unsafe {
+            memory
+                .ptr
+                .add(range.start)
+                .copy_from_nonoverlapping(color.as_ptr(), 4)
+        };
+    }
+    child.draw_artisan(draw, memory.id).unwrap();
+    let log = std::fs::read_to_string(dir.path().join("answers.tsv")).unwrap();
+    let mut lines = log.lines().filter(|l| l.starts_with("scene\t"));
+    for (action, expected) in [
+        ("AEGP_GetInstanceContextFromQueryContext", ""),
+        ("AEGP_QueryXformGetComp", ""),
+        ("AEGP_QueryXformGetLayer", ""),
+        ("AEGP_QueryXformGetCamera", ""),
+        (
+            "AEGP_QueryXformGetTransformTime",
+            "value: 6144, scale: 24576",
+        ),
+        ("AEGP_QueryXformGetViewTime", "value: 6144, scale: 24576"),
+        ("Transform", "err=0,0"),
+        ("ReturnTransform", ""),
+        ("FrameSetup", ""),
+        ("AEGP_GetGlobalContextFromInstanceContext", ""),
+        ("AEGP_GetGlobalData", "0"),
+        ("AEGP_GetInstanceData", ""),
+        ("AEGP_GetInstanceContextFromRenderContext", ""),
+        ("AEGP_GetRenderData", "0"),
+        ("Render", ""),
+        ("Bins", "1"),
+        ("InitialBinType", "1"),
+        ("Progress", "0"),
+        ("Layers", "1"),
+        (
+            "Time",
+            "A_Time { value: 5120, scale: 24576 } A_Time { value: 1024, scale: 24576 }",
+        ),
+        ("ROI", "top: 0, left: 0, bottom: 33, right: 65"),
+        ("Field", "0"),
+        ("Blank", "0"),
+        (
+            "Shutter",
+            "A_Time { value: 1781760, scale: 8847360 } A_Time { value: 138240, scale: 8847360 }",
+        ),
+        ("Downsample", "xS: 1, yS: 1"),
+        ("SetDownsample", "xS: 3, yS: 2"),
+        ("ChangedDownsample", "xS: 3, yS: 2"),
+        ("RestoreDownsample", "xS: 1, yS: 1"),
+        ("Layer", "0 "),
+        ("AEGP_GetTopLayerFromLayerContext", ""),
+        ("AEGP_GetTrackMatteContext", "0x0"),
+        ("AEGP_ArtisanMustRenderAsLayer", "0"),
+        ("AEGP_GetNumberOfSoftwareEffects", "-1"),
+        ("Sublayer", " -1"),
+        ("AEGP_GetRenderLayerToWorldXform", "[1.5, 7.5, 5.0, 1.0]"),
+        (
+            "AEGP_GetRenderLayerToWorldXform2D3D",
+            "[1.5, 7.5, 0.0, 1.0]",
+        ),
+        (
+            "AEGP_GetRenderLayerBounds",
+            "top: 0, left: 0, bottom: 17, right: 31",
+        ),
+        ("AEGP_GetRenderOpacity", "1.0"),
+        ("AEGP_IsRenderLayerActive", "1"),
+        ("AEGP_MapCompToLayerTime", "value: 6144, scale: 24576"),
+        ("LayerHandle", ""),
+        ("Generated", ""),
+        ("ReceiptStatus", "1"),
+        ("DisposeReceipt", "Generated"),
+        ("PlacedReceipt", ""),
+        ("ReturnReceiptPixels", "PlacedReceipt"),
+        ("ReceiptStatus", "1"),
+        ("DisposeReceipt", "PlacedReceipt"),
+        ("TextureReceipt", ""),
+        ("ReturnReceiptPixels", "TextureReceipt"),
+        ("ReceiptStatus", "1"),
+        ("DisposeReceipt", "TextureReceipt"),
+        ("Texture", ""),
+        ("InputPixel", "Texture [255, 41, 7, 0]"),
+        ("Release", "Texture"),
+        ("Whole", ""),
+        ("InputPixel", "Whole [255, 0, 29, 57]"),
+        ("Release", "Whole"),
+        ("LayerID", "29"),
+        ("Comp", ""),
+        ("Target", ""),
+        ("World", "65x33 stride=320 type=1 err=0,0"),
+        ("SelectBin", "0"),
+        ("BinType", "1"),
+        ("BinLayers", "1"),
+        ("LayerProgress", "1"),
+        ("Progress", "1"),
+        ("Rendered", ""),
+        ("FrameSetdown", ""),
+    ] {
+        let line = lines
+            .find(|v| v.split('\t').nth(1) == Some(action))
+            .unwrap_or_else(|| panic!("missing {action} in {log}"));
+        let mut fields = line.split('\t').skip(3);
+        assert_eq!(fields.next(), Some("0"), "{line}");
+        let got = fields.next().unwrap();
+        assert!(
+            if expected.is_empty() {
+                !matches!(got, "0" | "0x0" | "")
+            } else if expected.parse::<i32>().is_ok() {
+                got == expected
+            } else {
+                got.contains(expected)
+            },
+            "{line} expected {expected}"
+        );
+    }
+}
+
 #[test]
 fn isolated_artisan_stops_on_lost_or_wedged_draw_and_reopens_cleanly() {
     use bae_aex_host::ipc::{Patience, RunnerError};

@@ -861,6 +861,26 @@ unsafe extern "C" fn draw(
                                 let name = if whole { "Whole" } else { "Texture" };
                                 event(role, name, code, number(image));
                                 if code == 0 && !image.is_null() {
+                                    let mut pixel = [0u8; 4];
+                                    let sample = suite::<ae::AEGP_WorldSuite3>(
+                                        basic,
+                                        ae::kAEGPWorldSuite,
+                                        3,
+                                        |w| {
+                                            let mut addr = null_mut();
+                                            let mut kind = 0;
+                                            let code = slot!(w.AEGP_GetType)(image, &mut kind);
+                                            if code != 0 || kind != 1 {
+                                                return BAD;
+                                            }
+                                            let code = slot!(w.AEGP_GetBaseAddr8)(image, &mut addr);
+                                            if code == 0 && !addr.is_null() {
+                                                pixel = std::ptr::read_unaligned(addr.cast());
+                                            }
+                                            code
+                                        },
+                                    );
+                                    event(role, "InputPixel", sample, format!("{name} {pixel:?}"));
                                     let release = slot!(io.AEGP_DisposeTexture)(r, layer, image);
                                     event(role, "Release", release, name);
                                 }
