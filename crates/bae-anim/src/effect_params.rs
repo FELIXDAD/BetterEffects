@@ -250,6 +250,9 @@ pub fn keyed_value(view: &PrimView<'_>, attr: &str, spec: &AttrSpec, t: Time) ->
 
 /// `curve`, of `attr` of `view`, going from one keyframe to the next as the effect has it.
 pub(crate) fn going(view: &PrimView<'_>, attr: &str, curve: Curve) -> Curve {
+    if crate::schema::integer_slider(view, attr) {
+        return curve.counting();
+    }
     match parameter(view, attr) {
         Some(("ADBE CurvesCustom", 1)) => curve.going(|a, b, way| match (a, b) {
             (Value::FloatList(a), Value::FloatList(b)) => {
