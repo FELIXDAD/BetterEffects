@@ -1,0 +1,67 @@
+name: Check sdk-s4-batch
+on:
+  push:
+    branches: ['tmp/sdk-s4-batch']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Build the measured pointer and sampling effects
+        run: |
+          set -euo pipefail
+          bash tools/ci/aex_linux.sh
+          sed -i 's/match self.backend {/match \&self.backend {/' crates/bae-aex-runner/src/gpu.rs
+          cargo build --locked -p bae-aex-runner --bin bae-aex-runner --example sampling_answers --example port_answers 2>&1 |tee results/build.log
+      - name: Compare both pixel depths, the table prefix and view output
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib --test input_events --no-fail-fast -- --test-threads=1 missing_batch_slots_do_not_disable_pixel_sampling an_untransformed_view_does_not_copy_the_source_to_a_second_world the_batch_table_is_present_with_six_empty_slots_across_both_interfaces what_was_compared_is_there callback_addresses_are_the_tables_functions 2>&1 |tee results/input.log
+          grep -F '4 passed; 0 failed' results/input.log
+          grep -F '1 passed; 0 failed' results/input.log
+      - name: Generate the interface with explicit null slots
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex-runner --lib -- --ignored --nocapture interface::list 2>&1 |tee results/suites.log
+          grep -F '1 passed; 0 failed' results/suites.log
+          python3 crates/bae-aex-runner/gen/interface.py "$(dirname "$(find "$HOME/.cargo/registry/src" -path '*/after-effects-sys-0.4.0/bindings_macos.rs' |head -1)")" results/suites.log |tee results/summary.log
+          git diff --exit-code -- docs/spec/aex-interface.tsv
+          python3 crates/bae-aex-runner/gen/table.py |tee results/counts.log
+          cp docs/reference/ae/plugin-interface.tsv results/
+      - name: Lint updated tests and runner
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --lib --test input_events --example sampling_answers --example port_answers --no-deps --message-format short 2>&1 |tee results/lint.log
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
