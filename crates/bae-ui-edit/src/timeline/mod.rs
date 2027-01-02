@@ -783,6 +783,7 @@ impl TimelinePanel {
         let twice = bae_ui::clicks::double_clicked(on_tracks);
         let on_cut = hit.as_ref().is_some_and(|h| h.points.is_some());
         if twice
+            && profile().gesture("timeline.double.cut", "trim-in-monitor")
             && on_cut
             && let Some(cut) = session
                 .points
@@ -793,6 +794,7 @@ impl TimelinePanel {
             session.go_to(cut);
         }
         if twice
+            && profile().gesture("timeline.double.clip", "open-source")
             && !on_cut
             && let Some(source) = &session.source
             && let Some(row) = rows.at(at.y)
@@ -870,7 +872,9 @@ impl TimelinePanel {
             (Some(h), _) if h.points.is_some() => CursorIcon::ResizeHorizontal,
             _ => CursorIcon::Default,
         });
-        if ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)) {
+        if profile().gesture("timeline.secondary", "select-context")
+            && ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary))
+        {
             // What the menu is about is selected.
             self.context = match (fade, hit) {
                 (Some(fade), _) => {

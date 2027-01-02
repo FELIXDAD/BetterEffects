@@ -192,6 +192,67 @@ def numeric():
     check("frame step", abs(s["time"] // frame - 151) <= 1, s)
 
 
+def editing():
+    # Read the evaluated clip boundaries in addition to the painted draft.
+    def bounds(state):
+        def read(path):
+            values = state["values"][path]
+            anchor = values["anchor"]["value"]
+            return tuple(round((anchor + values[edge]["value"]) / frame)
+                         for edge in ("head", "tail"))
+        return sorted(read(p) for p in clips(state) if "/video_2/" in p)
+
+    initial = inspect("V", "click 1006 579", "click 727 605")
+    base = bounds(initial)
+    check("fixture cuts", base == [(0, 100), (100, 200), (200, 300)], initial)
+    # PR-TOOLS-217..222. Six points are inside the razor's snap
+    # range, ten are outside, although a dragged clip would snap there.
+    for offset, snapped in [(6, True), (10, False), (-10, False)]:
+        s = inspect("C", f"click {1006 + offset} 657")
+        actual = bounds(s)
+        cut = initial["time"] // frame
+        check(f"razor snap {offset}", len(actual) == 4 and
+              (actual[1][1] == cut) == snapped, s)
+        if actual != base:
+            s = inspect("Cmd+Z")
+            check(f"restore razor {offset}", bounds(s) == base, s)
+    # PR-TOOLS-148. Shorten the first clip and ripple the following ones.
+    s = inspect("B", "down 850 657", "move 809 657", "up 809 657")
+    check("ripple downstream", bounds(s) == [(0, 80), (80, 180), (180, 280)], s)
+    if bounds(s) != base:
+        s = inspect("Cmd+Z")
+        check("one undo ripple", bounds(s) == base, s)
+    s = inspect("V", "down 850 657", "move 809 657", "up 809 657")
+    check("regular trim keeps gap", bounds(s) == [(0, 80), (100, 200), (200, 300)], s)
+    if bounds(s) != base:
+        s = inspect("Cmd+Z")
+        check("one undo trim", bounds(s) == base, s)
+    s = inspect("V", "click 1140 657", "Alt+Right")
+    check("one frame nudge", bounds(s)[-1] == (201, 301), s)
+    if bounds(s) != base:
+        s = inspect("Cmd+Z")
+        check("undo nudge", bounds(s) == base, s)
+    s = inspect("S", "down 1140 657", "move 1099 657", "up 1099 657")
+    check("disable snapping", bounds(s)[-1][0] == 180, s)
+    if bounds(s) != base:
+        s = inspect("Cmd+Z")
+    s = inspect("S", "click 772 605")
+    check("restore snap and timeline", bounds(s) == base, s)
+
+
+def opening():
+    s = inspect("V", "click 777 605", "right-click 746 656")
+    check("context selects clip", len(selected(s)) == 1, s)
+    send("Escape", 0.45)
+    send("click 745 702", 0.09)
+    send("click 745 702", 0.72)
+    s = inspect()
+    check("open clip source", s["workspace"] == "motion", s)
+    send("Escape", 0.72)
+    s = inspect()
+    check("return from source", s["workspace"] == "edit", s)
+
+
 def shuttle():
     # PR-TIMELINE-005..008. Distinguish a tap from an OS repeat and
     # a release while the stop key remains down.
@@ -279,7 +340,7 @@ send("3", 0.8)
 start = inspect()
 if (start["workspace"], start["width"], start["height"], len(clips(start))) != ("edit", 1440, 900, 6):
     raise RuntimeError("The test expects the unmodified trial timeline at 1440x900")
-for scenario in (selection, drag, numeric, navigation, project, shuttle):
+for scenario in (selection, drag, numeric, navigation, project, shuttle, editing, opening):
     if len(sys.argv) == 2 or scenario.__name__ in sys.argv[2:]:
         scenario()
 print(f"{len(passed)} passed, {len(failures)} failed", failures)
