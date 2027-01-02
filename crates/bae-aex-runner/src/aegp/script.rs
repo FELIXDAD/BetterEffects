@@ -404,7 +404,10 @@ unsafe extern "C" fn mem_stats(
     // SAFETY: the plug-in's out values.
     match unsafe { (fresh(count), fresh(size)) } {
         (Some(c), Some(s)) => {
-            (*c, *s) = totals(Some(id));
+            // AE 26.2.1 leaves both freshly cleared outputs at zero by default.
+            if REPORT.load(Ordering::Relaxed) {
+                (*c, *s) = totals(Some(id));
+            }
             ok()
         }
         _ => bad(),
@@ -645,8 +648,37 @@ pub(super) unsafe extern "C" fn current_timestamp(stamp: *mut ae::AEGP_TimeStamp
 mod tests {
     use super::*;
 
+    static REPORT_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn memory_reports_are_empty_by_default_through_the_measured_sequence() {
+        let _guard = REPORT_TESTS.lock().unwrap();
+        let stats = || {
+            let (mut count, mut bytes) = (-1, -1);
+            // SAFETY: the two output slots are writable and distinct.
+            let code = unsafe { mem_stats(52, &mut count, &mut bytes) };
+            (code, count, bytes)
+        };
+        let (mut a, mut b) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: each handle is created here and freed exactly once.
+        unsafe {
+            let empty = stats();
+            assert_eq!(new_mem(52, c"one".as_ptr(), 13, 0, &mut a), 0);
+            let one = stats();
+            assert_eq!(new_mem(52, c"two".as_ptr(), 7, 0, &mut b), 0);
+            let two = stats();
+            assert_eq!(resize_mem(c"grow".as_ptr(), 19, a), 0);
+            let resized = stats();
+            assert_eq!(free_mem(b), 0);
+            let left = stats();
+            assert_eq!(free_mem(a), 0);
+            assert_eq!([empty, one, two, resized, left, stats()], [(0, 0, 0); 6]);
+        }
+    }
+
     #[test]
     fn memory_stats_follow_the_owner_through_resize_and_transfer() {
+        let _guard = REPORT_TESTS.lock().unwrap();
         let (a, b) = (73431, 73432);
         let stats = |id| {
             let (mut count, mut bytes) = (-1, -1);
@@ -665,6 +697,8 @@ mod tests {
         let first = alloc(a, 13);
         let next = alloc(a, 7);
         let other = alloc(b, 5);
+        // SAFETY: the suite accepts a Boolean with no borrowed data.
+        assert_eq!(unsafe { mem_reporting(1) }, ok());
         assert_eq!(stats(a), (2, 20));
         assert_eq!(stats(b), (1, 5));
         // SAFETY: these are independent live handles owned by this test.
@@ -681,6 +715,7 @@ mod tests {
             assert_eq!(free_mem(other), ok());
             assert_eq!(free_mem(hidden), ok());
             assert_eq!(stats(b), (0, 0));
+            assert_eq!(mem_reporting(0), ok());
         }
     }
 
