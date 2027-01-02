@@ -295,7 +295,7 @@ pub(crate) fn apply(pid: u32, call: crate::service::Call) -> crate::service::Res
         }
         (Op::Command, "app/progress") => {
             let op = serde_json::from_value(call.data).map_err(|_| UNAVAILABLE)?;
-            Value::Bool(update(pid, op) == crate::general::Answer::Cancelled)
+            Value::Bool(update(pid, op))
         }
         _ => return Err(UNAVAILABLE),
     };
@@ -487,8 +487,8 @@ pub(crate) fn finished(pid: u32) {
     }
 }
 
-pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
-    use crate::general::Answer;
+/// Only an explicit cancellation of this runner's job interrupts its work.
+fn update(pid: u32, op: Progress) -> bool {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let mut list = lock(&WORK);
@@ -503,28 +503,24 @@ pub(crate) fn update(pid: u32, op: Progress) -> crate::general::Answer {
         }),
         Progress::Tick(key, percent) => {
             let Some(work) = list.iter_mut().find(|w| w.owner == (pid, key)) else {
-                return Answer::Noted;
+                return false;
             };
             if work.cancelled {
-                return Answer::Cancelled;
+                return true;
             }
             if percent == work.percent {
-                return Answer::Noted;
+                return false;
             }
             work.percent = percent;
         }
         Progress::Poll(key) => {
-            return if list.iter().any(|w| w.owner == (pid, key) && w.cancelled) {
-                Answer::Cancelled
-            } else {
-                Answer::Noted
-            };
+            return list.iter().any(|w| w.owner == (pid, key) && w.cancelled);
         }
         Progress::End(key) => list.retain(|w| w.owner != (pid, key)),
     }
     drop(list);
     changed();
-    Answer::Noted
+    false
 }
 
 static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -602,7 +598,6 @@ fn repainting_a_control_that_fetches_frames_stops_on_an_idle_project() {
 
 #[test]
 fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
-    use crate::general::Answer;
     let begin = |pid| {
         update(
             pid,
@@ -610,29 +605,29 @@ fn cancelling_the_last_job_leaves_the_previous_and_the_next_alone() {
         )
     };
     let tick = |pid| update(pid, Progress::Tick(1, Some(50)));
-    assert_eq!(begin(41), Answer::Noted);
-    assert_eq!(tick(41), Answer::Noted);
+    assert!(!begin(41));
+    assert!(!tick(41));
     let first = work().unwrap();
     assert_eq!(first.percent, Some(50));
-    assert_eq!(begin(42), Answer::Noted);
+    assert!(!begin(42));
     let top = work().unwrap();
     cancel(first.id);
-    assert_eq!(tick(42), Answer::Noted);
+    assert!(!tick(42));
     cancel(top.id);
-    assert_eq!(update(42, Progress::Poll(1)), Answer::Cancelled);
-    assert_eq!(update(41, Progress::Poll(1)), Answer::Noted);
+    assert!(update(42, Progress::Poll(1)));
+    assert!(!update(41, Progress::Poll(1)));
     assert_eq!(work().unwrap().percent, Some(50));
-    assert_eq!(tick(42), Answer::Cancelled);
-    assert_eq!(update(42, Progress::End(1)), Answer::Noted);
+    assert!(tick(42));
+    assert!(!update(42, Progress::End(1)));
     assert_eq!(work().unwrap().id, first.id);
-    assert_eq!(tick(41), Answer::Noted);
-    assert_eq!(begin(42), Answer::Noted);
+    assert!(!tick(41));
+    assert!(!begin(42));
     cancel(top.id);
-    assert_eq!(tick(42), Answer::Noted);
+    assert!(!tick(42));
     finished(42);
     assert_eq!(work().unwrap().id, first.id);
     update(41, Progress::Begin(2, "Scan".into(), "Stop".into(), true));
-    assert_eq!(update(41, Progress::Tick(2, None)), Answer::Noted);
+    assert!(!update(41, Progress::Tick(2, None)));
     assert_eq!(work().unwrap().percent, None);
     assert_eq!(work().unwrap().cancel, "Stop");
     update(41, Progress::End(2));

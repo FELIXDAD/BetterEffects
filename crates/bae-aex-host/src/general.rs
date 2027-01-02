@@ -59,8 +59,6 @@ impl Question {
 pub enum Answer {
     /// Result code, operation data and an optional host-owned buffer.
     Service(i32, serde_json::Value, Option<(u64, bae_ipc::shm::ShmSpec)>),
-    /// A local progress poll requested cancellation.
-    Cancelled,
     /// To [`Question::WhoOffers`]; none has it.
     Plugin(Option<PathBuf>),
     /// To [`Question::Offered`].
