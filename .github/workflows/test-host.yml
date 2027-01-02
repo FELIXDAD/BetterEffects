@@ -1,0 +1,104 @@
+name: Check ofx-020-linux4
+on:
+  push:
+    branches: ['tmp/ofx-020-linux4']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Official Basic and the last released editor
+        run: |
+          set -euo pipefail
+          curl --retry 2 -fsSL https://codeload.github.com/AcademySoftwareFoundation/openfx/tar.gz/refs/tags/OFX_Release_1.5.1 -o "$RUNNER_TEMP/ofx.tar.gz"
+          echo "8c5766e2e0896b79fab226a07c9effb52793f6bb14d0d30cf4631fddb5f87e84  $RUNNER_TEMP/ofx.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/ofx.tar.gz" -C "$RUNNER_TEMP"
+          src="$RUNNER_TEMP/openfx-OFX_Release_1.5.1"
+          folder="$RUNNER_TEMP/ofx/Examples/Gain.ofx.bundle/Contents/Linux-x86-64"
+          mkdir -p "$folder"
+          c++ -std=c++17 -O1 -fPIC -shared -I"$src/include" "$src/Examples/Basic/basic.cpp" -o "$folder/Gain.ofx"
+          asset=BAE-0.2.18-x86_64-linux.tar.gz
+          curl --retry 2 -fsSL "https://github.com/FELIXDAD/BetterEffects/releases/download/v0.2.18/$asset" -o "$RUNNER_TEMP/$asset"
+          echo "1cebadbf6fb8faa72dd6fd4dd2a9c27d8572aa60ce362f0cd348c19e4b85f221  $RUNNER_TEMP/$asset" |sha256sum -c -
+          tar xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP"
+          echo "OFX_PLUGIN_PATH=$RUNNER_TEMP/ofx" >> "$GITHUB_ENV"
+          echo "BAE_OFX_RUNNER=$PWD/target/debug/bae-ofx-runner" >> "$GITHUB_ENV"
+          echo "RELEASE=$RUNNER_TEMP/BAE-0.2.18-x86_64-linux/bae" >> "$GITHUB_ENV"
+          echo "BAE_HOME=$RUNNER_TEMP/.bae" >> "$GITHUB_ENV"
+          echo "OFX_RESAVE=$PWD/tools/ci/ofx-resave.py" >> "$GITHUB_ENV"
+          cargo build --locked -p bae-ofx-runner 2>&1 | tee results/helper.log
+      - name: Resave Gain without a plug-in, reopen and render
+        run: |
+          set -euo pipefail
+          cargo test --locked -p bae-aex --lib installed_gain_survives_save_as_and_renders_in_the_graph -- --ignored --nocapture 2>&1 |tee results/graph.log
+          grep -F 'Save As in the previous release completed' results/graph.log
+      - name: Temporal sampling, cancellation and fault isolation
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          export OFX_EXAMPLES="$RUNNER_TEMP"
+          c++ -std=c++17 -O1 -fPIC -shared -pthread -Icrates/bae-ofx-runner/include crates/bae-ofx-runner/tests/probe.cpp -o "$OFX_EXAMPLES/Probe.ofx"
+          cargo test --locked -p bae-ofx-runner --test official other_times_two_inputs -- --ignored --nocapture 2>&1 |tee results/probe.log
+      - name: Start the desktop under X11
+        if: always() && !cancelled() && hashFiles('results/ofx.bae') != ''
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick libxkbcommon-x11-0 dbus-x11 tesseract-ocr tesseract-ocr-eng
+          cargo build --locked -p bae --bin bae 2>&1 | tee results/desktop.log
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1080x24' python3 tools/ci/ofx-screen.py 2>&1 |tee results/screen.log
+
+      - name: Lint updated UI, host and frame routing
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex -p bae-ui-motion -p bae-host -p bae-shell --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/ui-lint.log
+      - if: always() && !cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: results
+          retention-days: 3
+          if-no-files-found: error
+      - name: Main executable, identical release settings before and after OpenFX
+        if: always() && !cancelled() && hashFiles('results/editor.png') != ''
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD^)
+          for rev in 95a6feafc51 "$head"; do
+            git restore --source="$rev" --worktree -- crates apps xtask assets/linux Cargo.toml Cargo.lock
+            cargo build --locked --release -p bae --bin bae 2>&1 |tee "results/release-$rev.log"
+            stat -c "$rev %n %s" target/release/bae |tee -a results/sizes.tsv
+            file target/release/bae |tee -a results/sizes.tsv
+            cargo xtask size --no-build --json "results/size-$rev.json" 2>&1 |tee "results/size-$rev.log" || test -s "results/size-$rev.json"
+          done
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
