@@ -1,0 +1,69 @@
+name: Check measured setup and default responses in the native Windows helper
+on:
+  push:
+    branches: ['tmp/aex-019-reclaim-windows*']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 82
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 36
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          rustup toolchain install || rustup show
+          cp tools/ci/helper-size.py "$RUNNER_TEMP/"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+          echo "FIXED=$(git rev-parse HEAD^)" >> "$GITHUB_ENV"
+          echo "CAPS=c2a27d45f9730cdffef72cd7330d89e9dadb9de6" >> "$GITHUB_ENV"
+          echo "BASE=438b8795fc89c0370b7ed7e9485b4a56f28af887" >> "$GITHUB_ENV"
+          echo "DEFAULTS=ec10e8ff434f555f21a15447ba28829dce57513e" >> "$GITHUB_ENV"
+          rustc -Vv >results/compiler.txt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure the four Windows helpers with the same compiler and remapping
+        run: |
+          set -euo pipefail
+          python -u "$RUNNER_TEMP/helper-size.py" "$BASE" "$CAPS" "$DEFAULTS" "$FIXED" 2>&1 |tee results/build.log
+      - name: Verify the native slots and error handling
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git switch --detach "$FIXED"
+          git diff --exit-code "$FIXED" -- crates
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          cargo build --locked -p bae-aex-runner --example window_answers
+          cargo test --locked -p bae-aex-runner --no-fail-fast --lib --test suites -- --test-threads=1 register_six_reports_the_measured memory_reports_are_empty_by_default a_missing_depth_channel_resets touching_the_active_item_in_sequence 2>&1 |tee results/native.log
+          grep -F '3 passed; 0 failed' results/native.log
+          grep -F '1 passed; 0 failed' results/native.log
+      - name: Check the real target without the measurement harness
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-aex-runner --all-targets --no-deps --message-format short -- -D warnings 2>&1 |tee results/lint.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: measured-windows-binaries
+          path: dist/
+          retention-days: 3
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: measured-windows
+          path: results
+          retention-days: 3
+          if-no-files-found: error
