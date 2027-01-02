@@ -508,7 +508,7 @@ impl TimelinePanel {
                     // Cmd/Ctrl-click converts the interpolation (AE-ANI-049).
                     let keys = clicked_set(&session.lock().selected_keys, &kr);
                     let edits = click_conversion(k, &keys, mods.alt);
-                    cx.invoke_with("key.edit", json!({ "edits": edits }));
+                    crate::common::edit_keys(cx, &edits);
                 } else if mods.alt && !mods.shift {
                     // AE: Alt/Option-click two keyframes: the Info panel shows
                     // the duration between them; the selection stays.
@@ -740,7 +740,7 @@ impl TimelinePanel {
             if edits.is_empty() {
                 return;
             }
-            cx.invoke_with("key.edit", json!({ "edits": edits }));
+            crate::common::edit_keys(cx, &edits);
             plan.keys
                 .all
                 .iter()
