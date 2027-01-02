@@ -51,10 +51,10 @@ line_of = {}
 for file, text in code.items():
     for m in re.finditer(r"\bfn (\w+)", text):
         line_of.setdefault((file, m.group(1)), text.count("\n", 0, m.start()) + 1)
-    for m in re.finditer(r"^field!\((\w+),\s*(\w+),", text, re.M):
+    for m in re.finditer(r"^(?:field|scalar)!\(\s*(\w+),\s*(\w+),", text, re.M):
         for function in m.groups():
             line_of[file, function] = text.count("\n", 0, m.start()) + 1
-    for m in re.finditer(r"^query!\((\w+),", text, re.M):
+    for m in re.finditer(r"^(?:query|getter)!\((\w+),", text, re.M):
         line_of[file, m.group(1)] = text.count("\n", 0, m.start()) + 1
 given = collections.defaultdict(list)
 for file, text in code.items():
