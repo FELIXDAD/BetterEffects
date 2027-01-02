@@ -262,6 +262,40 @@ pub fn report_fatal(message: &str) -> Vec<EmergencyOutcome> {
     )
 }
 
+/// Last chance under commit exhaustion. Never wait for a lock held by
+/// the failed thread, load debug symbols, or flush the logging thread.
+/// Only return a report the next launch will actually find.
+#[cfg(windows)]
+pub fn save_on_exhaustion() -> Option<PathBuf> {
+    let (config, saves) = {
+        let state = try_state()?;
+        let saves = state
+            .saves
+            .iter()
+            .rev()
+            .map(|s| (s.name.clone(), s.save.clone()))
+            .collect();
+        (state.config.clone()?, saves)
+    };
+    let outcomes = run_saves(saves);
+    let report = format_report(&ReportInput {
+        version: &config.version,
+        build: &config.build,
+        thread: "recovery",
+        message: "Windows commit exhausted",
+        location: "allocation",
+        context: &[],
+        outcomes: &outcomes,
+        saves_running: 0,
+        log_file: None,
+        frames: &[],
+        backtrace: String::new(),
+    });
+    let path = write_report(&config, &report)?;
+    let marked = std::fs::read_to_string(config.reports_dir.join(LAST_CRASH_MARKER)).ok()?;
+    (Path::new(marked.trim()) == path).then_some(path)
+}
+
 static ENDING: OnceLock<std::thread::ThreadId> = OnceLock::new();
 
 /// This thread ends BAE for a reason it knows ([`report_fatal`]): others that crash because of

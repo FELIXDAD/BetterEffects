@@ -413,6 +413,27 @@ const ZH: &[(&str, &str)] = &[
         crate::shell::NO_CARD,
         "没有找到能用的显卡，BAE 打不开。请更新显卡驱动，或者重启电脑再试。",
     ),
+    #[cfg(windows)]
+    (
+        "Windows has run out of virtual memory and BAE has to close.",
+        "Windows 的虚拟内存已用完，BAE 需要关闭。",
+    ),
+    #[cfg(windows)]
+    (
+        "Your project was saved and can be recovered the next time you open BAE.",
+        "工程已保存，下次打开 BAE 时可以恢复。",
+    ),
+    #[cfg(windows)]
+    (
+        "Your latest changes could not be saved.",
+        "最后的改动没能保存。",
+    ),
+    #[cfg(windows)]
+    (
+        "Before reopening, close some apps or increase the virtual memory size.",
+        "重新打开前，请关闭一些程序，或调大虚拟内存。",
+    ),
+    #[cfg(windows)]
     (
         "Windows is running low on virtual memory. Close some apps or increase the virtual memory size.",
         "Windows 的虚拟内存快用完了。请关闭一些程序，或调大虚拟内存。",
