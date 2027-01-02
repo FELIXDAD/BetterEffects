@@ -25,7 +25,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub use bae_anim::puppet::{Mask, grid, mesh_of, reach, traced};
-use bae_anim::puppet::{Rig, TRACE_CELLS, legacy_mesh_of_ae, made_for, rig_of_ae};
+use bae_anim::puppet::{Rig, TRACE_CELLS, has_geometry, legacy_mesh_of_ae, made_for, rig_of_ae};
 use bae_gpu::{BufferInit as _, wgpu};
 use bae_model::{EffectDef, PrimPath, Value};
 use bae_render::puppet::{self, Pin, PinKind};
@@ -238,7 +238,7 @@ fn refresh_taken(stage: &bae_model::Stage, previous: u64) {
                 }
                 event.changes.iter().any(|change| match change {
                     Change::AttrChanged { path, attr, .. } => {
-                        path == effect && bae_model::effect::param_id(attr) == Some(OUTLINES)
+                        path == effect && attr == bae_anim::puppet::OUTLINE_ATTR
                     }
                     Change::PrimMoved { from, to } => {
                         from.is_prefix_of(effect) || to.is_prefix_of(effect)
@@ -631,7 +631,7 @@ impl TargetEffect for Puppet {
             return Ok(input.clone());
         }
         let values = Params::new(&self.def, p);
-        if outlined(values.value(OUTLINES)) || outlined(values.value(MESHES)) {
+        if has_geometry(values.value(OUTLINES)) || has_geometry(values.value(MESHES)) {
             // Undone, it is traced anew.
             TRACES.lock().unwrap().remove(&p.effect.path);
         } else {
@@ -662,15 +662,6 @@ impl TargetEffect for Puppet {
         let pass = target.compute_pass();
         gpu::dispatch(pass, &pipeline, &group, &[offset], roi.size());
         Ok(out)
-    }
-}
-
-/// Whether a layer's outline is known.
-fn outlined(outlines: Option<&Value>) -> bool {
-    match outlines {
-        Some(Value::FloatList(f)) => !f.is_empty(),
-        Some(Value::Bytes(b)) => !b.is_empty(),
-        _ => false,
     }
 }
 
