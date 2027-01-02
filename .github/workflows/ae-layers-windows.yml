@@ -1,0 +1,44 @@
+name: Check selected layers and ExtendScript on Windows
+on:
+  push:
+    branches: ['tmp/ae-copy-020-window-tests-*']
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  PYTHONUTF8: '1'
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: ExtendScript checks on Windows
+        run: |
+          set -eo pipefail
+          mkdir results
+          node bridges/ae/tests/node-run.js harness.js 2>&1 | tee results/bridge.txt
+      - name: Paste and return a selection
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          mkdir -p results
+          cargo test --locked -p bae-motion --test from_ae -p bae-host --test to_after_effects -- --test-threads=1 2>&1 | tee results/files.txt | tail -42
+      - name: Clipboard and shortcut events
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          cargo test --locked -p bae-catalog -p bae-platform -p bae-ui-motion -p bae-interop-ae -p bae-shell --lib -- after_effects:: exchange::tests::another_selection_is_noticed win_keys::tests::a_shortcut_with_alt catalog_bin_holds_the_source_tables --test-threads=1 2>&1 | tee results/keys.txt | tail -42
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-layers
+          path: results/*.txt
+          retention-days: 3
