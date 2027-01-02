@@ -278,7 +278,16 @@ impl bae_ui::DialogHost for Host {
             cx.invoke_with(RUN_SCRIPT, told);
             cx.invoke(super::scripts::REPORT);
         }
-        for window in self.0.windows() {
+        let windows = self.0.windows();
+        if let Some(startup) = cx.resources.get::<bae_ui::panel::reopen::Startup>() {
+            startup.observe_script(|key| {
+                windows
+                    .iter()
+                    .find(|w| w.panel.as_deref() == Some(key))
+                    .map(|w| (w.script.as_ref(), is_away(w)))
+            });
+        }
+        for window in windows {
             let waits = is_away(&window);
             // The script may wait for a render. The render queue wakes the UI
             // when it ends only once its panel was shown (or on macOS through
@@ -381,9 +390,18 @@ impl Panel for Dock {
         if bae_ui::modal_open(ui.ctx()) {
             crate::dialogs::script_warning(ui.ctx(), cx.resources, &self.file);
         }
-        if !self.started {
+        let startup = cx.resources.get::<bae_ui::panel::reopen::Startup>();
+        if !self.started || startup.is_some_and(|s| s.held(&self.panel)) {
+            self.started = false;
+            if startup.is_some_and(|s| !s.ready(ui, &self.panel)) {
+                return;
+            }
             if !self.program.ready() {
                 ui.spinner();
+                return;
+            }
+            if startup.is_some_and(|s| !s.take()) {
+                ui.ctx().request_repaint();
                 return;
             }
             self.started = true;

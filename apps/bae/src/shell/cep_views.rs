@@ -37,6 +37,70 @@ impl Page {
 /// The scheme BAE answers pages through (`crate::cep::PAGE_ORIGIN`).
 const SCHEME: &str = "bae-cep";
 
+/// Build the environment separately so a stuck runtime launch can be
+/// distinguished from a stuck child controller. Keep the two existing data
+/// directories and give only CEP access to other files from file: pages.
+#[cfg(windows)]
+fn windows_builder(
+    folder: &std::path::Path,
+    cep: bool,
+) -> wry::Result<wry::WebViewBuilder<'static>> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2EnvironmentOptions,
+    };
+    use webview2_com::{
+        CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler,
+    };
+    use windows::Win32::Globalization::{
+        GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES,
+    };
+    use windows::core::{HSTRING, PCWSTR};
+    use wry::{Error::WebView2Error, WebViewBuilderExtWindows as _};
+
+    let mut args = String::from(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required",
+    );
+    if cep {
+        args.push_str(" --allow-file-access-from-files");
+    }
+    let options = CoreWebView2EnvironmentOptions::default();
+    let (send, receive) = std::sync::mpsc::channel();
+    let ready =
+        CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
+            let _ = send.send(result.map(|()| env));
+            Ok(())
+        }));
+    // SAFETY: the caller holds the event thread's COM apartment. Options
+    // are private until handed to WebView2. WebView2 retains the callback.
+    unsafe {
+        options.set_additional_browser_arguments(args);
+        options.set_are_browser_extensions_enabled(false);
+        let mut language = [0; 85];
+        let count = LCIDToLocaleName(
+            GetUserDefaultUILanguage().into(),
+            Some(&mut language),
+            LOCALE_ALLOW_NEUTRAL_NAMES,
+        );
+        if count > 1 {
+            options.set_language(String::from_utf16_lossy(&language[..count as usize - 1]));
+        }
+        CreateCoreWebView2EnvironmentWithOptions(
+            PCWSTR::null(),
+            &HSTRING::from(folder),
+            &ICoreWebView2EnvironmentOptions::from(options),
+            &ready,
+        )
+        .map_err(|e| WebView2Error(e.into()))?;
+    }
+    let environment = webview2_com::wait_with_pump(receive)
+        .map_err(WebView2Error)?
+        .map_err(|e| WebView2Error(e.into()))?
+        .ok_or(WebView2Error(webview2_com::Error::TaskCanceled))?;
+    Ok(wry::WebViewBuilder::new()
+        .with_environment(environment)
+        .with_browser_accelerator_keys(false))
+}
+
 /// Keep a portable installation's existing logins. Ask Windows for the
 /// rights to create files and subdirectories without touching profile data.
 #[cfg(windows)]
@@ -91,6 +155,7 @@ fn reading_other_sites<T: objc2::Message>() -> objc2::rc::Retained<T> {
 
 /// Opens the page of `loaded` in `webview`.
 fn open_page(webview: &wry::WebView, loaded: &Loaded) -> wry::Result<()> {
+    let _step = super::MAIN_STEP.enter("CEP navigation", &loaded.extension.id);
     let url = page_url(loaded);
     #[cfg(target_os = "macos")]
     if url.starts_with("file:") {
@@ -196,6 +261,7 @@ impl CepViews {
     #[expect(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
+        startup: &super::PanelStartup,
         window: &winit::window::Window,
         windows: &dyn Fn(egui::ViewportId) -> Option<Arc<winit::window::Window>>,
         zoom: f32,
@@ -212,6 +278,8 @@ impl CepViews {
             self.activated = Some(changes);
             for loaded in pages.extensions.all() {
                 if loaded.is_background()
+                    && !startup.interrupted
+                    && !startup.held(&loaded.key)
                     && crate::cep::APPLICATION_ACTIVATE
                         .iter()
                         .any(|e| loaded.starts_on(e))
@@ -233,7 +301,15 @@ impl CepViews {
                 Some(Ok(())) => {}
             }
             let panel = PanelId::new(loaded.key.clone());
-            match self.create(window, &loaded, pages, None, &panel, cache) {
+            if !startup.take() {
+                window.request_redraw();
+                self.to_start.push(loaded);
+                continue;
+            }
+            let began = std::time::Instant::now();
+            let created = self.create(window, &loaded, pages, None, &panel, cache);
+            startup.finished(&loaded.key, began.elapsed(), created.is_ok());
+            match created {
                 Ok(webview) => {
                     self.views.insert(
                         panel,
@@ -300,6 +376,11 @@ impl CepViews {
                 continue;
             }
             if !self.views.contains_key(&placement.panel) {
+                if !startup.take() {
+                    window.request_redraw();
+                    continue;
+                }
+                let began = std::time::Instant::now();
                 let created = if let Some(loaded) = pages.extensions.by_key(&placement.key) {
                     pages.host.set_parent(&placement.panel, Some(&host));
                     self.create(
@@ -323,6 +404,7 @@ impl CepViews {
                     web::create(&host, shown.bounds, page, notify, cache)
                         .map(|(w, p)| (w, Page::Panel(Box::new(p))))
                 };
+                startup.finished(&placement.key, began.elapsed(), created.is_ok());
                 match created {
                     Ok((webview, loaded)) => {
                         self.views.insert(
@@ -570,7 +652,7 @@ impl CepViews {
         panel: &PanelId,
         #[cfg_attr(not(windows), expect(unused_variables))] cache: &std::path::Path,
     ) -> wry::Result<wry::WebView> {
-        let _step = super::MAIN_STEP.enter("opening CEP panel", &loaded.extension.id);
+        let _step = super::MAIN_STEP.enter("CEP environment", &loaded.extension.id);
         let folder = loaded.bundle.folder.clone();
         let file_access = loaded.extension.file_access();
         let host = pages.host.page(panel, loaded.extension.node());
@@ -586,20 +668,10 @@ impl CepViews {
         // Program Files). CEP and BAE panels use different browser options,
         // so WebView2 needs a separate user data folder for each.
         #[cfg(windows)]
-        let mut context = wry::WebContext::new(Some(cep_profile(cache)));
+        let _com = super::win_save::Com::init();
         #[cfg(windows)]
-        let builder = {
-            use wry::WebViewBuilderExtWindows as _;
-            // wry's own, and what module scripts and drawn pictures of file: pages need.
-            wry::WebViewBuilder::new_with_web_context(&mut context)
-                .with_additional_browser_args(
-                    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-                     --autoplay-policy=no-user-gesture-required --allow-file-access-from-files",
-                )
-                // A panel is no browser: F5 and Ctrl+R in one of its fields would open it anew,
-                // Ctrl+P print it. (What edits text stays.)
-                .with_browser_accelerator_keys(false)
-        };
+        let builder = windows_builder(&cep_profile(cache), true)?;
+        let _controller = super::MAIN_STEP.enter("CEP controller", &loaded.extension.id);
         let stored = pages.host.wants_stored();
         let builder = builder
             .with_bounds(wry::Rect {
@@ -617,18 +689,6 @@ impl CepViews {
             .with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
                 serve(&folder, file_access, &host, request, responder)
             });
-        if stored {
-            // Then the page ([`Self::open_page`]).
-            let url = format!("{}{}", crate::cep::PAGE_ORIGIN, crate::cep::STORED_PATH);
-            let webview = builder.with_url(url).build_as_child(window)?;
-            #[cfg(windows)]
-            color_behind(&webview, [r, g, b]);
-            #[cfg(windows)]
-            pass_on_alt_f4(&webview, None);
-            #[cfg(windows)]
-            read_answers(&webview);
-            return Ok(webview);
-        }
         let webview = builder.build_as_child(window)?;
         #[cfg(windows)]
         color_behind(&webview, [r, g, b]);
@@ -636,7 +696,13 @@ impl CepViews {
         pass_on_alt_f4(&webview, None);
         #[cfg(windows)]
         read_answers(&webview);
-        open_page(&webview, loaded)?;
+        if stored {
+            let _step = super::MAIN_STEP.enter("CEP storage navigation", &loaded.extension.id);
+            let url = format!("{}{}", crate::cep::PAGE_ORIGIN, crate::cep::STORED_PATH);
+            webview.load_url(&url)?;
+        } else {
+            open_page(&webview, loaded)?;
+        }
         Ok(webview)
     }
 
