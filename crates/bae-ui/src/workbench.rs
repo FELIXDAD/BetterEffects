@@ -862,20 +862,28 @@ impl Workbench {
         // Toolbar strip: tools on the left, workspaces on the right.
         // AE 26: the toolbar right under the title bar's line, 40 pt, then a
         // 2 pt black gap above the panels.
+        let blender_face = self.active == "blender";
+        let toolbar_h = if blender_face {
+            8.0
+        } else {
+            metrics::TOOLBAR_H
+        };
+        let toolbar_gap = if blender_face {
+            0.0
+        } else {
+            metrics::TOOLBAR_GAP
+        };
         let top = full.top() + titlebar::height();
-        let toolbar = Rect::from_min_max(
-            pos2(full.left(), top),
-            pos2(full.right(), top + metrics::TOOLBAR_H),
-        );
+        let toolbar =
+            Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), top + toolbar_h));
         ui.painter().rect_filled(toolbar, 0.0, color::PANEL);
         if self.suite.is_some() {
-            let center = self.suite_bar(ui, cx.stage, toolbar);
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
-            if center.width() > 90. {
-                if self.active == "blender" {
-                    self.suite_pages(ui, center);
-                } else {
+            // The Blender face paints one bar over the title and this strip.
+            if !blender_face {
+                let center = self.suite_bar(ui, cx.stage, toolbar);
+                if center.width() > 90. {
                     let key = self.keymap_id();
                     if let Some(tb) = self.toolbars.get(&key) {
                         self.module_toolbar(ui, cx, &*tb, &key, center, center.right());
@@ -953,7 +961,7 @@ impl Workbench {
         }
         // Dock.
         let dock_rect = Rect::from_min_max(
-            pos2(full.left() + 1.0, toolbar.bottom() + metrics::TOOLBAR_GAP),
+            pos2(full.left() + 1.0, toolbar.bottom() + toolbar_gap),
             // AE leaves a 1 pt black edge under the panels.
             pos2(full.right() - 1.0, bottom - 1.0),
         );
@@ -978,6 +986,7 @@ impl Workbench {
         if self.suite.is_some() {
             self.dock.suite_paint.get_or_insert_default().clear();
         }
+        self.dock.blend_chrome = blender_face;
         self.dock.show(&mut child, &mut host);
         if let (Some(nav), Some(frames)) = (&mut self.suite, &self.dock.suite_paint) {
             nav.animate(

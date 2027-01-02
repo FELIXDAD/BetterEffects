@@ -876,6 +876,8 @@ fn first_tab(node: &Node) -> Option<PanelId> {
 /// The dock widget and its transient interaction state.
 pub struct Dock {
     pub(crate) suite_paint: Option<Vec<crate::suite::Painted>>,
+    /// Blender areas: no tab strip, no focus ring, a hairline between editors.
+    pub(crate) blend_chrome: bool,
     pub layout: Layout,
     focused: Option<FrameId>,
     maximized: Option<FrameId>,
@@ -934,6 +936,7 @@ impl Dock {
         layout.root.normalize();
         Dock {
             suite_paint: None,
+            blend_chrome: false,
             layout,
             focused: None,
             maximized: None,
@@ -1499,11 +1502,17 @@ impl Dock {
             let mins = frame_mins(&root, host);
             let viewers = viewer_frames(&root, host);
             let mut splitters = Vec::new();
+            let gap = if self.blend_chrome {
+                2.0
+            } else {
+                metrics::PANEL_GAP
+            };
             let mut out = LayoutOut {
                 mins: &mins,
                 viewers: &viewers,
                 frames: &mut frames,
                 splitters: &mut splitters,
+                gap,
             };
             layout_node(&root, rect, &mut Vec::new(), &mut out);
             let names: Vec<String> = splitters
@@ -1526,6 +1535,7 @@ impl Dock {
                     viewers: &viewers,
                     frames: &mut frames,
                     splitters: &mut splitters,
+                    gap,
                 };
                 layout_node(&root, rect, &mut Vec::new(), &mut out);
             }
@@ -1612,7 +1622,15 @@ impl Dock {
 
     fn frame_ui(&mut self, ui: &mut Ui, rect: Rect, frame: &Frame, host: &mut impl PanelHost) {
         let p = ui.painter();
-        p.rect_filled(rect, 0.0, color::PANEL);
+        p.rect_filled(
+            rect,
+            0.0,
+            if self.blend_chrome {
+                color::APP_BG
+            } else {
+                color::PANEL
+            },
+        );
 
         let pressed_inside = ui.input(|i| {
             i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))
@@ -1628,6 +1646,12 @@ impl Dock {
         }
 
         if frame.tabs.is_empty() {
+            return;
+        }
+        if self.blend_chrome {
+            if let Some(panel) = frame.active_panel() {
+                panel_contents(ui, rect, panel, host);
+            }
             return;
         }
         if frame.stacked {
@@ -3618,6 +3642,7 @@ struct LayoutOut<'a> {
     viewers: &'a [FrameId],
     frames: &'a mut Vec<(FrameId, Rect)>,
     splitters: &'a mut Vec<Splitter>,
+    gap: f32,
 }
 
 fn layout_node(node: &Node, rect: Rect, path: &mut Vec<usize>, out: &mut LayoutOut<'_>) {
@@ -3632,7 +3657,7 @@ fn layout_node(node: &Node, rect: Rect, path: &mut Vec<usize>, out: &mut LayoutO
             if n == 0 {
                 return;
             }
-            let gap = metrics::PANEL_GAP;
+            let gap = out.gap;
             let span = match axis {
                 Axis::Row => rect.width(),
                 Axis::Column => rect.height(),
@@ -3711,6 +3736,7 @@ pub fn frame_rects(root: &Node, rect: Rect) -> Vec<(FrameId, Rect)> {
         viewers: &[],
         frames: &mut frames,
         splitters: &mut Vec::new(),
+        gap: metrics::PANEL_GAP,
     };
     layout_node(root, rect, &mut Vec::new(), &mut out);
     frames
@@ -3844,6 +3870,7 @@ mod tests {
             viewers: &[],
             frames: &mut frames,
             splitters: &mut Vec::new(),
+            gap: metrics::PANEL_GAP,
         };
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 800.0));
         layout_node(&root, screen, &mut Vec::new(), &mut out);
@@ -3939,6 +3966,7 @@ mod tests {
                 viewers: &viewers,
                 frames: &mut frames,
                 splitters: &mut Vec::new(),
+                gap: metrics::PANEL_GAP,
             };
             layout_node(&dock.layout.root, screen, &mut Vec::new(), &mut out);
             let rect = |p: &str| {

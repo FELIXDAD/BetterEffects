@@ -178,20 +178,17 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
         "ae",
         row(vec![
             (
-                76.,
+                84.5,
                 col(vec![
-                    (80., tabs(&["composition"])),
-                    (20., tabs(&["timeline"])),
+                    (92., tabs(&["composition"])),
+                    (8., tabs(&["timeline"])),
                 ]),
             ),
             (
-                24.,
+                15.5,
                 col(vec![
-                    (36., tabs(&["blend.objects"])),
-                    (
-                        64.,
-                        tabs(&["blend.properties", "effect_controls", "effects"]),
-                    ),
+                    (34., tabs(&["blend.objects"])),
+                    (66., tabs(&["blend.properties"])),
                 ]),
             ),
         ]),
