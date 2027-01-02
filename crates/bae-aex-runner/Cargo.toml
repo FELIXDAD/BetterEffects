@@ -110,6 +110,10 @@ name = "asks_facts"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "item_audio"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "wants_scene"
 crate-type = ["cdylib"]
 

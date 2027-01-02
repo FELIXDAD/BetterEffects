@@ -1996,6 +1996,7 @@ pub struct AexEffect {
     listening: Mutex<crate::sound::Listening>,
     /// It asked for one ([`Effect::listens`]).
     listens: std::sync::atomic::AtomicBool,
+    mix: std::sync::atomic::AtomicBool,
     /// The frames that were planned again for what a comp sounds like.
     asked_comps: Mutex<std::collections::HashSet<(PrimPath, Time)>>,
     /// It was tried for them once ([`Self::try_values`]).
@@ -2159,6 +2160,7 @@ impl AexEffect {
             said: Default::default(),
             listening: Default::default(),
             listens: Default::default(),
+            mix: Default::default(),
             asked_comps: Default::default(),
             values_tried: Default::default(),
             failures: Default::default(),
@@ -3981,8 +3983,14 @@ impl AexEffect {
                     *stable = self.failures.lock().note(params, Some(&e));
                     return Err(e);
                 };
-                self.listens
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                for ask in asks {
+                    let flag = if ask.param == SoundAsk::COMP {
+                        &self.mix
+                    } else {
+                        &self.listens
+                    };
+                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 rounds += 1;
                 if rounds > crate::sound::MOST_ROUNDS {
                     let why = "the plug-in asks for ever more sounds";
@@ -4992,6 +5000,14 @@ impl Effect for AexEffect {
         } else {
             Detail::Placement
         }
+    }
+
+    fn listens_to_mix(&self) -> bool {
+        self.mix.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn audio_items(&self, instance: &PrimPath) -> Vec<Option<u32>> {
+        self.listening.lock().items(instance)
     }
 
     fn listens(&self) -> bool {
