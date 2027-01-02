@@ -1,0 +1,59 @@
+name: Verify non-square pixel previews
+on:
+  push:
+    branches: ['tmp/display-020-*']
+permissions:
+  contents: read
+env:
+  BAE_REQUIRE_GPU: "1"
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libasound2-dev libxkbcommon-dev libwayland-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+      - run: |
+          rustup toolchain install || rustup show
+          rustc -vV
+          cargo fmt -p bae-ui -p bae-ui-motion -- --check
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.target }}-build
+          save-if: false
+      - name: Confirm the old viewer ignores the switch
+        run: |
+          set -eu
+          git restore --source=HEAD^^ -- crates
+          git restore --source=HEAD -- crates/bae-ui-motion/src/viewer/tests/navigation.rs
+          if cargo test --locked -p bae-ui-motion --lib pixel_aspect_correction_follows -- --nocapture > old.log 2>&1; then
+            echo "Baseline unexpectedly passed"
+            exit 1
+          fi
+          tail -20 old.log
+          grep -F '0 true' old.log
+          git restore --source=HEAD -- crates
+          git diff --exit-code HEAD -- crates
+      - name: Verify the corrected view, rulers, grid, zoom and pointer
+        run: |
+          cargo test --locked -p bae-ui-motion --lib -- viewer::tests::navigation:: viewer::tests::guides:: viewer::tests::display:: source_view_menu::tests
+          cargo test --locked -p bae-ui --lib grid_and_safe_margins_follow_preferences
+          cargo clippy --locked -p bae-ui -p bae-ui-motion --all-targets -- -D warnings
