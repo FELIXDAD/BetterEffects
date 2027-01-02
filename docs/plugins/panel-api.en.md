@@ -1,6 +1,6 @@
 # Build an extension panel
 
-[中文](panel-api.md) · BAE 0.2.18 · API 1.2
+[中文](panel-api.md) · BAE 0.2.19 · API 1.3
 
 Choose **Window ▸ Extensions** to open a panel. You can dock it or let it float. Windows uses WebView2 and macOS uses WKWebView. Put the HTML entry point and scripts in the extension package. Load JavaScript with `<script src="panel.js"></script>`. The host provides `window.bae`. Panels have no Node.js, CEP objects or entry point for native code.
 
@@ -8,9 +8,45 @@ Follow the [market guide](market.en.md) to package and install an example locall
 
 | Menu title | Minimum versions | Try it |
 |---|---|---|
-| [Align positions](../../plugins/examples/panel-align/) | BAE 0.2.18, API 1.2 | Select two or more layers. Click **Align X** or **Align Y** to match the first selected layer. Undo restores the whole selection in one step. |
+| [Align positions](../../plugins/examples/panel-align/) | BAE 0.2.19, API 1.3 | Select two or more layers. Click **Align X** or **Align Y** to match the first selected layer. Undo restores the whole selection in one step. |
 | [Node graph](../../plugins/examples/node-graph/) | BAE 0.2.18, API 1.2 | Select a layer and click **Apply graph**. Drag **Gain**, click **Invert** to bypass it and compare **Input** with **Output**. Click **Sample center** to read a pixel. The layer stores the connection. |
 | [Stagger](../../plugins/examples/stagger/) | BAE 0.2.14, API 1.1 | Select two or more layers and click **Stagger by 0.1 s**. This example deliberately uses API 1.1 to show how an older panel still works with a newer host. |
+
+## Offer settings in the plug-in market
+
+Set `api = "1.3"` and `host = ">=0.2.19"` under `[plugin]`. Earlier hosts cannot read `[[setting]]`. Users open settings from the gear in **Plug-in Market ▸ Installed**. In **Align positions**, try changing **Offset** and turning on **Round to pixels** before clicking **Align X**.
+
+```toml
+[[setting]]
+key = "strength"
+type = "slider"
+name = { zh = "强度", en = "Strength" }
+help = { zh = "调整效果强度。", en = "Adjust the effect strength." }
+default = 50
+min = 0
+max = 100
+step = 1
+unit = "%"
+```
+
+Declare up to 40 controls in display order. Each nonempty `key` must be unique within the package and use only lowercase ASCII letters, digits and hyphens. Include `zh` and `en` in the name and optional one-sentence help. Additional language tags are welcome. Each entry requires a valid `default`.
+
+| Type | Values and limits |
+|---|---|
+| `toggle` | `true` or `false` |
+| `slider` | A finite number from `min` to `max` in positive increments of `step` from the minimum. The display `unit` is optional. |
+| `choice` | A string from the control’s `options`, for example `options = [{value="a", name={zh="甲", en="A"}}]`. Each value must be unique. |
+| `text` | Up to 256 Unicode characters |
+| `color` | A hexadecimal RGB string such as `"#58A3FF"` |
+
+```js
+const settings = await bae.settings.get()
+const stop = bae.settings.on(values => render(values.strength))
+```
+
+Use `await` in a panel. A subscriber gets the current snapshot, then a complete snapshot after each change. Hidden panels catch up when shown. Call `stop()` to unsubscribe. Script plug-ins read `bae.settings.get()` synchronously on each invocation. Both APIs expose only this plug-in’s declared keys. Edits to the returned object have no effect on user settings.
+
+**BAE stores settings locally in plain text. Never store passwords, tokens or keys.** BAE writes `plugin-settings/<id>.json` beside `plugins.json` and keeps it across updates and uninstalls. Projects, collaboration and skin exports exclude these files. Invalid values fall back to their defaults. Restore Defaults resets current keys and preserves removed keys for a later version.
 
 ## Declare permissions
 
