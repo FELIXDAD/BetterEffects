@@ -2257,3 +2257,33 @@ fn opaque_link_targets_survive_unpack_without_originals() {
         assert_eq!(contents, [b"first".to_vec(), b"second".to_vec()]);
     }
 }
+
+#[test]
+fn verify_from_child_sees_the_root_once_before_the_cycle_stops() {
+    let mut fx = Fixture::empty();
+    for (id, other) in [("A", "B"), ("B", "A")] {
+        fx.project = Project::new();
+        fx.project
+            .save_as(fx.root.join(format!("{id}.bae")))
+            .unwrap();
+        fx.create("/main", "Comp");
+        fx.create("/main/ref", "Folder");
+        fx.run("prim.set_references",json!({"path":"/main/ref","references":[{"project":format!("../{other}.bae"),"prim":"/main"}]}));
+        fx.project.save().unwrap();
+    }
+    let project = Project::open(fx.root.join("A.bae")).unwrap();
+    let out = fx.root.join("ab.baez");
+    pack(
+        &PackSource::project(&project),
+        &out,
+        &Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let child = Project::open_isolated(&out, Some("assets/B.bae")).unwrap();
+    let root = child.stage.attached_project(".").expect("root of package");
+    assert!(root.attached_project("assets/B.bae").is_none());
+    let a = Project::open_isolated(&out, None).unwrap();
+    let b = a.stage.attached_project("assets/B.bae").unwrap();
+    assert!(b.attached_project(".").is_none());
+}
