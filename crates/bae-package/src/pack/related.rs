@@ -123,25 +123,12 @@ impl Plan {
                         last = Some(num.number);
                     }
                     if fresh {
-                        let size = match (&member, &package) {
-                            (FileSource::Packaged(key), Some(pkg)) => pkg.entry(key)?.size,
-                            _ => self.locator.size(&member),
-                        };
-                        self.owners.insert(self.files.len(), owner.clone());
-                        self.files.push(PlannedFile {
-                            name: dest,
-                            source: member,
-                            size,
-                            untrimmed: size,
-                            expected: None,
-                            skip: false,
-                            in_place: false,
-                        });
+                        self.add_file(member, dest, &owner);
                     }
                 }
                 target?
             } else {
-                self.extra(src, &owner)
+                self.extra(src, &owner, package.as_ref())
             };
 
             if n < self.files.len()
