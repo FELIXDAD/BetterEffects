@@ -9,6 +9,23 @@ fn highlight(c: vec4f) -> vec4f {
 // Check every texel the 16 x 16 tile could reach, including the center.
 var<workgroup> may_glow: atomic<u32>;
 
+// can_check admits fewer than 256 * 4 * 64 texels. With at least one
+// texel of padding on each side, an axis spans at most 65535 / 18 = 3640
+// texels. Each lane needs at most 228 steps. Reserve one more as a guard.
+const SCAN_LIMIT = 229 * 16;
+
+fn dark_samples(first: vec2i, end: vec2i, limit: f32) -> bool {
+    for (var y = 0; y < min(end.y, SCAN_LIMIT); y += 16) {
+        for (var x = 0; x < min(end.x, SCAN_LIMIT); x += 16) {
+            let c = texel(first + vec2i(x,y));
+            if any(c.rgb < vec3f(0.0)) || c.a < 0.0 || bae_luma(c) > limit * c.a {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 fn dark_tile(start: vec2i, local: vec2i, radius: f32) -> bool {
     if all(local == vec2i(0)) { atomicStore(&may_glow, 0u); }
     workgroupBarrier();
@@ -25,22 +42,15 @@ fn dark_tile(start: vec2i, local: vec2i, radius: f32) -> bool {
     let pad = vec2i(min(span, ceil(vec2f(dx, radius) + 1.0 + span * (0.002 / eye.fov))));
     let lo = start - pad;
     let hi = start + 16 + pad;
+    let size = hi - lo;
     let limit = params.luma_threshold - 0.02 - 64.0 * 0.00000011920928955;
     // Keep the full integration around both poles, at a seam, in HDR
-    // and when a patch would require more reads than the disk taps.
+    // and whenever the scan would reach its guard or cost more than the taps.
     let can_check = (frame.flags & BAE_FRAME_FLOAT) == 0u && limit > 0.0 &&
         latitude < 0.5 * PI - 0.02 && all(lo >= eye.rect.min) && all(hi <= eye.rect.max) &&
-        (hi.x - lo.x) * (hi.y - lo.y) < 256 * 4 * i32(cascade_fine_taps(radius));
-    if can_check {
-        for (var y = lo.y + local.y; y < hi.y; y += 16) {
-            for (var x = lo.x + local.x; x < hi.x; x += 16) {
-                let c = texel(vec2i(x,y));
-                if any(c.rgb < vec3f(0.0)) || c.a < 0.0 || bae_luma(c) > limit * c.a {
-                    atomicStore(&may_glow, 1u);
-                    break;
-                }
-            }
-        }
+        all(size <= vec2i(SCAN_LIMIT - 16)) && size.x * size.y < 256 * 4 * i32(cascade_fine_taps(radius));
+    if can_check && !dark_samples(lo + local, size - local, limit) {
+        atomicStore(&may_glow, 1u);
     }
     workgroupBarrier();
     return can_check && atomicLoad(&may_glow) == 0u;
