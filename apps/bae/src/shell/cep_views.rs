@@ -570,6 +570,7 @@ impl CepViews {
         panel: &PanelId,
         #[cfg_attr(not(windows), expect(unused_variables))] cache: &std::path::Path,
     ) -> wry::Result<wry::WebView> {
+        let _step = super::MAIN_STEP.enter("opening CEP panel", &loaded.extension.id);
         let folder = loaded.bundle.folder.clone();
         let file_access = loaded.extension.file_access();
         let host = pages.host.page(panel, loaded.extension.node());

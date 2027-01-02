@@ -26,6 +26,7 @@ mod app;
 #[cfg(windows)]
 #[path = "stay/windows.rs"]
 mod app;
+mod callbacks;
 mod keys;
 pub(crate) mod program;
 
@@ -74,7 +75,7 @@ const PANEL: [i32; 2] = [420, 520];
 
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 /// The commands the user chose that did not run yet.
-static CHOSEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static CHOSEN: Mutex<Vec<(i32, Instant)>> = Mutex::new(Vec::new());
 /// BAE or the plug-in was in front at the last tick.
 static FRONT: AtomicBool = AtomicBool::new(true);
 /// BAE said something new.
@@ -120,6 +121,7 @@ pub fn stay(
     turn.works(true);
     drop(turn);
     app::begin(owner);
+    callbacks::watch(plugin);
     std::thread::spawn(move || {
         while let Ok(bytes) = read_message(&mut input) {
             match general::read_request(&bytes) {
@@ -135,7 +137,11 @@ pub fn stay(
                 }
                 Ok(Request::Command(id)) => {
                     let mut chosen = CHOSEN.lock().unwrap_or_else(PoisonError::into_inner);
-                    chosen.push(id);
+                    let now = Instant::now();
+                    chosen.retain(|(_, since)| {
+                        now.duration_since(*since) < bae_aex_host::activity::LIMIT
+                    });
+                    chosen.push((id, now));
                     drop(chosen);
                     app::wake();
                 }
@@ -223,18 +229,25 @@ fn tick() -> Next {
         RUNS.store(false, Ordering::Relaxed);
         return Next::Again;
     }
-    if NEW.swap(false, Ordering::Relaxed) {
+    if callbacks::ready() && NEW.swap(false, Ordering::Relaxed) {
         let now = NOW.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(now) = now {
             aegp::in_chinese(now.chinese);
             aegp::now(now.active_comp, now.stamp);
         }
-        aegp::by_itself(aegp::asked);
+        callbacks::run("menu update", || aegp::by_itself(aegp::asked));
     }
     let chosen = std::mem::take(&mut *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner));
-    for command in chosen {
-        aegp::called();
-        aegp::chosen(command);
+    for (command, sent) in chosen {
+        // Never replay a stale click against a different selection or project.
+        if !callbacks::ready() || sent.elapsed() >= bae_aex_host::activity::LIMIT {
+            eprintln!("bae-aex-runner: resident skipped late command {command}");
+            continue;
+        }
+        callbacks::run("menu command", || {
+            aegp::called();
+            aegp::chosen(command);
+        });
     }
     if let Some(all) = aegp::changed() {
         general::turn().say(&Reply::Commands(all));
@@ -271,8 +284,8 @@ fn tick() -> Next {
     drop(quiet);
     if front {
         // The effect's own runner already services its idle hooks.
-        if EFFECT.with(|module| module.borrow().is_none()) {
-            aegp::hooks();
+        if callbacks::ready() && EFFECT.with(|module| module.borrow().is_none()) {
+            callbacks::run("idle", aegp::hooks);
         } else {
             aegp::later::deliver();
         }
