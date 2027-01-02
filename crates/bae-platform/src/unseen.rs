@@ -15,19 +15,14 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{
     GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, HWND, LPARAM, RECT, SetHandleInformation,
 };
-use windows_sys::Win32::System::JobObjects::{
-    CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
-    SetInformationJobObject,
-};
 use windows_sys::Win32::System::StationsAndDesktops::{
     CreateDesktopW, EnumDesktopWindows, SetThreadDesktop,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    UpdateProcThreadAttribute,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreateWindowExW, DispatchMessageW, EnumChildWindows, GetClassNameW,
@@ -37,71 +32,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::BOOL;
 
 use crate::process::{Helper, Window};
-
-/// Only BAE owns a handle. Even if it dies inside CreateProcessW, Windows
-/// closes the last handle and stops the runners, including a stuck plug-in.
-static JOB: OnceLock<OwnedHandle> = OnceLock::new();
-
-fn job() -> io::Result<HANDLE> {
-    if let Some(job) = JOB.get() {
-        return Ok(job.as_raw_handle());
-    }
-    // SAFETY: unnamed, non-inheritable job. The limit buffer has the indicated type.
-    unsafe {
-        let raw = CreateJobObjectW(null(), null());
-        if raw.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let handle = OwnedHandle::from_raw_handle(raw);
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if SetInformationJobObject(
-            raw,
-            JobObjectExtendedLimitInformation,
-            (&raw const info).cast(),
-            size_of_val(&info) as u32,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(JOB.get_or_init(|| handle).as_raw_handle())
-    }
-}
-
-/// Current private commit, including helpers still loading and shutting down.
-pub(crate) fn committed() -> Option<(u64, u64)> {
-    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, GetLastError};
-    let Some(job) = JOB.get() else {
-        return Some((0, 0));
-    };
-    // Two DWORD counts followed by a variable-length array of ULONG_PTRs.
-    let mut list = vec![0usize; 32];
-    let header = 8 / size_of::<usize>();
-    loop {
-        // SAFETY: aligned, writable storage for the header and process IDs.
-        unsafe {
-            if QueryInformationJobObject(
-                job.as_raw_handle(),
-                JobObjectBasicProcessIdList,
-                list.as_mut_ptr().cast(),
-                size_of_val(&list[..]) as u32,
-                null_mut(),
-            ) != 0
-            {
-                let count = *list.as_ptr().cast::<u32>().add(1) as usize;
-                let pids = list.get(header..header + count)?;
-                let sizes = pids
-                    .iter()
-                    .filter_map(|&p| crate::process::memory_of_pid(p as u32));
-                return Some(sizes.fold((0, 0), |(sum, max), value| (sum + value, max.max(value))));
-            }
-            if GetLastError() != ERROR_MORE_DATA {
-                return None;
-            }
-        }
-        list.resize(list.len() * 2, 0);
-    }
-}
 
 /// The desktop, open for as long as BAE runs, and its name. None: Windows gives no more.
 fn desktop() -> Option<(HANDLE, &'static [u16])> {
@@ -184,7 +114,6 @@ pub struct Started {
 /// Starts `program`, without a console and with the variables `set` besides BAE's own, on the
 /// desktop nobody sees if it is to be `unseen`.
 pub fn start(program: &Path, set: &[(&str, &str)], unseen: bool) -> io::Result<Started> {
-    let job = job()?;
     let (its_input, stdin) = io::pipe()?;
     let (stdout, its_output) = io::pipe()?;
     let (stderr, its_errors) = io::pipe()?;
@@ -208,35 +137,22 @@ pub fn start(program: &Path, set: &[(&str, &str)], unseen: bool) -> io::Result<S
             }
         }
         let mut size = 0;
-        InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut size);
+        InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
         let mut list = vec![0_u64; size.div_ceil(8)];
         let list = list.as_mut_ptr().cast();
         // (No other handle that can be inherited at the moment goes along.)
-        if InitializeProcThreadAttributeList(list, 2, 0, &mut size) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if UpdateProcThreadAttribute(
-            list,
-            0,
-            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-            handles.as_ptr().cast(),
-            size_of_val(&handles),
-            null_mut(),
-            null(),
-        ) == 0
+        if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0
             || UpdateProcThreadAttribute(
                 list,
                 0,
-                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-                (&raw const job).cast(),
-                size_of_val(&job),
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                handles.as_ptr().cast(),
+                size_of_val(&handles),
                 null_mut(),
                 null(),
             ) == 0
         {
-            let error = io::Error::last_os_error();
-            DeleteProcThreadAttributeList(list);
-            return Err(error);
+            return Err(io::Error::last_os_error());
         }
         let mut start: STARTUPINFOEXW = std::mem::zeroed();
         start.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
@@ -454,49 +370,6 @@ mod tests {
         Path::new(&root).join("System32/WindowsPowerShell/v1.0/powershell.exe")
     }
 
-    #[test]
-    fn a_stuck_helper_ends_with_the_host() {
-        use std::io::{BufRead, BufReader};
-        const CHILD: &str = "BAE_TEST_HELPER_OWNER";
-        if std::env::var_os(CHILD).is_some() {
-            let mut it = start(&powershell(), &[], true).unwrap();
-            it.stdin
-                .write_all(b"Write-Output 'working'; Start-Sleep 30\r\n")
-                .unwrap();
-            let mut output = BufReader::new(it.stdout);
-            let mut line = String::new();
-            while line.trim() != "working" {
-                line.clear();
-                assert_ne!(output.read_line(&mut line).unwrap(), 0);
-            }
-            let (total, largest) = committed().unwrap();
-            assert!(total > 0 && total == largest);
-            println!("runner={}", it.process.id());
-            std::thread::sleep(std::time::Duration::from_secs(30));
-            return;
-        }
-        let mut owner = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["a_stuck_helper_ends_with_the_host", "--nocapture"])
-            .env(CHILD, "1")
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let output = BufReader::new(owner.stdout.take().unwrap());
-        let pid = output
-            .lines()
-            .find_map(|line| line.ok()?.split_once("runner=")?.1.parse::<u32>().ok())
-            .unwrap();
-        let alive = || crate::process::memory_of_pid(pid).is_some();
-        assert!(alive());
-        owner.kill().unwrap();
-        owner.wait().unwrap();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while alive() {
-            assert!(std::time::Instant::now() < end, "runner survived its owner");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-    }
-
     /// It gets its input, BAE's variables and the ones set for it, and says when it ends.
     /// (`cmd` takes a slash in its own path for a switch.)
     #[test]
@@ -508,6 +381,8 @@ mod tests {
             let mut it = start(&program, &set, unseen).unwrap();
             assert_eq!(it.unseen, unseen);
             assert!(it.process.try_wait().unwrap().is_none());
+            let (total, largest) = crate::process::helper_commit();
+            assert!(total >= largest && largest > 0);
             let ask = b"echo %BAE_UNSEEN_TEST% %PATH% %SystemRoot%\r\nexit 7\r\n";
             it.stdin.write_all(ask).unwrap();
             let mut said = String::new();
