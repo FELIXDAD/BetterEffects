@@ -240,7 +240,7 @@ fn binary_paths(bytes: &[u8]) -> Vec<String> {
     }
     for skip in [0, 1] {
         let mut value = Vec::new();
-        for pair in bytes.get(skip..).unwrap_or_default().chunks_exact(2) {
+        for pair in bytes.get(skip..).unwrap_or_default().as_chunks::<2>().0 {
             let ch = u16::from_be_bytes([pair[0], pair[1]]);
             if ch < 32 || value.len() > 4096 {
                 if value.len() > 4 {

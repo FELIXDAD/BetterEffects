@@ -368,20 +368,15 @@ impl Plan {
                     .iter()
                     .chain(spec.keyframes.values().map(|k| &k.value))
                 {
-                    if let Value::String(s) = v
-                        && !stage_path(stage, s)
-                        && !s.is_empty()
-                    {
-                        if s.contains(['/', '\\', '.'])
-                            || attr.ends_with("_file")
-                            || attr.ends_with(":file")
-                        {
-                            let required = attr.ends_with("_file")
-                                || attr.ends_with(":file")
-                                || attr.ends_with(":path");
-                            self.link(stage, &path, s, required);
-                            tokens(s, |_, s| self.link(stage, &path, &s, false));
-                        }
+                    let Value::String(s) = v else {
+                        continue;
+                    };
+                    let required = attr.ends_with("_file")
+                        || attr.ends_with(":file")
+                        || attr.ends_with(":path");
+                    if (required || s.contains(['/', '\\', '.'])) && !stage_path(stage, s) {
+                        self.link(stage, &path, s, required);
+                        tokens(s, |_, s| self.link(stage, &path, &s, false));
                     }
                 }
             }
