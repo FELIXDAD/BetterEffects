@@ -494,6 +494,10 @@ pub(crate) fn attr_label(prim_type: Option<&PrimType>, attr: &str, three_d: bool
         "camera:highlight_saturation" => "Highlight Saturation",
         // AE 26 parametric meshes' Mesh Options.
         "object:hidden" => "Hidden",
+        "slot:base" => "Base color",
+        "slot:metallic" => "Metallic",
+        "slot:roughness" => "Roughness",
+        "slot:opacity" => "Opacity",
         "mesh:width" => "Width",
         "mesh:height" => "Height",
         "mesh:depth" => "Depth",

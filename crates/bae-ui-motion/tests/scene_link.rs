@@ -181,6 +181,20 @@ fn imported_object_keys_expressions_and_pin_survive_reopen() {
         "layer.create",
         json!({"comp":comp,"kind":"footage","source":asset}),
     );
+    rig.set(
+        &asset,
+        "model:body_color",
+        Value::Color([0.5, 0.2, 0.4, 1.]),
+    );
+    rig.run("model.migrate_paint", json!({}));
+    assert!(
+        rig.stage
+            .prim(&asset)
+            .unwrap()
+            .value("model:body_color")
+            .is_none()
+    );
+    rig.run("model.edit_objects",json!({"layer":layer,"edits":[{"source":key,"slot":{"name":""},"values":[["slot:roughness",Value::Float(0.65)],["slot:metallic",Value::Float(0.25)],["slot:opacity",Value::Float(0.7)],["slot:base",Value::Color([0.2,0.1,0.,1.])]]}]}));
     let pin = rig.create(
         "scene.place_point",
         json!({"parent":layer,"object":key,"position":[0.,0.,0.]}),
@@ -206,7 +220,14 @@ fn imported_object_keys_expressions_and_pin_survive_reopen() {
     for time in [Time::ZERO, Time::ONE_SECOND] {
         let c = eval.evaluate_comp(&stage, &comp, time).unwrap();
         assert!(c.errors.is_empty(), "{:?}", c.errors);
-        let object = &c.layer(&layer).unwrap().objects[0];
+        let edits = &c.layer(&layer).unwrap().objects;
+        let object = &edits[0];
+        let paint = edits.last().unwrap().materials[0].base.unwrap();
+        assert!((paint[0] - 0.21404114).abs() < 0.00001);
+        let slots = model.slots(edits, &model.objects.instances(edits, None));
+        let m = model.materials[0].overridden(&slots[&0]);
+        assert_eq!(m.base_color, [0.2, 0.1, 0.0, 0.7]);
+        assert_eq!((m.roughness, m.metallic), (0.65, 0.25));
         let n = time.as_seconds();
         assert_eq!(object.position, [n, n, 0.]);
         places.push(c.layer(&pin).unwrap().world_matrix.w_axis.truncate());

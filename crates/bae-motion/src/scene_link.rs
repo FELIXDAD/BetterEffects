@@ -258,6 +258,7 @@ impl Command for PlacePoint {
                 Params {
                     layer: p.parent.clone(),
                     edits: vec![Edit {
+                        slot: None,
                         source: key,
                         node: p.node,
                         values: Vec::new(),

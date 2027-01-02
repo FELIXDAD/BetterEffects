@@ -277,7 +277,6 @@ pub struct PlaneCaster {
 /// One model layer of a [`MeshNode`].
 #[derive(Debug)]
 pub struct MeshModel {
-    pub paint: crate::model::Paint,
     /// The layer (diagnostics).
     pub layer: PrimPath,
     pub model: crate::model::Shown,
@@ -3530,6 +3529,7 @@ impl Builder<'_, '_> {
         let pose = pose.and_then(|(motion, playing)| playing.pose(motion));
         let shown = crate::model::Shown {
             subset: None,
+            slots: Default::default(),
             pose: pose.map(Arc::new),
             model: mesh,
         };
@@ -3611,7 +3611,6 @@ impl Builder<'_, '_> {
             .collect();
         let key = hash_of(&(
             "3d model",
-            layer.paint,
             &layer.path,
             groups[0].0.key(),
             hash_of(&(matrix.to_cols_array().map(f64::to_bits), edits)),
@@ -3634,7 +3633,6 @@ impl Builder<'_, '_> {
                 models: groups
                     .into_iter()
                     .map(|(mesh, matrix)| MeshModel {
-                        paint: layer.paint,
                         layer: layer.path.clone(),
                         model: mesh,
                         material: layer.material,

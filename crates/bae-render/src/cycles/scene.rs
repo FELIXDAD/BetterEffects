@@ -325,11 +325,7 @@ impl Scene {
                 view.0.extend_from_slice(&scene.camera.0[48..]);
                 scene.external = Some((folder.join("scene.rim"), view));
             }
-            let paint = if let LayerSource::Asset { asset, .. } = &l.source {
-                model::Paint::from_asset(&stage.prim(asset)?)
-            } else {
-                model::Paint::default()
-            };
+            let paint = model::Paint::from_slots(&l.objects);
             if scene.external.is_some() {
                 scene.paint = paint;
             }
@@ -343,7 +339,11 @@ impl Scene {
             let instances = model
                 .objects
                 .instances(&l.objects, pose.as_ref().map(|p| p.world.as_slice()));
-            if !l.objects.is_empty() {
+            let slots = model.slots(&l.objects, &instances);
+            if l.objects.iter().any(|e| {
+                !e.source.path.is_empty()
+                    && (e.hidden || e.delta() != DMat4::IDENTITY || !e.materials.is_empty())
+            }) {
                 scene.external = None;
             }
             for (part, p) in model.parts.iter().enumerate() {
@@ -359,10 +359,9 @@ impl Scene {
                     continue;
                 }
                 let m = model.materials.get(p.material)?;
+                let changed = slots.get(&part).map(|s| m.overridden(s));
+                let m = changed.as_ref().unwrap_or(m);
                 let mut base = m.base_color;
-                if let Some(rgb) = m.paint_slot.and_then(|slot| paint.color(slot)) {
-                    base[..3].copy_from_slice(&rgb);
-                }
                 base[3] *= l.opacity as f32;
                 let transmission = number("cycles:transmission", m.transmission).clamp(0., 1.);
                 let mut mat = Fields::default();

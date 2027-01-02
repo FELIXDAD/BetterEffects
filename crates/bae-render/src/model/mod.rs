@@ -243,6 +243,7 @@ impl Model {
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub(crate) subset: Option<Arc<[usize]>>,
+    pub(crate) slots: Arc<FxHashMap<usize, bae_anim::model_objects::Slot>>,
     pub model: Arc<Model>,
     /// Where a clip has it; none: as the file left it.
     pub pose: Option<Arc<motion::Pose>>,
@@ -254,6 +255,7 @@ impl From<Arc<Model>> for Shown {
             model,
             pose: None,
             subset: None,
+            slots: Default::default(),
         }
     }
 }
@@ -422,21 +424,28 @@ pub enum AlphaMode {
     Auto,
 }
 
-/// Named colours on the asset, shared by every instance and renderer.
-pub const PAINT_NAMES: [&str; 2] = ["01  车漆", "02  顶漆"];
-pub const PAINT_ATTRS: [&str; 2] = ["model:body_color", "model:roof_color"];
+/// The two named colour controls supported by older scene packages.
+/// Editable values live only in the same slot opinions as other materials.
+pub const PAINT_NAMES: [&str; 2] = [
+    bae_anim::model_objects::LEGACY[0].1,
+    bae_anim::model_objects::LEGACY[1].1,
+];
 #[derive(Clone, Copy, Debug, Hash, Default, PartialEq, Eq)]
 pub struct Paint([Option<[u32; 3]>; 2]);
 
 impl Paint {
-    pub fn from_asset(asset: &bae_model::PrimView<'_>) -> Self {
-        Self::from_srgb(PAINT_ATTRS.map(|attr| {
-            let bae_model::Value::Color([r, g, b, _]) = asset.value(attr)? else {
-                return None;
-            };
-            Some([*r, *g, *b])
+    pub fn from_slots(edits: &[bae_anim::model_objects::ObjectState]) -> Self {
+        let shared = edits.iter().find(|e| e.source.path.is_empty());
+        Self(PAINT_NAMES.map(|name| {
+            shared?
+                .materials
+                .iter()
+                .find(|s| s.key.name == name)?
+                .base
+                .map(|v| v.map(f32::to_bits))
         }))
     }
+    #[cfg(test)]
     pub(crate) fn from_srgb(values: [Option<[f64; 3]>; 2]) -> Self {
         Self(values.map(|rgb| rgb.map(|rgb| rgb.map(|c| shapes::srgb(c as f32).to_bits()))))
     }
@@ -448,7 +457,7 @@ impl Paint {
 /// A metallic-roughness material (glTF's PBR model; OBJ materials map onto it).
 #[derive(Clone, Debug)]
 pub struct Material {
-    pub paint_slot: Option<usize>,
+    pub name: String,
     /// Linear RGBA.
     pub base_color: [f32; 4],
     pub base_texture: Option<TextureMap>,
@@ -475,7 +484,7 @@ pub struct Material {
 impl Default for Material {
     fn default() -> Self {
         Self {
-            paint_slot: None,
+            name: String::new(),
             base_color: [0.8, 0.8, 0.8, 1.0],
             base_texture: None,
             normal_texture: None,

@@ -177,6 +177,7 @@ impl Shown {
         let instances = self
             .objects
             .instances(edits, self.pose.as_ref().map(|p| p.world.as_slice()));
+        let slots = std::sync::Arc::new(self.model.slots(edits, &instances));
         let mut index = FxHashMap::default();
         for (node, instance) in self.objects.nodes.iter().zip(instances) {
             if instance.hidden || node.parts.is_empty() {
@@ -195,8 +196,76 @@ impl Shown {
             .map(|(delta, parts)| {
                 let mut shown = self.clone();
                 shown.subset = Some(parts.into());
+                shown.slots = slots.clone();
                 (shown, matrix * delta)
             })
             .collect()
+    }
+}
+
+impl super::Model {
+    pub fn slot_key(&self, part: usize) -> bae_model::asset::MaterialKey {
+        let name = self.materials[self.parts[part].material].name.clone();
+        let node = &self.objects.nodes[self.objects.owners[part]];
+        let ordinal = (node.parts.start..part)
+            .filter(|&p| self.materials[self.parts[p].material].name == name)
+            .count() as u32;
+        bae_model::asset::MaterialKey { name, ordinal }
+    }
+
+    /// Resolve material opinions without copying any geometry or texture data.
+    pub fn slots(
+        &self,
+        edits: &[ObjectState],
+        instances: &[Instance],
+    ) -> FxHashMap<usize, bae_anim::model_objects::Slot> {
+        let mut slots = FxHashMap::default();
+        let shared = edits.iter().find(|e| e.source.path.is_empty());
+        for (i, node) in self.objects.nodes.iter().enumerate() {
+            let local = instances[i].edit.map(|e| &edits[e].materials);
+            if shared.is_none() && local.is_none_or(|v| v.is_empty()) {
+                continue;
+            }
+            for p in node.parts.clone() {
+                let key = self.slot_key(p);
+                let fallback =
+                    shared.and_then(|s| s.materials.iter().find(|v| v.key.name == key.name));
+                let own = local.and_then(|s| s.iter().find(|v| v.key == key));
+                if fallback.is_none() && own.is_none() {
+                    continue;
+                }
+                let mut slot = own.cloned().unwrap_or_default();
+                slot.key = key;
+                if let Some(s) = fallback {
+                    slot.base = slot.base.or(s.base);
+                    slot.roughness = slot.roughness.or(s.roughness);
+                    slot.metallic = slot.metallic.or(s.metallic);
+                    slot.opacity = slot.opacity.or(s.opacity);
+                }
+                slots.insert(p, slot);
+            }
+        }
+        slots
+    }
+}
+impl super::Material {
+    pub fn overridden(&self, s: &bae_anim::model_objects::Slot) -> Self {
+        let mut m = self.clone();
+        if let Some(rgb) = s.base {
+            m.base_color[..3].copy_from_slice(&rgb);
+        }
+        if let Some(v) = s.roughness {
+            m.roughness = v
+        }
+        if let Some(v) = s.metallic {
+            m.metallic = v
+        }
+        if let Some(v) = s.opacity {
+            m.base_color[3] = v;
+            if v < 1. {
+                m.alpha_mode = super::AlphaMode::Blend
+            }
+        }
+        m
     }
 }

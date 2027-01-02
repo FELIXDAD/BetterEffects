@@ -186,6 +186,7 @@ impl Batch {
             .map(|part| {
                 let item = &part.current;
                 Edit {
+                    slot: None,
                     source: item.source.clone(),
                     node: item.node.clone(),
                     values: vec![
@@ -268,6 +269,7 @@ impl Batch {
                         }
                     }
                     Edit {
+                        slot: None,
                         source: item.source,
                         node: item.node,
                         values,
@@ -309,6 +311,7 @@ impl Row {
             Kind::Orphan(node) => {
                 if let [key] = parts.for_layer(&self.layer) {
                     let edit = Edit {
+                        slot: None,
                         source: key.clone(),
                         node: Some(node.clone()),
                         values: Vec::new(),
@@ -321,6 +324,7 @@ impl Row {
             Kind::Collection => {}
             Kind::Object(item) if eye => {
                 let edit = Edit {
+                    slot: None,
                     source: item.source.clone(),
                     node: item.node.clone(),
                     values: vec![("object:hidden".into(), Value::Bool(!item.hidden))],
@@ -603,6 +607,7 @@ pub(super) fn visibility(
                 keys.contains(&node.key)
             } {
                 edits.push(Edit {
+                    slot: None,
                     source: node.key.clone(),
                     node: existing.and_then(|o| o.node.clone()),
                     values: vec![("object:hidden".into(), Value::Bool(!show))],

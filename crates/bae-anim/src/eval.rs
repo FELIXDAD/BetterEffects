@@ -835,7 +835,50 @@ pub(crate) struct CompiledLight {
 }
 
 #[derive(Clone, Debug)]
+struct SlotProps {
+    path: PrimPath,
+    key: bae_model::asset::MaterialKey,
+    values: Vec<(&'static str, Prop)>,
+}
+impl SlotProps {
+    fn compile(stage: &Stage, path: &PrimPath) -> Vec<Self> {
+        stage
+            .children(path)
+            .into_iter()
+            .filter_map(|path| {
+                let v = stage.prim(&path)?;
+                let key = bae_model::asset::MaterialKey::read(&v)?;
+                let values = [
+                    "slot:base",
+                    "slot:metallic",
+                    "slot:roughness",
+                    "slot:opacity",
+                ]
+                .into_iter()
+                .filter_map(|attr| {
+                    let p = Prop::from_spec(&spec_of(&v, attr)?, &v, attr)?;
+                    Some((attr, p))
+                })
+                .collect();
+                Some(Self { path, key, values })
+            })
+            .collect()
+    }
+    fn sample(&self, cx: &Cx<'_, '_>) -> crate::model_objects::Slot {
+        let mut slot = crate::model_objects::Slot {
+            key: self.key.clone(),
+            ..Default::default()
+        };
+        for (attr, p) in &self.values {
+            slot.set(attr, &p.sample(cx));
+        }
+        slot
+    }
+}
+
+#[derive(Clone, Debug)]
 struct ObjectProps {
+    slots: Vec<SlotProps>,
     path: PrimPath,
     key: bae_model::asset::ObjectKey,
     values: Vec<(&'static str, Prop)>,
@@ -844,6 +887,7 @@ struct ObjectProps {
 #[derive(Clone, Debug)]
 pub(crate) struct CompiledLayer {
     objects: Vec<ObjectProps>,
+    shared_slots: Vec<SlotProps>,
     object_parent: Option<(PrimPath, Arc<dyn crate::model_objects::ObjectFrame>)>,
     pub(crate) path: PrimPath,
     /// It names a parent, light source or matte that is no other layer of the
@@ -1579,7 +1623,29 @@ fn compile_layer(
         }
     }
     let mut objects = Vec::new();
-    if matches!(&source, CompiledSource::Asset(_,info) if info.kind=="model") {
+    let mut shared_slots = Vec::new();
+    if let CompiledSource::Asset(asset, info) = &source
+        && info.kind == "model"
+    {
+        shared_slots = SlotProps::compile(stage, asset);
+        if let Some(view) = stage.prim(asset) {
+            for (attr, name) in crate::model_objects::LEGACY {
+                if let Some(color) = view
+                    .value(attr)
+                    .and_then(crate::model_objects::legacy_color)
+                    && !shared_slots.iter().any(|slot| slot.key.name == name)
+                {
+                    shared_slots.push(SlotProps {
+                        path: asset.clone(),
+                        key: bae_model::asset::MaterialKey {
+                            name: name.into(),
+                            ordinal: 0,
+                        },
+                        values: vec![("slot:base", Prop::Static(color))],
+                    });
+                }
+            }
+        }
         options.push((
             "model:preview",
             p("model:preview", Value::String(String::new())),
@@ -1600,7 +1666,12 @@ fn compile_layer(
             .into_iter()
             .map(|(attr, default)| (attr, Prop::read(&view, view.prim_type(), attr, default)))
             .collect();
-            objects.push(ObjectProps { path, key, values });
+            objects.push(ObjectProps {
+                slots: SlotProps::compile(stage, &path),
+                path,
+                key,
+                values,
+            });
         }
     }
     if kind == LayerKind::Mesh {
@@ -1923,6 +1994,7 @@ fn compile_layer(
         camera,
         options,
         objects,
+        shared_slots,
         essential: v
             .attr_names()
             .into_iter()
@@ -2959,6 +3031,7 @@ fn sample_objects(
             .iter()
             .map(|o| crate::model_objects::ObjectState {
                 source: o.key.clone(),
+                materials: o.slots.iter().map(|s| s.sample(cx)).collect(),
                 node: Some(o.path.clone()),
                 position: o.values[0].1.vec3(cx).to_array(),
                 orientation: o.values[1].1.vec3(cx).to_array(),
@@ -2979,6 +3052,11 @@ fn sample_objects(
                     objects.push(edit);
                 }
             }
+        }
+        if !layer.shared_slots.is_empty() {
+            let mut shared = crate::model_objects::ObjectState::new(Default::default());
+            shared.materials = layer.shared_slots.iter().map(|s| s.sample(cx)).collect();
+            objects.push(shared);
         }
         return objects.into();
     }
@@ -4545,6 +4623,18 @@ impl CompiledLayer {
                     }),
             };
         }
+        if let Some(slot) = self
+            .objects
+            .iter()
+            .flat_map(|o| &o.slots)
+            .find(|s| s.path.as_str() == prim)
+        {
+            return slot
+                .values
+                .iter()
+                .find(|(name, _)| *name == attr)
+                .map(|(_, p)| p);
+        }
         if let Some(object) = self.objects.iter().find(|o| o.path.as_str() == prim) {
             return object
                 .values
@@ -4659,6 +4749,12 @@ impl CompiledLayer {
                 visit(p);
             }
         }
+        for object in &self.objects {
+            object.values.iter().for_each(|(_, p)| visit(p));
+            for slot in &object.slots {
+                slot.values.iter().for_each(|(_, p)| visit(p));
+            }
+        }
         self.text_alignment.iter().for_each(&mut *visit);
     }
 
@@ -4685,9 +4781,6 @@ impl CompiledLayer {
             c.props().into_iter().for_each(&mut *visit);
         }
         self.options.iter().for_each(|(_, p)| visit(p));
-        for object in &self.objects {
-            object.values.iter().for_each(|(_, p)| visit(p));
-        }
         if let Some(l) = &self.light {
             for p in [
                 &l.intensity,

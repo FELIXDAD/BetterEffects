@@ -534,7 +534,7 @@ pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
             else {
                 continue;
             };
-            let children = [
+            let mut children: Vec<_> = [
                 "transform:position",
                 "transform:orientation",
                 "transform:scale",
@@ -543,6 +543,31 @@ pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
             .into_iter()
             .map(|attr| prop(stage, &node, attr, true))
             .collect();
+            for slot in
+                stage.children_of_type(&node, &PrimType::new(bae_model::asset::MaterialKey::TYPE))
+            {
+                let Some(view) = stage.prim(&slot) else {
+                    continue;
+                };
+                let Some(key) = bae_model::asset::MaterialKey::read(&view) else {
+                    continue;
+                };
+                let values = [
+                    "slot:base",
+                    "slot:metallic",
+                    "slot:roughness",
+                    "slot:opacity",
+                ]
+                .into_iter()
+                .filter(|attr| view.attr(attr).is_some())
+                .map(|attr| prop(stage, &slot, attr, true))
+                .collect();
+                children.push(Node::Group {
+                    id: slot.to_string(),
+                    label: format!("{} · {}", key.name, key.ordinal + 1),
+                    children: values,
+                });
+            }
             out.push(Node::Group {
                 id: node.to_string(),
                 label: key.path,

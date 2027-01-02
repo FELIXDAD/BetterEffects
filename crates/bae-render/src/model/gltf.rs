@@ -931,9 +931,7 @@ fn material(m: &Json) -> Material {
         1.,
     ) as f32;
     Material {
-        paint_slot: m["name"]
-            .as_str()
-            .and_then(|name| super::PAINT_NAMES.iter().position(|v| *v == name)),
+        name: m["name"].as_str().unwrap_or_default().into(),
         base_color: [0, 1, 2, 3].map(|i| pbr["baseColorFactor"][i].as_f64().unwrap_or(1.) as f32),
         base_texture: texture_map(&pbr["baseColorTexture"]),
         metallic: num(pbr, "metallicFactor", 1.) as f32,

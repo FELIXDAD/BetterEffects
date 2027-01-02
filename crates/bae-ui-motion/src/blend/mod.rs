@@ -58,6 +58,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Edit Mode", "编辑模式"),
     ("Local", "局部"),
     ("Unlinked", "未连接"),
+    ("Material slot", "材质槽"),
+    ("Base color", "基础色"),
+    ("Opacity", "不透明度"),
+    ("Hidden", "隐藏"),
     ("Relink to selected object", "改连到选中的物体"),
     ("Edit Mode requires a mesh.", "编辑模式需要选中网格。"),
     ("Object mode", "物体模式"),
@@ -249,6 +253,20 @@ struct View {
 
 /// Before the AE keymap sees letters used for modal transforms.
 pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal: bool) {
+    let revision = cx.stage.revision();
+    let loaded = ctx.data_mut(|d| {
+        let id = Id::new("blend.stage");
+        let before = d.get_temp::<u64>(id);
+        d.insert_temp(id, revision);
+        before.is_none_or(|old| old != revision && cx.stage.changes_since(old).is_none())
+    });
+    if loaded
+        && bae_anim::model_objects::LEGACY
+            .iter()
+            .any(|(attr, _)| !cx.stage.prims_with(attr).is_empty())
+    {
+        cx.invoke_with("model.migrate_paint", serde_json::json!({}));
+    }
     let blender = workspace == "blender";
     theme::sync(ctx, blender);
     ctx.data_mut(|d| d.insert_temp(Id::new("blend.nav"), blender));
