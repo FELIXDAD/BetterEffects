@@ -42,5 +42,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: suite-check-${{ matrix.os }}
-      - name: Check preview and plug-in runner
-        run: cargo check --locked -p better -p bae-aex-runner
+      - name: Check desktop packages
+        run: |
+          # The AE plug-in runner requires Win32 or Cocoa (docs/spec/ci.md).
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cargo check --locked -p better -p bae-aex-runner
+          else
+            cargo check --locked -p better
+          fi
