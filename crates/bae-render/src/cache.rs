@@ -1082,6 +1082,7 @@ mod tests {
             sublayers: Vec::new(),
             changes,
             notes: Vec::new(),
+            step: None,
         }
     }
 

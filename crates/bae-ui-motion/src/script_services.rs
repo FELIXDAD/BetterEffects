@@ -424,6 +424,7 @@ impl Desktop {
                             sublayers: Vec::new(),
                             changes: run.changes[seen..].to_vec(),
                             notes: Vec::new(),
+                            step: None,
                         },
                     );
                 }
