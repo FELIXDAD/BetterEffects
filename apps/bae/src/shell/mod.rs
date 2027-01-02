@@ -46,6 +46,7 @@ mod mac_panels;
 mod mac_quit;
 pub(crate) mod menu;
 mod native_menus;
+pub(crate) mod network;
 mod numpad;
 #[cfg(target_os = "macos")]
 mod open_documents;
@@ -2979,7 +2980,67 @@ impl Shell {
 
     /// What the toolbar shows of the shared project, or of a single-file
     /// project edited alone.
-    fn publish_sync(&self) {
+    fn publish_sync(&mut self) {
+        use crate::document::SharedPlace;
+        use bae_ui_motion::Mounted;
+        let team = self
+            .document
+            .footage_team()
+            .filter(|_| !bae_ui_collab::setup_open(self.app.resources()));
+        let address = team.and_then(|s| match &s.place {
+            SharedPlace::Hub { address, .. } => Some(
+                s.peer
+                    .as_ref()
+                    .and_then(|p| p.selected())
+                    .unwrap_or(address),
+            ),
+            SharedPlace::Folder(_) => None,
+        });
+        if self.app.resource::<Mounted>().is_some_and(|m| {
+            team.is_none()
+                || !m.same_session(
+                    self.document.generation(),
+                    address,
+                    self.document.location(),
+                )
+        }) {
+            self.app.remove_resource::<Mounted>();
+            if let Some(agent) = self.app.resource::<bae_ui_motion::AgentCopies>() {
+                agent.follow(None);
+            }
+        }
+        if let Some(team) = team
+            && self.app.resource::<Mounted>().is_none()
+            && let Some(dirs) = self.app.resource::<AppDirs>()
+        {
+            // Invitations join an untitled project. A host fingerprint and project ID
+            // survive reconnects without persisting an address or invitation.
+            let identity;
+            let path = match &team.place {
+                SharedPlace::Folder(path) => self.document.location().unwrap_or(path),
+                SharedPlace::Hub { address, project } => {
+                    let host = team
+                        .peer
+                        .as_ref()
+                        .map_or(address.as_str(), |p| &p.fingerprint);
+                    identity =
+                        bae_model::asset::mounted::key(format!("{host}\0{project}").as_bytes());
+                    std::path::Path::new(&identity)
+                }
+            };
+            self.app.insert_resource(
+                Mounted::with_cache(
+                    path,
+                    dirs,
+                    network::current,
+                    &self.prefs.current().preview_cache_dir(&dirs.cache),
+                )
+                .in_session(self.document.generation(), address, network::distant),
+            );
+            if let Some(agent) = self.app.resource::<bae_ui_motion::AgentCopies>() {
+                agent.follow(self.app.resource::<Mounted>());
+            }
+        }
         let read_only = self.document.read_only();
         if self.document.sharing().is_none()
             && let Some(login) = self.app.resource::<Arc<bae_ui_collab::HubLogin>>()
@@ -2990,7 +3051,6 @@ impl Shell {
             flag.set(read_only);
         }
         if let Some(people) = self.app.resource::<bae_ui::presence::Collaborators>() {
-            use crate::document::SharedPlace;
             use bae_ui::presence::MemberMenu;
             let menu = match self.document.sharing() {
                 Some(s) if matches!(s.place, SharedPlace::Folder(_)) => MemberMenu::Folder,
@@ -3055,6 +3115,16 @@ impl Shell {
         }
         self.prefs_generation = generation;
         let prefs = self.prefs.current();
+        if let Some(m) = self.app.resource::<bae_ui_motion::Mounted>()
+            && let Some(dirs) = self.app.resource::<AppDirs>()
+            && !m.uses_cache(&prefs.preview_cache_dir(&dirs.cache))
+        {
+            self.app.remove_resource::<bae_ui_motion::Mounted>();
+            if let Some(agent) = self.app.resource::<bae_ui_motion::AgentCopies>() {
+                agent.follow(None);
+            }
+            self.publish_sync();
+        }
         crate::i18n::apply_setting(prefs.str(bae_prefs::keys::LANGUAGE));
         crate::graphics_card::sync_skin_level();
         self.workspace.settings_dialog().apply_saved(&prefs);

@@ -483,3 +483,14 @@ fn custom_skins_are_kept_with_the_file_and_a_reset() {
     assert!(!p.remove_custom_skin("custom-1"));
     assert_eq!(p.custom_skins().count(), 0);
 }
+
+#[test]
+fn the_current_network_choice_can_be_changed_under_project_collaboration() {
+    let page = PAGES.iter().find(|p| p.id == "project").unwrap();
+    assert!(
+        page.items
+            .iter()
+            .any(|item| matches!(item, Item::Group("Collaboration", items)
+        if items.iter().any(|control| matches!(control, Item::Button("project.mounted", _)))))
+    );
+}

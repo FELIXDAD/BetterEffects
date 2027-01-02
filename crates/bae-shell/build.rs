@@ -7,12 +7,17 @@ fn main() {
     build_sha();
     if env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos") {
         let mut build = cc::Build::new();
-        for file in ["shell/mac_panels.m", "file_association.m"] {
+        for file in [
+            "shell/mac_panels.m",
+            "file_association.m",
+            "shell/network.m",
+        ] {
             let file = format!("../../apps/bae/src/{file}");
             println!("cargo:rerun-if-changed={file}");
             build.file(file);
         }
         build.flag("-fobjc-arc").compile("bae_mac_panels");
+        println!("cargo:rustc-link-lib=framework=Network");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
         println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
     }

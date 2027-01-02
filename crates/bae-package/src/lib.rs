@@ -48,6 +48,7 @@ pub mod resolve;
 mod sequence;
 pub mod trim;
 mod usage;
+pub use usage::{FootagePlan, RenderSpan};
 
 pub use collect::{AssetEntry, AssetKind, CollectOptions, FontUse, Inventory, SequencePattern};
 pub use container::{EntryReader, PackageReader, PackagedEntry};
