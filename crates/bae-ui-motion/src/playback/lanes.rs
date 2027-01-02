@@ -667,7 +667,54 @@ fn run_lane(
                 version.stage.clone(),
                 shared.state.lock().unwrap().soon(time),
             );
+            let (view, moving, ahead) = {
+                let state = shared.state.lock().unwrap();
+                let moving = state.demand.as_ref().is_some_and(|d| !d.stands_still());
+                let idle = state
+                    .demand
+                    .as_ref()
+                    .is_some_and(|d| d.at != time && !moving);
+                let stream = if idle {
+                    &state.cycles_idle
+                } else {
+                    &state.cycles
+                };
+                let ahead = state.demand.as_ref().filter(|_| moving).and_then(|d| {
+                    let next = d
+                        .rate
+                        .frame_to_time(d.rate.time_to_frame(time) + 4 * stride);
+                    (next >= d.range.start && next < d.range.end).then_some(next)
+                });
+                (
+                    stream.view(moving, idle).raster_root(state.raster_root),
+                    moving,
+                    ahead,
+                )
+            };
+            local.anim.follow_cycles(view.clone());
             let prepared = local.frame(version, epoch, time, stride).and_then(|job| {
+                if local.anim.cycles_active() || local.anim.cycles_missing() {
+                    let mut state = shared.state.lock().unwrap();
+                    if state.epoch == epoch {
+                        state.cycles_active |= local.anim.cycles_active();
+                        state.cycles_missing = local.anim.cycles_missing();
+                        if local.anim.cycles_provisional() {
+                            state
+                                .tracing_frames
+                                .insert(time, (moving, local.anim.cycles_pending().to_vec()));
+                        } else {
+                            state.tracing_frames.remove(&time);
+                        }
+                    }
+                    drop(state);
+                    if local.anim.cycles_active()
+                        && let Some(next) = ahead
+                    {
+                        local
+                            .anim
+                            .prefetch_cycles(&job.stage, &scene.key.path, next, view);
+                    }
+                }
                 // Superseded meanwhile: no graph for it.
                 let soon = soon.clone();
                 wanted().then(|| local.plan(job, disk, soon)).transpose()
@@ -688,7 +735,11 @@ fn run_lane(
                         started.elapsed().as_secs_f64() * 1e3
                     );
                     let _ = result.send(planned);
-                    local.look_ahead(&stage, time, &soon, shared);
+                    // The Cycles path already has a short, frame-by-frame lead.
+                    // Distant footage landmarks would evict those jobs.
+                    if !local.anim.cycles_active() {
+                        local.look_ahead(&stage, time, &soon, shared);
+                    }
                 }
                 Ok(None) => {}
                 Err(error) => failed(shared, epoch, &scene, time, &error),

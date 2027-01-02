@@ -1755,6 +1755,7 @@ impl Panel for CompositionViewer {
                 gpu.reload_solid(*generation, item);
             }
             gpu.purge(session.lock().purge);
+            gpu.playback.set_raster_root(blend_view);
             gpu.purge_snapshots(session.lock().snapshot_purge);
             if editing {
                 self.idle = None;
@@ -3156,6 +3157,15 @@ impl Panel for CompositionViewer {
         if blend_view {
             self.cycles.controls(ui, cx, area, blender, rendered);
         }
+        if (blend_view && !rendered && bae_render::cycles::enabled(cx.stage, &info.path))
+            || self
+                .gpu
+                .as_ref()
+                .is_some_and(|gpu| gpu.playback.cycles_missing())
+        {
+            bae_ui_panels::cycles::notice(&painter, area);
+        }
+
         self.other_views(ui, cx, &session, &info, &comp, &pane_rects, &panes, active);
         let camera = comp.camera.and_then(|i| comp.layers.get(i));
         let camera = camera.map(|l| (l.name.clone(), l.path.clone()));

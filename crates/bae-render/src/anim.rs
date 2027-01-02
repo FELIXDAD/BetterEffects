@@ -143,7 +143,11 @@ pub enum ProxyUse {
 #[derive(Debug)]
 pub struct AnimEvaluator {
     cycles_pending: Vec<crate::cycles::Pending>,
-    cycles_monitor: bool,
+    cycles_active: bool,
+    cycles_missing: bool,
+    cycles_provisional: bool,
+    cycles_view: Option<crate::cycles::View>,
+    cycles_stream: crate::cycles::Stream,
     #[cfg(feature = "media")]
     audio_windows: bae_media::visual_audio::AudioWindows,
     #[cfg(feature = "media")]
@@ -205,7 +209,11 @@ impl AnimEvaluator {
     pub fn new(base_dir: Option<PathBuf>) -> Self {
         Self {
             cycles_pending: Vec::new(),
-            cycles_monitor: false,
+            cycles_active: false,
+            cycles_missing: false,
+            cycles_provisional: false,
+            cycles_view: None,
+            cycles_stream: Default::default(),
             #[cfg(feature = "media")]
             audio_windows: Default::default(),
             #[cfg(feature = "media")]
@@ -243,10 +251,34 @@ impl AnimEvaluator {
     }
 
     /// Edit and grade monitors may show a 3D composition as their root.
-    pub fn follow_cycles(&mut self) {
-        self.cycles_monitor = true;
+    pub fn follow_cycles(&mut self, view: crate::cycles::View) {
+        self.cycles_view = Some(view);
     }
 
+    pub fn cycles_missing(&self) -> bool {
+        self.cycles_missing
+    }
+    pub fn cycles_active(&self) -> bool {
+        self.cycles_active
+    }
+    pub fn cycles_provisional(&self) -> bool {
+        self.cycles_provisional
+    }
+
+    /// Prepares path-traced source pixels only. The actual frame will independently
+    /// derive its key from the scene as evaluated at presentation time.
+    pub fn prefetch_cycles(
+        &mut self,
+        stage: &Stage,
+        path: &PrimPath,
+        time: Time,
+        view: crate::cycles::View,
+    ) -> Vec<crate::cycles::Pending> {
+        if let Ok(ec) = self.inner.evaluate_comp(stage, path, time) {
+            return crate::cycles::prefetch(stage, &ec, &self.assets, &view);
+        }
+        Vec::new()
+    }
     pub fn cycles_pending(&self) -> &[crate::cycles::Pending] {
         &self.cycles_pending
     }
@@ -457,6 +489,9 @@ impl AnimEvaluator {
     ) -> Result<RenderComp, RenderError> {
         if depth == 0 {
             self.cycles_pending.clear();
+            self.cycles_active = false;
+            self.cycles_missing = false;
+            self.cycles_provisional = false;
         }
         self.convert_nested(stage, ec, depth, &[], None)
     }
@@ -561,18 +596,43 @@ impl AnimEvaluator {
             }
             rc.layers.push(out);
         }
-        if (depth > 0 || self.cycles_monitor || self.purpose == RenderPurpose::Final)
-            && crate::cycles::enabled(stage, &ec.path)
-            && crate::cycles::program().is_some()
+        if (depth > 0
+            || self.cycles_view.as_ref().is_some_and(|v| !v.raster_root)
+            || self.purpose == RenderPurpose::Final)
+            && crate::cycles::selected(stage, &ec.path, instance.first().map(|(layer, _)| *layer))
+            && {
+                let installed = crate::cycles::program().is_some();
+                self.cycles_missing |= !installed;
+                installed
+            }
         {
             let wait = self.purpose == RenderPurpose::Final && !crate::is_interactive_thread();
+            let fallback = self.cycles_stream.view(true, false);
+            let view = if wait {
+                None
+            } else {
+                Some(self.cycles_view.as_ref().unwrap_or(&fallback))
+            };
+            self.cycles_active = true;
+            // Flattening the 3D layers into one image must not remove their
+            // dependency on the sampled camera, lighting or shared paint.
+            if let Some(reads) = self.frame_reads.as_mut() {
+                reads.sample_comp(&ec.path, ec.time);
+                for layer in ec.layers.iter().filter(|l| l.visible) {
+                    reads.sample_layer(&layer.path, layer.layer_time);
+                    if let LayerSource::Asset { asset, time, .. } = &layer.source {
+                        reads.sample_layer(asset, *time);
+                    }
+                }
+            }
             crate::cycles::composite(
                 stage,
                 ec,
                 &self.assets,
                 &mut rc,
-                wait,
+                view,
                 &mut self.cycles_pending,
+                &mut self.cycles_provisional,
             )?;
         }
         crate::sequence::assemble(&mut rc, ec);
@@ -775,6 +835,15 @@ impl AnimEvaluator {
         let guide_ok = !l.switches.guide || (depth == 0 && switches.guides);
         let mut out = RenderLayer::new(l.path.clone(), LayerContent::None);
         out.pace = l.pace;
+        if let LayerSource::Asset { asset, info, .. } = &l.source
+            && info.kind == "model"
+            && let Some(view) = stage.prim(asset)
+        {
+            out.paint = crate::model::Paint::from_asset(&view);
+            if let Some(reads) = self.frame_reads.as_mut() {
+                reads.sample_layer(asset, l.layer_time);
+            }
+        }
         // Advanced 3D extrudes 3D text and shape layers.
         out.extrusion = match (&l.geometry, ec.advanced_3d, l.switches.three_d) {
             (Some(g), true, true) => g.extrusion_depth,

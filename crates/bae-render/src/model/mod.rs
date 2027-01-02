@@ -406,9 +406,33 @@ pub enum AlphaMode {
     Auto,
 }
 
+/// Named colours on the asset, shared by every instance and renderer.
+pub const PAINT_NAMES: [&str; 2] = ["01  车漆", "02  顶漆"];
+pub const PAINT_ATTRS: [&str; 2] = ["model:body_color", "model:roof_color"];
+#[derive(Clone, Copy, Debug, Hash, Default, PartialEq, Eq)]
+pub struct Paint([Option<[u32; 3]>; 2]);
+
+impl Paint {
+    pub fn from_asset(asset: &bae_model::PrimView<'_>) -> Self {
+        Self::from_srgb(PAINT_ATTRS.map(|attr| {
+            let bae_model::Value::Color([r, g, b, _]) = asset.value(attr)? else {
+                return None;
+            };
+            Some([*r, *g, *b])
+        }))
+    }
+    pub(crate) fn from_srgb(values: [Option<[f64; 3]>; 2]) -> Self {
+        Self(values.map(|rgb| rgb.map(|rgb| rgb.map(|c| shapes::srgb(c as f32).to_bits()))))
+    }
+    pub fn color(self, slot: usize) -> Option<[f32; 3]> {
+        self.0[slot].map(|rgb| rgb.map(f32::from_bits))
+    }
+}
+
 /// A metallic-roughness material (glTF's PBR model; OBJ materials map onto it).
 #[derive(Clone, Debug)]
 pub struct Material {
+    pub paint_slot: Option<usize>,
     /// Linear RGBA.
     pub base_color: [f32; 4],
     pub base_texture: Option<TextureMap>,
@@ -435,6 +459,7 @@ pub struct Material {
 impl Default for Material {
     fn default() -> Self {
         Self {
+            paint_slot: None,
             base_color: [0.8, 0.8, 0.8, 1.0],
             base_texture: None,
             normal_texture: None,
@@ -838,6 +863,17 @@ struct Cache {
 fn cache() -> &'static Cache {
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     CACHE.get_or_init(Cache::default)
+}
+
+/// Version of the model actually loaded, independent of which viewer resolved it.
+pub(crate) fn loaded_stamp(file: &ModelFile) -> Stamp {
+    let key = (file.path.clone(), file.pictures.clone(), file.top);
+    cache()
+        .models
+        .lock()
+        .unwrap()
+        .get(&key)
+        .and_then(|held| held.stamp)
 }
 
 /// The model at `path`: read once on a background thread and shared by
