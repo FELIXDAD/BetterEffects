@@ -171,6 +171,7 @@ pub(super) fn load(path: &Path, pictures: Option<&Path>) -> Result<Model, String
         parts,
         materials,
         textures,
+        objects: Default::default(),
         bounds_cache: Default::default(),
         surface_index: Default::default(),
         centre: [0.0; 3],

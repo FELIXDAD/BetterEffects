@@ -249,6 +249,9 @@ pub(crate) fn navigate(
             rig = initial();
         }
         nav.active = false;
+        let focus = ctx
+            .data(|d| d.get_temp::<DVec3>(Id::new("blend.object_focus")))
+            .or(focus);
         rig.command(command, view, focus);
     }
     let hover = input::hovered(ctx);

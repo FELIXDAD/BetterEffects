@@ -63,29 +63,39 @@ impl Panel for Outliner {
         let mut body = ui.new_child(egui::UiBuilder::new().max_rect(list));
         let hidden = scene::render_hidden(ui.ctx());
         let query_text = search.to_lowercase();
-        egui::ScrollArea::vertical().show(&mut body, |ui| {
-            let row = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 22.0));
-            ui.allocate_exact_size(row.size(), Sense::hover());
-            widgets::triangle(
-                ui,
-                row.left_center() + vec2(10.0, 0.0),
-                true,
-                theme::TEXT_DIM,
-            );
-            widgets::text_at(
-                ui,
-                row.left_center() + vec2(20.0, 0.0),
-                Align2::LEFT_CENTER,
-                &text("Scene Collection"),
-                theme::TEXT,
-            );
-            for layer in query::comp_layers(cx.stage, &comp) {
-                let name = query::display_name_of(cx.stage, &layer);
-                let shown = scene::object_label(&name);
-                if !query_text.is_empty() && !shown.to_lowercase().contains(&query_text) {
+        use super::objects::{self, Kind};
+        let parts = objects::Selection::get(ui.ctx());
+        let rows = objects::rows(ui.ctx(), cx, &comp, &query_text);
+        egui::ScrollArea::vertical().show_rows(&mut body, 22., rows.len() + 1, |ui, range| {
+            for index in range {
+                if index == 0 {
+                    let row =
+                        Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 22.0));
+                    ui.allocate_exact_size(row.size(), Sense::hover());
+                    widgets::triangle(
+                        ui,
+                        row.left_center() + vec2(10.0, 0.0),
+                        true,
+                        theme::TEXT_DIM,
+                    );
+                    widgets::text_at(
+                        ui,
+                        row.left_center() + vec2(20.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        &text("Scene Collection"),
+                        theme::TEXT,
+                    );
                     continue;
                 }
-                let on = selected.contains(&layer);
+                let item = &rows[index - 1];
+                let layer = item.layer.clone();
+                let shown = &item.name;
+                let on = selected.contains(&layer)
+                    && match &item.kind {
+                        Kind::Layer => parts.for_layer(&layer).is_empty(),
+                        Kind::Object(o) => parts.for_layer(&layer).contains(&o.source),
+                        _ => false,
+                    };
                 let row = ui
                     .allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click())
                     .0;
@@ -100,13 +110,26 @@ impl Panel for Outliner {
                 }
                 let eye = Rect::from_min_size(row.min + vec2(8.0, 1.0), vec2(18.0, 20.0));
                 let cam = Rect::from_min_size(row.min + vec2(26.0, 1.0), vec2(18.0, 20.0));
-                let icon = Rect::from_min_size(row.min + vec2(46.0, 1.0), vec2(18.0, 20.0));
-                let enabled = scene::enabled(cx.stage, &layer);
+                let offset = (item.depth.min(12) as f32) * 12.;
+                let icon =
+                    Rect::from_min_size(row.min + vec2(46.0 + offset, 1.0), vec2(18.0, 20.0));
+                let enabled = match &item.kind {
+                    Kind::Object(o) => !o.hidden,
+                    _ => scene::enabled(cx.stage, &layer),
+                };
                 let renders = !hidden.iter().any(|p| p == layer.as_str());
-                widgets::eye(ui, eye, enabled);
-                widgets::camera_icon(ui, cam, renders);
+                if matches!(item.kind, Kind::Layer | Kind::Object(_)) {
+                    widgets::eye(ui, eye, enabled);
+                }
+                if matches!(item.kind, Kind::Layer) {
+                    widgets::camera_icon(ui, cam, renders);
+                }
                 let kind = query::layer_kind(cx.stage, &layer).unwrap_or_default();
-                if !bae_ui::file_icon::paint(
+                if let Some((_, open)) = item.branch {
+                    widgets::triangle(ui, icon.center(), open, theme::TEXT_DIM);
+                } else if !matches!(item.kind, Kind::Layer) {
+                    widgets::kind_icon(ui, icon, "mesh");
+                } else if !bae_ui::file_icon::paint(
                     ui.painter(),
                     cx.stage,
                     &layer,
@@ -116,20 +139,36 @@ impl Panel for Outliner {
                 }
                 widgets::text_at(
                     ui,
-                    row.left_center() + vec2(66.0, 0.0),
+                    row.left_center() + vec2(66.0 + offset, 0.0),
                     Align2::LEFT_CENTER,
-                    &shown,
+                    shown,
                     if enabled {
                         theme::TEXT
                     } else {
                         theme::TEXT_DIM
                     },
                 );
+                if matches!(item.kind, Kind::Orphan(_)) {
+                    ui.interact(row, ui.id().with(index), Sense::hover())
+                        .on_hover_text(text("Relink to selected object"));
+                }
                 if let Some(pos) = ui.input(|i| i.pointer.interact_pos())
                     && ui.input(|i| i.pointer.primary_clicked())
                     && row.contains(pos)
+                    && ui.clip_rect().contains(pos)
                 {
-                    if eye.contains(pos) {
+                    if let Some((id, open)) = item.branch
+                        && (icon.contains(pos) || matches!(item.kind, Kind::Collection))
+                    {
+                        ui.ctx().data_mut(|d| d.insert_temp(id, open));
+                    } else if !matches!(item.kind, Kind::Layer) {
+                        item.choose(
+                            ui.ctx(),
+                            cx,
+                            ui.input(|i| i.modifiers.shift),
+                            eye.contains(pos),
+                        );
+                    } else if eye.contains(pos) {
                         actions::set_layer_switch(
                             cx,
                             vec![layer.clone()],
@@ -139,6 +178,7 @@ impl Panel for Outliner {
                     } else if cam.contains(pos) {
                         scene::toggle_render(ui.ctx(), layer.as_str());
                     } else {
+                        objects::Selection::default().save(ui.ctx());
                         let mut s = session.lock();
                         if !ui.input(|i| i.modifiers.shift) {
                             s.selected_layers.clear();

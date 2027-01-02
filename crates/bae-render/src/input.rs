@@ -830,6 +830,8 @@ pub enum LayerContent {
 /// A 3D model layer's source.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ModelRef {
+    /// Evaluated deltas, kept outside the geometry cache key.
+    pub objects: Arc<[bae_anim::model_objects::ObjectState]>,
     /// The `Asset` prim.
     pub asset: PrimPath,
     /// The resolved file (`None` when missing: colour bars are drawn).

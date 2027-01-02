@@ -125,6 +125,7 @@ fn the_picture_stays() {
             let mut l = RenderLayer::new(
                 path("/comps/main/layers/model"),
                 LayerContent::Model(ModelRef {
+                    objects: Default::default(),
                     asset: path("/assets/model"),
                     file: Some(ModelFile {
                         top,

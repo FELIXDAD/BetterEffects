@@ -30,6 +30,20 @@ scene = bpy.context.scene
 start, end = scene.frame_start, scene.frame_end
 fps = scene.render.fps / scene.render.fps_base
 scene.frame_set(start)
+# This process never saves the .blend. Keep collection membership in glTF
+# extras, independent of the transform hierarchy (including linked objects).
+if "export_extras" in props.keys():
+    options["export_extras"] = True
+    paths = {}
+    def collect(collection, prefix):
+        for obj in collection.objects:
+            paths.setdefault(obj, []).append(prefix)
+        for sub in collection.children:
+            collect(sub, prefix + [sub.name])
+    collect(scene.collection, [])
+    for obj, members in paths.items():
+        if obj.library is None:
+            obj["rim_collections"] = json.dumps(members)
 if "FINISHED" not in op(**options):
     raise RuntimeError("Blender cancelled glTF export")
 

@@ -191,6 +191,7 @@ fn scene(file: &Path, w: u32, h: u32) -> RenderComp {
     let mut layer = RenderLayer::new(
         path("/comps/main/layers/chart"),
         LayerContent::Model(ModelRef {
+            objects: Default::default(),
             asset: path("/assets/chart"),
             file: Some(bae_render::model::ModelFile::from(file)),
             playing: None,

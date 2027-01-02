@@ -27,6 +27,7 @@ pub struct Target {
     pub parent: DMat4,
     pub world: DMat4,
     pub vertices: Option<super::selection::Vertices>,
+    pub objects: Option<super::objects::Batch>,
 }
 #[derive(Clone)]
 pub struct Drag {
@@ -80,7 +81,7 @@ impl Drag {
         if editing && target.vertices.is_none() {
             return None;
         }
-        let base = if editing {
+        let base = if editing || target.objects.is_some() {
             if action == Action::Scale {
                 DVec3::splat(100.)
             } else {
@@ -255,7 +256,7 @@ impl Drag {
 
     pub fn display(&self, value: [f64; 3]) -> [f64; 3] {
         let mut units = self.units;
-        if self.target.vertices.is_some() {
+        if self.target.vertices.is_some() || self.target.objects.is_some() {
             units.centre = [0.; 3];
         }
         units.display(self.attr, value)
@@ -283,7 +284,10 @@ impl Drag {
         value: [f64; 3],
         finish: bool,
     ) {
-        if let Some(vertices) = &self.target.vertices {
+        if let Some(batch) = &self.target.objects {
+            let values = batch.change(self.attr, value, self.target.origin);
+            batch.apply(cx, session, self, values, finish);
+        } else if let Some(vertices) = &self.target.vertices {
             let value = vertices.modify(self.attr, value, &self.target);
             if finish {
                 self.cancel(cx, session);
@@ -318,7 +322,9 @@ impl Drag {
         }
     }
     pub fn cancel(&self, cx: &mut bae_ui::PanelContext<'_>, session: &SharedSession) {
-        let attr = if self.target.vertices.is_some() {
+        let attr = if self.target.objects.is_some() {
+            "model:preview"
+        } else if self.target.vertices.is_some() {
             "mesh:offsets"
         } else {
             self.attr
@@ -372,6 +378,7 @@ mod tests {
                 world: DMat4::IDENTITY,
                 parent: DMat4::IDENTITY,
                 vertices: None,
+                objects: None,
             },
         }
     }

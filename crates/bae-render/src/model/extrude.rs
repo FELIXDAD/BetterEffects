@@ -43,6 +43,7 @@ pub fn extrude(outlines: &Outlines, depth: f64, bevel: Option<Bevel>) -> Option<
         parts,
         materials,
         textures: Vec::new(),
+        objects: Default::default(),
         bounds_cache: Default::default(),
         surface_index: Default::default(),
         centre: [0.0; 3],
