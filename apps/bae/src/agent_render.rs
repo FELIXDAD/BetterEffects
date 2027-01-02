@@ -610,6 +610,204 @@ mod tests {
         }
     }
 
+    /// Keep a full copy for each project in the ring as the reference, then
+    /// take the entire source tree offline. All three plates share a leaf name.
+    #[test]
+    #[ignore = "requires a headless GPU device"]
+    fn moved_ring_renders_each_project_from_its_own_plate() {
+        use bae_model::{AuthorId, CommandRegistry, PrimPath, Project, Value};
+        use bae_package::{PackOptions, PackSource, PackageReader, pack};
+        use std::{fs, io::Write};
+
+        let mut builder = bae_app::AppBuilder::new();
+        builder
+            .add_module(bae_platform::PlatformModule)
+            .add_module(crate::pack_cli::PackCliModule);
+        let app = builder.build();
+        let temp = tempfile::tempdir().unwrap();
+        let sources = temp.path().join("链");
+        let archive = temp.path().join("all.baez");
+        let rate = FrameRate::new(24, 1);
+        let ring = [
+            ("A", "B", [255, 0, 0, 255]),
+            ("B", "C", [0, 255, 0, 255]),
+            ("C", "A", [0, 0, 255, 255]),
+        ];
+        for (id, next, rgba) in ring {
+            let folder = sources.join(id);
+            fs::create_dir_all(&folder).unwrap();
+            let picture = folder.join("图.png");
+            bae_render::png_out::write_rgba8(
+                &picture,
+                &bae_gpu::transfer::ImageData {
+                    width: 8,
+                    height: 8,
+                    format: bae_gpu::wgpu::TextureFormat::Rgba8Unorm,
+                    bytes_per_row: 32,
+                    data: rgba.repeat(64),
+                },
+            )
+            .unwrap();
+            let mut scene = bae_render::fixture::SceneBuilder::new();
+            let comp = scene
+                .comp("film", 32, 16, rate, rate.frame_to_time(3))
+                .unwrap();
+            let asset = scene
+                .footage_asset("plate", &picture, None, Some([8, 8]))
+                .unwrap();
+            let layer = scene
+                .layer(&comp, "plate", "footage", Some(&asset))
+                .unwrap();
+            scene
+                .set(
+                    &layer,
+                    "transform:anchor_point",
+                    Value::Vec3([4.0, 4.0, 0.0]),
+                )
+                .unwrap();
+            for (i, x) in [5.0, 16.0, 27.0].into_iter().enumerate() {
+                scene
+                    .key(
+                        &layer,
+                        "transform:position",
+                        rate.frame_to_time(i as i64),
+                        Value::Vec3([x, 8.0, 0.0]),
+                    )
+                    .unwrap();
+            }
+            scene.prim("/link", "Folder").unwrap();
+            let extra = scene.prim("/links", "Folder").unwrap();
+            if id == "A" {
+                let proxy = folder.join("proxy.png");
+                fs::copy(&picture, &proxy).unwrap();
+                scene
+                    .footage_asset("plate/proxy", &proxy, None, Some([8, 8]))
+                    .unwrap();
+                let csv = folder.join("表.csv");
+                fs::write(&csv, "a,b\n1,2").unwrap();
+                scene.footage_asset("csv", &csv, None, None).unwrap();
+                scene
+                    .expression(
+                        &extra,
+                        "lookup",
+                        r#"footage("表.csv").width + footage("图" + ext).height"#,
+                    )
+                    .unwrap();
+                let frame = folder.join("fill_0001.png");
+                fs::copy(&picture, &frame).unwrap();
+                fs::copy(&picture, folder.join("fill_0003.png")).unwrap();
+                let sequence = scene
+                    .footage_asset("fill", &frame, None, Some([8, 8]))
+                    .unwrap();
+                scene
+                    .set(&sequence, "kind", Value::Enum("sequence".into()))
+                    .unwrap();
+                scene
+                    .set(
+                        &sequence,
+                        "sequence:pattern",
+                        Value::String("fill_####.png".into()),
+                    )
+                    .unwrap();
+                scene
+                    .set(
+                        &extra,
+                        "roto:path",
+                        Value::String("//offline.invalid/data/rotoscope.dat".into()),
+                    )
+                    .unwrap();
+            }
+            if id == "C" {
+                let link = folder.join("edit.prproj");
+                let lut = folder.join("look.cube");
+                fs::write(&lut, b"LUT_1D_SIZE 2\n0 0 0\n1 1 1\n").unwrap();
+                let mut gzip =
+                    flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                write!(
+                    gzip,
+                    "<PremiereData><FilePath>{}</FilePath></PremiereData>",
+                    bae_model::asset::to_slash(&lut)
+                )
+                .unwrap();
+                fs::write(&link, gzip.finish().unwrap()).unwrap();
+                scene
+                    .set(
+                        &extra,
+                        "edit_file",
+                        Value::String(bae_model::asset::to_slash(&link)),
+                    )
+                    .unwrap();
+            }
+            let mut stage = scene.into_stage();
+            CommandRegistry::with_builtins().execute(&mut stage,&AuthorId::system(),"prim.set_references",serde_json::json!({"path":"/link","references":[{"project":format!("../{next}.bae"),"prim":"/comps/film"}]})).unwrap();
+            Project::from_stage(stage)
+                .save_as(sources.join(format!("{id}.bae")))
+                .unwrap();
+        }
+
+        let comp = PrimPath::new("/comps/film").unwrap();
+        let render = |project: &Project, stage: &Stage, color: [u8; 4]| {
+            let frames = GpuFrames::headless(&app, project);
+            [5, 16, 27]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| {
+                    let req = FrameRequest {
+                        comp: comp.clone(),
+                        frame: i as i64,
+                        time: rate.frame_to_time(i as i64),
+                        width: 32,
+                        height: 16,
+                        frame_count: 3,
+                    };
+                    let image = frames.render(stage, &req).unwrap();
+                    assert_eq!(image.pixel(x, 8), color);
+                    image
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = ring.map(|(id, _, color)| {
+            let project = Project::open(sources.join(format!("{id}.bae"))).unwrap();
+            render(&project, &project.stage, color)
+        });
+        let root = Project::open(sources.join("A.bae")).unwrap();
+        let input = PackSource::project(&root);
+        let mut options = PackOptions {
+            include_unused: false,
+            reduce: true,
+            ..Default::default()
+        };
+        assert!(pack(&input, &archive, &options, Default::default()).is_err());
+        assert!(!archive.exists());
+        options.fail_on_missing = false;
+        let report = pack(&input, &archive, &options, Default::default()).unwrap();
+        assert_eq!(report.stats.missing, 2, "{:?}", report.warnings);
+        fs::rename(&sources, temp.path().join("gone")).unwrap();
+        let reader = PackageReader::open(&archive).unwrap();
+        for leaf in [
+            "proxy.png",
+            "表.csv",
+            "look.cube",
+            "edit.prproj",
+            "fill_0001.png",
+            "fill_0003.png",
+        ] {
+            assert!(
+                reader.entries().any(|entry| entry.name.ends_with(leaf)),
+                "{leaf}"
+            );
+        }
+        let moved = Project::open_isolated(&archive, None).unwrap();
+        for ((id, _, color), before) in ring.into_iter().zip(expected) {
+            let project = Project::open_isolated(
+                &archive,
+                (id != "A").then(|| format!("assets/{id}.bae")).as_deref(),
+            )
+            .unwrap();
+            assert_eq!(before, render(&moved, &project.stage, color), "{id}");
+        }
+    }
+
     /// Without a window nobody makes a new device after a loss: the next frame does.
     /// (Not on Windows, where a second device beside the other tests' can crash.)
     #[cfg(not(windows))]
