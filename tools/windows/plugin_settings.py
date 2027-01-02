@@ -149,6 +149,16 @@ def exercise(desk, out, scale, width, before, baseline):
         return capture(desk, out / f"{name}.png")
 
     def open_editor():
+        desk.tap("^(Search|搜索)$", -1)
+        desk.key("Ctrl+A")
+        if MAC:
+            from seal_ui import apple
+            apple.ours()
+            apple.osa(apple.EVENTS + "key(35,0);key(34,0);key(35,0);")
+        else:
+            for ch in "PIP":
+                desk.key(ch)
+        time.sleep(0.7)
         desk.tap(GEAR)
         sliders = wait(lambda: desk.find(r"^(Size|大小)$"), "settings page")
         slider = max(sliders, key=lambda a: a[2] - a[0])

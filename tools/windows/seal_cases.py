@@ -624,10 +624,20 @@ class Walk(Desktop):
             self.app.front()
         self.menu("Window", "Plug-in Market..." if MAC else "Plug-in Market")
         self.tap("^Installed$")
+        self.tap("^(Search|搜索)$", -1)
+        self.key("Ctrl+A")
+        if MAC:
+            from seal_ui import apple
+            apple.ours()
+            apple.osa(apple.EVENTS + "key(1,0);key(17,0);key(0,0);key(5,0);key(5,0);key(14,0);key(15,0);")
+        else:
+            for ch in "STAGGER":
+                self.key(ch)
+        time.sleep(0.7)
         self.shot("installed-list")
-        self.tap(r"^Remove(?:\.\.\.|…) Stagger$")
+        self.tap(r"^Uninstall(?:\.\.\.|…) Stagger$")
         self.shot("confirm-remove")
-        self.tap("^Remove Stagger$")
+        self.tap("^Uninstall Stagger$")
         wait(lambda: not installed(), "plugin removed")
         return f"installed, {initial} → {moved} → {restored}, removed"
 
@@ -678,10 +688,20 @@ class Walk(Desktop):
             self.app.front()
         self.menu("Window", "Plug-in Market..." if MAC else "Plug-in Market")
         self.tap("^Installed$")
+        self.tap("^(Search|搜索)$", -1)
+        self.key("Ctrl+A")
+        if MAC:
+            from seal_ui import apple
+            apple.ours()
+            apple.osa(apple.EVENTS + "key(1,0);key(17,0);key(0,0);key(5,0);key(5,0);key(14,0);key(15,0);")
+        else:
+            for ch in "STAGGER":
+                self.key(ch)
+        time.sleep(0.7)
         self.shot("installed-list")
         self.tap(r"^Remove\.\.\. Stagger$")
         self.shot("confirm-remove")
-        self.tap("^Remove Stagger$")
+        self.tap("^Uninstall Stagger$")
         wait(lambda: not installed(), "plugin removed")
         return f"installed, {initial} → {moved} → {restored}, removed"
 
