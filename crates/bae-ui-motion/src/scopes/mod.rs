@@ -558,7 +558,9 @@ impl Panel for ScopesPanel {
                 ],
                 pen,
             ));
-            egui::Popup::menu(&wrench).show(|ui| self.menu_items(ui));
+            bae_ui::native_menu::show_popup(egui::Popup::menu(&wrench), &mut |ui| {
+                self.menu_items(ui)
+            });
             let controls = strip.with_min_x(button.right() + 2.0);
             ui.scope_builder(
                 egui::UiBuilder::new()
