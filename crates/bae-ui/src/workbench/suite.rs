@@ -1,5 +1,6 @@
 //! The preview keeps the document, history and every craft alive for the lifetime of the window.
 mod animation;
+pub mod caption;
 pub mod input;
 pub mod leonardo;
 mod switcher;
@@ -58,6 +59,8 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
             "切换到其他软件 Ctrl+Alt+1–6",
         ),
         ("Untitled", "未命名"),
+        ("Maximize", "最大化"),
+        ("Restore", "还原"),
         ("Essentials", "基本功能"),
         ("Share", "共享"),
         ("Search panels", "搜索面板"),
@@ -415,7 +418,13 @@ impl Workbench {
         }
     }
 
-    pub(super) fn suite_bar(&mut self, ui: &mut Ui, stage: &Stage, rect: Rect) -> Rect {
+    pub(super) fn suite_bar(
+        &mut self,
+        ui: &mut Ui,
+        stage: &Stage,
+        rect: Rect,
+        switch_in_caption: bool,
+    ) -> Rect {
         ui.painter().rect_filled(rect, 0., color::PANEL);
         let mut bar = ui.new_child(
             egui::UiBuilder::new()
@@ -448,13 +457,15 @@ impl Workbench {
             self.switch_workspace("leonardo_color");
         }
         let mut center = bar.available_rect_before_wrap();
-        bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(if index == 5 { 104. } else { 38. });
-            if index == 5 {
-                self.layout_controls(ui, rect);
-            }
-            center.max.x = ui.available_rect_before_wrap().right();
-        });
+        if !switch_in_caption {
+            bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(if index == 5 { 104. } else { 38. });
+                if index == 5 {
+                    self.layout_controls(ui, rect);
+                }
+                center.max.x = ui.available_rect_before_wrap().right();
+            });
+        }
         if matches!(index, 1..=3) && center.width() > 160. {
             center.max.x = self.application_tools(ui, center, index);
         }

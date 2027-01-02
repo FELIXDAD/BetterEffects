@@ -417,9 +417,18 @@ pub fn translations() {
 }
 
 impl Workbench {
-    pub(in crate::workbench) fn leo_bar(&mut self, ui: &mut Ui, r: Rect, name: &str, dirty: bool) {
+    pub(in crate::workbench) fn leo_bar(
+        &mut self,
+        ui: &mut Ui,
+        r: Rect,
+        name: &str,
+        dirty: bool,
+        caption: bool,
+    ) {
         ui.painter().rect_filled(r, 0., TOP);
-        crate::titlebar::page_controls(ui, r, dirty);
+        if !caption {
+            crate::titlebar::page_controls(ui, r, dirty);
+        }
         let k = (r.width() / 1728.).min(1.0);
         let color = self.active == "leonardo_color";
         let items: &[(f32, f32, &str, &str, &str)] = if color {

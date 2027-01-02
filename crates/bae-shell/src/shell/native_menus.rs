@@ -21,14 +21,7 @@ pub fn show(
     let menu = muda::Submenu::new("", true);
     let mut paths = Vec::new();
     add(&menu, &request.items, &mut Vec::new(), &mut paths, keymap);
-    let y = f64::from(request.at.y * zoom);
-    #[cfg(target_os = "macos")]
-    let y = from_view_bottom(window, y);
-    let at = muda::dpi::Position::Logical(muda::dpi::LogicalPosition::new(
-        f64::from(request.at.x * zoom),
-        y,
-    ));
-    let chosen = popup(&menu, window, at);
+    let chosen = show_at(&menu, window, request.at, zoom);
     (paths, chosen)
 }
 
@@ -80,9 +73,19 @@ fn add(
     }
 }
 
-/// Shows `menu` as a context menu of `window` at `at`; whether a line was
-/// chosen.
-fn popup(menu: &muda::Submenu, window: &winit::window::Window, at: muda::dpi::Position) -> bool {
+/// Muda applies the monitor scale to logical positions. Only egui zoom
+/// needs to be factored into the client coordinates here.
+pub(super) fn show_at(
+    menu: &muda::Submenu,
+    window: &winit::window::Window,
+    pos: egui::Pos2,
+    zoom: f32,
+) -> bool {
+    let y = f64::from(pos.y * zoom);
+    #[cfg(target_os = "macos")]
+    let y = from_view_bottom(window, y);
+    let at =
+        muda::dpi::Position::Logical(muda::dpi::LogicalPosition::new(f64::from(pos.x * zoom), y));
     use muda::ContextMenu as _;
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match window.window_handle().map(|h| h.as_raw()) {

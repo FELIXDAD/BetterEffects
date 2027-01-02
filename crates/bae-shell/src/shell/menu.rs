@@ -576,11 +576,27 @@ impl AppMenu {
         Ok(())
     }
 
+    /// Use the same submenus for the compact caption. In particular, keep
+    /// dynamic items, enabled states and key labels in sync with the shell.
+    pub fn show_heading(
+        &self,
+        window: &winit::window::Window,
+        index: usize,
+        pos: egui::Pos2,
+        zoom: f32,
+    ) {
+        let offset = usize::from(cfg!(target_os = "macos"));
+        if let Some(muda::MenuItemKind::Submenu(sub)) = self.menu.items().get(index + offset) {
+            super::native_menus::show_at(sub, window, pos, zoom);
+        }
+    }
+
     /// A full-screen video preview uses the whole client area. Muda keeps
     /// the attached menu, its theme and its accelerator table while hidden.
     #[cfg(windows)]
     pub fn sync_preview_visibility(&mut self, window: &winit::window::Window, hide: bool) {
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let hide = hide || super::suite_caption();
         if hide == self.hidden_for_preview {
             return;
         }
@@ -861,7 +877,9 @@ impl AppMenu {
                 } else {
                     let hwnd = windows::Win32::Foundation::HWND(hwnd as _);
                     super::win_menu_colors::attach(hwnd);
-                    preserve_client_height(window, hwnd, before);
+                    if !super::suite_caption() {
+                        preserve_client_height(window, hwnd, before);
+                    }
                 }
             }
         }

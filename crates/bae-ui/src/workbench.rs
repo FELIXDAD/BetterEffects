@@ -875,30 +875,46 @@ impl Workbench {
                 color::APP_BG
             },
         );
-        if !leo {
+        let caption = self
+            .suite
+            .is_some()
+            .then(|| self.caption(ui, cx.title, modal))
+            .flatten();
+        if !leo && caption.is_none() {
             titlebar::show(ui, cx.title, cx.dirty);
         }
 
         // Toolbar strip: tools on the left, workspaces on the right.
         // AE 26: the toolbar right under the title bar's line, 40 pt, then a
         // 2 pt black gap above the panels.
-        let top = full.top() + titlebar::height();
+        let top = caption.map_or_else(
+            || full.top() + if leo { 0. } else { titlebar::height() },
+            |r| r.bottom(),
+        );
         let toolbar = Rect::from_min_max(
             pos2(full.left(), top),
             pos2(full.right(), top + metrics::TOOLBAR_H),
         );
         let toolbar = if leo {
-            Rect::from_min_size(full.min, vec2(full.width(), suite::leonardo::TOP_H))
+            Rect::from_min_size(
+                pos2(full.left(), top),
+                vec2(full.width(), suite::leonardo::TOP_H),
+            )
         } else {
             toolbar
         };
         ui.painter().rect_filled(toolbar, 0.0, color::PANEL);
         if leo {
-            self.leo_bar(ui, toolbar, cx.title, cx.dirty);
+            let name = if caption.is_some() {
+                cx.title.split_once(" - ").map_or(cx.title, |(_, doc)| doc)
+            } else {
+                cx.title
+            };
+            self.leo_bar(ui, toolbar, name, cx.dirty, caption.is_some());
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
         } else if self.suite.is_some() {
-            let center = self.suite_bar(ui, cx.stage, toolbar);
+            let center = self.suite_bar(ui, cx.stage, toolbar, caption.is_some());
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
             if center.width() > 90. {
@@ -950,7 +966,7 @@ impl Workbench {
         }
 
         if let Some(suite) = cx.resources.get::<suite::Suite>() {
-            self.face_control(ui, toolbar, suite.reduce_motion);
+            self.face_control(ui, caption.unwrap_or(toolbar), suite.reduce_motion);
         }
         // AE has no status strip: the panels reach the window's bottom edge.
         // The status line (GPU, frame time) is drawn only while
@@ -1031,6 +1047,9 @@ impl Workbench {
                     .get::<suite::Suite>()
                     .is_some_and(|s| s.reduce_motion),
             );
+        }
+        if caption.is_some() && !modal {
+            suite::caption::edges(ui);
         }
         self.apply_panel_requests(cx);
         self.module_dialogs(ui.ctx(), cx);
