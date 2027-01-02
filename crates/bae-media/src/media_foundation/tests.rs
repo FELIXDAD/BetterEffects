@@ -742,3 +742,30 @@ fn a_file_that_is_not_there_is_said_to_be_missing() {
         assert!(error.as_ref().is_some_and(found), "{path}: {error:?}");
     }
 }
+
+#[test]
+fn only_the_decoder_corruption_flag_rejects_a_sample() {
+    let platform = match Platform::new() {
+        Ok(platform) => platform,
+        Err(MediaError::Unsupported(_)) => return,
+        Err(e) => panic!("{e}"),
+    };
+    // SAFETY: this test owns a fresh sample, with no decoder or GPU involved.
+    unsafe {
+        let mut sample = None;
+        (platform.sample)(&mut sample).ok().unwrap();
+        let sample = sample.unwrap();
+        assert!(!corrupt(&sample));
+        sample.SetUINT32(&MFSampleExtension_CleanPoint, 0).unwrap();
+        sample
+            .SetUINT32(&MFSampleExtension_FrameCorruption, 0)
+            .unwrap();
+        assert!(!corrupt(&sample));
+        sample
+            .SetUINT32(&MFSampleExtension_FrameCorruption, 1)
+            .unwrap();
+        assert!(corrupt(&sample));
+        sample.SetUINT32(&MFSampleExtension_CleanPoint, 1).unwrap();
+        assert!(corrupt(&sample));
+    }
+}

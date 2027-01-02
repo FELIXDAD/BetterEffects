@@ -101,6 +101,9 @@ const AHEAD_SHARE: u64 = 2;
 #[derive(Default)]
 struct Inner {
     entries: HashMap<FrameKey, Entry>,
+    /// Failed deliveries, not evictions. Separate playheads must not use up
+    /// one another's retries, and a long scrub must not retain every miss.
+    rejected: Vec<(FrameKey, u8)>,
     /// Access tick → key, oldest first.
     order: BTreeMap<u64, FrameKey>,
     /// Those of an EXR: its other channels are uploaded when an effect asks for them, and stay
@@ -429,6 +432,22 @@ impl FrameCache {
         inner.is_needed(key) || bytes <= inner.spare()
     }
 
+    /// Count a failed request only after the uninterruptible reader also
+    /// rejected it. Never hold the cache lock while decoding the fallback.
+    #[cold]
+    pub(crate) fn rejected(&self, key: FrameKey) -> u8 {
+        let rejected = &mut self.inner.lock().rejected;
+        if let Some((_, count)) = rejected.iter_mut().find(|(k, _)| *k == key) {
+            *count = count.saturating_add(1);
+            return *count;
+        }
+        if rejected.len() == 64 {
+            rejected.remove(0);
+        }
+        rejected.push((key, 1));
+        1
+    }
+
     /// Inserts (or replaces) a frame, dropping others over budget: none that are
     /// needed ([`Self::needs`]), and first those that were shown and pass
     /// (`passes`: a frame of a movie or a sequence, not a still picture). It is not
@@ -436,6 +455,10 @@ impl FrameCache {
     pub fn insert(&self, key: FrameKey, frame: GpuFrame, passes: bool) {
         let mut inner = self.counted();
         inner.remove(&key);
+        // Even a frame too large for this cache ends the run of rejections.
+        if let Some(i) = inner.rejected.iter().position(|(k, _)| *k == key) {
+            inner.rejected.swap_remove(i);
+        }
         if key.index == 0 {
             let texture = [frame.width(), frame.height()];
             let size = frame.part.map_or(texture, |part| part.picture);
@@ -483,6 +506,7 @@ impl FrameCache {
             inner.remove(&key);
         }
         inner.inks.retain(|key, _| key.source != source);
+        inner.rejected.retain(|(k, _)| k.source != source);
     }
 
     /// Drops all frames.
@@ -530,6 +554,28 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.variant, c.variant);
         assert_ne!(a, c);
+    }
+
+    #[test]
+    fn rejection_counts_follow_the_delivery_and_reset_on_success() {
+        let Some(gpu) = bae_gpu::testing::shared_context() else {
+            return;
+        };
+        let cache = FrameCache::new(0);
+        let a = FrameKey::new(1, &FrameRequest::new(5));
+        let b = FrameKey::new(1, &FrameRequest::new(5).straight());
+        let c = FrameKey::new(1, &FrameRequest::new(6));
+        for n in 1..=4 {
+            assert_eq!(cache.rejected(a), n);
+            assert_eq!(cache.rejected(b), n);
+            assert_eq!(cache.rejected(c), n);
+        }
+        cache.insert(a, picture(&gpu), true);
+        assert_eq!(cache.rejected(a), 1);
+        assert_eq!(cache.rejected(b), 5);
+        assert_eq!(cache.rejected(c), 5);
+        cache.remove_source(1);
+        assert_eq!(cache.rejected(b), 1);
     }
 
     #[test]
