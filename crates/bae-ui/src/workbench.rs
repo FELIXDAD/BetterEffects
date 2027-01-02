@@ -1019,7 +1019,6 @@ impl Workbench {
         }
 
         let mut bottom = status_rect.top();
-        let pages = self.suite.as_ref().map(|_| suite::mark(ui));
         if leo {
             bottom -= suite::leonardo::BOTTOM_H;
             self.leo_pages(
