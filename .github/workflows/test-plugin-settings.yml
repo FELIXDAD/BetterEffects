@@ -1,0 +1,41 @@
+name: Check plug-in settings
+on:
+  push:
+    branches: ['tmp/prefs019-*']
+permissions:
+  contents: read
+jobs:
+  exercise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      RUSTUP_TOOLCHAIN: '1.100'
+      BAE_HOME: ${{ github.workspace }}/target/home
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: prefs019
+          save-if: false
+      - name: Tests
+        run: |
+          mkdir -p output
+          exec > >(tee output/check.txt) 2>&1
+          set -o pipefail
+          cargo test --locked -p bae-plugin --test app_module settings_are_live
+          cargo test --locked -p bae-ui -p bae-ui-market --lib -- settings_scale_only_agents settings_gear_in_a_narrow_market
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checks
+          path: output
+          retention-days: 2
