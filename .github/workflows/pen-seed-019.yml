@@ -1,0 +1,100 @@
+name: Check pen clicks and text selector seed interpolation
+on:
+  push:
+    branches: [tmp/pen-seed-019-1]
+permissions: { contents: read }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  PYTHONUTF8: '1'
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - run: |
+          git switch --detach HEAD~1
+          sudo apt-get update -q
+          sudo apt-get install -y -q libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+          rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Show failures on the parent with the new tests
+        run: |
+          set -euo pipefail
+          git restore --source HEAD~2 --worktree -- crates/bae-platform/src/lib.rs crates/bae-ui-motion/src/viewer/mod.rs crates/bae-ui-motion/src/viewer/pen_tool.rs crates/bae-ui-motion/src/viewer/shape_tool.rs crates/bae-ui-motion/src/viewer/feather_tool.rs crates/bae-ui-motion/src/viewer/puppet_tool.rs crates/bae-anim/src/schema.rs crates/bae-anim/src/effect_params.rs crates/bae-script/src/host.rs
+          function expect_red() {
+            local log="$1"
+            shift
+            if cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log"; then
+              echo "Unexpected success for $log"
+            fi
+            grep -q '^test result:' "$log.log"
+          }
+          expect_red old-pen -p bae-ui-motion --lib -- light_press_ --test-threads=1
+          expect_red old-seed -p bae-script --test scripts -- text_random_seeds_take_numeric_interpolation --test-threads=1
+          expect_red old-aep -p bae-interop-ae --test import -- keyframes_of_switches_and_menus_are_aes --test-threads=1
+          grep -q 'test result: FAILED' old-pen.log
+          grep -q 'invalid keyframe interpolation' old-seed.log
+      - name: Verify the two fixes and close neighbors
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          git restore --worktree -- crates/bae-platform/src/lib.rs crates/bae-ui-motion/src/viewer/mod.rs crates/bae-ui-motion/src/viewer/pen_tool.rs crates/bae-ui-motion/src/viewer/shape_tool.rs crates/bae-ui-motion/src/viewer/feather_tool.rs crates/bae-ui-motion/src/viewer/puppet_tool.rs crates/bae-anim/src/schema.rs crates/bae-anim/src/effect_params.rs crates/bae-script/src/host.rs
+          git diff --exit-code HEAD
+          function check_test() {
+            local log="$1"
+            shift
+            cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' test --locked "$@" 2>&1 | tee "$log.log" || failed=1
+            grep -q '^test result: ok. [1-9]' "$log.log" || failed=1
+          }
+          failed=0
+          check_test new-pen -p bae-ui-motion --lib -- light_press_ pen_clicks_draw_an_open_path pen_closes_a_mask vertex_tools_and_the_pen puppet_pins_are_added advanced_pins_turn_on_their_ring mask_feather_tool_adds feather_tension_drag_preserves shift_constrains_and_command space_moves_the_shape --test-threads=1
+          check_test new-seed -p bae-script --test scripts -- text_random_seeds_take_numeric_interpolation integer_effect_sliders integer_sliders_without_a_stopwatch keyframe_options_value_types --test-threads=1
+          check_test new-aep -p bae-interop-ae --test import -- keyframes_of_switches_and_menus_are_aes --test-threads=1
+          exit "$failed"
+      - name: Lint the changed crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.package.bae-track.opt-level=0' clippy --locked -p bae-ui-motion -p bae-platform -p bae-script -p bae-anim -p bae-interop-ae --all-targets --no-deps -- -D warnings 2>&1 | tee lint.log
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: pen-seed-checks
+          path: '*.log'
+          retention-days: 5
+  size:
+    runs-on: windows-latest
+    timeout-minutes: 132
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 5 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Compare release sizes on the same host
+        run: |
+          set -euo pipefail
+          cp tools/ci/pen_seed_size.py "$RUNNER_TEMP/"
+          current=$(git rev-parse HEAD~1)
+          previous=$(git rev-parse HEAD~3)
+          git switch --detach "$previous"
+          python -u "$RUNNER_TEMP/pen_seed_size.py" base "$previous"
+          git switch --detach "$current"
+          python -u "$RUNNER_TEMP/pen_seed_size.py" product "$current"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: pen-seed-bytes
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+          retention-days: 5
