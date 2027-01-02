@@ -1,0 +1,72 @@
+name: Test cand-0.2.19-2 Mac desktop and files
+'on':
+  push:
+    branches: ['tmp/train-mac-cand-0.2.19-2-054b08da6c']
+permissions: {}
+jobs:
+  verify:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions: {contents: write}
+    defaults: {run: {shell: bash}}
+    env: {PYTHONUTF8: '1', BAE_GPU_VALIDATION: '0', SEAL_LANG: en}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Fetch and verify exact packages
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+          test "$(gh release view cand-0.2.19-2 --json isDraft,isPrerelease,targetCommitish --jq 'select(.isDraft and .isPrerelease) | .targetCommitish')" = '054b08da6c847362c24e6e1b2479e83590171cf2'
+          gh release download cand-0.2.19-2 -p 'BAE-0.2.19-aarch64-macos.dmg' -D archive
+          gh release download v0.2.18 -p 'BAE-0.2.18-aarch64-macos.dmg' -D archive
+          cd archive
+          echo '6d1894780012f80d6b8c896d67e7986dadf6a5a1fa75baf08fbaf1624057dd78  BAE-0.2.19-aarch64-macos.dmg' | shasum -a 256 -c -
+          echo '25411478431eb10647f634823979c0f4c5813ca99236330e186c6b882b6ec6a2  BAE-0.2.18-aarch64-macos.dmg' | shasum -a 256 -c -
+      - name: Verify the two app bundles
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install --quiet pillow
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,'tools/windows')
+          from seal_package import unpack
+          for suffix,sha in [('18','10e92330e6c6365972e9906b158fe8d5909d07f4'), ('19','054b08da6c847362c24e6e1b2479e83590171cf2')]:
+              exe=unpack(Path('archive/BAE-0.2.'+suffix+'-aarch64-macos.dmg').resolve(),Path('subject'+suffix).resolve())
+              assert sha.encode() in exe.read_bytes()
+          PY
+          swiftc tools/windows/seal_mac.swift -o "$RUNNER_TEMP/seal-ax"
+          "$RUNNER_TEMP/seal-ax" resolution normal
+      - name: Test both directions and the real desktop
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/venv/bin/activate"
+          export HOME="$RUNNER_TEMP/bae-visitor" SEAL_AX="$RUNNER_TEMP/seal-ax"
+          mkdir -p "$HOME/Documents"
+          exe="$PWD/subject19/BAE.app/Contents/MacOS/bae"
+          prev="$PWD/subject18/BAE.app/Contents/MacOS/bae"
+          failed=0
+          python -u tools/versions/versions.py check "$exe" "$prev" --out "$PWD/projects" 2>&1 | tee projects.log || failed=1
+          python -u tools/windows/mac_desktop.py "$exe" roundtrip 2>&1 | tee roundtrip.log || failed=1
+          python -u tools/windows/mac_desktop.py "$exe" market 2>&1 | tee market.log || failed=1
+          python -u tools/windows/plugin_settings.py "$exe" settings-shots 2>&1 | tee plugin-settings.log || failed=1
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-candidate
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            projects.log
+            roundtrip.log
+            market.log
+            plugin-settings.log
+            settings-shots/*/*.png
+            shots/*/*.png
+            shots/*/Store.bae
+            projects/**/*.bae
