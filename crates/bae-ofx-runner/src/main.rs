@@ -51,7 +51,7 @@ fn bounds(module: &mut Module, q: &Sample) -> Result<Reply, String> {
         frames: [0.; 256],
     };
     module.prepare(q.instance, &s, &q.values, Some(&mut plan))?;
-    let rect = |[left, top, right, bottom]| Rect {
+    let rect = |[left, top, right, bottom]: [i32; 4]| Rect {
         left,
         top,
         right,
@@ -143,11 +143,7 @@ struct State {
 }
 impl State {
     fn serve(&mut self, request: Request) -> Result<Reply, String> {
-        let mut module = || {
-            self.module
-                .as_mut()
-                .ok_or("No OpenFX module loaded".to_owned())
-        };
+        let module = self.module.as_mut().ok_or("No OpenFX module loaded");
         match request {
             Request::Describe { plugin } => {
                 let bundle = Rc::new(Bundle::open(&plugin)?);
@@ -161,15 +157,15 @@ impl State {
                 self.module = Some(m);
                 Ok(Reply::Loaded(Box::new(info)))
             }
-            Request::Bounds(q) => bounds(module()?, &q),
+            Request::Bounds(q) => bounds(module?, &q),
             Request::Render(q) => {
                 if let Some(spec) = &q.shm {
                     self.map = Some(spec.open().map_err(|e| e.to_string())?)
                 }
-                render(module()?, &q, self.map.as_mut().ok_or("No frame mapping")?)
+                render(module?, &q, self.map.as_mut().ok_or("No frame mapping")?)
             }
             Request::Forget { instance } => {
-                module()?.forget(instance);
+                module?.forget(instance);
                 Ok(Reply::Done)
             }
             Request::Unmap => {
