@@ -1,0 +1,13 @@
+name: Layer bridge Windows fixtures
+on:
+  push:
+    branches: [tmp/ae-copy-020-bridge-e]
+permissions:
+  contents: read
+jobs:
+  bridge:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: node bridges/ae/tests/node-run.js harness.js
