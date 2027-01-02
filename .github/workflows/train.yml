@@ -1,0 +1,53 @@
+name: Windows shader suites
+'on':
+  push:
+    branches: [tmp/train-019-glow-scenes1]
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+  BAE_BUILD_SHA: 'f6c4d6c3e9ca84e58a9e60968c87548b4adc10e1'
+  BAE_GPU_BACKEND: dx12
+  BAE_REQUIRE_GPU: '1'
+  BAE_GPU_VALIDATION: '0'
+  PYTHONUTF8: '1'
+jobs:
+  shader:
+    runs-on: windows-latest
+    timeout-minutes: 335
+    steps:
+    - uses: actions/checkout@v4
+      with: {persist-credentials: false, ref: 'f6c4d6c3e9ca84e58a9e60968c87548b4adc10e1'}
+    - uses: Swatinem/rust-cache@v2.9.3
+      with: {shared-key: x86_64-pc-windows-msvc-build, save-if: false}
+    - name: Test concurrent pipelines, shader declarations, and time-dependent inputs
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        mkdir reports
+        export BAE_HOME="$RUNNER_TEMP/visitor"
+        cargo test --locked --no-fail-fast -p bae-effects -p bae-gpu -p bae-plugin -p bae-color --test time_reads --test concurrent_pipelines --test declarative_gpu --test gpu -- --test-threads=1 2>&1 | tee reports/gpu.log
+        for test in shader_effects_vary_when_their_shaders_read_the_time threads_build_pipelines_from_one_shader two_snippets_in_one_shader pixel_effect_matches_cpu_reference; do
+          grep -F "$test ... ok" reports/gpu.log
+        done
+    - name: Compare all nine shader checks from the desktop workflow
+      if: always() && !cancelled()
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$BAE_BUILD_SHA"
+        python -m pip install pillow
+        export BAE_HOME="$RUNNER_TEMP/visit-shaders"
+        cargo build --release --locked -p bae -p bae-aex-runner
+        git diff --exit-code HEAD
+        python -u tools/windows/run_all.py target/release/bae.exe results shaders shader_scenes_{1..4} shader_variants_{1..4} | tee reports/pictures.log
+        test "$(grep -c '^RESULT ok' reports/pictures.log)" = 9
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: picture-checks
+        path: |
+          reports/*.log
+          results/*/out.txt
+          results/*/sheet.png
+        retention-days: 7
