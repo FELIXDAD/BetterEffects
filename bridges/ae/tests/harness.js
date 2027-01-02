@@ -352,7 +352,7 @@ if (UPDATE) {
 } else {
     var golden = "";
     try {
-        golden = readFile(GOLDEN);
+        golden = readFile(GOLDEN).replace(/\r\n/g, "\n");
     } catch (e) {
         golden = "";
     }
