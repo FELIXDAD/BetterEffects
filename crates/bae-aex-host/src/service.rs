@@ -29,8 +29,11 @@ pub enum Op {
 /// One request. The handler validates its schema and object permissions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Call {
+    /// Operation selected by the calling suite.
     pub op: Op,
+    /// Relative object key, beginning with the registered domain.
     pub path: String,
+    /// Operation-specific parameters, validated by the handler.
     pub data: Value,
 }
 
