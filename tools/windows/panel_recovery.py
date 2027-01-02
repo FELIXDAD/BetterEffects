@@ -53,6 +53,37 @@ def click_file(bae, start):
     return elapsed
 
 
+def retry_point(bae, panels, label, zoom):
+    for text, left, top, right, bottom in panels.read():
+        if text.strip() == label and right > left and bottom > top:
+            return (left + right) / 2, (top + bottom) / 2
+    # Some Microsoft Basic Render Driver runs expose the frame but none of
+    # its egui controls through UIA. In this isolated one-tab fixture the
+    # message spans a long line, then a short button directly below it.
+    from PIL import ImageGrab
+
+    if U.GetForegroundWindow() != bae.window:
+        return None
+    scale = zoom * bae.scale()
+    x, y = map(round, bae.at_points((0, 0)))
+    width, height = round(320 * scale), round(135 * scale)
+    image = ImageGrab.grab((x, y, x + width, y + height)).convert("RGB")
+    rows = []
+    for line in range(round(60 * scale), height):
+        ink = [i for i in range(width) if min(image.getpixel((i, line))) > 105]
+        if len(ink) < 3:
+            continue
+        if not rows or line > rows[-1][1] + 3:
+            rows.append([line, line, width, 0])
+        row = rows[-1]
+        row[1], row[2], row[3] = line, min(row[2], ink[0]), max(row[3], ink[-1])
+    for message, button in zip(rows, rows[1:]):
+        if message[3] > 145 * scale and button[2] < 20 * scale and 35 * scale < button[3] < 125 * scale:
+            print("Visible retry prompt and button", message, button, flush=True)
+            return x + (button[2] + button[3]) / 2, y + (button[0] + button[1]) / 2
+    return None
+
+
 def run(exe, out, script):
     home = out / "home"
     (home / "config").mkdir(parents=True)
@@ -98,14 +129,16 @@ def run(exe, out, script):
             if attempt in ("held", "slow-zh"):
                 panels = Panels(bae.window)
                 label = "Open Panel" if attempt == "held" else "打开面板"
-                buttons = until(lambda: [r for r in panels.read() if r[0] == label],
-                                25, "manual retry button")
+                zoom = 1 if attempt == "held" else 1.5
+                point = until(lambda: retry_point(bae, panels, label, zoom), 25, "manual retry button")
                 bae.shot("held in original dock")
-                assert buttons and not ready.exists()
+                assert point, panels.read()[:25]
+                assert key in json.loads((home / "state/slow-panels.json").read_text())
+                assert not ready.exists(), "script ran before explicit retry"
                 if attempt == "held":
                     (out / "retry").touch()
-                _, left, top, right, bottom = buttons[0]
-                click((left + right) / 2, (top + bottom) / 2)
+                assert U.GetForegroundWindow() == bae.window
+                click(*point)
             assert until(lambda: ready.exists() and ready.read_text() == "ready", 30, attempt)
             assert until(lambda: key not in json.loads((home / "state/slow-panels.json").read_text()),
                          15, "successful retry recorded")
