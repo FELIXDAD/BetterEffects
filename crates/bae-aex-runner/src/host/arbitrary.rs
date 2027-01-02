@@ -215,21 +215,6 @@ impl Module {
         (!handle.is_null()).then_some(handle)
     }
 
-    pub(super) fn flat_default(
-        &self,
-        index: usize,
-        default: ae::PF_ArbitraryH,
-    ) -> Result<Vec<u8>, Error> {
-        if default.is_null()
-            && let Some(new) = self.new_arbitrary(index)
-        {
-            let flat = self.flatten(index, new);
-            self.dispose_arbitrary([(index, new)]);
-            return flat;
-        }
-        self.flatten(index, default)
-    }
-
     /// The frame normally owns an unflattened value. The few interactive
     /// calls with no value of their own must not edit the shared default.
     pub(super) fn for_edit(
@@ -457,15 +442,20 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_default_is_created_and_disposed() {
+    fn only_an_edit_can_create_a_missing_arbitrary_value() {
         let module = set_up("New", entry::<false>);
         let before = NEW.get();
-        default(&module);
-        assert!(NEW.get() > before);
+        let params = module.params();
+        let ParamKind::ArbitraryData { default_flat, .. } = &params[0].kind else {
+            panic!("expected an arbitrary parameter");
+        };
+        assert!(default_flat.is_empty());
+        assert_eq!(NEW.get(), before);
         assert_eq!(
             edit(&module, ParamValue::None),
             [(1, Value::Bytes(vec![8].into()))]
         );
+        assert_eq!(NEW.get(), before + 1);
         assert_eq!(LIVE.get(), 0);
     }
 

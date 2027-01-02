@@ -191,7 +191,7 @@ fn a_control_publishes_text_color_and_a_single_refresh_for_a_click() {
 }
 
 #[test]
-fn empty_arbitrary_default_is_created_for_the_installed_column() {
+fn empty_arbitrary_default_is_flattened_without_inventing_a_value() {
     use bae_aex_host::input::Worker;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("empty-default"), []).unwrap();
@@ -207,6 +207,138 @@ fn empty_arbitrary_default_is_created_for_the_installed_column() {
             .contains("\r\n\t6\t#007\r\n\t23\t#007\r\n")
     );
     let log = std::fs::read_to_string(dir.path().join("answers.tsv")).unwrap();
-    assert!(log.contains("add_param\tempty\tsetup\t0"), "{log}");
-    assert!(log.contains("PF_Arbitrary\t81\t0\t0\t"), "{log}");
+    // The effect accepts a null default and reports BAD_CALLBACK_PARAM
+    // when it is asked to flatten that handle. Existing keys still print.
+    let rows = log.lines().map(str::trim_end).take(3).collect::<Vec<_>>();
+    let measured = include_str!("examiner/ae-empty-26.2.1.tsv");
+    assert_eq!(rows, measured.lines().take(3).collect::<Vec<_>>(), "{log}");
+    assert!(!log.contains("PF_Arbitrary\t81\t0\t"), "{log}");
+}
+
+/// Replay the two mouse gestures from AE without injecting OS input.
+/// Only compare the observed payload, not the host clock or global event IDs.
+#[test]
+fn the_viewer_drag_and_stationary_layer_click_match_the_recorded_events() {
+    use bae_aex_host::ui::{HANDLES, Over, Window};
+    let expected = include_str!("examiner/ae-ports-26.2.1.tsv");
+    let dir = tempfile::tempdir().unwrap();
+    let file = installed(dir.path(), "port_answers");
+    let mut runner = Runner::start_for(Path::new(install::RUNNER), &file).unwrap();
+    let mut send = |window, kind, point| {
+        let comp = window == Window::Comp;
+        let panel = if comp { 1 } else { 2 };
+        let request = Dialog {
+            action: DialogAction::Event(UiEvent {
+                screen_origin: None,
+                param: HANDLES,
+                panel,
+                over: Some(Over {
+                    window,
+                    to_comp: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+                    middle: [160., 90.],
+                    to_frame: [0.5, 0., 0., 0.5, 0., 0.],
+                }),
+                kind,
+                frame: if comp {
+                    [-359, -194, 520, 285]
+                } else {
+                    [-359, -189, 520, 280]
+                },
+                scale: 1.,
+                interface: Interface::DARK,
+                point,
+                clicks: 1,
+                modifiers: Modifiers::default(),
+            }),
+            disabled: false,
+            instance: panel,
+            owner: 0,
+            at: FrameTime {
+                time: 0,
+                scale: 25600,
+                step: 1024,
+            },
+            layer: solid(320, 180),
+            values: vec![ParamValue::None],
+            controls: Default::default(),
+            comp: vec![],
+            context: Default::default(),
+        };
+        let result = runner
+            .dialog(
+                file.clone(),
+                0,
+                request,
+                |_, _| None,
+                &mut |_, _| None,
+                &mut |_| (Err("no active project".into()), 0),
+            )
+            .unwrap();
+        let reply = result.ui.unwrap();
+        assert!(!reply.never);
+        if kind == UiEventKind::Click {
+            assert!(reply.drag && reply.handled && result.refresh);
+        } else if let UiEventKind::Drag { last } = kind {
+            assert_eq!(reply.drag, !last);
+        }
+    };
+    for window in [Window::Comp, Window::Layer] {
+        let comp = window == Window::Comp;
+        send(window, UiEventKind::Draw, [0, 0]);
+        if comp {
+            send(window, UiEventKind::Idle, [0, 0]);
+        }
+        let start = if comp { [31, 21] } else { [41, 32] };
+        send(window, UiEventKind::Hover, start);
+        send(window, UiEventKind::Click, start);
+        send(window, UiEventKind::Drag { last: false }, start);
+        if comp {
+            for i in 1..=20 {
+                let p = [31 + 91 * i / 20, 21 + 50 * i / 20];
+                send(window, UiEventKind::Drag { last: false }, p);
+            }
+        }
+        send(
+            window,
+            UiEventKind::Drag { last: true },
+            if comp { [122, 71] } else { start },
+        );
+    }
+    let log = std::fs::read_to_string(dir.path().join("answers.tsv")).unwrap();
+    let presses = |text: &str| {
+        text.lines()
+            .filter_map(|line| {
+                let mut cells = line.strip_prefix("PF_EventExtra\t")?.splitn(4, '\t');
+                let (window, tag, code, data) =
+                    (cells.next()?, cells.next()?, cells.next()?, cells.next()?);
+                if !matches!(tag, "2" | "3") {
+                    return None;
+                }
+                let properties: Vec<_> = data
+                    .split_whitespace()
+                    .filter(|s| !s.starts_with("ticks=") && !s.starts_with("seq="))
+                    .collect();
+                Some(format!("{window} {tag} {code} {}", properties.join(" ")))
+            })
+            .collect::<Vec<_>>()
+    };
+    let reference = presses(expected);
+    assert_eq!(reference.len(), 26);
+    assert_eq!(presses(&log), reference, "{log}");
+    for line in expected.lines().filter(|line| {
+        line.starts_with("PF_REGISTER_UI\t")
+            || line.contains("\tclick\t")
+            || line.starts_with("PF_EventExtra\t0\t4\t")
+            || line.starts_with("PF_EventExtra\t1\t4\t")
+    }) {
+        let row = line.strip_suffix('-').unwrap_or(line);
+        assert!(
+            log.lines().any(|actual| actual == row),
+            "{line} not in {log}"
+        );
+    }
+    assert!(
+        log.contains("PF_EventExtra\t0\t7\t0\tflags=0 sample=0 "),
+        "{log}"
+    );
 }

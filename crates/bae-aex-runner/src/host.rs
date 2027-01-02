@@ -5984,8 +5984,9 @@ impl Module {
             .map(|(i, p)| {
                 let mut d = descriptor(i as u32, p);
                 if let ParamKind::ArbitraryData { default_flat, .. } = &mut d.kind {
+                    // AE asks to flatten the supplied default, even when null.
                     // SAFETY: the definition is arbitrary data.
-                    match self.flat_default(i, unsafe { p.u.arb_d.dephault }) {
+                    match self.flatten(i, unsafe { p.u.arb_d.dephault }) {
                         Ok(flat) => *default_flat = flat,
                         Err(e) => eprintln!(
                             "bae-aex-runner: {}: default not flattened: {e}",

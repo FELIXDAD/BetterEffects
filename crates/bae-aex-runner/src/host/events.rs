@@ -59,6 +59,10 @@ struct Editor {
     begun: bool,
     /// What it wants to have again with the next drag.
     refcon: [ae::A_intptr_t; 4],
+    /// A composition drag starts with a stationary sample. After motion,
+    /// DONT_DRAW stays set on the drag itself, including button-up.
+    pressed_at: Option<[i32; 2]>,
+    moved: bool,
     /// What the plug-in kept of the effect before the button went down.
     before: Option<Option<Vec<u8>>>,
 }
@@ -103,6 +107,8 @@ impl Editor {
             frames: None,
             begun: false,
             refcon: [0; 4],
+            pressed_at: None,
+            moved: false,
             before: None,
         }
     }
@@ -537,6 +543,21 @@ impl Module {
         if let Some((kind, last_time)) = pressed {
             let mut press = at(extra(kind as _, editor));
             let click = kind == ae::PF_Event_DO_CLICK;
+            if click {
+                editor.pressed_at = event
+                    .over
+                    .filter(|o| o.window == Window::Comp)
+                    .map(|_| event.point);
+                editor.moved = false;
+            } else if let Some(origin) = editor.pressed_at {
+                editor.moved |= origin != event.point;
+                if editor.moved {
+                    press.evt_in_flags |= ae::PF_EI_DONT_DRAW as ae::PF_EventInFlags;
+                }
+                if last_time {
+                    editor.pressed_at = None;
+                }
+            }
             press.u.do_click = ae::PF_DoClickEventInfo {
                 when: ticks(),
                 screen_point: point(pointer),

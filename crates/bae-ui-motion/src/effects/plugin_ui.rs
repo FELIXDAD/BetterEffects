@@ -478,6 +478,7 @@ impl Own {
         takes: bool,
     ) -> Option<(Pos2, Modifiers)> {
         let mut declined = None;
+        let mut start_drag = false;
         let panel = panel_id(cx);
         if self.waiting.is_some() {
             screen_sample(ui, panel);
@@ -505,6 +506,7 @@ impl Own {
                 {
                     declined = Some((at, click.modifiers));
                 }
+                start_drag = answer.drag && matches!(self.waiting, Some((_, UiEventKind::Click)));
                 self.answered(ui, &answer);
             }
             Some(Err(_)) => {
@@ -557,6 +559,18 @@ impl Own {
         };
         if asked.enabled {
             self.pointer(ui, takes, event);
+        }
+        // AE starts following a viewer press at the original point, even
+        // if the button was already released before the plug-in answered.
+        // Insert this after coalescing any real motion with pending input.
+        if start_drag
+            && let Some(DialogAction::Event(click)) = self.asked.as_ref().map(|(_, r)| r.action)
+            && click.over.is_some()
+        {
+            self.events.push_front(UiEvent {
+                kind: UiEventKind::Drag { last: false },
+                ..click
+            });
         }
         let listening = asked.active && asked.enabled && !asked.playing && !self.never;
         self.keyed &= listening;
