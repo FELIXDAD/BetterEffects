@@ -1,0 +1,12 @@
+RIMFX  ·  12 秒  ·  1920 × 1080  ·  25 帧/秒  ·  无声
+
+1. 在 BetterProduction 打开「演示.bae」，右上节目监视器显示橙色标志。点时间线上方的 0 秒，按空格播放，会依次看到片头、三维和六个图标，最后淡出。
+2. 在 BetterProduction 点时间线上方的 2 秒，按 Ctrl+Alt+2 切到 BetterArtboard。选中橙色标志，点右侧「填色」的橙色色块，换一个颜色，点「确定」。
+3. 按 Ctrl+Alt+3 回到 BetterProduction，节目监视器里的标志跟着变色。按 Ctrl+Alt+1 进入 BetterEffects，拖动「片头」的时间指针，能看到描线和字母依次上移。
+4. 按 Ctrl+Alt+4 进入 BetterPhotoStudio，在图层面板点「斜边」左侧的眼睛，再切回 BetterProduction。画面下方的斜线消失了。同样操作可以再打开。
+5. 在 BetterProduction 点时间线上方的 6 秒，双击 V1 上的「三维」片段，进入 BetterBlend。方块已选中，按 R，拖动时间轴里的旋转数值，方块会转动。
+6. 在 BetterBlend 按 Esc 回成片，仍停在刚才的三维镜头，能看到改过的角度。
+7. 在 BetterProduction 点时间线上方的 2 秒，再单击 V1 上的「片头」。按 Ctrl+Alt+5 进入 BetterLeonardo 调色页，点节点 02，按 Ctrl+D，画面会变暖。再按一次恢复冷色。
+8. 在当前界面用「另存为」保留改动。带编号的六个文件是同一初始工程的独立副本，分别从对应界面打开。继续编辑时用右上角图标或快捷键切换，别重新打开另一个副本。
+
+Mac 把 Ctrl+Alt 换成 ⌘⌥，Ctrl+D 换成 ⌘D。字幕是 V2 上的可编辑文字合成。
