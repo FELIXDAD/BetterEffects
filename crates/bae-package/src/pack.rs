@@ -1477,6 +1477,10 @@ impl Names {
         referenced: &str,
         frames: &[FileSource],
     ) -> Vec<(String, bool)> {
+        self.place_named_folder(&sequence::folder_name(referenced), frames)
+    }
+
+    fn place_named_folder(&mut self, group: &str, frames: &[FileSource]) -> Vec<(String, bool)> {
         let key = format!("seq:{}", self.key(&frames[0]));
         let names = names_in_folder(frames);
         if let Some(folder) = self.placed.get(&key) {
@@ -1485,7 +1489,7 @@ impl Names {
                 .map(|n| (format!("{folder}/{n}"), false))
                 .collect();
         }
-        let base = sanitize(&sequence::folder_name(referenced));
+        let base = sanitize(group);
         let folder = self.claim(&key, |n| {
             if n == 1 {
                 format!("{ASSETS_DIR}{base}")
