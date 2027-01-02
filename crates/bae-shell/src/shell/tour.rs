@@ -280,6 +280,7 @@ pub(super) fn inspect(
     let parts: Vec<_> = selected.parts.iter().map(|p| p.prim()).collect();
     let blend = ctx.data_mut(|d| d.remove_temp::<serde_json::Value>(egui::Id::new("blend.probe")));
     let status = json!({
+        "playing":craft.is_some_and(|c| c.playback().playing),
         "file":doc.location(),"dirty":doc.is_dirty(),"saving":doc.is_saving(),
         "notice":status.notice,"generation":doc.generation(),
         "blend":blend,"values":values,"cursor":format!("{:?}",output.platform_output.cursor_icon),"open":selected.open,"time":selected.time,"parts":parts,"request":input,"workspace":workspace,"items":items,"labels":labels,"drag":drag.as_deref().map(|d|&d.0),

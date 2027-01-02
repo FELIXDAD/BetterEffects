@@ -99,15 +99,31 @@ def run(binary, temp, additional):
                 assert w.opened(p)["items"], p.name
             markers = list(home.rglob("preview-format-notice"))
             print("native round trips, reminder count", len(markers), flush=True)
+            stalled = []
             for p in additional:
                 first = w.opened(p)
-                w.send("Space", 1.3)
+                # A cold project can still be building its first preview. Sample
+                # the running clock, since Stop can restore the original time.
+                w.send("keydown Space", 0.16)
+                w.send("keyup Space", 0.24)
+                deadline = time.monotonic() + 40
+                frames = set()
                 during = w.inspect()
-                w.send("Space", 0.3)
+                while time.monotonic() < deadline:
+                    if during["playing"] and during["time"] is not None:
+                        frames.add(during["time"])
+                    if len(frames) >= 3:
+                        break
+                    time.sleep(0.2)
+                    during = w.inspect()
+                if during["playing"]:
+                    w.send("Space", 0.3)
                 end = w.inspect()
                 print("play", p.name, first["workspace"], first["open"], len(first["items"]),
-                      first["time"], during["time"], end["time"], end["notice"], flush=True)
-                assert during["time"] != first["time"] or end["time"] != first["time"]
+                      sorted(frames), during["playing"], end["time"], end["notice"], flush=True)
+                if len(frames) < 3 or not p.samefile(end["file"]):
+                    stalled.append(p.name)
+            assert not stalled, stalled
             assert len(markers) == 1, markers
             assert previous["notice"] in reminders, previous["notice"]
         finally:
