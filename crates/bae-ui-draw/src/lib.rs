@@ -118,7 +118,8 @@ impl AppModule for DrawUiModule {
                 }
             }
         }
-        if let Err(error) = app.register(WORKSPACE, workspace()) {
+        let suite = app.resource::<bae_ui::suite::Suite>().is_some();
+        if let Err(error) = app.register(WORKSPACE, workspace(suite)) {
             debug_assert!(false, "workspace: {error}");
         }
         if let Err(error) = app.register(KEYMAP, keymap()) {
@@ -244,14 +245,15 @@ impl ActionHandler for Views {
 }
 
 /// Illustrator's Essentials workspace, with the tools in two columns.
-fn workspace() -> WorkspacePreset {
+fn workspace(suite: bool) -> WorkspacePreset {
+    let (tools, dock) = if suite { (42.67, 252.) } else { (86., 280.) };
     WorkspacePreset::new(
         TITLE,
         KEYMAP,
         Node::row(vec![
-            (86.0, Node::tabs(&[tools::TOOLS])),
+            (tools, Node::tabs(&[tools::TOOLS])),
             (1356.0, Node::tabs(&["canvas"])),
-            (280.0, Node::tabs(&[PROPERTIES, LAYERS])),
+            (dock, Node::tabs(&[PROPERTIES, LAYERS])),
         ]),
     )
     .order(0)

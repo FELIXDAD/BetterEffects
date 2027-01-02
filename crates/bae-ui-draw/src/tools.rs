@@ -156,8 +156,13 @@ impl Side for Tools {
         // (What is drawn next is under them.)
         let (all, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), 46.0), egui::Sense::hover());
-        let at = all.min + vec2(6.0, 4.0);
-        let area = Rect::from_min_size(at, vec2(36.0, 36.0));
+        let area = if bae_ui::suite::enabled(ui.ctx()) {
+            // Reserve the six-point hit areas on the two opposite corners.
+            let side = (all.width() - 6.).clamp(16., 36.);
+            Rect::from_center_size(all.center(), vec2(side, side))
+        } else {
+            Rect::from_min_size(all.min + vec2(6.0, 4.0), vec2(36.0, 36.0))
+        };
         let state = self.state.clone();
         let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(area));
         self.squares.ui(&mut inside, cx, &state, area.size());

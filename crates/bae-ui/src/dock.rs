@@ -1644,6 +1644,13 @@ impl Dock {
             panel_contents(ui, content, panel, host);
             return;
         }
+        if self.suite_paint.is_some()
+            && let [only] = frame.tabs.as_slice()
+            && only.kind() == "ps.options"
+        {
+            panel_contents(ui, rect, only, host);
+            return;
+        }
         if frame.stacked {
             self.stack_ui(ui, rect, frame, host);
         } else {

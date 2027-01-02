@@ -1821,7 +1821,22 @@ impl PanelHost for Host<'_, '_> {
         if self.kinds.get(panel.kind()).is_none() {
             return TabInfo::new(panel.as_str());
         }
-        self.with_panel(panel, |p, cx| p.tab(cx))
+        let mut tab = self.with_panel(panel, |p, cx| p.tab(cx));
+        if self.cx.resources.get::<suite::Suite>().is_some() {
+            // Keep the side docks in logical points while the document grows.
+            match panel.kind() {
+                "canvas" | "ps.canvas" => tab.viewer = true,
+                "ai.tools" | "ps.tools" => {
+                    tab.bare = true;
+                    tab.min_size.x = 41.;
+                }
+                "edit_tools" => tab.min_size.x = 54.,
+                // The dock includes the normal tab strip in its minimum.
+                "ps.options" => tab.min_size.y = 37.33 - metrics::TAB_BAR_H,
+                _ => {}
+            }
+        }
+        tab
     }
 
     fn document_tabs(&mut self, panel: &PanelId) -> Vec<DocumentTab> {

@@ -49,9 +49,11 @@ impl Draw<'_, '_> {
     /// As many beside each other as there is room for.
     pub(super) fn slots(&mut self, ui: &mut Ui, slots: &[Part]) {
         // (Around the plate of a tool there is more room where the table says how much.)
-        let (cell, around) = match self.window.cell {
-            0.0 => (CELL, 1.0),
-            side => (Vec2::splat(side), side * 0.115),
+        let suite = bae_ui::suite::enabled(ui.ctx());
+        let (cell, around) = match (self.window.id, self.window.cell) {
+            ("ps.tools", _) if suite => (vec2(33., 26.), 1.),
+            (_, 0.0) => (CELL, 1.0),
+            (_, side) => (Vec2::splat(side), side * 0.115),
         };
         let room = ui.available_width();
         let across = ((room / cell.x) as usize).clamp(1, slots.len());
@@ -59,7 +61,7 @@ impl Draw<'_, '_> {
         let size = vec2(across as f32 * cell.x, down as f32 * cell.y);
         let (all, _) = ui.allocate_exact_size(size, Sense::hover());
         let middle = match across {
-            1 if self.window.cell > 0.0 => ((room - cell.x) / 2.0).max(0.0),
+            1 if self.window.cell > 0.0 || suite => ((room - cell.x) / 2.0).max(0.0),
             _ => 0.0,
         };
         let all = all.translate(vec2(middle, 0.0));
@@ -85,7 +87,20 @@ impl Draw<'_, '_> {
             tool.name.get(),
             on.is_some(),
         );
-        paint(ui, rect, tool, on.is_some(), done, response.hovered());
+        let selected = match self.window.id {
+            "ai.tools" if bae_ui::suite::enabled(ui.ctx()) => Color32::from_gray(31),
+            "edit_tools" if bae_ui::suite::enabled(ui.ctx()) => Color32::from_rgb(6, 108, 231),
+            _ => color::TOOL_SELECTED,
+        };
+        paint(
+            ui,
+            rect,
+            tool,
+            on.is_some(),
+            done,
+            response.hovered(),
+            selected,
+        );
         let several = tools.len() > 1;
         if several {
             let c = if on.is_some() {
@@ -137,6 +152,8 @@ impl Draw<'_, '_> {
             slot.at = i;
             if is[i] != Is::NotDone {
                 self.side.press(self.cx, &tools[i]);
+            } else if bae_ui::suite::enabled(ui.ctx()) {
+                self.cx.notice(tr("Not implemented yet."));
             }
         }
         ui.data_mut(|d| d.insert_temp(id, slot));
@@ -176,10 +193,10 @@ fn asks_for_list(ui: &Ui, response: &Response) -> bool {
         || response.clicked() && at.is_some_and(|p| corner.contains(p))
 }
 
-fn paint(ui: &Ui, rect: Rect, tool: &Part, on: bool, done: bool, hovered: bool) {
+fn paint(ui: &Ui, rect: Rect, tool: &Part, on: bool, done: bool, hovered: bool, selected: Color32) {
     let p = ui.painter();
     let back = match (on, hovered) {
-        (true, _) => color::TOOL_SELECTED,
+        (true, _) => selected,
         (false, true) => color::HOVER,
         _ => Color32::TRANSPARENT,
     };

@@ -96,7 +96,8 @@ impl AppModule for PhotoUiModule {
                 }
             }
         }
-        if let Err(error) = app.register(WORKSPACE, workspace()) {
+        let suite = app.resource::<bae_ui::suite::Suite>().is_some();
+        if let Err(error) = app.register(WORKSPACE, workspace(suite)) {
             debug_assert!(false, "workspace: {error}");
         }
         if let Err(error) = app.register(KEYMAP, keymap()) {
@@ -198,27 +199,35 @@ impl ActionHandler for Views {
 
 /// Photoshop's Essentials workspace (PS-WORKSPACE-001): the options over all, the tools in one
 /// column, at the right colors, properties and layers one below the other.
-fn workspace() -> WorkspacePreset {
+fn workspace(suite: bool) -> WorkspacePreset {
+    let (tools, dock, options, [colors, props, layers]) = if suite {
+        (41.33, 323.33, 37.33, [165.33, 367.33, 783.33])
+    } else {
+        (76.0, 290.0, 36.0, [260.0, 250.0, 480.0])
+    };
     let right = Node::column(vec![
         (
-            260.0,
+            colors,
             Node::tabs(&["ps.color", "ps.swatches", "ps.gradients", "ps.patterns"]),
         ),
         (
-            250.0,
+            props,
             Node::tabs(&["ps.properties", "ps.adjustments", "ps.styles"]),
         ),
         (
-            480.0,
+            layers,
             Node::tabs(&[layers::LAYERS, "ps.channels", "ps.paths"]),
         ),
     ]);
     let middle = Node::row(vec![
-        (76.0, Node::tabs(&[tools::TOOLS])),
+        (tools, Node::tabs(&[tools::TOOLS])),
         (1390.0, Node::tabs(&[CANVAS])),
-        (290.0, right),
+        (dock, right),
     ]);
-    let all = Node::column(vec![(36.0, Node::tabs(&[tools::OPTIONS])), (960.0, middle)]);
+    let all = Node::column(vec![
+        (options, Node::tabs(&[tools::OPTIONS])),
+        (960.0, middle),
+    ]);
     WorkspacePreset::new(TITLE, KEYMAP, all)
         .order(0)
         .craft(WORKSPACE)

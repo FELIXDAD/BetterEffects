@@ -56,7 +56,15 @@ pub fn show(ui: &mut Ui, cx: &mut PanelContext<'_>, window: &Window, side: &mut 
             Place::Panel => {
                 let area = egui::ScrollArea::vertical().auto_shrink(false);
                 area.show(ui, |ui| {
-                    let pad = metrics::PANEL_PADDING as i8;
+                    let pad = if bae_ui::suite::enabled(ui.ctx()) {
+                        match window.id {
+                            "ai.tools" | "ps.tools" => 3,
+                            "edit_tools" => 7,
+                            _ => metrics::PANEL_PADDING as i8,
+                        }
+                    } else {
+                        metrics::PANEL_PADDING as i8
+                    };
                     let frame = egui::Frame::new().inner_margin(pad);
                     frame.show(ui, |ui| draw.parts(ui, &window.parts, true));
                 });
