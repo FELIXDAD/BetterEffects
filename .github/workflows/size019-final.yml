@@ -1,0 +1,59 @@
+name: Measure release bytes and ai timings
+on:
+  push:
+    branches: [tmp/size-019-shipinputs1]
+permissions: { contents: read }
+defaults:
+  run: { shell: bash }
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  PYTHONUTF8: '1'
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 235
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 10 }
+      - run: |
+          cp tools/ci/{compare019.py,probe.py,ai-probe.rs} "$RUNNER_TEMP/"
+          git switch --detach 6e5a6363e61e4000718ff91874db1c298ec22d12
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Measure base
+        run: |
+          git switch --detach 6e5a6363e61e4000718ff91874db1c298ec22d12
+          python -u "$RUNNER_TEMP/compare019.py" base 6e5a6363e61e4000718ff91874db1c298ec22d12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-base
+          path: ${{ runner.temp }}/sizes/base
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build a separate timing probe for base
+        run: python -u "$RUNNER_TEMP/probe.py" ai build base
+      - name: Measure ai
+        run: |
+          git switch --detach 7166003958b734760970f950a383c36c3932770f
+          python -u "$RUNNER_TEMP/compare019.py" ai 7166003958b734760970f950a383c36c3932770f
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-ai
+          path: ${{ runner.temp }}/sizes/ai
+          retention-days: 3
+          if-no-files-found: error
+      - name: Build a separate timing probe for ai
+        run: python -u "$RUNNER_TEMP/probe.py" ai build ai
+
+      - name: Repeat the earlier bridge level for per-file diagnostics
+        run: python -u "$RUNNER_TEMP/probe.py" ai build z
+      - name: Compare timings on one core
+        run: python -u "$RUNNER_TEMP/probe.py" ai compare base ai z
+      - uses: actions/upload-artifact@v4
+        with:
+          name: times
+          path: ${{ runner.temp }}/sizes/times.json
+          retention-days: 3
+          if-no-files-found: error
