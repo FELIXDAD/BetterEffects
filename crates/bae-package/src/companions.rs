@@ -14,23 +14,23 @@ pub(crate) fn companions(path: &Path, pictures: Option<&Path>) -> Vec<PathBuf> {
     walk(path, pictures, &mut Vec::new())
 }
 
-pub(crate) fn missing(path: &Path, pictures: Option<&Path>) -> Vec<String> {
-    let mut missing = Vec::new();
-    walk(path, pictures, &mut missing);
-    missing
-}
-
-fn walk(path: &Path, pictures: Option<&Path>, missing: &mut Vec<String>) -> Vec<PathBuf> {
+pub(crate) fn walk(
+    path: &Path,
+    pictures: Option<&Path>,
+    missing: &mut Vec<String>,
+) -> Vec<PathBuf> {
     let extension = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase());
     let own = path.file_stem().unwrap_or_default().to_string_lossy();
     let names = match extension.as_deref() {
-        Some("gltf") => std::fs::read(path)
-            .ok()
-            .and_then(|b| bae_model::read_json(&b).ok())
-            .map(|doc| gltf_names(&doc))
-            .unwrap_or_default(),
+        Some("gltf" | "glb") => {
+            let names = read_gltf(path).map(|doc| gltf_names(&doc));
+            if names.is_none() {
+                missing.push(bae_model::asset::to_slash(path));
+            }
+            names.unwrap_or_default()
+        }
         Some("obj") => obj_names(path),
         Some("fbx") => std::fs::read(path).map_or_else(|_| Vec::new(), |b| fbx_names(&b)),
         _ => return Vec::new(),
@@ -100,6 +100,21 @@ fn fbx_names(bytes: &[u8]) -> Vec<String> {
         }
     }
     out
+}
+
+fn read_gltf(path: &Path) -> Option<Json> {
+    use std::io::Read;
+    let mut input = std::fs::File::open(path).ok()?;
+    let mut header = [0; 20];
+    if path.extension()?.eq_ignore_ascii_case("glb") {
+        input.read_exact(&mut header).ok()?;
+        if &header[..4] != b"glTF" || &header[16..] != b"JSON" {
+            return None;
+        }
+        let size = u32::from_le_bytes(header[12..16].try_into().ok()?) as u64;
+        return serde_json::from_reader(input.take(size)).ok();
+    }
+    serde_json::from_reader(std::io::BufReader::new(input)).ok()
 }
 
 fn gltf_names(doc: &Json) -> Vec<String> {
