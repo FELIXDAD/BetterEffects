@@ -1,0 +1,54 @@
+name: Value replacement through real dialog events
+on: { push: { branches: ['tmp/green019-focus-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
+jobs:
+  focus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends libfontconfig1-dev libfreetype-dev fonts-noto-cjk fonts-dejavu-core libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-dev libwayland-dev pkg-config
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Frame Rate before
+        run: |
+          set -o pipefail
+          git restore --source HEAD~2 -- crates/bae-ui crates/bae-ui-motion crates/bae-ui-collab
+          if cargo test --locked -p bae-shell --lib entering_composition_values_replaces_the_whole_field -- --nocapture 2>&1 | tee "$RUNNER_TEMP/old.log"; then
+            exit 1
+          fi
+          grep -F 'Frame Rate' "$RUNNER_TEMP/old.log"
+      - name: Record original viewer behavior
+        if: "!cancelled()"
+        run: |
+          set -o pipefail
+          git apply tools/ci/viewer-tests.patch
+          result=0
+          cargo test --locked -p bae-ui-motion --lib viewer::tests::type_tool::entry:: -- --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/viewer.log" || result=$?
+          git apply -R tools/ci/viewer-tests.patch
+          test "$result" = 101
+          grep -E 'missed selected text|selected text must win' "$RUNNER_TEMP/viewer.log"
+          grep -E 'text expanded the viewer|caret outside the viewer' "$RUNNER_TEMP/viewer.log"
+      - name: First and subsequent clicks, tab, drag and IME
+        if: "!cancelled()"
+        run: |
+          git restore --source HEAD -- crates/bae-ui crates/bae-ui-motion crates/bae-ui-collab
+          cargo fmt -p bae-ui -p bae-ui-motion -p bae-ui-collab -p bae-shell --check
+          cargo test --locked -p bae-ui --lib -- first_entry_selects_values_but_keeps_manual_selections click_selects_all_tab_moves_arrows_step a_committed_sign_is_not_replaced_by_the_next_digit focus_opens_a_hot_number_for_typing --test-threads=1 --nocapture
+      - name: Dialogs and values
+        if: "!cancelled()"
+        run: |
+          cargo test --locked -p bae-shell --lib -- entering_composition_values_replaces_the_whole_field new_composition_asks_for_settings_first composition_settings_edits_the_open_comp_in_one_undo_step composition_settings_in_chinese layer_settings_edits_the_selected_solid_in_one_undo_step new_solid_asks_for_solid_settings_first new_camera_and_light_ask_for_their_settings grid_drag_previews_the_spacing_before_release_and_cancel_restores_it --test-threads=1 --nocapture
+      - name: Check changes
+        if: "!cancelled()"
+        run: cargo clippy --locked --keep-going -p bae-ui -p bae-ui-motion -p bae-ui-collab -p bae-shell --all-targets -- -D warnings
+      - name: Click and Tab field sweep
+        if: "!cancelled()"
+        run: |
+          python3 tools/ci/focus-proof.py
+          cargo test --locked -p bae-shell --lib sweep_replacement_fields -- --nocapture
