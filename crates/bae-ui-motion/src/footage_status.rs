@@ -225,6 +225,16 @@ impl Snapshot {
 
 const RECHECK: Duration = Duration::from_secs(4);
 
+/// A due scan has already had its turn. If it couldn't start, retry on
+/// the next tick. Leave room for egui to wake a frame ahead of a deadline.
+fn recheck_after(elapsed: Duration) -> Duration {
+    if elapsed >= RECHECK {
+        RECHECK
+    } else {
+        (RECHECK - elapsed).max(Duration::from_millis(50))
+    }
+}
+
 /// How often the folder of a project on a network drive is asked whether
 /// something changed in it, for footage that is not where the project says.
 const RECHECK_SHARE: Duration = Duration::from_secs(30);
@@ -478,7 +488,7 @@ impl FootageStatus {
         if let Some(at) = state.checked
             && !state.running
         {
-            ctx.request_repaint_after(RECHECK.saturating_sub(at.elapsed()));
+            ctx.request_repaint_after(recheck_after(at.elapsed()));
         }
         state.checked.map(|_| state.snapshot.clone())
     }
@@ -747,6 +757,22 @@ pub(crate) fn paint_icon(p: &egui::Painter, rect: egui::Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missed_scan_does_not_spin_an_idle_window() {
+        let mut elapsed = RECHECK;
+        let mut wakes = 0;
+        while elapsed < RECHECK + Duration::from_secs(60) {
+            elapsed += recheck_after(elapsed);
+            wakes += 1;
+            assert!(wakes <= 15);
+        }
+        assert_eq!(
+            recheck_after(Duration::from_secs(1)),
+            Duration::from_secs(3)
+        );
+        assert!(recheck_after(RECHECK - Duration::from_nanos(1)) > Duration::from_millis(16));
+    }
 
     #[test]
     fn scans_refresh_offline_files_and_sequence_members_without_blocking_the_viewer() {
