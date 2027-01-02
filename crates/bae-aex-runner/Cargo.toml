@@ -114,6 +114,10 @@ name = "footage_fields"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "frame_requests"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "item_audio"
 crate-type = ["cdylib"]
 

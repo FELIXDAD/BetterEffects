@@ -38,49 +38,9 @@ fn event(name: &str, value: &str) {
     log::note("AEIO", name, &n.to_string(), 0, value);
 }
 
-struct Suite<'a, T> {
-    basic: &'a ae::SPBasicSuite,
-    name: &'static CStr,
-    version: i32,
-    table: &'a T,
-}
-
-impl<T> Drop for Suite<'_, T> {
-    fn drop(&mut self) {
-        // SAFETY: this is the acquisition made below, still in its callback.
-        unsafe {
-            self.basic.ReleaseSuite.unwrap()(self.name.as_ptr(), self.version);
-        }
-    }
-}
-
-unsafe fn acquire<'a, T>(
-    basic: &'a ae::SPBasicSuite,
-    name: &'static CStr,
-    version: i32,
-) -> Option<Suite<'a, T>> {
-    let mut ptr = null();
-    // SAFETY: the caller selects T for this exact suite and version.
-    unsafe {
-        let err = basic.AcquireSuite?(name.as_ptr(), version, &mut ptr);
-        log::note(
-            "AcquireSuite",
-            name.to_str().ok()?,
-            &version.to_string(),
-            err as i32,
-            "",
-        );
-        if err != 0 {
-            return None;
-        }
-        Some(Suite {
-            basic,
-            name,
-            version,
-            table: ptr.cast::<T>().as_ref()?,
-        })
-    }
-}
+#[path = "examiner/table.rs"]
+mod table;
+use table::{Suite, acquire};
 
 unsafe fn input(data: Basic, f: impl FnOnce(&Input, &Memory) -> i32) -> i32 {
     // SAFETY: host-provided basic suite, retained only for this call.
