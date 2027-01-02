@@ -29,9 +29,7 @@ mod viewport_ui;
 mod widgets;
 
 use crate::{
-    Tool,
-    common,
-    tools,
+    Tool, common, tools,
     viewer::view3d::{View3d, ViewCamera},
 };
 use bae_app::AppBuilder;
@@ -205,7 +203,9 @@ pub(crate) fn note_region(ctx: &Context, name: &str, rect: egui::Rect) {
 pub(crate) fn grid(p: &egui::Painter, view: &crate::render::View, blender: bool) {
     use bae_anim::glam::DVec3;
     use egui::{Color32, Stroke};
-    let Some((camera, size)) = view.camera else { return };
+    let Some((camera, size)) = view.camera else {
+        return;
+    };
     let origin = DVec3::new(size.x / 2., size.y / 2., 0.);
     let step = 100.;
     if !blender {
@@ -242,10 +242,9 @@ pub(crate) fn grid(p: &egui::Painter, view: &crate::render::View, blender: bool)
     let floor_y = Color32::from_rgb(120, 169, 56);
     for k in -48i32..=48 {
         let major = k % 5 == 0;
-        for (dir, across, axis_color) in [
-            (DVec3::X, DVec3::Z, floor_x),
-            (DVec3::Z, DVec3::X, floor_y),
-        ] {
+        for (dir, across, axis_color) in
+            [(DVec3::X, DVec3::Z, floor_x), (DVec3::Z, DVec3::X, floor_y)]
+        {
             let base = origin + across * (f64::from(k) * step);
             let mut last = None;
             let mut last_world: Option<DVec3> = None;
@@ -348,14 +347,10 @@ pub fn viewport(ctx: &Context, cx: &mut PanelContext<'_>, workspace: &str, modal
         }
         (comp, s.selected_layers.first().cloned(), s.active_time())
     };
-    if blender
-        && let Some(p) = &comp
-    {
+    if blender && let Some(p) = &comp {
         let cam_mark = Id::new(("blend.factory_cam", p.as_str()));
         let ready = ctx.data(|d| d.get_temp::<bool>(cam_mark).unwrap_or(false));
-        if !ready
-            && let Some(info) = query::comp_info(cx.stage, p)
-        {
+        if !ready && let Some(info) = query::comp_info(cx.stage, p) {
             let cam = factory_user_camera(info.width, info.height, info.pixel_aspect)
                 .camera(View3d::Custom(1));
             ctx.data_mut(|d| {

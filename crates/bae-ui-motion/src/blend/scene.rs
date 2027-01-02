@@ -271,7 +271,9 @@ pub fn restore(ctx: &Context, cx: &mut PanelContext<'_>) {
     let Some(path) = ctx.data_mut(|d| d.remove_temp::<String>(Id::new(RETURNED))) else {
         return;
     };
-    let Ok(comp) = PrimPath::new(&path) else { return };
+    let Ok(comp) = PrimPath::new(&path) else {
+        return;
+    };
     if query::comp_info(cx.stage, &comp).is_some() {
         common::session(cx.resources).lock().open_comp(&comp);
     }

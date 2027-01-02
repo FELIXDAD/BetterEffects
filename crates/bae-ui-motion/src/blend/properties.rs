@@ -236,7 +236,14 @@ impl Panel for Properties {
                 });
             } else if section(&mut col, &text("Transform"), &mut self.open) {
                 for (label, attr, current, speed, decimals, unit) in [
-                    ("Location", "transform:position", object.position, 0.005, 3, " m"),
+                    (
+                        "Location",
+                        "transform:position",
+                        object.position,
+                        0.005,
+                        3,
+                        " m",
+                    ),
                     (
                         "Rotation",
                         "transform:orientation",
@@ -571,18 +578,16 @@ fn vec3_row(
         let colors = [theme::AXIS_X, theme::AXIS_Y, theme::AXIS_Z];
         let mut edit = None;
         for i in 0..3 {
-            if let Some(live) =
-                widgets::num_cell(
-                    ui,
-                    &mut values[i],
-                    letters[i],
-                    colors[i],
-                    width,
-                    speed,
-                    decimals,
-                    unit,
-                )
-            {
+            if let Some(live) = widgets::num_cell(
+                ui,
+                &mut values[i],
+                letters[i],
+                colors[i],
+                width,
+                speed,
+                decimals,
+                unit,
+            ) {
                 edit = Some(live);
             }
         }

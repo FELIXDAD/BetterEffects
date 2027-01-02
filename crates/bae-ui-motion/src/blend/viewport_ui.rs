@@ -640,7 +640,11 @@ fn draw_origin(painter: &egui::Painter, view: &crate::render::View) {
         return;
     };
     painter.circle_filled(at, 2.4, theme::ORANGE);
-    painter.circle_stroke(at, 10.0, Stroke::new(1.15, Color32::from_rgb(230, 230, 230)));
+    painter.circle_stroke(
+        at,
+        10.0,
+        Stroke::new(1.15, Color32::from_rgb(230, 230, 230)),
+    );
     let red = Color32::from_rgb(196, 64, 58);
     for (dir, color) in [
         (vec2(1.0, 0.0), red),
@@ -667,7 +671,9 @@ fn draw_origin(painter: &egui::Painter, view: &crate::render::View) {
 fn store_nav_axes(ctx: &egui::Context, view: &crate::render::View) {
     let Some((_, size)) = view.camera else { return };
     let origin = DVec3::new(size.x / 2.0, size.y / 2.0, 0.0);
-    let Some(at) = view.project(origin, true) else { return };
+    let Some(at) = view.project(origin, true) else {
+        return;
+    };
     let mut axes = [(0.0f32, -1.0f32); 3];
     for (i, dir) in [DVec3::X, DVec3::Z, -DVec3::Y].into_iter().enumerate() {
         let Some(tip) = view.project(origin + dir * 80.0, true) else {
@@ -700,16 +706,14 @@ fn convex_hull(points: &[egui::Pos2]) -> Vec<egui::Pos2> {
     };
     let mut lower = Vec::new();
     for p in &pts {
-        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], *p) <= 0.0
-        {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], *p) <= 0.0 {
             lower.pop();
         }
         lower.push(*p);
     }
     let mut upper = Vec::new();
     for p in pts.iter().rev() {
-        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], *p) <= 0.0
-        {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], *p) <= 0.0 {
             upper.pop();
         }
         upper.push(*p);
