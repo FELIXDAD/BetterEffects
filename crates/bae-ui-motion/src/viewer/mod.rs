@@ -1311,14 +1311,24 @@ impl Panel for CompositionViewer {
 
         let full = ui.available_rect_before_wrap();
         let fullscreen = session.lock().fullscreen_preview();
+        let blender = bae_ui::suite::workspace(ui.ctx()).as_deref() == Some("blender");
+        if blender {
+            crate::blend::note_region(ui.ctx(), "composition", full);
+        }
         // AE 26: a 2 pt line over the 24 pt bar, and the panel's 1 pt edge.
-        let bar_h = if fullscreen { 0.0 } else { 27.0 };
+        // The Blender viewport fills its editor; the header is drawn on top.
+        let bar_h = if fullscreen || blender { 0.0 } else { 27.0 };
         // The Composition Navigator along the top.
         let nav = Rect::from_min_max(
             full.min,
             pos2(
                 full.right(),
-                full.top() + if fullscreen { 0.0 } else { navigator::HEIGHT },
+                full.top()
+                    + if fullscreen || blender {
+                        0.0
+                    } else {
+                        navigator::HEIGHT
+                    },
             ),
         );
         let area = Rect::from_min_max(
@@ -1353,7 +1363,7 @@ impl Panel for CompositionViewer {
         let resp = ui
             .allocate_rect(area, Sense::click_and_drag())
             .labeled(egui::WidgetType::Image, tr("Composition"));
-        if !fullscreen {
+        if !fullscreen && !blender {
             navigator::bar(ui, cx, &session, nav);
         }
         if std::mem::take(&mut self.escape) {
@@ -1427,7 +1437,9 @@ impl Panel for CompositionViewer {
             } else if w.pinch != 1.0 {
                 self.zoom_by(w.pinch, Some(pointer), area, &info, ppp);
             } else {
-                if w.notches != 0.0
+                if blender && w.notches != 0.0 {
+                    dolly_notches = w.notches;
+                } else if w.notches != 0.0
                     && self.prefs.dolly_wheel != 0.0
                     && self.has_3d_layers(cx.stage, &info.path)
                 {
@@ -1440,7 +1452,9 @@ impl Panel for CompositionViewer {
                         self.zoom_by(to / mag, around, area, &info, ppp);
                     }
                 }
-                self.pan += w.pan;
+                if !blender {
+                    self.pan += w.pan;
+                }
             }
         }
         // With a camera tool these drags pan and dolly the camera.
@@ -1450,13 +1464,21 @@ impl Panel for CompositionViewer {
             && ui.input(|i| i.modifiers.alt && !i.key_down(egui::Key::Space))
             && self.has_3d_layers(cx.stage, &info.path);
         let navigating = alt_drag || self.camera_drag.is_some();
-        let camera_tool = if alt_drag || (navigating && !selected_tool.is_camera()) {
+        let blend_middle = blender && resp.dragged_by(egui::PointerButton::Middle);
+        let camera_tool = if blend_middle {
+            if ui.input(|i| i.modifiers.shift) {
+                Tool::PanCursor
+            } else {
+                Tool::OrbitScene
+            }
+        } else if alt_drag || (navigating && !selected_tool.is_camera()) {
             Tool::OrbitCursor
         } else {
             selected_tool
         };
-        if (resp.dragged_by(egui::PointerButton::Middle)
-            || resp.dragged_by(egui::PointerButton::Secondary))
+        if !blender
+            && (resp.dragged_by(egui::PointerButton::Middle)
+                || resp.dragged_by(egui::PointerButton::Secondary))
             && !camera_tool.is_camera()
             && !navigating
         {
@@ -1599,13 +1621,12 @@ impl Panel for CompositionViewer {
             }
         }
         let face = bae_ui::suite::workspace(ui.ctx());
-        let blender = face.as_deref() == Some("blender");
-        let pasteboard = if blender {
-            Color32::from_gray(49)
+        let pasteboard = session.lock().panel_background.color();
+        if blender {
+            crate::blend::backdrop(&painter, area);
         } else {
-            session.lock().panel_background.color()
-        };
-        painter.rect_filled(area, 0.0, pasteboard);
+            painter.rect_filled(area, 0.0, pasteboard);
+        }
         let comp_rect = render::comp_rect(&view, info.width, info.height);
         // Region of interest: only it shows the comp.
         let comp_rect = match self.display.roi() {
@@ -2058,8 +2079,8 @@ impl Panel for CompositionViewer {
             )),
             ..view
         };
-        if blender || face.as_deref() == Some("blend") {
-            crate::blend::grid(if blender { &painter } else { &clip }, &view, blender);
+        if !blender && face.as_deref() == Some("blend") {
+            crate::blend::grid(&clip, &view, false);
         }
         self.last_view = Some(view);
         // Double-clicking a shape tool button: a layer- or comp-sized shape.
@@ -2417,7 +2438,11 @@ impl Panel for CompositionViewer {
                     .is_empty());
         // View ▸ Show Layer Controls off: the tools still work, unseen.
         let hidden = painter.with_clip_rect(Rect::NOTHING);
-        let painter = if opts.layer_controls { painter } else { hidden };
+        let painter = if blender || !opts.layer_controls {
+            hidden
+        } else {
+            painter
+        };
         // AE: nulls and the parts of layers on the pasteboard, dotted (not in
         // the other 3D views, which show no comp frame).
         if view_camera.is_none() && opts.layer_controls {
@@ -3040,31 +3065,42 @@ impl Panel for CompositionViewer {
 
         // 3D Reference Axes: the world axes as the view's camera sees them.
         let opts = session.lock().view_options;
-        if opts.axes
+        if !blender
+            && opts.axes
             && opts.layer_controls
             && comp.layers.iter().any(render::is_3d)
             && let Some((camera, _)) = view.camera.as_ref()
         {
             reference_axes(&ui.painter_at(area), area, &camera.world);
         }
-        self.banner.ui(ui, cx, &session, area);
-        crate::tracker::camera::banner(ui, cx, area);
-        caps_lock_bar(ui, cx, area);
-        crate::presence::follow_bar(ui, cx, area);
+        if blender {
+            let selected = session.lock().selected_layers.clone();
+            let over = ui.painter_at(area);
+            crate::blend::grid(&over, &view, true);
+            crate::blend::outline(&over, &view, &comp.layers, &selected);
+            crate::blend::overlay(ui, cx, full);
+        } else {
+            self.banner.ui(ui, cx, &session, area);
+            crate::tracker::camera::banner(ui, cx, area);
+            caps_lock_bar(ui, cx, area);
+            crate::presence::follow_bar(ui, cx, area);
+        }
         self.other_views(ui, cx, &session, &info, &comp, &pane_rects, &panes, active);
         let camera = comp.camera.and_then(|i| comp.layers.get(i));
         let camera = camera.map(|l| (l.name.clone(), l.path.clone()));
-        bar::bottom_bar(
-            ui,
-            cx,
-            bar,
-            self,
-            &info,
-            time,
-            mag,
-            &session,
-            camera.as_ref().map(|(name, layer)| (&name[..], layer)),
-        );
+        if !blender {
+            bar::bottom_bar(
+                ui,
+                cx,
+                bar,
+                self,
+                &info,
+                time,
+                mag,
+                &session,
+                camera.as_ref().map(|(name, layer)| (&name[..], layer)),
+            );
+        }
         self.esc_taken = self.shape.is_some()
             || self.pen.busy()
             || self.select.busy()

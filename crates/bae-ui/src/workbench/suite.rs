@@ -204,20 +204,17 @@ pub fn install(app: &mut bae_app::AppBuilder, suite: Suite) {
         "ae",
         row(vec![
             (
-                76.,
+                84.5,
                 col(vec![
-                    (80., tabs(&["composition"])),
-                    (20., tabs(&["timeline"])),
+                    (92., tabs(&["composition"])),
+                    (8., tabs(&["timeline"])),
                 ]),
             ),
             (
-                24.,
+                15.5,
                 col(vec![
-                    (36., tabs(&["blend.objects"])),
-                    (
-                        64.,
-                        tabs(&["blend.properties", "effect_controls", "effects"]),
-                    ),
+                    (34., tabs(&["blend.objects"])),
+                    (66., tabs(&["blend.properties"])),
                 ]),
             ),
         ]),
@@ -250,14 +247,6 @@ struct Entry {
     rect: [f32; 4],
 }
 
-fn selected_text(text: &str, on: bool) -> egui::RichText {
-    let title = egui::RichText::new(text);
-    if on {
-        title.strong().color(egui::Color32::WHITE)
-    } else {
-        title
-    }
-}
 pub fn workspace(ctx: &Context) -> Option<String> {
     ctx.data(|d| d.get_temp(egui::Id::new("suite.workspace")))
 }
@@ -296,9 +285,13 @@ impl Workbench {
         }
     }
     pub(super) fn remember_face(&mut self) {
-        if self.suite.is_some() {
-            let index = self.suite_index();
-            self.suite.as_mut().unwrap().last[index] = Some(self.active.clone());
+        if self.suite.is_none() {
+            return;
+        }
+        let index = self.suite_index();
+        let active = self.active.clone();
+        if let Some(nav) = &mut self.suite {
+            nav.last[index] = Some(active);
         }
     }
     fn choose(&mut self, index: usize) {
@@ -462,58 +455,6 @@ impl Workbench {
             self.back(stage, i);
         }
         center
-    }
-    pub(super) fn suite_pages(&mut self, ui: &mut Ui, rect: Rect) {
-        ui.painter().rect_filled(rect, 0., color::PANEL);
-        let mut bar = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        let pages: &[(&str, &str)] = if self.active == "blender" {
-            &[
-                ("Layout", "blender"),
-                ("Modeling", ""),
-                ("Sculpting", ""),
-                ("UV Editing", ""),
-                ("Texture Paint", ""),
-                ("Shading", ""),
-                ("Animation", ""),
-                ("Rendering", ""),
-                ("Compositing workspace", ""),
-                ("Geometry Nodes", ""),
-                ("Scripting", ""),
-            ]
-        } else {
-            &[
-                ("Media page", ""),
-                ("Photo page", ""),
-                ("Cut page", ""),
-                ("Edit page", "leonardo"),
-                ("Fusion", ""),
-                ("Color page", "leonardo_color"),
-                ("Fairlight", ""),
-                ("Deliver", "leonardo_deliver"),
-            ]
-        };
-        let count = pages.len() as f32;
-        let spacing = bar.spacing().item_spacing.x;
-        let w = (rect.width() / count - spacing).clamp(1., 118.);
-        bar.set_clip_rect(bar.clip_rect().intersect(rect));
-        bar.add_space(((rect.width() - count * (w + spacing)) * 0.5).max(0.));
-        for &(title, id) in pages {
-            if bar
-                .add_sized(
-                    [w, rect.height() - 6.],
-                    egui::Button::new(selected_text(tr(title), self.active == id))
-                        .selected(self.active == id),
-                )
-                .clicked()
-                && !self.switch_workspace(id)
-            {
-                self.unfinished();
-            }
-        }
     }
 }
 

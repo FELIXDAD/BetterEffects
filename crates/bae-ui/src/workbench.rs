@@ -882,11 +882,20 @@ impl Workbench {
         // Toolbar strip: tools on the left, workspaces on the right.
         // AE 26: the toolbar right under the title bar's line, 40 pt, then a
         // 2 pt black gap above the panels.
+        let blender_face = self.active == "blender";
+        let toolbar_h = if blender_face {
+            (32.0 - titlebar::height()).max(0.)
+        } else {
+            metrics::TOOLBAR_H
+        };
+        let toolbar_gap = if blender_face {
+            0.0
+        } else {
+            metrics::TOOLBAR_GAP
+        };
         let top = full.top() + titlebar::height();
-        let toolbar = Rect::from_min_max(
-            pos2(full.left(), top),
-            pos2(full.right(), top + metrics::TOOLBAR_H),
-        );
+        let toolbar =
+            Rect::from_min_max(pos2(full.left(), top), pos2(full.right(), top + toolbar_h));
         let toolbar = if leo {
             Rect::from_min_size(full.min, vec2(full.width(), suite::leonardo::TOP_H))
         } else {
@@ -898,13 +907,12 @@ impl Workbench {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
         } else if self.suite.is_some() {
-            let center = self.suite_bar(ui, cx.stage, toolbar);
             ui.ctx()
                 .data_mut(|d| d.insert_temp(egui::Id::new("suite.workspace"), self.active.clone()));
-            if center.width() > 90. {
-                if self.active == "blender" {
-                    self.suite_pages(ui, center);
-                } else {
+            // The Blender face paints one bar over the title and this strip.
+            if !blender_face {
+                let center = self.suite_bar(ui, cx.stage, toolbar);
+                if center.width() > 90. {
                     let key = self.keymap_id();
                     if let Some(tb) = self.toolbars.get(&key) {
                         self.module_toolbar(ui, cx, &*tb, &key, center, center.right());
@@ -950,13 +958,28 @@ impl Workbench {
         }
 
         if let Some(suite) = cx.resources.get::<suite::Suite>() {
-            self.face_control(ui, toolbar, suite.reduce_motion);
+            let controls = if blender_face {
+                let bar = Rect::from_min_max(full.min, toolbar.max);
+                let right = Rect::from_min_max(pos2(bar.right() - 104., bar.top()), bar.max);
+                ui.painter()
+                    .rect_filled(right, 0., egui::Color32::from_gray(24));
+                self.layout_controls(ui, bar);
+                bar
+            } else {
+                toolbar
+            };
+            self.face_control(ui, controls, suite.reduce_motion);
         }
         // AE has no status strip: the panels reach the window's bottom edge.
         // The status line (GPU, frame time) is drawn only while
         // STATUS_H is non-zero.
-        let status_rect = Rect::from_min_max(pos2(full.left(), full.bottom() - STATUS_H), full.max);
-        if STATUS_H > 0.0 {
+        // The Blender face keeps a thin status strip; the AE faces still have none.
+        let status_h = if blender_face { 22.0 } else { STATUS_H };
+        let status_rect = Rect::from_min_max(pos2(full.left(), full.bottom() - status_h), full.max);
+        if blender_face {
+            ui.painter().rect_filled(status_rect, 0.0, color::APP_BG);
+        }
+        if !blender_face && STATUS_H > 0.0 {
             ui.painter().rect_filled(status_rect, 0.0, color::PANEL);
             let mut status_ui = ui.new_child(
                 egui::UiBuilder::new()
@@ -971,7 +994,7 @@ impl Workbench {
                 .order(egui::Order::Foreground)
                 .interactable(self.notice_clickable)
                 .pivot(egui::Align2::LEFT_BOTTOM)
-                .fixed_pos(pos2(full.left() + 8.0, full.bottom() - 28.0))
+                .fixed_pos(pos2(full.left() + 8.0, full.bottom() - 28.0 - status_h))
                 .show(ui.ctx(), status);
         }
 
@@ -985,7 +1008,7 @@ impl Workbench {
         }
         // Dock.
         let dock_rect = Rect::from_min_max(
-            pos2(full.left() + 1.0, toolbar.bottom() + metrics::TOOLBAR_GAP),
+            pos2(full.left() + 1.0, toolbar.bottom() + toolbar_gap),
             // AE leaves a 1 pt black edge under the panels.
             pos2(full.right() - 1.0, bottom - 1.0),
         );
@@ -1020,6 +1043,7 @@ impl Workbench {
             self.dock.suite_transition = nav.transitioning(&self.active);
             self.dock.suite_paint.get_or_insert_default().clear();
         }
+        self.dock.blend_chrome = blender_face;
         self.dock.show(&mut child, &mut host);
         if let (Some(nav), Some(frames)) = (&mut self.suite, &self.dock.suite_paint) {
             nav.animate(

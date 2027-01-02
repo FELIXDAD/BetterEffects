@@ -140,7 +140,7 @@ fn icon(p: &Painter, n: usize, c: Pos2, s: f32, ink: C) {
 }
 
 impl Workbench {
-    pub(super) fn layout_controls(&mut self, ui: &Ui, toolbar: Rect) {
+    pub(in crate::workbench) fn layout_controls(&mut self, ui: &Ui, toolbar: Rect) {
         let style = Style::of(5, self.active == "blender");
         for (page, tip, dx) in [
             ("blend", "AE layout", 86.),
