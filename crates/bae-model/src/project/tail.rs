@@ -100,6 +100,7 @@ fn clones(_: &Path) -> bool {
 #[derive(Debug)]
 pub struct Front {
     file: fs::File,
+    start: u64,
     at: u64,
     end: u64,
     /// The last [`Self::LAST`] bytes, once something there is read.
@@ -117,6 +118,7 @@ impl Front {
         let at = 0;
         Front {
             file,
+            start: 0,
             at,
             end,
             last,
@@ -128,18 +130,25 @@ impl Read for Front {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let left = self.end.saturating_sub(self.at);
         let most = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        if most == 0 {
+            return Ok(0);
+        }
         let last = self.end.saturating_sub(Self::LAST);
         if self.at >= last && most > 0 {
             let bytes = match &mut self.last {
                 Some(bytes) => bytes,
-                none => none.insert(read_at(&self.file, last, (self.end - last) as usize)?),
+                none => none.insert(read_at(
+                    &self.file,
+                    self.start + last,
+                    (self.end - last) as usize,
+                )?),
             };
             let from = (self.at - last) as usize;
             buf[..most].copy_from_slice(&bytes[from..from + most]);
             self.at += most as u64;
             return Ok(most);
         }
-        self.file.seek(SeekFrom::Start(self.at))?;
+        self.file.seek(SeekFrom::Start(self.start + self.at))?;
         let n = self.file.read(&mut buf[..most])?;
         self.at += n as u64;
         Ok(n)
@@ -176,6 +185,19 @@ pub fn zip_entry(
 pub fn open_zip(file: fs::File) -> Result<ProjectZip, ZipError> {
     let len = file.metadata()?.len();
     ZipArchive::new(BufReader::new(Front::new(file, len)))
+}
+
+/// A stored project inside another project. Never seek outside the entry.
+pub(super) fn inside(file: fs::File, start: u64, len: u64) -> Result<ProjectZip, ZipError> {
+    if start
+        .checked_add(len)
+        .is_none_or(|end| end > file.metadata().map_or(0, |m| m.len()))
+    {
+        return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+    }
+    let mut front = Front::new(file, len);
+    front.start = start;
+    ZipArchive::new(BufReader::new(front))
 }
 
 /// The last whole save in a file.
