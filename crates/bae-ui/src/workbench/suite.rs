@@ -11,7 +11,8 @@ pub type Prepare = Box<dyn FnOnce() -> Result<serde_json::Value, String> + Send>
 pub struct SourceMonitor(pub Box<dyn Fn(&PrimPath) + Send + Sync>);
 use super::*;
 use crate::Node;
-pub(crate) use animation::{Painted, mark};
+pub(crate) use animation::Painted;
+pub use animation::{Source, canvas, mark};
 use bae_model::{PrimPath, Time};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -244,14 +245,14 @@ pub(super) struct Navigator {
     trail: Vec<Parent>,
     copied: Vec<PrimPath>,
     last: [Option<String>; 6],
-    origin: Option<(Rect, bool)>,
+    origin: Option<(animation::Anchor, bool)>,
 }
 struct Parent {
     workspace: String,
     title: String,
     selected: Option<PrimPath>,
     clip: Option<PrimPath>,
-    rect: Rect,
+    anchor: animation::Anchor,
 }
 
 #[derive(Deserialize)]
@@ -261,6 +262,8 @@ struct Entry {
     layer: Option<PrimPath>,
     clip: Option<PrimPath>,
     time: Option<Time>,
+    #[serde(default)]
+    source: Source,
     rect: [f32; 4],
 }
 
@@ -348,12 +351,18 @@ impl Workbench {
         };
         let [l, t, r, b] = e.rect;
         let rect = Rect::from_min_max(pos2(l, t), pos2(r, b));
+        let selected = e.layer.or_else(|| e.clip.clone());
+        let anchor = animation::Anchor {
+            source: e.source,
+            path: selected.clone().unwrap_or_else(|| e.path.clone()),
+            rect,
+        };
         let parent = Parent {
             workspace: self.active.clone(),
             title: self.suite_title(stage),
-            selected: e.layer.or_else(|| e.clip.clone()),
+            selected,
             clip: e.clip,
-            rect,
+            anchor: anchor.clone(),
         };
         let Some(preset) = self.preset(&e.face) else {
             self.unfinished();
@@ -369,7 +378,7 @@ impl Workbench {
         }
         let nav = self.suite.as_mut().unwrap();
         nav.trail.push(parent);
-        nav.origin = Some((rect, false));
+        nav.origin = Some((anchor, false));
         self.switch_workspace(&e.face);
     }
     fn back(&mut self, stage: &Stage, index: usize) {
@@ -378,7 +387,7 @@ impl Workbench {
                 break;
             }
             let parent = nav.trail.pop().unwrap();
-            nav.origin = Some((parent.rect, true));
+            nav.origin = Some((parent.anchor, true));
             let time = self.crafts.get("motion").and_then(|c| c.selection().time);
             self.switch_workspace(&parent.workspace);
             if let (Some(craft), Some(p)) = (self.craft(), parent.selected) {
@@ -428,7 +437,8 @@ impl Workbench {
             self.back(stage, depth - 1);
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             if let Some(c) = self.craft()
-                && !c.selection().parts.is_empty()
+                // Photo always restores its one active layer after deselection.
+                && c.selection().parts.len() > usize::from(self.craft_id() == "photo")
             {
                 c.clear_selection();
             } else {

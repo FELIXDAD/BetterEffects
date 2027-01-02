@@ -176,7 +176,12 @@ pub(crate) fn edit_text(cx: &mut PanelContext<'_>, layer: &PrimPath) -> bool {
 }
 
 /// Resolve a timeline or Composition viewer double-click with AE's Composition preferences.
-pub(crate) fn expand(cx: &mut PanelContext<'_>, layer: &PrimPath, rect: egui::Rect) -> bool {
+pub(crate) fn expand(
+    cx: &mut PanelContext<'_>,
+    layer: &PrimPath,
+    rect: egui::Rect,
+    site: bae_ui::suite::Source,
+) -> bool {
     if cx.resources.get::<bae_ui::suite::Suite>().is_none() {
         return false;
     }
@@ -198,7 +203,7 @@ pub(crate) fn expand(cx: &mut PanelContext<'_>, layer: &PrimPath, rect: egui::Re
     } else {
         return false;
     };
-    cx.invoke_with("suite.enter",serde_json::json!({"face":face,"path":path,"layer":layer,"rect":bae_ui::suite::bounds(rect)}));
+    cx.invoke_with("suite.enter",serde_json::json!({"face":face,"path":path,"layer":layer,"source":site,"rect":bae_ui::suite::bounds(rect)}));
     true
 }
 

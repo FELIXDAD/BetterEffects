@@ -865,6 +865,7 @@ impl Workbench {
         }
 
         let full = ui.max_rect();
+        let chrome = self.suite.as_ref().map(|_| suite::mark(ui));
         let leo = self.suite.is_some() && self.suite_index() == 4;
         ui.painter().rect_filled(
             full,
@@ -999,6 +1000,7 @@ impl Workbench {
         }
 
         let mut bottom = status_rect.top();
+        let pages = self.suite.as_ref().map(|_| suite::mark(ui));
         if leo {
             bottom -= suite::leonardo::BOTTOM_H;
             self.leo_pages(
@@ -1044,9 +1046,14 @@ impl Workbench {
         } else {
             Vec::new()
         };
-        if let Some(nav) = &self.suite {
-            self.dock.suite_transition = nav.transitioning(&self.active);
-            self.dock.suite_paint.get_or_insert_default().clear();
+        if let (Some(nav), Some(start), Some(pages)) = (&self.suite, chrome, pages) {
+            nav.prepare(
+                ui,
+                self.dock.suite_paint.get_or_insert_default(),
+                start,
+                pages,
+                dock_rect,
+            );
         }
         self.dock.blend_chrome = blender_face;
         self.dock.show(&mut child, &mut host);
@@ -1055,8 +1062,8 @@ impl Workbench {
         }
         if let (Some(nav), Some(frames)) = (&mut self.suite, &self.dock.suite_paint) {
             nav.animate(
-                &child,
-                dock_rect,
+                ui,
+                full,
                 &self.active,
                 frames,
                 cx.resources
