@@ -13,6 +13,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, Color32, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::common;
+use crate::project::AsLayers as _;
 use crate::session::SharedSession;
 
 /// A button: 215 × 230 pt, the two 65 pt apart.

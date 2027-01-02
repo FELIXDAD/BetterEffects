@@ -25,10 +25,8 @@ use crate::panel_columns::{Column, Columns};
 use crate::project_order::{Key, Order};
 use crate::session::{Pending, SharedSession};
 
-/// Drag payload: project items (the selected ones, in the order they were selected in) dragged
-/// into a comp or onto a folder.
-#[derive(Clone, Debug)]
-pub(crate) struct ItemDrag(pub Vec<PrimPath>);
+pub(crate) use bae_ui::drag::ItemDrag;
+use bae_ui_panels::project::{self as shared, Facts};
 
 #[derive(Clone, Copy)]
 pub(crate) enum DropPlacement {
@@ -44,14 +42,32 @@ pub(crate) enum DropPlacement {
     Selected,
 }
 
-impl ItemDrag {
-    /// The empty Composition and Timeline panels accept the same Project items.
-    pub(crate) fn drop_to_new_comp(
-        ui: &Ui,
+/// What a comp makes of project items dropped on it.
+pub(crate) trait AsLayers {
+    /// The items that can become layers of `comp` (not folders, not `comp`
+    /// itself or a comp that contains it).
+    fn layer_items(&self, stage: &Stage, comp: &PrimPath) -> Vec<PrimPath>;
+
+    /// Add the items to the active comp as layers, in order (drag and drop).
+    fn add_as_layer(
+        &self,
         cx: &mut PanelContext<'_>,
         session: &SharedSession,
-        body: Rect,
-    ) {
+        placement: DropPlacement,
+    );
+    fn drop_to_new_comp(ui: &Ui, cx: &mut PanelContext<'_>, session: &SharedSession, body: Rect);
+    fn add_to(
+        &self,
+        cx: &mut PanelContext<'_>,
+        session: &SharedSession,
+        comp: &PrimPath,
+        placement: DropPlacement,
+    );
+}
+
+impl AsLayers for ItemDrag {
+    /// The empty Composition and Timeline panels accept the same Project items.
+    fn drop_to_new_comp(ui: &Ui, cx: &mut PanelContext<'_>, session: &SharedSession, body: Rect) {
         if ui.rect_contains_pointer(body)
             && let Some(drag) = egui::DragAndDrop::payload::<Self>(ui.ctx())
             && !crate::actions::comp_items(cx.stage, &drag.0).is_empty()
@@ -72,7 +88,7 @@ impl ItemDrag {
 
     /// The items that can become layers of `comp` (not folders, not `comp`
     /// itself or a comp that contains it).
-    pub(crate) fn layer_items(&self, stage: &Stage, comp: &PrimPath) -> Vec<PrimPath> {
+    fn layer_items(&self, stage: &Stage, comp: &PrimPath) -> Vec<PrimPath> {
         self.0
             .iter()
             .filter(|item| match item_kind(stage, item) {
@@ -85,7 +101,7 @@ impl ItemDrag {
     }
 
     /// Add the items to the active comp as layers, in order (drag and drop).
-    pub(crate) fn add_as_layer(
+    fn add_as_layer(
         &self,
         cx: &mut PanelContext<'_>,
         session: &SharedSession,
@@ -3001,9 +3017,41 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("@0 channels", "@0 声道"),
 ];
 
+/// A comp as an item, for the Project panel of any workspace.
+struct Comps;
+
+impl shared::ItemKind for Comps {
+    fn type_name(&self) -> &'static str {
+        "Composition"
+    }
+
+    fn icon(&self) -> Icon {
+        Icon::Composition
+    }
+
+    fn facts(&self, stage: &Stage, item: &PrimPath) -> Facts {
+        let Some(info) = query::comp_info(stage, item) else {
+            return Facts::default();
+        };
+        Facts {
+            size: Some([f64::from(info.width), f64::from(info.height)]),
+            rate: Some(info.frame_rate),
+            start: Some(info.display_start),
+            duration: Some(info.duration),
+            used: None,
+        }
+    }
+
+    fn home(&self) -> Option<&'static str> {
+        Some("comps")
+    }
+}
+
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).
 pub(crate) fn register(app: &mut bae_app::AppBuilder) {
     bae_ui::i18n::register_table!(ZH);
+    bae_ui::i18n::register(shared::ZH);
+    let _ = app.register_arc::<dyn shared::ItemKind>("Comp", Arc::new(Comps));
     crate::register_panel(
         app,
         "project",

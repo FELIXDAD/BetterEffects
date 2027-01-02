@@ -1206,7 +1206,7 @@ fn short_bars_trim_both_ways_even_at_the_ends_of_the_comp() {
 
 #[test]
 fn feedback019_a_long_movie_can_be_moved_by_its_clipped_ends() {
-    use crate::project::{DropPlacement, ItemDrag};
+    use crate::project::{AsLayers as _, DropPlacement, ItemDrag};
     let mut h = H::new();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("long.mov");
