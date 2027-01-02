@@ -25,6 +25,7 @@ pub mod console;
 pub mod crash;
 pub mod dirs;
 pub mod disk;
+pub mod file_icon;
 pub mod logging;
 pub mod memory;
 pub mod process;

@@ -47,8 +47,25 @@ impl Command for ImportAi {
         let doc = crate::read_document(Path::new(&p.file))?;
         let (writes, report) = plan_writes(&doc, tx.stage(), &p.options)?;
         apply_all(writes, tx)?;
+        for path in &report.comps {
+            keep_format(tx, path, Path::new(&p.file))?;
+        }
         Ok(report)
     }
+}
+
+fn keep_format(tx: &mut Transaction<'_>, path: &PrimPath, file: &Path) -> Result<(), CommandError> {
+    if let Some(ext) = file.extension().and_then(|e| e.to_str())
+        && (ext.eq_ignore_ascii_case("ai") || ext.eq_ignore_ascii_case("eps"))
+    {
+        bae_model::making::set(
+            tx,
+            path,
+            "source:format",
+            Value::String(ext.to_ascii_lowercase()),
+        )?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------- as a drawing
@@ -142,6 +159,7 @@ impl Command for OpenDrawing {
         });
         let kept = kept.collect();
         let made = opened.create(tx, name, p.parent, &pictures)?;
+        keep_format(tx, &made.path, path)?;
         Ok(OpenedOutput {
             path: made.path,
             artboards: made.artboards,

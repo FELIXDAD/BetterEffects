@@ -130,9 +130,16 @@ impl Panel for Properties {
             return;
         };
         let name = scene::object_label(&query::display_name_of(cx.stage, &layer));
+        let at = col.cursor().min + vec2(4., 4.);
+        let has_icon = bae_ui::file_icon::paint(
+            col.painter(),
+            cx.stage,
+            &layer,
+            egui::Rect::from_min_size(at, vec2(16., 16.)),
+        );
         widgets::text_at(
             &col,
-            col.cursor().min + vec2(4.0, 8.0),
+            col.cursor().min + vec2(if has_icon { 24. } else { 4. }, 8.0),
             Align2::LEFT_TOP,
             &name,
             theme::TEXT,

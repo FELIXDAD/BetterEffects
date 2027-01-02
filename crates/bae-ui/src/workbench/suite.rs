@@ -4,6 +4,7 @@ pub mod caption;
 pub mod input;
 pub mod leonardo;
 mod switcher;
+pub(crate) use switcher::icon as face_icon;
 mod toolbar;
 pub(super) mod transfer;
 pub use transfer::{clear_copy_row, file_target, select_for_copy, target_details};
