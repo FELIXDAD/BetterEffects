@@ -1493,6 +1493,13 @@ fn edit_all(
     }
 }
 
+/// The viewer, timeline and graph all submit one key edit per gesture.
+/// Keep the command and its serialization in one place.
+#[inline(never)]
+pub(crate) fn edit_keys(cx: &mut PanelContext<'_>, edits: &[bae_motion::KeyEdit]) {
+    cx.invoke_with("key.edit", args!({"edits": edits}));
+}
+
 /// The keyframe of `attr` of `path` the window takes to be at comp time `now`
 /// ([`query::key_near`]), by its own time.
 pub(crate) fn key_here(stage: &Stage, path: &PrimPath, attr: &str, now: Time) -> Option<Time> {

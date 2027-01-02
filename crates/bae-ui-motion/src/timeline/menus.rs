@@ -69,7 +69,7 @@ pub(crate) fn easing_menu(
         d.continuous = pair[0].speed == pair[1].speed;
         let edits = super::dialogs::velocity_edits(cx.stage, &d);
         if !edits.is_empty() {
-            cx.invoke_with("key.edit", serde_json::json!({"edits":edits}));
+            crate::common::edit_keys(cx, &edits);
         }
     }
 }
