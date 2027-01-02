@@ -207,6 +207,7 @@ impl AnimEvaluator {
     /// An evaluator whose footage paths resolve against `base_dir` (the
     /// project's directory).
     pub fn new(base_dir: Option<PathBuf>) -> Self {
+        crate::model::surface::install();
         Self {
             cycles_pending: Vec::new(),
             cycles_active: false,

@@ -2633,8 +2633,7 @@ impl Shell {
         }
     }
 
-    /// Run the tool calls agents posted, on the open project as the user would
-    /// (one undo step each, "<agent>: <command>" in History and Edit > Undo).
+    /// Run posted calls on the open project between frames.
     /// The last change shows as a notice while an agent edits.
     fn run_agent_calls(&mut self) {
         let Some(service) = self.agents.clone() else {
@@ -2653,6 +2652,7 @@ impl Shell {
                 .unwrap_or_default()
         };
         let app = &self.app;
+        let before = self.document.stage().revision();
         let ((), labels) = self.document.with_agent_workspace(&selection, |ws| {
             crate::agent_host::await_saves(ws, app);
             for job in jobs {
@@ -2682,6 +2682,10 @@ impl Shell {
         }
         if let Some(menu) = &mut self.menu {
             menu.set_undo_state(self.document.undo_state());
+        }
+        if bae_platform::is_suite() && self.document.stage().revision() != before {
+            self.request_redraw();
+            return;
         }
         // At most one frame per AGENT_REDRAW while calls keep coming: a redraw
         // per call made every call wait for the display's refresh (vsync,

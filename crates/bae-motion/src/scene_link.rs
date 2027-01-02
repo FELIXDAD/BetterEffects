@@ -291,6 +291,21 @@ impl Command for FollowPoint {
             body.push_str("screen");
         }
         expression(tx, &p.layer, POSITION, body)?;
+        // A designer may already drive opacity with a reveal slider. Do not
+        // overwrite that expression or apply the same attenuation twice.
+        let opacity = "transform:opacity";
+        let existing =
+            query::attr_spec(tx.stage(), &p.layer, opacity).and_then(|a| a.expression.as_ref());
+        if existing.is_none_or(|expr| expr.source.starts_with("// Scene visibility\n")) {
+            expression(
+                tx,
+                &p.layer,
+                opacity,
+                format!(
+                    "// Scene visibility\n{prefix}value * (1 - (src.occlusionAtTime ? src.occlusionAtTime(t) : 0))"
+                ),
+            )?;
+        }
         set(tx, &p.layer, "scene:point", Value::PrimRef(p.point))?;
         set(tx, &p.layer, "scene:layer", Value::PrimRef(p.scene))
     }

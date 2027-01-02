@@ -195,6 +195,7 @@ impl AppModule for MotionUiModule {
 
     fn build(&self, app: &mut AppBuilder) {
         if app.resource::<bae_ui::suite::Suite>().is_some() {
+            bae_render::model::surface::install();
             blend::register(app);
         }
         app.add_module(bae_motion::MotionModule);
