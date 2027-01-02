@@ -96,8 +96,9 @@ unsafe fn samples(basic: &ae::SPBasicSuite) -> Option<[u8; 4]> {
                     })?;
                 }};
             }
-            item_suite!(ae::AEGP_ItemSuite3, ae::kAEGPItemSuiteVersion3);
-            item_suite!(ae::AEGP_ItemSuite4, ae::kAEGPItemSuiteVersion4);
+            // The first two layouts have PICA version numbers 3 and 4.
+            item_suite!(ae::AEGP_ItemSuite1, 3);
+            item_suite!(ae::AEGP_ItemSuite2, 4);
             with_suite!(
                 ae::AEGP_RenderSuite5,
                 ae::kAEGPRenderSuite,
