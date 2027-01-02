@@ -1,0 +1,38 @@
+name: Measure media error protection in Windows release
+on: { push: { branches: ['tmp/green019-size-*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, PYTHONUTF8: '1', BAE_GPU_VALIDATION: '0' }
+jobs:
+  feedback:
+    runs-on: windows-latest
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 15, persist-credentials: false }
+      - run: |
+          cp tools/ci/market-pair.py "$RUNNER_TEMP/"
+          git rev-parse HEAD^ > "$RUNNER_TEMP/narrow-ref"
+          git rev-parse HEAD~2 > "$RUNNER_TEMP/base-ref"
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, save-if: false }
+      - name: Release executable at the tip and base
+        if: "!cancelled()"
+        run: |
+          python -u "$RUNNER_TEMP/market-pair.py" narrow
+          python -u "$RUNNER_TEMP/market-pair.py" base
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: media-size
+          path: ${{ runner.temp }}/market-reports
+          retention-days: 4
+          if-no-files-found: warn
+
+      - name: Alternate cache hits before and after the retry limit
+        run: |
+          git switch --detach "$GITHUB_SHA^"
+          git show "$GITHUB_SHA:tools/ci/hit-test.py" > "$RUNNER_TEMP/hit-test.py"
+          python "$RUNNER_TEMP/hit-test.py"
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 BAE_REQUIRE_GPU=1 cargo test --release --locked -p bae-media --lib timing_a_decoded_frame -- --nocapture
