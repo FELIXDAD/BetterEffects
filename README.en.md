@@ -130,7 +130,7 @@ Put the project in a shared folder (a NAS, for example) and open it: you see whi
 
 ### Let AI do the work
 
-BAE has an MCP endpoint. The clip shows Claude's MCP calls building this blue animation from an empty project, at 4× speed; every step can be seen and undone.
+BAE has an MCP endpoint. The clip shows Claude's MCP calls building this blue animation from an empty project, at 4× speed; every step can be seen and undone. You and each AI write in a layer of your own and undo only your own steps, never each other's.
 
 [Docs →](docs/agent-guide/connect-claude-code.md)
 

@@ -45,7 +45,7 @@ pub use audit::{AuditEntry, AuditLog, AuditOutcome};
 /// Named versions (`bae-sync`'s history of checkpoints) as tool calls see them.
 pub use bae_sync::History as NamedVersions;
 pub use footage::ReadFootage;
-pub use identity::{AgentIdentity, InvalidAgentName, Permission};
+pub use identity::{AgentIdentity, AgentNames, InvalidAgentName, NameInUse, Permission};
 pub use limits::EffectLookup;
 pub use render::{FrameRenderer, FrameRequest, PlaceholderRenderer, RenderError, RgbaImage};
 pub use server::{

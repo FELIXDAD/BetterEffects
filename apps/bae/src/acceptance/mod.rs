@@ -27,6 +27,7 @@ mod ae_moves;
 mod ae_pictures;
 mod aex_commands;
 mod aex_examiner;
+mod agents_sublayer;
 mod another_project;
 mod appearance_colors;
 mod appearance_preferences;

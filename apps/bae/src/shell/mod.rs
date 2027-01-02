@@ -1984,6 +1984,9 @@ impl Shell {
                     if text.is_empty() && inv.id == "layer.unprecompose" {
                         text = bae_ui_motion::unprecompose_notice(&output);
                     }
+                    if text.is_empty() {
+                        text = self.left_notice(&notes);
+                    }
                     let text = self.step_notice.after(&inv, None).unwrap_or(text);
                     // The drag that started “… is editing …” ending does not
                     // clear it.
@@ -3214,9 +3217,8 @@ impl Shell {
         }
     }
 
-    /// Run the tool calls agents posted, on the open project as the user would
-    /// (one undo step each, "<agent>: <command>" in History and Edit > Undo).
-    /// The last change shows as a notice while an agent edits.
+    /// Run the tool calls agents posted, on the open project (one undo step of
+    /// the agent's each). The last change shows as a notice while an agent edits.
     fn run_agent_calls(&mut self) {
         let Some(service) = self.agents.clone() else {
             return;
@@ -3264,18 +3266,14 @@ impl Shell {
                 self.document.stage(),
                 &touch,
                 time,
-                labels.last().map(String::as_str),
+                labels.last().map(|(_, label)| label.as_str()),
             ) {
                 self.agent_pointers.push(Instant::now(), pointer);
             }
         }
         self.step_agent_pointers();
-        if let Some(label) = labels.last() {
-            let text = match label.split_once(": ") {
-                Some((agent, title)) => format!("{agent}: {}", crate::i18n::tr(title)),
-                None => label.clone(),
-            };
-            self.set_notice(text);
+        if let Some((agent, label)) = labels.last() {
+            self.set_notice(format!("{agent}: {}", crate::i18n::tr(label)));
         }
         if let Some(menu) = &mut self.menu {
             menu.set_undo_state(self.document.undo_state());
@@ -3931,6 +3929,15 @@ impl Shell {
     /// Show `text` as a notice for a few seconds (empty clears it).
     fn set_notice(&mut self, text: String) {
         self.say(text, None);
+    }
+
+    /// What the last undo or redo left, and because of whom.
+    fn left_notice(&self, notes: &[bae_model::EditNote]) -> String {
+        use bae_ui::history::{AuthorNames, author_label_named};
+        let names = AuthorNames::of(self.app.resources());
+        let me = self.document.author();
+        let who = |by: Option<&_>| author_label_named(by, me, Some(&names)).0;
+        crate::ui::left_notice(self.document.stage(), notes, who)
     }
 
     /// Shows `text`, and writes `log` unless it shows already.

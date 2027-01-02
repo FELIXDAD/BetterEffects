@@ -1221,11 +1221,39 @@ impl Document {
         let changed = match inv.id.as_str() {
             ids::UNDO => {
                 label(stage.undo_label(&self.author));
-                stage.undo(&self.author).is_some()
+                let done = stage.undo(&self.author);
+                let changed = done.is_some();
+                self.edit_notes = done.map(|event| event.notes).unwrap_or_default();
+                changed
             }
             ids::REDO => {
                 label(stage.redo_label(&self.author));
-                stage.redo(&self.author).is_some()
+                let done = stage.redo(&self.author);
+                let changed = done.is_some();
+                self.edit_notes = done.map(|event| event.notes).unwrap_or_default();
+                changed
+            }
+            ids::UNDO_STEP => {
+                let author = inv.params["author"].as_str();
+                let author = author.and_then(|a| AuthorId::new(a).ok());
+                let step = author.as_ref().zip(inv.params["step"].as_u64());
+                let done = step.and_then(|(author, step)| {
+                    let (_, what) = stage.steps_by(author).find(|(n, _)| *n == step)?;
+                    let name = author.as_str().trim_start_matches("agent:");
+                    let text = bae_sync::activity::UNDO_ONE_LABEL;
+                    let text = format!("{text}“{name}: {}”", tr(what));
+                    label(Some(&shown_label(&text)));
+                    stage.undo_step(&self.author, &text, author, step)
+                });
+                let changed = done.is_some();
+                self.edit_notes = done.map(|event| event.notes).unwrap_or_default();
+                changed
+            }
+            ids::HIDE_SUBLAYER => {
+                let sublayer = inv.params["sublayer"].as_str();
+                let sublayer = sublayer.and_then(|id| SublayerId::new(id).ok());
+                let hide = inv.params["hide"].as_bool().unwrap_or(true);
+                sublayer.is_some_and(|id| stage.hide_sublayer(&id, hide).is_some())
             }
             ids::REVERT_PREVIEW => stage.end_preview().is_some(),
             id => {
@@ -1960,14 +1988,14 @@ impl Document {
 
     /// Run `f` on the project as an agent connected over MCP sees it: every
     /// command the app has, the project's named versions, and the user's side
-    /// (steps an agent writes as the user go on the user's undo stack and into
-    /// History; `selection` tells what they selected). Returns `f`'s result
-    /// and the undo labels written.
+    /// (`selection` tells what they selected). An agent writes its own sublayer,
+    /// in steps of its own. Returns `f`'s result and what was done: the agent
+    /// and the step's label.
     pub fn with_agent_workspace<R>(
         &mut self,
         selection: &dyn Fn() -> bae_agent::Selection,
         f: impl FnOnce(&mut bae_agent::WorkspaceMut<'_>) -> R,
-    ) -> (R, Vec<String>) {
+    ) -> (R, Vec<(String, String)>) {
         let registry = self.agent_registry();
         let read_only = self.read_only();
         let shared = self.versions.clone();
@@ -1979,13 +2007,13 @@ impl Document {
         let queue = |job| queued.borrow_mut().push(job);
         let line = versions.line.clone();
         let log = self.history.clone();
-        let label_next = |label: &str| {
+        let label_next = |agent: &str, label: &str| {
             if let Some(log) = &log {
-                // "claude-code: Create Layer": History shows the command's name
-                // in the UI language.
+                // History shows the command's name in the UI language.
                 log.label_next(shown_label(label));
             }
-            written.borrow_mut().push(label.to_owned());
+            let step = (agent.to_owned(), label.to_owned());
+            written.borrow_mut().push(step);
         };
         self.agent_change.lock().unwrap().take();
         self.agent_busy
@@ -1995,7 +2023,6 @@ impl Document {
             registry: &registry,
             history: &mut versions.history,
             user: Some(bae_agent::UserSide {
-                author: &self.author,
                 label_next: &label_next,
                 selection,
                 line,
@@ -2006,11 +2033,10 @@ impl Document {
         });
         self.agent_busy
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        // Who changed what: the agent the last call's label names.
+        // Who changed what: the agent of the last step.
         let agent = written
             .borrow()
             .last()
-            .and_then(|l| l.split_once(": "))
             .and_then(|(agent, _)| AuthorId::new(&format!("agent:{agent}")).ok());
         if let (Some(agent), Some((path, attr))) = (agent, self.agent_change.lock().unwrap().take())
         {
@@ -3853,7 +3879,7 @@ const PREPARED_VERSIONS: usize = 3;
 pub type LineReader = Box<dyn FnOnce() -> Result<Stage, bae_sync::SyncError> + Send>;
 
 fn is_undo(id: &str) -> bool {
-    id == ids::UNDO || id == ids::REDO
+    id == ids::UNDO || id == ids::REDO || id == ids::UNDO_STEP
 }
 
 /// A copy of the project's data ([`Document::copy_job`]), to be written on

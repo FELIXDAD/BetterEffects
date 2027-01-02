@@ -88,6 +88,7 @@ impl Stage {
                 path: PrimPath::root(),
             }],
             notes: Vec::new(),
+            step: None,
         })
     }
 
@@ -96,14 +97,14 @@ impl Stage {
     /// Whether a prim may have references. Without any a prim is what its
     /// specs in the stack say, and nothing else is looked for.
     pub fn may_refer(&self) -> bool {
-        self.sublayers().any(Sublayer::may_refer)
+        self.shown_sublayers().any(Sublayer::may_refer)
     }
 
     /// All opinions about `path`, strongest first.
     pub fn opinions(&self, path: &PrimPath) -> Vec<Opinion<'_>> {
         if !self.may_refer() {
-            let mut out = Vec::with_capacity(1);
-            out.extend(self.sublayers().filter_map(|layer| {
+            let mut out = Vec::with_capacity(self.shown.len());
+            out.extend(self.shown_sublayers().filter_map(|layer| {
                 Some(Opinion {
                     project: None,
                     layer,
@@ -138,7 +139,7 @@ impl Stage {
         }
         walk.visited.push(key);
 
-        for id in &self.stack {
+        for id in &self.shown {
             let layer = &self.sublayers[id];
             if let Some(spec) = layer.spec(path) {
                 walk.out.push(Opinion {
@@ -174,7 +175,7 @@ impl Stage {
 
     /// Strongest non-empty reference list authored at `path` in the local stack.
     fn local_references(&self, path: &str) -> Option<&[Reference]> {
-        self.stack.iter().find_map(|id| {
+        self.shown.iter().find_map(|id| {
             self.sublayers[id]
                 .spec_at(path)
                 .filter(|s| !s.references.is_empty())
@@ -187,9 +188,10 @@ impl Stage {
     pub fn has_prim(&self, path: &PrimPath) -> bool {
         // Every ancestor needs a `def` opinion. A local one settles it without
         // composing references (and without building the ancestors' paths):
-        // the panels ask this for every layer on every frame.
+        // the panels ask this for every layer on every frame. (The weakest first:
+        // the others mostly change what it made.)
         path.self_and_ancestors().all(|p| {
-            self.stack.iter().any(|id| {
+            self.shown.iter().rev().any(|id| {
                 self.sublayers[id]
                     .spec_at(p)
                     .is_some_and(|s| s.specifier == Specifier::Def)
@@ -206,7 +208,7 @@ impl Stage {
     /// Whether the local layer stack (not a reference) defines `path`. Only such
     /// prims can be deleted, moved or renamed.
     pub fn has_local_def(&self, path: &PrimPath) -> bool {
-        self.stack.iter().any(|id| {
+        self.shown.iter().rev().any(|id| {
             self.sublayers[id]
                 .spec(path)
                 .is_some_and(|s| s.specifier == Specifier::Def)
@@ -242,10 +244,7 @@ impl Stage {
         if !self.has_prim(path) {
             return Vec::new();
         }
-        if let [only] = &self.stack[..]
-            && !self.may_refer()
-        {
-            let layer = &self.sublayers[only];
+        if let Some(layer) = self.only_children_of(path) {
             let out = layer.defined_children(path, Some(t)).cloned();
             let mut out: Vec<PrimPath> = out.collect();
             layer.orders.compose(path, &mut out);
@@ -270,12 +269,19 @@ impl Stage {
     /// The sublayer whose order the children of `parent` have, if it is that
     /// of one alone.
     fn only_order_of(&self, parent: &PrimPath) -> Option<&Sublayer> {
-        match &self.stack[..] {
-            [only] if !self.may_refer() => {
-                Some(&self.sublayers[only]).filter(|layer| !layer.orders.has(parent))
-            }
-            _ => None,
-        }
+        let layer = self.only_children_of(parent)?;
+        (!layer.orders.has(parent)).then_some(layer)
+    }
+
+    /// The sublayer that says alone which children `parent` has, of what types
+    /// and in what order: the weakest, if the others only change what it made
+    /// (an agent's, of the layers of a person). The panels ask on every frame.
+    fn only_children_of(&self, parent: &PrimPath) -> Option<&Sublayer> {
+        let (weakest, others) = self.shown.split_last()?;
+        let weakest = &self.sublayers[weakest];
+        let mut others = others.iter().map(|id| &self.sublayers[id]);
+        let alone = !self.may_refer() && others.all(|layer| layer.only_over(parent));
+        alone.then_some(weakest)
     }
 
     /// The strongest type opinion about `path`.
@@ -308,8 +314,8 @@ impl Stage {
         }
         // Root-level children have no opinions to walk; take them from the stack.
         if path.is_root() {
-            sources += self.stack.len();
-            for id in self.stack.iter().rev() {
+            sources += self.shown.len();
+            for id in self.shown.iter().rev() {
                 out.extend(self.sublayers[id].children(path));
             }
         }
@@ -325,7 +331,7 @@ impl Stage {
                 }
             }
             if path.is_root() {
-                for id in self.stack.iter().rev().filter(|id| Some(*id) != skip) {
+                for id in self.shown.iter().rev().filter(|id| Some(*id) != skip) {
                     self.sublayers[id].orders.compose(path, &mut out);
                 }
             }
@@ -336,16 +342,11 @@ impl Stage {
     /// [`Self::composed_children`] without references: the prims are their
     /// specs, so nothing is composed and no path is made.
     fn stacked_children(&self, path: &PrimPath, skip: Option<&SublayerId>) -> Vec<PrimPath> {
-        let layers = || self.stack.iter().rev().map(|id| &self.sublayers[id]);
-        if self.stack.len() == 1 {
-            let mut out: Vec<PrimPath> = layers()
-                .flat_map(|l| l.defined_children(path, None))
-                .cloned()
-                .collect();
-            if out.len() > 1 && Some(&self.stack[0]) != skip {
-                self.sublayers[&self.stack[0]]
-                    .orders
-                    .compose(path, &mut out);
+        let layers = || self.shown.iter().rev().map(|id| &self.sublayers[id]);
+        if let Some(layer) = self.only_children_of(path) {
+            let mut out: Vec<PrimPath> = layer.defined_children(path, None).cloned().collect();
+            if out.len() > 1 && Some(layer.id()) != skip {
+                layer.orders.compose(path, &mut out);
             }
             return out;
         }
@@ -396,7 +397,7 @@ impl Stage {
     /// The prims that say something about `attr`, by path. Without composing
     /// all of them, as [`Stage::traverse`] does, unless there are references.
     pub fn prims_with(&self, attr: &str) -> Vec<PrimPath> {
-        let layers = || self.stack.iter().map(|id| &self.sublayers[id]);
+        let layers = || self.shown.iter().map(|id| &self.sublayers[id]);
         let mut found: Vec<PrimPath> = if layers().any(Sublayer::may_refer) {
             let says = |p: &PrimPath| self.attr_opinion(p, attr).is_some();
             self.traverse().into_iter().filter(says).collect()
@@ -424,7 +425,7 @@ impl Stage {
     /// exist (shown as "missing" in the UI).
     pub fn unresolved_references(&self) -> Vec<(PrimPath, Reference)> {
         let mut out = Vec::new();
-        for id in &self.stack {
+        for id in &self.shown {
             let layer = &self.sublayers[id];
             for path in layer.paths() {
                 for r in &layer.spec(path).expect("listed").references {
