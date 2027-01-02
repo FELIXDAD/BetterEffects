@@ -10,14 +10,14 @@ const WHITE: [f64; 4] = [0.94, 0.96, 1., 1.];
 const AMBER: [f64; 4] = [1., 0.53, 0.24, 1.];
 type Point = [f64; 2];
 const MARK: [Point; 8] = [
-    [38., 188.],
-    [134., 44.],
-    [208., 44.],
-    [162., 112.],
-    [238., 112.],
-    [188., 188.],
-    [284., 44.],
-    [344., 44.],
+    [34., 188.],
+    [130., 44.],
+    [206., 44.],
+    [159., 114.],
+    [235., 114.],
+    [282., 44.],
+    [351., 44.],
+    [255., 188.],
 ];
 const FACES: [&str; 6] = [
     "BetterEffects",
@@ -144,7 +144,9 @@ fn symbol(i: usize) -> Vec<Vec<Point>> {
 
 struct Builder<'a>(&'a mut Document);
 impl Builder<'_> {
-    fn run(&mut self, id: &str, params: Json) -> Result<Json> {
+    fn run(&mut self, id: &str, mut params: Json) -> Result<Json> {
+        // Keep the machine's login and local Undo history out of the template.
+        params[bae_model::BY_ITSELF] = true.into();
         let (status, result) = self.0.run_with_output(&Invocation::with_params(id, params));
         match status {
             Outcome::Changed | Outcome::Unchanged => Ok(result),
@@ -497,6 +499,11 @@ impl Builder<'_> {
         let video = &seq["video_tracks"][0];
         let captions = &seq["video_tracks"][1];
         self.set(captions, "name", text("字幕"))?;
+        self.set(
+            captions,
+            "preview:captions",
+            json!({"type":"bool","value":true}),
+        )?;
         let mut clips = vec![];
         for (i, shot) in shots.into_iter().enumerate() {
             let at = time(4. * i as f64);
@@ -507,7 +514,7 @@ impl Builder<'_> {
             clips.push(clip["clips"][0].clone());
             let title = ["01    /    RIMFX", "02    /    FORM", "03    /    TOOLS"][i];
             let overlay = self.comp(&format!("字幕 {:02}", i + 1))?;
-            let layer = self.word(&overlay, title, [84., 1002.], 23.)?;
+            let layer = self.word(&overlay, title, [84., 1002.], 29.)?;
             self.fade(&layer, 0.12, 0.42, true)?;
             self.fade(&layer, 3.54, 3.88, false)?;
             self.run("clip.place",json!({"source":overlay,"at":at,"video":captions,"source_in":0,"source_out":time(4.)}))?;

@@ -113,13 +113,21 @@ fn program(ui: &Ui) -> Option<(egui::TextureId, Rect)> {
     ui.ctx().data(|d| d.get_temp(Id::new("grade.image")))
 }
 
-fn clips(s: &EditSession) -> Vec<Clip> {
+fn clips(s: &EditSession, stage: &Stage) -> Vec<Clip> {
     let Some(t) = s.timeline() else {
         return Vec::new();
     };
     let mut list = t
         .clips()
-        .filter(|(index, _)| t.tracks[*index].info.kind == TrackKind::Video)
+        .filter(|(index, _)| {
+            let track = &t.tracks[*index].info;
+            track.kind == TrackKind::Video
+                && !stage
+                    .prim(&track.path)
+                    .and_then(|p| p.value("preview:captions"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+        })
         .map(|(_, c)| c.clone())
         .collect::<Vec<_>>();
     list.sort_by_key(|c| c.place.start());
@@ -152,7 +160,7 @@ impl Panel for Grade {
             self.sequence = s.active.clone();
             self.stills.clear();
         }
-        let all = clips(&s);
+        let all = clips(&s, cx.stage);
         let at = s.playhead();
         let clip = all
             .iter()
