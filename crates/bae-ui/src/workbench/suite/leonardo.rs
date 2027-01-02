@@ -419,7 +419,7 @@ pub fn translations() {
 impl Workbench {
     pub(in crate::workbench) fn leo_bar(
         &mut self,
-        ui: &mut Ui,
+        ui: &Ui,
         r: Rect,
         name: &str,
         dirty: bool,
@@ -628,7 +628,7 @@ impl Workbench {
 pub fn active(ctx: &egui::Context) -> bool {
     super::workspace(ctx).is_some_and(|s| s.starts_with("leonardo"))
 }
-pub(crate) fn pane(ui: &mut Ui, r: Rect, id: &str) -> Rect {
+pub(crate) fn pane(ui: &Ui, r: Rect, id: &str) -> Rect {
     ui.painter().rect_filled(r, 0., PANEL);
     match id {
         "grade.pool" => title(ui, r, "Media pool"),

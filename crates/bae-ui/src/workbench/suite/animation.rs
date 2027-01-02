@@ -782,7 +782,12 @@ impl Warmup {
         let Some(i) = self.prepared.iter().position(|p| p.id == workspace) else {
             return;
         };
-        let slot = self.prepared.swap_remove(i);
+        // Only the most recent pass can have unfinished panels. A switch
+        // elsewhere must leave that queue with its original workspace.
+        if i + 1 == self.prepared.len() {
+            self.pending.clear();
+        }
+        let slot = self.prepared.remove(i);
         if slot.layout == dock.layout {
             dock.measured = Some(slot.pass);
         }
@@ -834,13 +839,13 @@ impl super::Workbench {
     // font atlas, before the first frame that needs their labels.
     fn measure_chrome(&mut self, ui: &Ui, workspace: &str, title: &str) {
         let full = ui.max_rect();
-        let mut hidden = measuring_ui(ui.ctx(), Id::new(("suite.bars", workspace)), full);
+        let hidden = measuring_ui(ui.ctx(), Id::new(("suite.bars", workspace)), full);
         if workspace.starts_with("leonardo") {
             let at = full.top() + super::caption::height(ui.ctx());
             let top = full.with_min_y(at).with_max_y(at + leonardo::TOP_H);
             let bottom = full.with_min_y(full.bottom() - leonardo::BOTTOM_H);
             self.leo_bar(
-                &mut hidden,
+                &hidden,
                 top,
                 title,
                 false,
@@ -944,12 +949,9 @@ impl super::Workbench {
                 let Some(panel) = dock.frame(*id).and_then(|frame| frame.active_panel()) else {
                     continue;
                 };
-                if self.dock.contains(panel) {
-                    continue;
-                }
                 let content = if name.starts_with("leonardo") {
-                    let mut hidden = measuring_ui(ui.ctx(), Id::new(("suite.pane", panel)), *rect);
-                    leonardo::pane(&mut hidden, *rect, panel.as_str())
+                    let hidden = measuring_ui(ui.ctx(), Id::new(("suite.pane", panel)), *rect);
+                    leonardo::pane(&hidden, *rect, panel.as_str())
                 } else if name == "blender" || panel.kind() == "ps.options" {
                     *rect
                 } else {
@@ -972,9 +974,27 @@ impl super::Workbench {
                 let Some((panel, rect)) = warm.pending.pop() else {
                     break;
                 };
+                if self.dock.contains(&panel) {
+                    continue;
+                }
                 let id = Id::new(("suite.measure", &slot.id, &panel));
-                let mut hidden = measuring_ui(ui.ctx(), id, rect);
-                host.ui(&mut hidden, &panel);
+                if panel.kind() == "project" {
+                    // Column text is culled on invisible UIs. Measure visible
+                    // cells on a private, disabled layer and discard its paint.
+                    let layer = egui::LayerId::new(egui::Order::Background, id);
+                    let builder = egui::UiBuilder::new()
+                        .layer_id(layer)
+                        .max_rect(rect)
+                        .disabled()
+                        .sizing_pass();
+                    let mut table = Ui::new(ui.ctx().clone(), id, builder);
+                    table.set_clip_rect(rect);
+                    host.ui(&mut table, &panel);
+                    ui.ctx()
+                        .graphics_mut(|g| *g.entry(layer) = PaintList::default());
+                } else {
+                    host.ui(&mut measuring_ui(ui.ctx(), id, rect), &panel);
+                }
             }
             ui.ctx()
                 .data_mut(|d| d.insert_temp(key, self.active.clone()));
@@ -1018,7 +1038,6 @@ impl Navigator {
         dock: &mut crate::dock::Dock,
     ) {
         if self.animation.workspace != workspace {
-            self.animation.warm.pending.clear();
             self.animation.warm.take(workspace, dock);
         }
     }
@@ -1264,6 +1283,42 @@ mod tests {
             warm.visited[i] = true;
         }
         assert_eq!(warm.next(0.4, false), None);
+    }
+
+    #[test]
+    fn switching_away_while_measuring_preserves_the_unfinished_panels() {
+        use crate::dock::{Dock, Measured, Node, PanelHost, TabInfo};
+
+        struct Tabs;
+        impl PanelHost for Tabs {
+            fn tab(&mut self, panel: &PanelId) -> TabInfo {
+                TabInfo::new(panel.as_str())
+            }
+
+            fn ui(&mut self, _: &mut Ui, _: &PanelId) {
+                unreachable!()
+            }
+        }
+
+        let mut dock = Dock::new(Node::tabs(&["timeline"]));
+        let area = Rect::from_min_size(pos2(0., 0.), vec2(640., 480.));
+        let mut warm = Warmup::default();
+        for name in ["motion", "draw", "photo"] {
+            warm.prepared.push(Prepared {
+                id: name.into(),
+                layout: dock.layout.clone(),
+                pass: Measured::new(&dock.layout.root, area, 2., &mut Tabs),
+            });
+        }
+        warm.pending.push((PanelId::new("ps.layers"), area));
+        warm.take("motion", &mut dock);
+        assert!(dock.measured.is_some());
+        assert_eq!(warm.prepared.last().unwrap().id, "photo");
+        assert_eq!(warm.pending.len(), 1);
+        let mut changed = Dock::new(Node::tabs(&["ps.canvas"]));
+        warm.take("photo", &mut changed);
+        assert!(changed.measured.is_none());
+        assert!(warm.pending.is_empty());
     }
 
     #[test]
