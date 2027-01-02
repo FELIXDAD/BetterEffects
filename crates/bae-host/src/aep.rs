@@ -1092,6 +1092,12 @@ impl<F: Fn(&str) -> Option<bae_model::EffectDef>> aep::EffectDefs for AppEffects
     fn def(&self, match_name: &str) -> Option<bae_model::EffectDef> {
         (self.lookup)(match_name)
     }
+    fn renderer_name(&self, match_name: &str) -> Option<&str> {
+        bae_aex::stay::renderers()
+            .choices()
+            .find(|r| r.match_name == match_name)
+            .map(|r| r.name.as_str())
+    }
     fn default_names(&self, match_name: &str) -> Vec<String> {
         bae_catalog::ae_effects()
             .iter()

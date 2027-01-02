@@ -7,6 +7,7 @@
 //! the Effects menu, their parameters in Effect Controls. Each frame renders
 //! in the runner process (docs/spec/aex-compat.md).
 
+pub mod artisan;
 pub mod catalog;
 pub mod effect;
 pub mod gpu_frame;
@@ -445,6 +446,14 @@ pub fn load_installed(app: &mut bae_app::App, reading: Reading) {
             startup.finish();
         } else {
             stay::cached_readers(&done.general, &runner, &stays);
+        }
+        if let Some(installed) = &again.installed {
+            installed.publish_renderers(
+                stay::renderers()
+                    .choices()
+                    .map(|r| r.match_name.clone())
+                    .collect(),
+            );
         }
     };
     if in_window {

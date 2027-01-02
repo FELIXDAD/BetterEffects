@@ -534,6 +534,7 @@ fn live_preview_prepares_ahead_of_the_first_drag() {
             .unwrap();
         LiveJob {
             draft_mask: None,
+            external_view: None,
             scene: Arc::new(LiveScene {
                 files: Arc::default(),
                 key: (h.stage.revision(), None, None),
