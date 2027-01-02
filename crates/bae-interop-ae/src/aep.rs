@@ -495,6 +495,25 @@ fn alpha_mode(sspc: &Fields<'_>, file: &str) -> Option<(&'static str, [f64; 3])>
 /// from a source BAE cannot name: the frames of a sequence in alphabetical order (BAE
 /// takes those that are in its folder), a linked composition of another app.
 const KEPT_SOURCE: &str = "ae:footage_source";
+/// Original children, including localized labels, private data and padding.
+const KEPT_RENDERER: &str = "ae:rendererRecord";
+// Same limit as the renderer settings command.
+const MAX_RENDERER_SETTINGS: usize = 16 * 1024 * 1024;
+
+/// AE 26.2.1 wrote the flatten callback's bytes as the entire prda body.
+/// Keep any other layout opaque. Never pass a project header, padding or
+/// unknown record to a renderer as its instance settings.
+fn renderer_data<'a>(chunks: &[Chunk<'a>], size: usize) -> Option<&'a [u8]> {
+    let [header, data] = chunks else { return None };
+    (header.is(b"prin")
+        && header.data.len() == 104
+        && header.data[..4] == [0; 4]
+        && header.data[100..] == [0, 0, 0, 1]
+        && data.is(b"prda")
+        && data.data.len() <= MAX_RENDERER_SETTINGS
+        && size == 120 + data.data.len().next_multiple_of(2))
+    .then_some(data.data)
+}
 
 #[derive(Debug, Clone)]
 struct FootageFile {
@@ -1512,16 +1531,23 @@ impl<'a> Reader<'a> {
                 Value::Int(i64::from(n)),
             );
         }
-        // The 3D renderer: a `PRin` list with its match name (none: Classic
-        // 3D, whose match name is "ADBE Advanced 3d").
-        let renderer = chunk
-            .list_child(b"PRin")
-            .and_then(|l| l.child(b"prin"))
-            .map(|p| Fields(p.data).cstr(4, 48));
-        match renderer.as_deref() {
-            Some("ADBE Calder") => set(s, "renderer", Value::Enum("advanced_3d".into())),
-            Some("ADBE Ernst") => set(s, "renderer", Value::Enum("cinema_4d".into())),
-            _ => {}
+        if let Some(record) = chunk.list_child(b"PRin")
+            && let Some(header) = record.child(b"prin")
+        {
+            let key = Fields(header.data).cstr(4, 48);
+            match key.as_str() {
+                "ADBE Calder" => set(s, "renderer", Value::Enum("advanced_3d".into())),
+                "ADBE Ernst" => set(s, "renderer", Value::Enum("cinema_4d".into())),
+                "" | "ADBE Escher" | "ADBE Advanced 3d" => {}
+                _ => {
+                    set(s, "renderer_match_name", Value::String(key));
+                    if let Some(bytes) = renderer_data(&record.children, record.data.len()) {
+                        set(s, "renderer_options", Value::Bytes(bytes.to_vec().into()));
+                    }
+                }
+            }
+            // Preserve names, padding and unrecognized records on an untouched export.
+            set(s, KEPT_RENDERER, Value::Bytes(record.data.to_vec().into()));
         }
         let comp = CompFrame {
             size: it.size.unwrap_or((0, 0)),

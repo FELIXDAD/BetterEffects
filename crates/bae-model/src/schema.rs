@@ -722,6 +722,8 @@ pub static SCHEMAS: &[PrimSchema] = &[
                 "classic_3d",
                 &["classic_3d", "cinema_4d", "advanced_3d"],
             ),
+            string("renderer_match_name").doc("External 3D renderer, empty for built-ins."),
+            AttrDef::new("renderer_options", ValueType::Bytes, DefaultValue::None, false),
             boolean("preserve_frame_rate", false),
             boolean("preserve_resolution", false),
             // The comp's own markers locked (the marker menu's Lock Markers).
@@ -1053,6 +1055,8 @@ pub static SCHEMAS: &[PrimSchema] = &[
             ),
             float("threshold", 80.0).fixed(),
             prim_ref("target"),
+            string("tracker_plugin"),
+            unset("tracker_options", ValueType::Bytes).fixed(),
             string("target_property"),
             vec2("origin", [0.0; 2]).fixed(),
         ],
@@ -1062,6 +1066,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
         doc: "A feature and its search window in source-layer pixels.",
         attrs: &[
             string("name"),
+            boolean("enabled", true).fixed(),
             vec2("feature_center", [0.0; 2]),
             vec2("feature_size", [16.0; 2]),
             vec2("search_offset", [0.0; 2]),
@@ -1307,6 +1312,7 @@ pub static SCHEMAS: &[PrimSchema] = &[
             string("file:relative"),
             string("file:original"),
             int("file:size", 0),
+            int(crate::asset::attrs::PIXEL_DEPTH, 0),
             int("file:mtime", 0),
             string("file:hash"),
             time_none("file:trim_start").doc(

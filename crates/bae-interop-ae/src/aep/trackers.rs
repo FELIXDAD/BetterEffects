@@ -108,19 +108,19 @@ fn tracker(
         set(s, key, Value::Bool(on));
     }
     let path = format!("{}/motion_trackers/{name}", cx.path);
-    let options = options
-        .filter(|o| o.len() == OPTIONS.len())
-        .unwrap_or(&OPTIONS);
-    let o = Fields(options);
     let plug_in = info.cstr(8, 32);
-    if !(plug_in.is_empty() || plug_in == PLUG_IN) {
-        unsupported(
-            report,
-            &path,
-            Some(&plug_in),
-            "tracking plug-in BAE does not have: its options are left out",
-        );
+    if !plug_in.is_empty() && plug_in != PLUG_IN {
+        // The layout belongs to the plug-in, even if its length happens
+        // to be the same as the built-in tracker. Keep it without loading.
+        set(s, "tracker_plugin", Value::String(plug_in));
+        if let Some(options) = options {
+            set(s, "tracker_options", Value::Bytes(options.to_vec().into()));
+        }
     } else {
+        let options = options
+            .filter(|o| o.len() == OPTIONS.len())
+            .unwrap_or(&OPTIONS);
+        let o = Fields(options);
         if let Some(c) = o.u16(4).and_then(|c| CHANNELS.get(usize::from(c))) {
             set(s, "channel", Value::Enum((*c).into()));
         }
@@ -214,6 +214,9 @@ fn track_point(
     report: &mut Vec<ReportItem>,
 ) -> PrimTree {
     let mut spec = PrimSpec::def(PrimType::TRACK_POINT);
+    if !group_enabled(group) {
+        set(&mut spec, "enabled", Value::Bool(false));
+    }
     let title = given_name(group, "Track Point", &n.to_string());
     set(&mut spec, "name", Value::String(title));
     let path = format!("{tracker}/{name}");
@@ -282,6 +285,22 @@ fn children<'t>(t: &'t PrimTree, group: &str) -> impl Iterator<Item = &'t PrimTr
     group.into_iter().flat_map(|g| &g.children)
 }
 
+pub(super) enum Options<'a> {
+    BuiltIn([u8; 20]),
+    External(&'a [u8]),
+}
+
+impl AsRef<[u8]> for Options<'_> {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::BuiltIn(data) => data,
+            Self::External(data) => data,
+        }
+    }
+}
+
+type Settings<'a> = ([u8; 40], [u8; 20], Options<'a>);
+
 /// A tracker's settings as AE stores them (`mtif`, `mtpr`, `mtpd`).
 /// `target`: the id of the layer its motion goes to, and the effect's number
 /// and parameter for an effect's point.
@@ -289,7 +308,7 @@ pub(super) fn settings(
     t: &PrimTree,
     layer: u32,
     target: Option<(u32, Option<(u32, u32)>)>,
-) -> ([u8; 40], [u8; 20], [u8; 20]) {
+) -> std::result::Result<Settings<'_>, Error> {
     let string = |k: &str| t.spec.attrs.get(k)?.value.as_ref()?.as_str();
     let flag = |k: &str, unset: bool| match t.spec.attrs.get(k).and_then(|a| a.value.as_ref()) {
         Some(Value::Bool(b)) => *b,
@@ -311,7 +330,13 @@ pub(super) fn settings(
     let mut info = [0; 40];
     word(&mut info, 0, kind as u32);
     word(&mut info, 4, if corner { 3 } else { u32::MAX });
-    info[8..8 + PLUG_IN.len()].copy_from_slice(PLUG_IN.as_bytes());
+    let plugin = string("tracker_plugin")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(PLUG_IN);
+    if plugin.len() > info.len() - 8 || plugin.as_bytes().contains(&0) {
+        return Err(format_error("tracker match name does not fit in mtif"));
+    }
+    info[8..8 + plugin.len()].copy_from_slice(plugin.as_bytes());
 
     let mut to = [0; 20];
     word(&mut to, 8, 0x8000_0000);
@@ -329,6 +354,18 @@ pub(super) fn settings(
         _ => word(&mut to, 4, u32::MAX),
     }
 
+    if plugin != PLUG_IN {
+        let data = match t
+            .spec
+            .attrs
+            .get("tracker_options")
+            .and_then(|a| a.value.as_ref())
+        {
+            Some(Value::Bytes(data)) => &data[..],
+            _ => &[],
+        };
+        return Ok((info, to, Options::External(data)));
+    }
     let mut options = OPTIONS;
     let choice = |list: &[&str], key: &str, unset: usize| {
         let at = list.iter().position(|k| Some(*k) == string(key));
@@ -341,7 +378,7 @@ pub(super) fn settings(
     options[12] = (string("enhance").unwrap_or("none") != "none").into();
     options[13] = flag("subpixel", true).into();
     options[16] = choice(&LOW_CONFIDENCE, "low_confidence", 0) + 1;
-    (info, to, options)
+    Ok((info, to, Options::BuiltIn(options)))
 }
 
 /// The points AE has for a tracker, in its order: the ones its type tracks
