@@ -1331,3 +1331,34 @@ fn a_moved_csv_is_data_and_a_missing_one_is_reported() {
     assert_eq!(report.counts.footage_missing, 1);
     assert!(data::of_asset(&stage.prim(&report.assets[0]).unwrap()).is_none());
 }
+
+#[test]
+fn collected_alias_opens_beside_its_renamed_data_after_moving() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input");
+    let received = dir.path().join("received");
+    std::fs::create_dir(&input).unwrap();
+    std::fs::create_dir(&received).unwrap();
+    write_csv_project(&input, "表.csv");
+    let project = input.join("table.aep");
+    let original = std::fs::read(&project).unwrap();
+    let copy = aep::FoundFootage::collected(&original, "table.aep", &mut |s, _, _| {
+        assert!(s.ends_with("表.csv"));
+        Some("表_2.csv".into())
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(std::fs::read(&project).unwrap(), original);
+    std::fs::rename(&input, dir.path().join("unavailable")).unwrap();
+    let moved = received.join("table.aep");
+    std::fs::write(&moved, copy).unwrap();
+    std::fs::write(received.join("表_2.csv"), "Name,Value\nAlpha,10\nBeta,25\n").unwrap();
+    let mut stage = bae_model::Stage::new();
+    let report = bae_interop_ae::open_project_into(&moved, &mut stage, &CONTROLS).unwrap();
+    assert_eq!(report.counts.footage_found, 1);
+    let asset = stage.prim(&report.assets[0]).unwrap();
+    assert_eq!(
+        asset.value(bae_model::data::SOURCE).and_then(Value::as_str),
+        Some("Name,Value\nAlpha,10\nBeta,25\n")
+    );
+}
