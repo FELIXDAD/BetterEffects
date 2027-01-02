@@ -467,3 +467,106 @@ fn viewer_tool_primary_release_returns_without_reentering_the_input_lock() {
     h.pointer_button(at, false, Modifiers::NONE);
     assert!(!h.viewer.pen.busy());
 }
+
+// Move in screen points, independent of the test composition's zoom.
+fn jitter(h: &mut H, at: (f64, f64), far: bool, m: Modifiers) -> PanelRequests {
+    let a = h.screen(at.0, at.1);
+    let b = a + egui::vec2(0., 1.);
+    h.move_to(a, m, vec![]);
+    h.pointer_button(a, true, m);
+    if far {
+        h.move_to(a + egui::vec2(0., 27.), m, vec![]);
+    }
+    h.move_to(b, m, vec![]);
+    h.pointer_button(b, false, m)
+}
+
+#[test]
+fn light_press_keeps_a_shape_corner_even_after_excursion_or_snapping() {
+    let mut h = H::new();
+    h.tools().lock().set(Tool::Pen);
+    for (at, far, m) in [
+        ((100., 100.), false, Modifiers::NONE),
+        ((250., 100.), true, Modifiers::NONE),
+        ((350., 175.), false, Modifiers::SHIFT),
+    ] {
+        let r = jitter(&mut h, at, far, m);
+        h.apply(&r);
+    }
+    let layer = &query::comp_layers(&h.stage, &h.comp)[0];
+    let path = &h.contents(&h.contents(layer)[0])[0];
+    let shape = h.bezier(path);
+    assert_eq!(shape.vertices.len(), 3);
+    assert_eq!(shape.in_tangents, [[0.; 2]; 3]);
+    assert_eq!(shape.out_tangents, [[0.; 2]; 3]);
+    let r = h.click_drag((405., 250.), (32., 26.), Modifiers::SHIFT);
+    h.apply(&r);
+    let [x, y] = h.bezier(path).out_tangents[3];
+    assert!(x > 0. && (x - y).abs() < 0.001);
+}
+
+#[test]
+fn light_press_closing_a_mask_preserves_curves_and_converting_makes_a_corner() {
+    let mut h = H::new();
+    let solid = h.layer("solid");
+    h.select(&[&solid]);
+    h.tools().lock().set(Tool::Pen);
+    let r = h.click_drag((100., 100.), (20., 0.), Modifiers::NONE);
+    h.apply(&r);
+    let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+    let first = h.bezier(&mask);
+    for at in [(300., 100.), (300., 250.), (101., 100.)] {
+        let r = jitter(&mut h, at, true, Modifiers::NONE);
+        h.apply(&r);
+    }
+    let p = h.bezier(&mask);
+    assert!(p.closed);
+    assert_eq!(p.in_tangents[0], first.in_tangents[0]);
+    assert_eq!(p.out_tangents[0], first.out_tangents[0]);
+    assert!(bae_motion::path::is_corner(&p, 1));
+    h.tools().lock().set(Tool::ConvertVertex);
+    let r = jitter(&mut h, (100., 100.), true, Modifiers::NONE);
+    h.apply(&r);
+    assert!(bae_motion::path::is_corner(&h.bezier(&mask), 0));
+}
+
+#[test]
+fn pen_handle_length_in_physical_pixels_at_full_and_half_zoom() {
+    // AE 26.2.1: at two physical pixels the whole displacement counts.
+    // The viewer already accounts for display scaling in its comp transform.
+    for (zoom, dpi) in [(1.0, 1.0), (0.5, 1.0), (1.0, 1.5), (0.5, 1.5)] {
+        let mut h = H::new();
+        h.ctx.set_pixels_per_point(dpi);
+        let solid = h.layer("solid");
+        h.select(&[&solid]);
+        h.tools().lock().set(Tool::Pen);
+        h.viewer.zoom = Some(zoom);
+        h.frame(vec![], Modifiers::NONE);
+        assert_eq!(h.ctx.pixels_per_point(), dpi);
+        for (i, (dx, dy)) in [(1., 0.), (2., 0.), (0., 1.), (0., 2.), (8., 0.), (0., 0.)]
+            .into_iter()
+            .enumerate()
+        {
+            let press = (h.screen(80. + 85. * i as f64, 175.) * dpi).round() / dpi;
+            let end = press + egui::vec2(dx, dy) / dpi;
+            h.move_to(press, Modifiers::NONE, vec![]);
+            h.pointer_button(press, true, Modifiers::NONE);
+            if dx == 0. && dy == 0. {
+                h.move_to(press + egui::vec2(8. / dpi, 0.), Modifiers::NONE, vec![]);
+            }
+            h.move_to(end, Modifiers::NONE, vec![]);
+            let r = h.pointer_button(end, false, Modifiers::NONE);
+            h.apply(&r);
+            let mask = h.children(&solid.child("masks").unwrap())[0].clone();
+            let path = h.bezier(&mask);
+            let length = |d: f32| if d >= 2. { f64::from(d / zoom) } else { 0. };
+            let (x, y) = (length(dx), length(dy));
+            assert!(
+                near(path.out_tangents[i], [x, y]),
+                "{zoom}x at {dpi} dpi, vertex {i}: {:?}",
+                path.out_tangents[i]
+            );
+            assert!(near(path.in_tangents[i], [-x, -y]));
+        }
+    }
+}
