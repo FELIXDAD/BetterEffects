@@ -1,6 +1,9 @@
 // Standalone Cycles 5.3 host. All scene values are supplied by the editor.
 #include "channel.h"
 #include "scene_io.h"
+#include "playback.h"
+#include <cstdlib>
+#include <optional>
 #include "device/device.h"
 #include "scene/background.h"
 #include "scene/camera.h"
@@ -165,7 +168,7 @@ struct Output final : OutputDriver {
   Channel &channel;
   Session &session;
   uint32_t id = 0, samples = 0;
-  bool final_only = false, delivered = false;
+  bool final_only = false, delivered = false, playback = false;
   std::vector<float> pass;
 
   Output(Channel &channel, Session &session) : channel(channel), session(session) {}
@@ -173,7 +176,7 @@ struct Output final : OutputDriver {
   bool send(const Tile &tile, bool final)
   {
     // Cycles may issue a display update after writing the final tile.
-    if (delivered || !channel.active(id) || (!final && final_only)) {
+    if (playback || delivered || !channel.active(id) || (!final && final_only)) {
       return false;
     }
     const size_t row = size_t(tile.size.x) * 4;
@@ -203,8 +206,12 @@ class Engine {
   SessionParams params;
   ccl::unique_ptr<Session> session;
   Output *output = nullptr;
+  PlaybackDisplay *display = nullptr;
+  std::optional<Sampling> sampling;
+  std::optional<scene_io::Materials> materials;
   bool imported = false;
   std::vector<Shader *> shaders;
+  std::vector<std::array<float, 11>> surfaces;
   std::vector<Mesh *> meshes;
   std::vector<Object *> objects;
   std::vector<Lamp> lights;
@@ -212,9 +219,12 @@ class Engine {
   void create()
   {
     shaders.clear();
+    surfaces.clear();
     meshes.clear();
     objects.clear();
     lights.clear();
+    display = nullptr;
+    materials.reset();
     session.reset();
     session = ccl::make_unique<Session>(params, SceneParams());
     auto driver = ccl::make_unique<Output>(channel, *session);
@@ -258,7 +268,7 @@ class Engine {
         params.use_auto_tile = false;
         params.use_resolution_divider = false;
         params.threads = int(std::clamp(std::thread::hardware_concurrency() / 2, 1u, 12u));
-        channel.send("RIM1 READY %s 511\n", Device::string_from_type(kind).c_str());
+        channel.send("RIM1 READY %s 4095\n", Device::string_from_type(kind).c_str());
         return;
       }
     }
@@ -267,10 +277,13 @@ class Engine {
 
   void render(Reader r)
   {
-    const auto flags = r.count(511), id = r.get<uint32_t>();
+    const auto flags = r.count(4095), id = r.get<uint32_t>();
     const int width = int(r.count(16384)), height = int(r.count(16384));
     params.samples = int(r.count(65536));
-    require(width && height && params.samples && size_t(width) * height * 16 <= channel.map.capacity,
+    const bool playback = (flags & 1024) != 0;
+    require(!playback || (flags & 64), "playback requires final-only frames");
+    const auto stride = playback ? 8 : 16;
+    require(width && height && params.samples && size_t(width) * height * stride <= channel.map.capacity,
             "invalid resolution or samples");
     const bool load_scene = (flags & 128) != 0;
     const bool fresh = (flags & 63) == 63 || load_scene;
@@ -283,13 +296,34 @@ class Engine {
     }
     Scene *scene = session->scene.get();
     if (load_scene) {
-      scene_io::load(scene, r.path());
+      scene_io::load(scene, r.path(), materials.emplace());
+    }
+    if (fresh) {
+      sampling.emplace(*scene->integrator);
+    }
+    if (playback != bool(display)) {
+      if (playback) {
+        auto driver = ccl::make_unique<PlaybackDisplay>(channel);
+        display = driver.get();
+        session->set_display_driver(std::move(driver));
+      }
+      else {
+        session->set_display_driver(nullptr);
+        display = nullptr;
+      }
+      sampling->apply(*scene->integrator, playback);
     }
     scene->integrator->set_use_denoise((flags & 256) != 0);
-    scene->integrator->set_denoise_use_gpu(false);
+    const bool optix = params.device.type == DEVICE_OPTIX &&
+                       (params.device.denoisers & DENOISER_OPTIX);
+    scene->integrator->set_denoiser_type(optix ? DENOISER_OPTIX : DENOISER_OPENIMAGEDENOISE);
+    scene->integrator->set_denoise_use_gpu(optix);
+    scene->integrator->set_denoiser_passes(optix ? DENOISER_PASS_ALBEDO :
+        DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL);
     output->id = id;
     output->samples = params.samples;
     output->final_only = (flags & 64) != 0;
+    output->playback = playback;
     output->delivered = false;
     auto *camera = scene->camera;
     if (flags & 1) {
@@ -306,6 +340,14 @@ class Engine {
     }
     camera->need_flags_update = true;
     camera->need_device_update = true;
+    if (flags & 512) {
+      require(imported, "material overrides require an imported scene");
+      materials->update(scene, r);
+    }
+    if (flags & 2048) {
+      require(imported, "object overrides require an imported scene");
+      materials->edit_objects(scene, r);
+    }
     if (flags & 2) {
       world(r, scene);
     }
@@ -313,10 +355,18 @@ class Engine {
       const auto count = r.count(100000);
       require(fresh || count == shaders.size(), "material layout changed");
       for (uint32_t i = 0; i < count; ++i) {
+        // The GLB stream sends a complete table. Skip identical shaders even
+        // when a neighbouring slot or a single object changed.
+        const auto values = r.get<std::array<float, 11>>();
         if (fresh) {
           shaders.push_back(scene->create_node<Shader>());
+          surfaces.emplace_back();
         }
-        material(r, scene, shaders[i]);
+        if (fresh || surfaces[i] != values) {
+          surfaces[i] = values;
+          Reader input{{reinterpret_cast<const uint8_t *>(values.data()), sizeof(values)}};
+          material(input, scene, shaders[i]);
+        }
       }
     }
     if (flags & 8) {
@@ -335,8 +385,11 @@ class Engine {
           objects.push_back(scene->create_node<Object>());
           objects.back()->set_geometry(meshes[mesh]);
         }
-        objects[i]->set_tfm(matrix(r));
-        objects[i]->tag_update(scene);
+        const Transform tfm = matrix(r);
+        if (fresh || !(objects[i]->get_tfm() == tfm)) {
+          objects[i]->set_tfm(tfm);
+          objects[i]->tag_update(scene);
+        }
       }
     }
     if (flags & 32) {
@@ -355,15 +408,26 @@ class Engine {
     if (!channel.active(id)) {
       return;
     }
+    if (display) {
+      if (!channel.wait_for_buffer(id)) {
+        return;
+      }
+      display->width = width;
+      display->height = height;
+      display->ready = false;
+    }
     BufferParams buffer;
     buffer.width = buffer.full_width = width;
     buffer.height = buffer.full_height = height;
     session->progress.reset();
     session->reset(params, buffer);
-    session->start();
-    session->wait();
+    channel.render(id, *session);
     if (session->progress.get_error()) {
       throw std::runtime_error(session->progress.get_error_message());
+    }
+    if (display && display->ready && channel.claim(id, true)) {
+      channel.send("RIM1 FRAME %u %u 1\n", id, output->samples);
+      output->delivered = true;
     }
     require(output->delivered || !channel.active(id), "no combined pass");
   }
@@ -375,7 +439,12 @@ int main(int argc, char **argv)
   try {
     rim::require(argc == 5 && std::string(argv[1]) == "--serve", "expected --serve BYTES NAME DEVICE");
     rim::Channel channel(std::stoull(argv[2]), argv[3]);
-    ccl::log_init(nullptr);
+    ccl::log_init([](ccl::LogLevel, const char *, const char *, const char *message) {
+      std::fprintf(stderr, "%s\n", message);
+    });
+    if (const char *level = std::getenv("RIMCYCLES_LOG_LEVEL")) {
+      ccl::log_level_set(level);
+    }
     ccl::path_init();
     std::thread render([&] {
       try {

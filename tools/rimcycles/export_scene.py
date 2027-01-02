@@ -95,7 +95,9 @@ def camera_and_settings(root, scene):
             max_volume_bounce=c.volume_bounces, transparent_max_bounce=c.transparent_max_bounces,
             sample_clamp_direct=c.sample_clamp_direct, sample_clamp_indirect=c.sample_clamp_indirect,
             filter_glossy=c.blur_glossy, caustics_reflective=c.caustics_reflective,
-            caustics_refractive=c.caustics_refractive, seed=c.seed, use_light_tree=c.use_light_tree)
+            caustics_refractive=c.caustics_refractive, seed=c.seed, use_light_tree=c.use_light_tree,
+            use_adaptive_sampling=c.use_adaptive_sampling, adaptive_threshold=c.adaptive_threshold,
+            adaptive_min_samples=c.adaptive_min_samples)
     element(root, "background", transparent=scene.render.film_transparent,
             transparent_glass=scene.cycles.film_transparent_glass)
 
@@ -138,7 +140,7 @@ def lamp_data(root, obj, inst, shader):
 
 def export(depsgraph, folder):
     scene = depsgraph.scene_eval
-    root = ET.Element("scene")
+    root = ET.Element("scene", objects="1")
     textures = Textures(folder)
     camera_and_settings(root, scene)
     graph(element(root, "world"), scene.world, textures, "OUTPUT_WORLD")
@@ -152,6 +154,7 @@ def export(depsgraph, folder):
             entry = element(root, "shader")
             light = isinstance(owner, bpy.types.Light)
             if owner and not light:
+                entry.set("name", owner.name)
                 element(entry, "settings", pass_id=owner.pass_index,
                         use_transparent_shadow=owner.use_transparent_shadow,
                         displacement_method={"BUMP": "bump", "DISPLACEMENT": "true",
@@ -188,7 +191,7 @@ def export(depsgraph, folder):
                 finally:
                     if converted:
                         obj.to_mesh_clear()
-            object_data(element(root, "instance", mesh=meshes[key]), obj, inst)
+            object_data(element(root, "instance", name=obj.name, mesh=meshes[key]), obj, inst)
         xml = ET.tostring(root, encoding="utf-8")
         geometry.seek(0)
         target = folder / "scene.rim"
@@ -196,6 +199,8 @@ def export(depsgraph, folder):
             out.write(b"RSC1" + integers(len(xml)) + xml + integers(len(meshes)))
             shutil.copyfileobj(geometry, out, 1 << 20)
         target.with_suffix(".part").replace(target)
+    for node, replacement in sorted(textures.approximations):
+        print(f"RIM_APPROX {node} -> {replacement}", flush=True)
     print("EXPORTED", scene.name, len(meshes), "meshes", triangles, "triangles",
           len(root.findall("instance")), "instances", len(materials), "shaders",
           len(root.findall(".//node")), "nodes", len(textures.paths), "textures", flush=True)
