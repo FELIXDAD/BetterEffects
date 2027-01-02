@@ -1,5 +1,5 @@
 //! What a plug-in sets up for later when it starts: its hooks (the Register suite), and what it
-//! asks about itself then. Only acknowledge a hook if it can be called back.
+//! asks about itself then. Suite-only copies must not publish the same UI again.
 //! Unavailable registrations keep their slots so a plug-in can handle the refusal.
 
 use std::ffi::{c_char, c_void};
@@ -49,9 +49,18 @@ unsafe extern "C" fn death_hook(
     ok()
 }
 
+/// A general plug-in may require these registrations before it offers its suite.
+/// A copy loaded for another effect cannot own a second About text or renderer.
+fn duplicate(name: &'static str) -> ae::A_Err {
+    crate::gaps::once(crate::gaps::Key::Text(name.to_owned()), || {
+        format!("skipping duplicate {name} in a suite provider")
+    });
+    ok()
+}
+
 /// What AE asks for its About box and its versions: BAE has neither.
 unsafe extern "C" fn about_hook<const SLOT: usize>(
-    _: ae::AEGP_PluginID,
+    id: ae::AEGP_PluginID,
     hook: *const c_void,
     _: *const c_void,
 ) -> ae::A_Err {
@@ -62,6 +71,7 @@ unsafe extern "C" fn about_hook<const SLOT: usize>(
     use crate::gaps::refused_for;
     match SLOT {
         3 => refused_for(20, "AEGP_RegisterVersionHook"),
+        4 if general::is_guest(id) => duplicate("AEGP_RegisterAboutStringHook"),
         4 => refused_for(20, "AEGP_RegisterAboutStringHook"),
         _ => refused_for(20, "AEGP_RegisterAboutHook"),
     }
@@ -71,7 +81,7 @@ unsafe extern "C" fn about_hook<const SLOT: usize>(
 unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     _: ae::A_Version,
     _: ae::A_Version,
-    _: ae::AEGP_PluginID,
+    id: ae::AEGP_PluginID,
     _: *mut c_void,
     _: *const c_char,
     _: *const c_char,
@@ -80,10 +90,11 @@ unsafe extern "C" fn artisan<const INTERACTIVE: bool>(
     if entries.is_null() {
         return bad();
     }
-    if INTERACTIVE {
-        unavailable("AEGP_RegisterInteractiveArtisan")
-    } else {
-        unavailable("AEGP_RegisterArtisan")
+    match (INTERACTIVE, general::is_guest(id)) {
+        (true, true) => duplicate("AEGP_RegisterInteractiveArtisan"),
+        (false, true) => duplicate("AEGP_RegisterArtisan"),
+        (true, false) => unavailable("AEGP_RegisterInteractiveArtisan"),
+        (false, false) => unavailable("AEGP_RegisterArtisan"),
     }
 }
 
@@ -362,6 +373,7 @@ mod tests {
 
     #[test]
     fn unavailable_registrations_do_not_claim_a_hook_or_hand_back_a_flavor() {
+        let id = general::test_general(false);
         let name = c"Test".as_ptr();
         let none = std::ptr::null_mut();
         let unsupported = ae::PF_Err_INVALID_CALLBACK as i32;
@@ -378,11 +390,11 @@ mod tests {
             let set = flavor_callbacks(1, 1, &calls);
             let handlers = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
             let create =
-                handlers.AEGP_RegisterArtisan.unwrap()(v, v, 1, none, name, name, &mut draw);
+                handlers.AEGP_RegisterArtisan.unwrap()(v, v, id, none, name, name, &mut draw);
             let interactive = handlers.AEGP_RegisterInteractiveArtisan.unwrap()(
-                v, v, 1, none, name, name, &mut draw,
+                v, v, id, none, name, name, &mut draw,
             );
-            let track = tracker(v, v, 1, none, name, name, record);
+            let track = tracker(v, v, id, none, name, name, record);
             let preset = preset_text(name, name);
             assert_eq!(
                 [made, kinds, set, create, interactive, track, preset],
@@ -414,23 +426,61 @@ mod tests {
         ) -> i32 {
             0
         }
+        let id = general::test_general(false);
         // SAFETY: Register 6, live callbacks with the three published signatures.
         unsafe {
             let r = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
             let null = std::ptr::null_mut();
-            assert_eq!(r.AEGP_RegisterAboutHook.unwrap()(52, None, null), 3);
+            assert_eq!(r.AEGP_RegisterAboutHook.unwrap()(id, None, null), 3);
             assert_eq!(
-                r.AEGP_RegisterVersionHook.unwrap()(52, None, std::ptr::null_mut()),
+                r.AEGP_RegisterVersionHook.unwrap()(id, None, std::ptr::null_mut()),
                 3
             );
             assert_eq!(
-                r.AEGP_RegisterAboutStringHook.unwrap()(52, None, std::ptr::null_mut()),
+                r.AEGP_RegisterAboutStringHook.unwrap()(id, None, std::ptr::null_mut()),
                 3
             );
-            let a = r.AEGP_RegisterAboutHook.unwrap()(52, Some(about), std::ptr::null_mut());
-            let v = r.AEGP_RegisterVersionHook.unwrap()(52, Some(version), std::ptr::null_mut());
-            let t = r.AEGP_RegisterAboutStringHook.unwrap()(52, Some(text), std::ptr::null_mut());
+            let a = r.AEGP_RegisterAboutHook.unwrap()(id, Some(about), std::ptr::null_mut());
+            let v = r.AEGP_RegisterVersionHook.unwrap()(id, Some(version), std::ptr::null_mut());
+            let t = r.AEGP_RegisterAboutStringHook.unwrap()(id, Some(text), std::ptr::null_mut());
             assert_eq!([a, v, t], [20; 3]);
+            let guest = general::test_general(true);
+            let register = r.AEGP_RegisterAboutStringHook.unwrap();
+            assert_eq!(register(guest, None, std::ptr::null_mut()), 3);
+            assert_eq!(register(guest, Some(text), std::ptr::null_mut()), 0);
+            assert_eq!(register(0, Some(text), std::ptr::null_mut()), 20);
+            assert_eq!(
+                r.AEGP_RegisterAboutHook.unwrap()(guest, Some(about), null),
+                20
+            );
+            assert_eq!(
+                r.AEGP_RegisterVersionHook.unwrap()(guest, Some(version), std::ptr::null_mut()),
+                20
+            );
+        }
+    }
+
+    #[test]
+    fn a_suite_provider_skips_duplicate_renderers_but_still_checks_the_table() {
+        let guest = general::test_general(true);
+        let none = std::ptr::null_mut();
+        let name = c"Test".as_ptr();
+        // SAFETY: valid empty records. Neither renderer may be retained by the guest.
+        unsafe {
+            let v = std::mem::zeroed();
+            let mut draw = std::mem::zeroed();
+            let handlers = &*suite(6).as_ptr().cast::<ae::AEGP_RegisterSuite5>();
+            for register in [
+                handlers.AEGP_RegisterArtisan,
+                handlers.AEGP_RegisterInteractiveArtisan,
+            ] {
+                let register = register.unwrap();
+                assert_eq!(
+                    register(v, v, guest, none, name, name, std::ptr::null_mut()),
+                    3
+                );
+                assert_eq!(register(v, v, guest, none, name, name, &mut draw), 0);
+            }
         }
     }
 
