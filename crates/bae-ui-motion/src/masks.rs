@@ -438,31 +438,31 @@ pub(crate) fn set(
     }
 }
 
-/// The mode or Inverted (`id`) of `mask` changed in its Timeline row: of all the
-/// selected masks where it is one of them. A locked mask says why it does not change
-/// (the masks of a locked layer: the model does).
+/// Changing mode, inversion or color on a selected row edits the selection.
+/// The model reports a locked layer. Report a locked mask here.
 pub(crate) fn set_from_row(
     cx: &mut PanelContext<'_>,
     session: &SharedSession,
     mask: &PrimPath,
     now: Time,
-    id: &str,
+    attr: &str,
     value: Value,
 ) {
     let stage = cx.stage;
     if locked(stage, mask) && query::locked_layer_of(stage, mask).is_none() {
+        let id = match attr {
+            "mode" => ids::MASK_MODE,
+            "inverted" => ids::MASK_INVERTED,
+            _ => "attr.set_many",
+        };
         why::say(cx, id, why::MASK_IS_LOCKED);
         return;
     }
-    let mut masks = selected_masks(stage, session);
+    let mut masks = targets(stage, session);
     masks.retain(|m| !locked(stage, m));
     if !masks.contains(mask) {
         masks = vec![mask.clone()];
     }
-    let attr = match id {
-        ids::MASK_MODE => "mode",
-        _ => "inverted",
-    };
     set(cx, &masks, now, attr, value);
 }
 
