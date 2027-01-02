@@ -1,0 +1,35 @@
+name: Value replacement through real dialog events
+on: { push: { branches: ['tmp/green019-focus-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0' }
+jobs:
+  focus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false, fetch-depth: 4 }
+      - run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends libfontconfig1-dev libfreetype-dev fonts-noto-cjk fonts-dejavu-core libasound2-dev libvulkan1 mesa-vulkan-drivers libxkbcommon-dev libwayland-dev pkg-config
+          rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-unknown-linux-gnu-build, save-if: false }
+      - name: Native focus order, inline editing, accessibility and existing modal behavior
+        run: |
+          cargo fmt -p bae-ui -p bae-ui-motion -p bae-ui-collab -p bae-shell --check
+          cargo test --locked -p bae-ui --lib -- click_selects_all_tab_moves_arrows_step a_committed_sign_is_not_replaced_by_the_next_digit focus_opens_a_hot_number_for_typing clicking_outside_keeps_the_dialog_clickable dropdown_menu_opens_above_the_dialog module_dialogs_are_modal_and_run_commands_after_the_frame --test-threads=1 --nocapture
+      - name: Dialogs and values
+        if: "!cancelled()"
+        run: |
+          set -o pipefail
+          cargo test --locked -p bae-shell --lib -- entering_composition_values_replaces_the_whole_field grid_drag_previews_the_spacing_before_release_and_cancel_restores_it edit_menu_text_commands_reach_a_field_in_a_modal_dialog --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/new.log"
+          grep -F 'test result: ok. 3 passed' "$RUNNER_TEMP/new.log"
+      - name: Check changes
+        if: "!cancelled()"
+        run: cargo clippy --locked --keep-going -p bae-ui -p bae-ui-motion -p bae-ui-collab -p bae-shell --all-targets -- -D warnings
+      - name: Click and Tab field sweep
+        if: "!cancelled()"
+        run: |
+          python3 tools/ci/focus-proof.py
+          cargo test --locked -p bae-shell --lib sweep_replacement_fields -- --nocapture
