@@ -181,7 +181,7 @@ unsafe extern "C" fn set_tool(id: ae::PF_ExtendedSuiteTool) -> ae::PF_Err {
 }
 
 unsafe extern "C" fn parse_clipboard() -> ae::PF_Err {
-    ae::PF_Err_NONE as ae::PF_Err
+    crate::gaps::unavailable("PF_ParseClipboard")
 }
 
 pub(super) static HELPER_SUITE: ae::PF_HelperSuite1 = ae::PF_HelperSuite1 {

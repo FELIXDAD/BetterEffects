@@ -133,6 +133,13 @@ fn during() -> String {
         .unwrap_or_default()
 }
 
+/// Use the same error as an absent function in a suite. Keep the name in
+/// the diagnostic even when several versions share the implementation.
+#[track_caller]
+pub(crate) fn unavailable(name: &'static str) -> i32 {
+    refused_for(after_effects_sys::PF_Err_INVALID_CALLBACK as i32, name)
+}
+
 /// Returns `code` for a call the runner refuses, and says so once for
 /// each place in the runner that refuses (`host.rs:1227`).
 #[track_caller]

@@ -247,11 +247,10 @@ unsafe extern "C" fn write_log(
     ok()
 }
 
-/// AEGP_ShowHideAllFloaters, AEGP_UpdateFontList: BAE's panels stay, and it sees new fonts
-/// by itself.
+/// This toggles floating palettes. The argument includes the tool palette;
+/// it is not a request to change a workspace panel's visibility.
 unsafe extern "C" fn floaters(_: ae::A_Boolean) -> ae::A_Err {
-    crate::gaps::not_yet("AEGP_ShowHideAllFloaters");
-    ok()
+    crate::gaps::unavailable("AEGP_ShowHideAllFloaters")
 }
 
 unsafe extern "C" fn fonts() -> ae::A_Err {
