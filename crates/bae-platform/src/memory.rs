@@ -30,14 +30,14 @@ pub fn commit_log() -> String {
     let ok = unsafe { K32GetPerformanceInfo(&mut info, size_of_val(&info) as u32) } != 0;
     let pages = |n: usize| ok.then_some((n * info.PageSize) as u64);
     let mib = |n: Option<u64>| n.map_or(-1, |b| (b >> 20) as i64);
-    let helpers = crate::unseen::committed();
+    let (helpers, largest) = crate::process::helper_commit();
     format!(
         ", commit MiB: system {}/{}, BAE {}, helpers {}, largest {}",
         mib(pages(info.CommitTotal)),
         mib(pages(info.CommitLimit)),
         mib(crate::process::memory_of_pid(std::process::id())),
-        mib(helpers.map(|v| v.0)),
-        mib(helpers.map(|v| v.1)),
+        helpers >> 20,
+        largest >> 20,
     )
 }
 
