@@ -158,6 +158,12 @@ fn clipboard_image(image: bae_gpu::transfer::ImageData, actions: Option<bae_ui::
     }
 }
 
+/// Use the actual displacement now, even after the pointer has come back.
+/// Constraints such as Shift snapping must not turn a click into a drag.
+fn past_click(start: Pos2, now: Pos2) -> bool {
+    start.distance(now) > bae_platform::drag_distance()
+}
+
 /// The next zoom step above (`up`) or below `mag`.
 pub(crate) fn next_step(mag: f32, up: bool) -> Option<f32> {
     if up {

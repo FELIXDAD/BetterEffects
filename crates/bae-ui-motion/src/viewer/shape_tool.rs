@@ -752,6 +752,9 @@ pub(super) fn follow(
     }
     if let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) {
         drag.update(view.to_comp(pos), shift, command, space || middle);
+        if !super::past_click(view.to_screen(drag.start), pos) {
+            drag.current = drag.start;
+        }
     }
     if resp.drag_stopped() || !down {
         let d = slot.take().expect("checked above");
