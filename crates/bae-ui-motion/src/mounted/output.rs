@@ -371,6 +371,17 @@ fn clearing_from_another_window_keeps_every_frame_until_both_exports_finish() {
 }
 
 #[test]
+fn stopping_an_active_export_saves_only_checked_blocks_and_can_resume() {
+    check_original("stop");
+}
+
+#[test]
+#[ignore = "set TMPDIR to a volume with less than 10 GB free"]
+fn short_cache_volume_refuses_an_export_before_creating_a_partial_file() {
+    check_original("short");
+}
+
+#[test]
 fn available_proxies_skip_only_their_own_queue_item() {
     check_original("proxy");
 }
@@ -392,7 +403,11 @@ fn check_original(case: &str) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let source = root.join("original000.png");
-    std::fs::write(&source, b"picture").unwrap();
+    if case == "stop" {
+        std::fs::write(&source, vec![23u8; (3 << 20) + 77]).unwrap();
+    } else {
+        std::fs::write(&source, b"picture").unwrap();
+    }
     let reference = AssetFile::from_path(&source, None, false).unwrap();
     let mut stage = Stage::new();
     let mut commands = CommandRegistry::with_builtins();
@@ -433,6 +448,57 @@ fn check_original(case: &str) {
         s.profile = root.join("profile");
         s.policy.mode = Mode::Remote;
         s.choice.role = Role::Edit;
+    }
+    if matches!(case, "stop" | "short") {
+        let original = bae_model::asset::mounted::Original::read(&source).unwrap();
+        let dir = FootagePlan::directory(&mount.0.cache, &source);
+        let mut files = AssetFiles::new(None);
+        let item = stage.prim(&PrimPath::new("/Card").unwrap()).unwrap();
+        let ranges = [(
+            PrimPath::new("/Film").unwrap(),
+            Time::ZERO,
+            Time::from_seconds(1.),
+        )];
+        mount.0.state.lock().choice.role = Role::Export;
+        let prepare = |files: &mut AssetFiles, stop: bool| {
+            mount.check(true).prepare(
+                Arc::new(PreviewSnapshot::take(&stage)),
+                &ranges,
+                files,
+                || stop && original.remaining(&dir) < original.bytes,
+            )
+        };
+        let error = prepare(&mut files, case == "stop").unwrap_err();
+        assert_eq!(mount.remaining(), 0);
+        assert!(!mount.0.state.lock().preparing);
+        assert!(!original.destination(&dir).exists());
+        assert_eq!(
+            files.file(&item).unwrap().unwrap(),
+            source.canonicalize().unwrap()
+        );
+        if case == "short" {
+            let free = bae_platform::disk::available_bytes(&mount.0.cache).unwrap();
+            assert!(free < 10_000_000_000, "run on a small temporary volume");
+            let shortage = mount.0.state.lock().shortage;
+            assert!(shortage > 0 && shortage != u64::MAX);
+            assert_eq!(error, space::warning(shortage).unwrap());
+            assert!(!mount.0.cache.exists());
+            println!("Refused before writing, {free} bytes free, {shortage} more bytes needed");
+        } else {
+            assert!(error.is_empty());
+            assert_eq!(original.remaining(&dir), original.bytes - (1 << 20));
+            prepare(&mut files, false).unwrap();
+            assert_eq!(
+                files.file(&item).unwrap().unwrap(),
+                original.destination(&dir)
+            );
+            assert_eq!(
+                std::fs::read(original.destination(&dir)).unwrap(),
+                std::fs::read(&source).unwrap()
+            );
+            println!("Stopped after 1 MiB, resumed to the original bytes");
+        }
+        return;
     }
     if case == "proxy" {
         use bae_render::ProxyUse;
