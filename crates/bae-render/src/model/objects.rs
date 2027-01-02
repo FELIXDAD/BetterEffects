@@ -12,6 +12,7 @@ pub struct Tree {
     pub nodes: Vec<Node>,
     pub owners: Vec<usize>,
     pub to_model: DMat4,
+    pub(crate) package: FxHashMap<String, Vec<String>>,
     paths: FxHashMap<String, usize>,
     names: FxHashMap<String, Vec<usize>>,
 }
@@ -96,6 +97,11 @@ impl Tree {
             parts: start..bodies.len(),
             bounds,
         });
+    }
+
+    pub(crate) fn package_slots(&self, node: &Node) -> Option<&[String]> {
+        (self.names.get(&node.key.name)?.len() == 1)
+            .then(|| self.package.get(&node.key.name).map(Vec::as_slice))?
     }
 
     pub fn resolve(&self, key: &ObjectKey) -> Option<usize> {

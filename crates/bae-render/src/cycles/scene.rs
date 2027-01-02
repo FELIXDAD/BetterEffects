@@ -26,6 +26,10 @@ impl Fields {
     fn int(&mut self, n: u32) {
         self.0.extend_from_slice(&n.to_le_bytes());
     }
+    fn name(&mut self, s: &str) {
+        self.int(s.len() as u32);
+        self.0.extend_from_slice(s.as_bytes());
+    }
     fn floats(&mut self, data: &[f32]) {
         self.0.extend_from_slice(bytemuck::cast_slice(data));
     }
@@ -74,6 +78,7 @@ pub struct Scene {
     camera: Fields,
     external: Option<(PathBuf, Fields)>,
     paint: model::Paint,
+    overrides: Fields,
     world: Fields,
     materials: Fields,
     geometry: Vec<Geometry>,
@@ -179,6 +184,64 @@ pub fn selected(stage: &Stage, comp: &PrimPath, instance: Option<&PrimPath>) -> 
         .unwrap_or_else(|| enabled(stage, comp))
 }
 
+/// Blender stores world matrices in Z-up metres. Convert the displacement of
+/// each mesh, including edits inherited from empty parent objects, only once.
+fn package_edits(
+    tree: &model::objects::Tree,
+    instances: &[model::objects::Instance],
+    edits: &[bae_anim::model_objects::ObjectState],
+    basis: DMat4,
+) -> Option<Fields> {
+    let mut fields = Fields::default();
+    let mut count = 0;
+    for (node, item) in tree.nodes.iter().zip(instances) {
+        let materials = item.edit.map_or(&[][..], |i| edits[i].materials.as_slice());
+        if node.parts.is_empty()
+            || (!item.hidden && item.delta == DMat4::IDENTITY && materials.is_empty())
+        {
+            continue;
+        }
+        let slots = tree.package_slots(node)?;
+        if count == 0 {
+            fields.int(0);
+        }
+        count += 1;
+        fields.name(&node.key.name);
+        fields.int(u32::from(item.hidden));
+        fields.matrix(if item.delta == DMat4::IDENTITY {
+            DMat4::IDENTITY
+        } else {
+            basis * item.delta * basis.inverse()
+        });
+        fields.int(materials.len() as u32);
+        for slot in materials {
+            let k = &slot.key;
+            slots
+                .iter()
+                .filter(|v| **v == k.name)
+                .nth(k.ordinal as usize)?;
+            fields.name(&k.name);
+            fields.int(k.ordinal);
+            fields.int(
+                u32::from(slot.base.is_some())
+                    | (u32::from(slot.roughness.is_some()) << 1)
+                    | (u32::from(slot.metallic.is_some()) << 2)
+                    | (u32::from(slot.opacity.is_some()) << 3),
+            );
+            fields.floats(&slot.base.unwrap_or_default());
+            fields.floats(&[
+                slot.roughness.unwrap_or_default(),
+                slot.metallic.unwrap_or_default(),
+                slot.opacity.unwrap_or(1.),
+            ]);
+        }
+    }
+    if count > 0 {
+        fields.count(count);
+    }
+    Some(fields)
+}
+
 impl Scene {
     pub fn evaluate(
         stage: &Stage,
@@ -208,6 +271,7 @@ impl Scene {
             camera: Fields::default(),
             external: None,
             paint: Default::default(),
+            overrides: Fields::default(),
             world: Fields::default(),
             materials: Fields::default(),
             geometry: Vec::new(),
@@ -299,6 +363,7 @@ impl Scene {
             else {
                 continue;
             };
+            let mut basis = None;
             // The converted package and the real-time GLB are siblings. The
             // latter uses layer coordinates (X, -Z, Y) and UNIT_PIXELS per metre.
             if let LayerSource::Asset { asset: path, .. } = &l.source
@@ -317,6 +382,7 @@ impl Scene {
                     glam::DVec4::Y,
                     glam::DVec4::W,
                 ) * DMat4::from_scale(DVec3::splat(1. / model::UNIT_PIXELS));
+                basis = Some(layer_to_blender * model.layer_matrix());
                 let local = layer_to_blender * l.world_matrix.inverse() * camera.world;
                 let mut pose = axis_matrix(local, true);
                 pose.w_axis = local.w_axis;
@@ -340,11 +406,13 @@ impl Scene {
                 .objects
                 .instances(&l.objects, pose.as_ref().map(|p| p.world.as_slice()));
             let slots = model.slots(&l.objects, &instances);
-            if l.objects.iter().any(|e| {
-                !e.source.path.is_empty()
-                    && (e.hidden || e.delta() != DMat4::IDENTITY || !e.materials.is_empty())
-            }) {
-                scene.external = None;
+            if let Some(basis) = basis {
+                if let Some(fields) = package_edits(&model.objects, &instances, &l.objects, basis) {
+                    scene.overrides = fields;
+                } else {
+                    // Older or ambiguous packages cannot safely bind an edit.
+                    scene.external = None;
+                }
             }
             for (part, p) in model.parts.iter().enumerate() {
                 let item = model.objects.owners.get(part).map(|&i| instances[i]);
@@ -418,6 +486,7 @@ impl Scene {
             scene.layout,
             &scene.external,
             scene.paint,
+            &scene.overrides,
             stamp,
             &scene.camera,
             &scene.world,
@@ -457,6 +526,7 @@ impl Scene {
         let native = |s: &Self| {
             capabilities & 128 != 0
                 && (capabilities & 512 != 0 || s.paint == model::Paint::default())
+                && (capabilities & 2048 != 0 || s.overrides.0.is_empty())
                 && s.external.is_some()
         };
         if native(self)
@@ -493,6 +563,19 @@ impl Scene {
                     }
                 }
             }
+            if capabilities & 2048 != 0 {
+                let previous = prev.filter(|_| flags & 128 == 0);
+                if previous.map_or(!self.overrides.0.is_empty(), |s| {
+                    s.overrides != self.overrides
+                }) {
+                    flags |= 2048;
+                    if self.overrides.0.is_empty() {
+                        out.int(0);
+                    } else {
+                        out.0.extend_from_slice(&self.overrides.0);
+                    }
+                }
+            }
         } else {
             let full = full || prev.is_some_and(native);
             fn fields(s: &Scene) -> [&Fields; 5] {
@@ -522,6 +605,77 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_package_updates_keep_geometry_and_restore_all_opinions() {
+        use bae_anim::model_objects::{ObjectState, Slot};
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("parts.gltf");
+        let points = [0f32, 0., 0., 1., 0., 0., 0., 1., 0.];
+        std::fs::write(tmp.path().join("tri.bin"), bytemuck::cast_slice(&points)).unwrap();
+        std::fs::write(
+            &file,
+            serde_json::json!({
+                "asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"scene":0,
+                "nodes":[{"name":"Rig","children":[1]},{"name":"Wheel","mesh":0}],
+                "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+                "materials":[{"name":"Rim"}],
+                "buffers":[{"uri":"tri.bin","byteLength":36}],
+                "bufferViews":[{"buffer":0,"byteLength":36}],
+                "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let xml = br#"<scene objects="1" index="eyJXaGVlbCI6IFsiUmltIl19">"#;
+        std::fs::write(
+            tmp.path().join("scene.rim"),
+            [b"RSC1".as_slice(), &(xml.len() as u32).to_le_bytes(), xml].concat(),
+        )
+        .unwrap();
+        let model = model::load(&file).unwrap();
+        let tree = &model.objects;
+        let mut parent = ObjectState::new(tree.nodes[0].key.clone());
+        parent.position = [2., 0., 0.];
+        let mut wheel = ObjectState::new(tree.nodes[1].key.clone());
+        wheel.materials.push(Slot {
+            key: model.slot_key(0),
+            roughness: Some(0.5),
+            ..Default::default()
+        });
+        let edits = [parent, wheel];
+        let instances = tree.instances(&edits, None);
+        let fields = package_edits(tree, &instances, &edits, tree.to_model.inverse()).unwrap();
+        let (stage, ec, camera) = super::super::tests::walkthrough();
+        let make = |overrides| {
+            let mut s =
+                Scene::evaluate(&stage, &ec, camera, &AssetFiles::open(None), true).unwrap();
+            let inner = Arc::get_mut(&mut s).unwrap();
+            inner.external = Some(("scene.rim".into(), Fields(vec![0; 52])));
+            inner.overrides = overrides;
+            s
+        };
+        let original = make(Fields::default());
+        let next = make(fields);
+        let word = |v: &[u8], i| u32::from_le_bytes(v[i..i + 4].try_into().unwrap());
+        let settings = Settings::preview(&next, true);
+        let msg = next.packet(Some(&original), 2, settings, 4095);
+        assert_eq!(word(&msg, 4), 64 | 256 | 1024 | 2048);
+        assert_eq!(word(&msg, 24), 1);
+        assert_eq!(&msg[32..37], b"Wheel");
+        assert_eq!(word(&msg, 53), 2f32.to_bits());
+        assert_eq!(word(&msg, 89), 1);
+        assert_eq!(&msg[97..100], b"Rim");
+        assert_eq!(word(&msg, 104), 2);
+        assert_eq!(word(&msg, 120), 0.5f32.to_bits());
+        assert_eq!(msg.len(), 132);
+        assert_eq!(next.packet(Some(&next), 3, settings, 4095).len(), 24);
+        let undo = original.packet(Some(&next), 4, settings, 4095);
+        assert_eq!(undo.len(), 28);
+        assert_eq!(word(&undo, 24), 0);
+        let fallback = next.packet(Some(&original), 5, settings, 2047);
+        assert_eq!(word(&fallback, 4) & 63, 63);
+    }
+
     #[test]
     fn native_paint_is_incremental_and_can_be_reverted() {
         let (stage, ec, camera) = super::super::tests::walkthrough();

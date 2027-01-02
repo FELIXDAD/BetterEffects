@@ -1,5 +1,7 @@
 """Run in Blender background mode. Export the render depsgraph without saving the .blend."""
 import argparse
+import base64
+import json
 import math
 import shutil
 import struct
@@ -147,6 +149,7 @@ def export(depsgraph, folder):
     materials = {}
     attributes = {}
     meshes = {}
+    index = {}
 
     def shader(owner):
         if owner not in materials:
@@ -192,6 +195,12 @@ def export(depsgraph, folder):
                     if converted:
                         obj.to_mesh_clear()
             object_data(element(root, "instance", name=obj.name, mesh=meshes[key]), obj, inst)
+            # A compact prefix lets the GLB reader validate bindings without
+            # loading the geometry or parsing the entire shader graph.
+            names = [s.material.name if s.material else "" for s in obj.material_slots] or [""]
+            index[obj.name] = names if obj.name not in index else None
+        unique = {key: value for key, value in index.items() if value is not None}
+        root.set("index", base64.b64encode(json.dumps(unique, ensure_ascii=False).encode()).decode())
         xml = ET.tostring(root, encoding="utf-8")
         geometry.seek(0)
         target = folder / "scene.rim"
