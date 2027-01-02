@@ -520,6 +520,7 @@ mod reveal_keys;
 mod search;
 mod shape_contents;
 mod sound;
+mod stopwatch_reveal;
 mod switches;
 mod system_menus;
 mod toggle_keys;

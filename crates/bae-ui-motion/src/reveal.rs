@@ -58,9 +58,12 @@ impl<'a> Lister<'a> {
 
     fn holds(&self, path: &PrimPath, attr: &str) -> bool {
         match self.reveal {
-            Reveal::Props(list) | Reveal::Grouped(list) => {
-                list.iter().any(|(p, a)| p == path && a == attr)
-            }
+            Reveal::Props(list) | Reveal::Grouped(list) => list.iter().any(|(p, a)| {
+                p == path
+                    && (a == attr
+                        || (a == "transform:position"
+                            && bae_motion::dimensions::COMPONENTS.contains(&attr)))
+            }),
             _ => false,
         }
     }
@@ -739,6 +742,52 @@ fn show_property(stage: &Stage, s: &mut Session, path: &PrimPath, attr: &str, st
     }
 }
 
+/// A keyframe was made by the stopwatch (Properties, Effect Controls): the Timeline
+/// shows the property's row with its parent groups open (AE). A layer already listing
+/// what a key asked for (P, S, E…) keeps that list and gets the property added.
+pub(crate) fn reveal_keyframe(stage: &Stage, s: &mut Session, path: &PrimPath, attr: &str) {
+    let Some(layer) = query::owning_layer(stage, path) else {
+        return;
+    };
+    if query::is_locked(stage, &layer) || query::locked_layer_of(stage, path).is_some() {
+        return;
+    }
+    let item = (path.clone(), attr.to_owned());
+    let tree = props::layer_tree(stage, &layer);
+    let mut above = Vec::new();
+    if !groups_above(&tree, &item, &mut above) {
+        return;
+    }
+    if let Some(hidden) = s.hidden_rows.get_mut(&layer) {
+        hidden.remove(&hidden_key(&layer, &item));
+        hidden.retain(|id| !above.contains(id));
+    }
+    // Only the property just keyframed is shown (not its whole group): list it in
+    // `reveal`, adding to what the layer already lists, with the groups above open.
+    // A layer twirled open lists all it has: it stays that way (as in `toggle_keys`).
+    let listed = s.reveal.get(&layer).cloned();
+    let have = listed
+        .as_ref()
+        .map(|now| items_in(stage, &layer, &tree, now));
+    match (listed, have) {
+        (Some(now), Some(list)) if !list.is_empty() || is_emptied(&now) => {
+            if !list.contains(&item) {
+                let next = joined(&now, list, vec![item], "");
+                let others = besides(s, &layer).to_vec();
+                relist(s, &layer, next, others);
+            }
+        }
+        (None, _) if s.twirled.contains(&layer) => {}
+        _ => {
+            let others = besides(s, &layer).to_vec();
+            relist(s, &layer, Reveal::Props(vec![item]), others);
+        }
+    }
+    s.close_groups
+        .retain(|id| id != &layer.to_string() && !above.contains(id));
+    s.open_groups.push(layer.to_string());
+    s.open_groups.extend(above);
+}
 /// The magnifier of the bar about expression errors: the Timeline of its comp has the layer
 /// selected (as in AE 26.2.1, a locked one is not) and lists this property alone, with the cursor
 /// on the line of the error. What is folded, shy, hidden or left out by a search is there for it.

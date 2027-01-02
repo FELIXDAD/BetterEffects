@@ -1606,8 +1606,16 @@ pub(crate) fn set_stopwatches<'p>(
     now: Time,
 ) {
     let stage = cx.stage;
+    let list: Vec<(&PrimPath, &str)> = props.into_iter().collect();
+    if on {
+        let session = session(cx.resources);
+        let mut s = session.lock();
+        for (p, attr) in &list {
+            crate::reveal::reveal_keyframe(stage, &mut s, p, attr);
+        }
+    }
     cx.one_step_named(stopwatch_step(on), |cx| {
-        for (p, attr) in props {
+        for (p, attr) in list {
             let time = query::to_key_time(stage, p, now);
             cx.invoke_with(
                 "attr.set_animated",
