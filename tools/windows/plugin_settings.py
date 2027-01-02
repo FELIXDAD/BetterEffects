@@ -123,8 +123,17 @@ def exercise(desk, out, scale, width, before, baseline):
     def saved():
         return json.loads(overrides.read_text()) if overrides.exists() else {}
 
+    def wait_for_display(percent):
+        desk.box(f"^{percent}%$")
+        if not MAC:
+            # UI Automation and the file can be several frames ahead of the
+            # software adapter. Drain queued input and wait for presentation
+            # before moving the Agent, while the entire viewer is still.
+            desk.d.settle()
+            time.sleep(2)
+
     def touch():
-        # An enlarged sidebar may leave under 220 pixels for the viewer.
+        # An enlarged sidebar may leave under 320 pixels for the viewer.
         x = 56 if edge < 350 else 320
         desk.js(f'var l=app.project.activeItem.layer(1);l.position.setValue([{x - 1},240]);'
                 f'l.position.setValue([{x},240]);1;')
@@ -159,6 +168,7 @@ def exercise(desk, out, scale, width, before, baseline):
             if percent != 100:
                 desk.drag(mid(slider), (l + 1 if percent == 50 else r - 1, y))
                 wait(lambda: saved().get(":size") == percent, f"saved {percent}%")
+                wait_for_display(percent)
             touch()
             image = shot(f"agent-{percent}")
             box = actor(image, edge)
@@ -186,17 +196,20 @@ def exercise(desk, out, scale, width, before, baseline):
         desk.open()
         desk.js(SCENE)
         open_editor()
-        check(saved().get(":size") == 200 and desk.find(r"^200%$"), "200% lost after reopening")
+        wait_for_display(200)
+        check(saved().get(":size") == 200, "200% lost after reopening")
         shot("reopened")
         toggle = wait(lambda: desk.find("^显示名字$" if desk.zh else "^Show Name$"), "localized name switch")
         desk.click(mid(min(toggle, key=lambda a: a[2] - a[0])))
         wait(lambda: saved().get(":show-name") is False, "hidden name")
+        wait_for_display(200)
         touch()
         shot("no-name")
         from seal_dialogs import wheel
         wheel(desk, slider, True)
         desk.tap(RESET)
         wait(lambda: not saved(), "reset")
+        wait_for_display(100)
         time.sleep(.5)
         shot("defaults")
     except Exception:
