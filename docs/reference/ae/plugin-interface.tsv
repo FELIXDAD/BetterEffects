@@ -770,14 +770,14 @@
 接口函数	PF AngleParamSuite	1	PF_GetFloatingPointValueFromAngleDef	做了		param_utils.rs:560	有	
 接口函数	PF Background Frame Suite		AddSupportedBackgroundTransferMode	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
 接口函数	PF Background Frame Suite		GetBackgroundFrame	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
-接口函数	PF Batch Sampling Suite	1	begin_sampling	做了		sample.rs:15	有	
-接口函数	PF Batch Sampling Suite	1	end_sampling	做了		sample.rs:15	有	
-接口函数	PF Batch Sampling Suite	1	get_batch_func	没做	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件	paths.rs:528		
-接口函数	PF Batch Sampling Suite	1	get_batch_func16	没做	批采样函数的公开调用约定未知，清空输出并拒绝。已有考官只确认 AE 能给套件	paths.rs:539		
+接口函数	PF Batch Sampling Suite	1	begin_sampling	不用	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。		有	量过
+接口函数	PF Batch Sampling Suite	1	end_sampling	不用	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。		有	量过
+接口函数	PF Batch Sampling Suite	1	get_batch_func	不用	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。		有	量过
+接口函数	PF Batch Sampling Suite	1	get_batch_func16	不用	AE 26.2.1 在 8 位和 16 位渲染均返回第 1 版套件，四个函数位全为空。助手保留空地址。		有	量过
 接口函数	PF Cache On Load Suite		PF_SetNoCacheOnLoad	不用	AE 26.2.1 不提供表内含该函数的套件版本，BAE 同样不提供			
 接口函数	PF Color Settings Suite	1 3 4 5 6 7	AEGP_GetBlendingTables	做了	不用做事：只有三维渲染器问得着，别人问 AE 也拒绝	aegp/pictures.rs:514		
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_DoesViewHaveColorSpaceXform	做了		aegp/pictures.rs:526		
-接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_XformWorkingToViewColorSpace	一半	BAE 的合成面板照工作空间显示，照抄一份	aegp/pictures.rs:483		
+接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_XformWorkingToViewColorSpace	一半	视图无变换时返回 0，不复制源像素。AE 26.2.1 已核单像素、独立且初始为零的目标。开启变换待测。	aegp/pictures.rs:749	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewWorkingSpaceColorProfile	做了		aegp/profiles.rs:79	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewColorProfileFromICCProfile	做了		aegp/profiles.rs:216	有	量过
 接口函数	PF Color Settings Suite	3 4 5 6 7	AEGP_GetNewICCProfileFromColorProfile	做了		aegp/profiles.rs:197	有	量过
@@ -1107,7 +1107,7 @@
 命令	PF_Cmd		PF_Cmd_SMART_PRE_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_SMART_RENDER	做了			有	
 命令	PF_Cmd		PF_Cmd_GET_FLATTENED_SEQUENCE_DATA	做了			有	量过
-命令	PF_Cmd		PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	做了	手册写明停用			
+命令	PF_Cmd		PF_Cmd_TRANSLATE_PARAMS_TO_PREFS	不用	Premiere 的源设置效果将参数交给导入器，见 aex-compat 3.16。			
 命令	PF_Cmd		PF_Cmd_SMART_RENDER_GPU	一半	助手支持 Metal、CUDA、DirectX 12 和 OpenCL。DirectX 需插件声明，设备未接受或本帧不支持时用 CPU。跨平台对照待测。	host.rs	有	未实测
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETUP	做了				
 命令	PF_Cmd		PF_Cmd_GPU_DEVICE_SETDOWN	做了				
@@ -1119,7 +1119,7 @@
 参数类型	PF_Param		PF_Param_COLOR	做了			有	
 参数类型	PF_Param		PF_Param_POINT	做了			有	
 参数类型	PF_Param		PF_Param_POPUP	做了			有	
-参数类型	PF_Param		PF_Param_CUSTOM	没做	停用的			
+参数类型	PF_Param		PF_Param_CUSTOM	不用	旧类型。当前 AE 参数表的自定义数据走 ARBITRARY_DATA，标准控件也排除此类型，见 aex-compat 3.16。			
 参数类型	PF_Param		PF_Param_NO_DATA	做了			有	
 参数类型	PF_Param		PF_Param_FLOAT_SLIDER	做了			有	
 参数类型	PF_Param		PF_Param_ARBITRARY_DATA	做了			有	
@@ -1209,14 +1209,14 @@
 输入标志	PF_InFlag		PF_InFlag_PROJECT_IS_RENDER_ONLY	做了				量过
 事件	PF_Event		PF_Event_NEW_CONTEXT	做了			有	
 事件	PF_Event		PF_Event_ACTIVATE	做了			有	
-事件	PF_Event		PF_Event_DO_CLICK	做了			有	
-事件	PF_Event		PF_Event_DRAG	做了			有	
+事件	PF_Event		PF_Event_DO_CLICK	做了			有	量过
+事件	PF_Event		PF_Event_DRAG	做了			有	量过
 事件	PF_Event		PF_Event_DRAW	做了			有	
 事件	PF_Event		PF_Event_DEACTIVATE	做了			有	
 事件	PF_Event		PF_Event_CLOSE_CONTEXT	做了			有	
-事件	PF_Event		PF_Event_IDLE	一半	活动时每秒最多 30 次。连续 8 次没有响应后降到每秒两次，再过 6 次暂停。交互后恢复。	plugin_ui.rs	有	未实测
+事件	PF_Event		PF_Event_IDLE	一半	活动时每秒最多 30 次。连续 8 次没有响应后降到每秒两次，再过 6 次暂停。交互后恢复。	plugin_ui.rs	有	量过
 事件	PF_Event		PF_Event_KEYDOWN_OBSOLETE	做了	手册写明停用			
-事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				
+事件	PF_Event		PF_Event_ADJUST_CURSOR	做了				量过
 事件	PF_Event		PF_Event_KEYDOWN	一半	只选一个效果时，画面面板把未绑定的按键交给它。点过自绘控件或手柄后先给它，再执行未处理的快捷键。Ctrl、Cmd 由 BAE 处理		有	
 事件	PF_Event		PF_Event_MOUSE_EXITED	做了			有	
 事件	PF_EO		PF_EO_HANDLED_EVENT	一半	按键及合成控点按处理标志分派。请求拖动、开窗口或已编辑的不重复交给选择工具		有	
@@ -1297,15 +1297,15 @@
 回调	in_data->inter		add_param	做了			有	
 回调	in_data->inter		abort	一半	渲染只查本帧的取消信号，命令只查询本线程当前进度条。无可取消操作时继续		有	量过
 回调	in_data->inter		progress	做了	BAE 没有单帧的进度条			
-回调	in_data->inter		register_ui	做了			有	
+回调	in_data->inter		register_ui	做了			有	量过
 回调	in_data->inter		checkout_layer_audio	做了			有	量过
 回调	in_data->inter		checkin_layer_audio	做了			有	量过
 回调	in_data->inter		get_audio_data	做了				量过
-回调	in_data->utils		begin_sampling	一半	空参数也成功，透明边缘同步返回，待核对旧采样表	sample.rs:15	有	
+回调	in_data->utils		begin_sampling	不用	AE 26.2.1 的 8 位和 16 位渲染均给空地址，普通像素采样仍可用。		有	量过
 回调	in_data->utils		subpixel_sample	做了		host.rs	有	量过
 回调	in_data->utils		area_sample	做了		host.rs	有	量过
 回调	in_data->utils		get_batch_func_is_deprecated	做了	手册写明停用			
-回调	in_data->utils		end_sampling	一半	空参数也成功，透明边缘同步返回，待核对旧采样表	sample.rs:15	有	
+回调	in_data->utils		end_sampling	不用	AE 26.2.1 的 8 位和 16 位渲染均给空地址，普通像素采样仍可用。		有	量过
 回调	in_data->utils		composite_rect	做了		host.rs:4400		
 回调	in_data->utils		blend	做了		host.rs:4145	有	量过
 回调	in_data->utils		convolve	做了		host.rs:4238	有	
@@ -1326,7 +1326,7 @@
 回调	in_data->utils		host_unlock_handle	做了		host.rs:562	有	
 回调	in_data->utils		host_dispose_handle	做了		host.rs:443	有	
 回调	in_data->utils		get_callback_addr	做了			有	量过
-回调	in_data->utils		app	没做	报错并写日志			
+回调	in_data->utils		app	没做	AE 26.2.1 在 8 位和 16 位渲染均给地址，未调用可变参数函数。助手仍报错并记日志。			
 回调	in_data->utils		ansi	做了			有	
 回调	in_data->utils		colorCB	做了			有	
 回调	in_data->utils		get_platform_data	做了			有	量过
@@ -1382,8 +1382,8 @@
 回调	PF_EventExtra->cbs		get_layer2comp_xform	做了		host/events.rs:583	有	
 回调	PF_EventExtra->cbs		source_to_frame	做了		host/events.rs:540	有	
 回调	PF_EventExtra->cbs		frame_to_source	做了		host/events.rs:548	有	
-回调	PF_EventExtra->cbs		info_draw_color	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	host/events.rs:795	有	
-回调	PF_EventExtra->cbs		info_draw_text	一半	自绘交互按事件返回，其余接入宿主的调用转交信息面板，保留追加顺序。待真机核对	host/events.rs:799	有	
+回调	PF_EventExtra->cbs		info_draw_color	一半	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。	host/events.rs:841	有	量过
+回调	PF_EventExtra->cbs		info_draw_text	一半	AE 26.2.1 在点击回调中接受两行文本和 ARGB 颜色，均返回 0。助手转交信息面板，显示顺序待核。	host/events.rs:845	有	量过
 回调	AEGP Compute Cache		generate_key	做了			有	
 回调	AEGP Compute Cache		compute	做了			有	
 回调	AEGP Compute Cache		approx_size_value	做了			有	
@@ -1430,7 +1430,7 @@
 结构字段	PF_OutData		global_data	做了			有	量过
 结构字段	PF_OutData		num_params	做了			有	
 结构字段	PF_OutData		sequence_data	做了			有	量过
-结构字段	PF_OutData		flat_sdata_size	没做	不填、不读			
+结构字段	PF_OutData		flat_sdata_size	不用	PF_OutData 文档标为不用。按分配的句柄长度保存，见 aex-compat 3.16。			
 结构字段	PF_OutData		frame_data	做了			有	
 结构字段	PF_OutData		width	做了			有	
 结构字段	PF_OutData		height	做了			有	
@@ -1561,35 +1561,35 @@
 结构字段	PF_EventExtra		u	做了			有	
 结构字段	PF_EventExtra		effect_win	做了			有	
 结构字段	PF_EventExtra		cbs	做了			有	
-结构字段	PF_EventExtra		evt_in_flags	一半	窗口正常可见时为零，控件滚出窗口后的待处理输入带禁止绘制标志，待核对 AE		有	
+结构字段	PF_EventExtra		evt_in_flags	一半	合成内首个拖动标志为 0，移动后直至松开为 1，图层内原地点击保持 0。助手根据控件裁剪设置，视口拖动节奏待核。		有	量过
 结构字段	PF_EventExtra		evt_out_flags	做了			有	
-结构字段	PF_DoClickEventInfo		when	做了			有	
-结构字段	PF_DoClickEventInfo		screen_point	做了			有	
-结构字段	PF_DoClickEventInfo		num_clicks	做了			有	
-结构字段	PF_DoClickEventInfo		modifiers	做了			有	
+结构字段	PF_DoClickEventInfo		when	做了			有	量过
+结构字段	PF_DoClickEventInfo		screen_point	做了			有	量过
+结构字段	PF_DoClickEventInfo		num_clicks	做了			有	量过
+结构字段	PF_DoClickEventInfo		modifiers	做了			有	量过
 结构字段	PF_DoClickEventInfo		continue_refcon	做了			有	
 结构字段	PF_DoClickEventInfo		send_drag	做了			有	
-结构字段	PF_DoClickEventInfo		last_time	做了				
+结构字段	PF_DoClickEventInfo		last_time	做了				量过
 结构字段	PF_DrawEventInfo		update_rect	做了				
 结构字段	PF_DrawEventInfo		depth	做了			有	
 结构字段	PF_KeyDownEvent		when	做了			有	
 结构字段	PF_KeyDownEvent		screen_point	做了			有	
 结构字段	PF_KeyDownEvent		keycode	做了			有	
 结构字段	PF_KeyDownEvent		modifiers	做了			有	
-结构字段	PF_AdjustCursorEventInfo		screen_point	做了			有	
-结构字段	PF_AdjustCursorEventInfo		modifiers	做了			有	
+结构字段	PF_AdjustCursorEventInfo		screen_point	做了			有	量过
+结构字段	PF_AdjustCursorEventInfo		modifiers	做了			有	量过
 结构字段	PF_AdjustCursorEventInfo		set_cursor	做了				
-结构字段	PF_StylusEventInfo		stylus_tiltxF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_tiltyF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_pressureF	没做	不填、不读			
-结构字段	PF_StylusEventInfo		stylus_wheelF	没做	不填、不读			
-结构字段	PF_PointerEventInfo		when_secondsF	没做	不填、不读			
-结构字段	PF_PointerEventInfo		screen_point	没做	不填、不读			
-结构字段	PF_PointerEventInfo		num_clicksS	没做	不填、不读			
-结构字段	PF_PointerEventInfo		mod_keysL	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_tool	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_extra_dataB	没做	不填、不读			
-结构字段	PF_PointerEventInfo		stylus_extra_data	没做	不填、不读			
+结构字段	PF_StylusEventInfo		stylus_tiltxF	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_StylusEventInfo		stylus_tiltyF	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_StylusEventInfo		stylus_pressureF	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_StylusEventInfo		stylus_wheelF	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_PointerEventInfo		when_secondsF	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_PointerEventInfo		screen_point	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_PointerEventInfo		num_clicksS	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_PointerEventInfo		mod_keysL	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_PointerEventInfo		stylus_tool	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_PointerEventInfo		stylus_extra_dataB	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
+结构字段	PF_PointerEventInfo		stylus_extra_data	没做	实测鼠标使用光标、点击和拖动事件。当前事件联合体没有独立指针成员，数位笔硬件未测。			
 结构字段	PF_Context		magic	做了				
 结构字段	PF_Context		w_type	做了			有	
 结构字段	PF_Context		plugin_state	做了			有	
@@ -1619,8 +1619,8 @@
 结构字段	PF_GPUDeviceInfo		offscreen_opengl_devicePV	一半	Metal 设备 0 为空。其他后端待测			量过
 结构字段	PF_ExtDependenciesExtra		check_type	做了			有	
 结构字段	PF_ExtDependenciesExtra		dependencies_strH	做了			有	
-结构字段	PF_TranslateParamsToPrefsExtra		prefsPC	没做	不填、不读			
-结构字段	PF_TranslateParamsToPrefsExtra		prefs_sizeLu	没做	不填、不读			
+结构字段	PF_TranslateParamsToPrefsExtra		prefsPC	不用	Premiere 源设置效果与导入器之间传递偏好，AE 效果不走此流程，见 aex-compat 3.16。			
+结构字段	PF_TranslateParamsToPrefsExtra		prefs_sizeLu	不用	Premiere 源设置效果与导入器之间传递偏好，AE 效果不走此流程，见 aex-compat 3.16。			
 结构字段	PF_SoundWorld		fi	做了			有	
 结构字段	PF_SoundWorld		num_samples	做了			有	
 结构字段	PF_SoundWorld		dataP	做了			有	
@@ -1653,23 +1653,23 @@
 结构字段	PF_SampPB		y_radius	做了			有	
 结构字段	PF_SampPB		area	做了			有	
 结构字段	PF_SampPB		src	做了			有	
-结构字段	PF_SampPB		samp_behave	一半	公开模式 ZERO 按图外透明采样，未公开值待实测		有	
-结构字段	PF_SampPB		allow_asynch	一半	允许异步时也在调用内算完，参数保持原值，待实测		有	
+结构字段	PF_SampPB		samp_behave	一半	公开模式 ZERO 按图外透明采样。AE 未给批采样入口，其他边界行为未测。		有	
+结构字段	PF_SampPB		allow_asynch	一半	普通采样同步完成，参数保持原值。AE 未给批采样入口，异步路径未测。		有	
 结构字段	PF_SampPB		motion_blur	做了			有	
 结构字段	PF_SampPB		comp_mode	做了				
-结构字段	PF_SampPB		mask0	没做	不填、不读			
-结构字段	PF_SampPB		fcm_table	没做	不填、不读			
-结构字段	PF_SampPB		fcd_table	没做	不填、不读			
+结构字段	PF_SampPB		mask0	没做	AE 未给批采样入口，未进入参数块生命周期。助手不读写私有指针。			
+结构字段	PF_SampPB		fcm_table	没做	AE 未给批采样入口，未进入参数块生命周期。助手不读写私有指针。			
+结构字段	PF_SampPB		fcd_table	没做	AE 未给批采样入口，未进入参数块生命周期。助手不读写私有指针。			
 结构字段	PF_CustomUIInfo		events	做了			有	
 结构字段	PF_CustomUIInfo		comp_ui_width	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
 结构字段	PF_CustomUIInfo		comp_ui_height	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
-结构字段	PF_CustomUIInfo		comp_ui_alignment	没做	不填、不读			
+结构字段	PF_CustomUIInfo		comp_ui_alignment	不用	PF_REGISTER_UI 文档明确忽略 PF_UIAlignment。按窗口实际位置命中，见 aex-compat 3.16。			
 结构字段	PF_CustomUIInfo		layer_ui_width	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
 结构字段	PF_CustomUIInfo		layer_ui_height	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
-结构字段	PF_CustomUIInfo		layer_ui_alignment	没做	不填、不读			
+结构字段	PF_CustomUIInfo		layer_ui_alignment	不用	PF_REGISTER_UI 文档明确忽略 PF_UIAlignment。按窗口实际位置命中，见 aex-compat 3.16。			
 结构字段	PF_CustomUIInfo		preview_ui_width	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
 结构字段	PF_CustomUIInfo		preview_ui_height	一半	按窗口保留登记尺寸。未给端口时用登记值，已布局时用实测视口。独立预览窗口待 AE 核对		有	
-结构字段	PF_CustomUIInfo		preview_ui_alignment	没做	不填、不读			
+结构字段	PF_CustomUIInfo		preview_ui_alignment	不用	PF_REGISTER_UI 文档明确忽略 PF_UIAlignment。按窗口实际位置命中，见 aex-compat 3.16。			
 结构字段	PF_PathVertex		x	做了			有	
 结构字段	PF_PathVertex		y	做了			有	
 结构字段	PF_PathVertex		tan_in_x	做了			有	

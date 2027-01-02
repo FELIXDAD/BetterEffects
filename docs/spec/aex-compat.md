@@ -549,9 +549,20 @@ AEGP 不是效果，而是"插件版的脚本"：注册菜单命令、创建面�
 
 自制跟踪器在 AE 26.2.1 对 120 × 64 画面从中间帧往两个方向各分析两步。两个点中只有一个启用，插件收到一个 20 × 20 的特征图像。五帧的中心横坐标依次是 62、61、60、61、62，置信度依次是 0.875、0.875、100、0.875、0.875。中心 (60, 32) 和附着偏移 (7.5, 9.25) 对应附着点 (52.5, 22.75)。BAE 按帧借出图像，使用 `tracker.configure` 保存选项，使用 `tracker.record` 写回启用点。越界裁剪和中途取消仍缺同条件对照。
 
-[`plugin-interface.tsv`](../reference/ae/plugin-interface.tsv) 是总表：接口里的每一样（suite 的每个函数、回调、命令、参数类型和标志、`out_flags`、事件、传来传去的结构里的每个字段）一行，写明 BAE 怎么回应（做了、一半、和 AE 不同、假装成功、没做、AE 自己也不给）、代码在哪、有没有测试、和 AE 26.2.1 比过没有。[`aex-interface.tsv`](aex-interface.tsv) 只有 AE 的名字，分到每个版本，SDK 不换就不变。
+[`plugin-interface.tsv`](../reference/ae/plugin-interface.tsv) 是总表：接口里的每一样（suite 的每个函数、回调、命令、参数类型和标志、`out_flags`、事件、传来传去的结构里的每个字段）一行，写明 BAE 怎么回应（做了、一半、和 AE 不同、假装成功、没做、AE 不提供或不适用）、代码在哪、有没有测试、和 AE 26.2.1 比过没有。[`aex-interface.tsv`](aex-interface.tsv) 只有 AE 的名字，分到每个版本，SDK 不换就不变。
 
-[序列数据说明](https://ae-plugins.docsforadobe.dev/effect-basics/PF_OutData/)标明 `flat_sdata_size` 已经不用。助手按自身分配的句柄长度保存，测试插件用两字节句柄分别报告 1 和 4096，检查保存与还原。此项保留待实测。[自绘事件说明](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)把单击和拖动放在 `PF_DoClickEventInfo`。没有依据把它转换成另一种指针或笔输入结构。[Premiere 源设置说明](https://ppro-plugins.docsforadobe.dev/intro/whats-new/)介绍了参数转偏好的回调，AE 的测试效果尚未收到这个命令。
+**采样。** Mac 版 AE 26.2.1 在 48 × 32 纯色层的 8 位、16 位渲染中都给出批采样第 1 版套件，获取返回 0。套件的 `begin_sampling`、`end_sampling`、`get_batch_func`、`get_batch_func16` 和 `in_data->utils` 的两个开始、结束回调全为空。`subpixel_sample` 和 `app` 有地址，未调用可变参数的 `app`。助手保留这六个空位，插件仍可使用普通像素采样。未进入批采样，无法据此断定 `PF_SampPB` 的三个私有指针何时填写。见[两个位深的原始记录](../../crates/bae-aex-runner/tests/examiner/ae-batch-26.2.1.tsv)。
+
+**鼠标与数位笔。** [自绘事件说明](https://ae-plugins.docsforadobe.dev/effect-ui-events/PF_EventUnion/)把单击和拖动放在 `PF_DoClickEventInfo`。在 320 × 180 合成的 50% 视图中，从 (31, 21) 拖到 (122, 71)，先收到光标调整 9、点击 2，再收到拖动 3。第一次拖动的输入标志为 0，发生位移后为 1，松开时 `last_time` 为 1。图层窗口原地点击 (41, 32) 也收到两次拖动，只有最后一次标记松开，标志始终为 0。效果控件标题行只观察到光标调整。前 64 次空闲事件跨 5.483 秒，间隔随活动变化。助手的标志仍取决于控件裁剪，不能保证与视口拖动的每次变化相同。两个平台当前的事件联合体均无独立的 `PF_PointerEventInfo` 成员。这次没有数位笔，不能从鼠标事件推断笔压、倾角或滚轮。[事件记录](../../crates/bae-aex-runner/tests/examiner/ae-ports-26.2.1.tsv)以短横线表示空值，省去了未确认含义的标题偏移数值。
+
+合成内点击时，向信息面板交两行文本和颜色都返回 0。当前视图颜色变换开关为 0。用两个独立的 1 × 1 ARGB8 画面，源为 (255, 32, 128, 200)，目标预置全零，颜色套件版本号 7 的 `AEGP_XformWorkingToViewColorSpace` 返回 0，目标仍是全零。助手在视图无变换时保留目标。开启变换和非零目标未在 AE 核对。
+
+**总表的“不用”。** 这栏包括 AE 未提供的地址和不适用于当前 AE 接口的项目。文档依据与实际测量分开记录。
+
+- [交互回调](https://ae-plugins.docsforadobe.dev/effect-details/interaction-callback-functions/)的 `PF_REGISTER_UI` 明确忽略 `PF_UIAlignment`，适用于合成、图层和预览三处对齐字段。登记返回 0，合成、图层和预览尺寸仍需单独考察。
+- [序列数据说明](https://ae-plugins.docsforadobe.dev/effect-basics/PF_OutData/#pf_outdata-members)标明 `flat_sdata_size` 不用。助手按分配的句柄长度保存，两字节句柄分别报告 1 和 4096 时都按两字节还原。
+- [当前参数类型](https://ae-plugins.docsforadobe.dev/effect-basics/parameters/#parameter-types)用 `PF_Param_ARBITRARY_DATA` 表示自定义数据，未给旧 `PF_Param_CUSTOM` 指定数据结构。[参数界面标志](https://ae-plugins.docsforadobe.dev/effect-basics/PF_ParamDef/#parameter-ui-flags)也明确禁止该类型配合 `PF_PUI_STD_CONTROL_ONLY`。这里仅将旧类型归为当前接口不适用，未测旧插件直接登记它时的错误码。
+- [Premiere 的源设置](https://ppro-plugins.docsforadobe.dev/intro/whats-new/#source-settings-effect-importer)通过 `PF_Cmd_TRANSLATE_PARAMS_TO_PREFS` 让源设置效果把偏好交给导入器。该命令及 `PF_TranslateParamsToPrefsExtra` 的 `prefsPC`、`prefs_sizeLu` 不适用于 AE 效果流程。
 
 Mac 版 AE 26.2.1 的 [平台查询原始记录](../../crates/bae-aex-runner/tests/examiner/ae-26.2.1.tsv#L238) 中，资源编号与旧插件引用（编号 3 和 5）均返回 516。以零初始化的输出缓冲区前 8 字节仍然为零。Windows 待核。
 
@@ -568,19 +579,19 @@ AE 提供 Premiere Memory Manager Suite 第 4 版的 16 个入口。实测 `Rese
 - 普通滑块、定点滑块的字符串与描述首字节分别为 74、75 和 76、77，浮点滑块的描述首字节为 78，指数开关为 1，指数为 2。改值和渲染时均可读到，面板只显示数字。`what_fpu` 为 0。
 - 在取帧和队列输出时读取队列状态，详见 3.7 中的 `AEGP_GetRenderQueueState`。
 
-版本清单共 3916 条。AE 26.2.1 的 Text Layer 2 与 Artisan Util 2 分别核过前 4 和 6 项，顺序与各自第 1 版相同。只列出已确认的部分。按名称合并各版本后共 1721 条，其中 607 条有 AE 26.2.1 对照记录。
+版本清单共 3916 条。AE 26.2.1 的 Text Layer 2 与 Artisan Util 2 分别核过前 4 和 6 项，顺序与各自第 1 版相同。只列出已确认的部分。按名称合并各版本后共 1721 条，其中 629 条有 AE 26.2.1 对照记录。
 
-| 类 | 做了 | 一半 | 和 AE 不同 | 假装成功 | 没做 | AE 也不给 |
+| 类 | 做了 | 一半 | 和 AE 不同 | 假装成功 | 没做 | AE 不提供或不适用 |
 |---|---|---|---|---|---|---|
-| 套件函数 | 792 | 74 |  |  | 158 | 66 |
-| 命令 | 26 | 3 |  |  |  |  |
-| 参数类型和标志 | 40 |  |  |  | 1 | 2 |
+| 套件函数 | 790 | 74 |  |  | 156 | 70 |
+| 命令 | 25 | 3 |  |  |  | 1 |
+| 参数类型和标志 | 40 |  |  |  |  | 3 |
 | `out_flags`、`out_flags2`、`in_flags` | 56 | 2 |  |  |  |  |
 | 事件 | 13 | 3 |  |  |  |  |
-| 回调 | 134 | 5 |  |  | 1 |  |
-| 结构字段 | 264 | 26 |  |  | 23 |  |
+| 回调 | 134 | 3 |  |  | 1 | 2 |
+| 结构字段 | 264 | 26 |  |  | 17 | 6 |
 | 其余 | 21 | 11 |  |  |  |  |
-| 合计 | 1346 | 124 |  |  | 183 | 68 |
+| 合计 | 1343 | 122 |  |  | 174 | 82 |
 
 效果控件中的参数组可以自绘。组展开时才给插件画，收起时不请求绘图。插件在更新界面时指定的新尺寸按效果实例保存，未指定正高度的不额外占行。
 
