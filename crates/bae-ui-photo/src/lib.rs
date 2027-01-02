@@ -17,6 +17,7 @@ mod open;
 pub use open::open as open_document;
 mod painting;
 mod pictures;
+pub use pictures::footage;
 mod properties;
 mod screen;
 #[cfg(test)]

@@ -61,6 +61,24 @@ mod windowless;
 use std::process::ExitCode;
 
 use bae_app::AppBuilder;
+/// Supply the program's photo compositor to the shared document footage provider.
+pub fn photo_source(
+    app: &mut AppBuilder,
+    read: fn(
+        &bae_model::Stage,
+        &bae_model::PrimPath,
+        &bae_blocks::Blocks,
+    ) -> Result<bae_vector::VectorScene, String>,
+) {
+    if let Some(open) = app.resource::<bae_blocks::OpenBlocks>().cloned() {
+        app.insert_resource(bae_interop_ai::render::PhotoRenderer(std::sync::Arc::new(
+            move |stage, path| {
+                let blocks = open.get().ok_or("Missing project image storage")?;
+                read(stage, path, &blocks)
+            },
+        )));
+    }
+}
 use bae_host::file_error;
 use bae_platform::Product;
 
@@ -251,7 +269,13 @@ fn assemble(program: Program, mut builder: AppBuilder) -> AppBuilder {
     }
     if let Err(error) = builder.register_arc::<dyn bae_render::SourceProvider>(
         bae_render::VECTOR_FOOTAGE_PROVIDER,
-        std::sync::Arc::new(bae_interop_ai::render::VectorFootageProvider::new()),
+        std::sync::Arc::new(
+            bae_interop_ai::render::VectorFootageProvider::new().with_photos(
+                builder
+                    .resource::<bae_interop_ai::render::PhotoRenderer>()
+                    .cloned(),
+            ),
+        ),
     ) {
         tracing::warn!("vector footage source not registered: {error}");
     }

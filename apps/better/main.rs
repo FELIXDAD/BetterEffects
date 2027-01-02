@@ -20,6 +20,7 @@ fn main() -> std::process::ExitCode {
             app.add_module(bae_ui_draw::DrawUiModule);
             app.add_module(bae_ui_edit::EditUiModule);
             app.add_module(bae_ui_photo::PhotoUiModule);
+            bae_shell::photo_source(app, bae_ui_photo::footage);
         },
     })
 }

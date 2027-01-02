@@ -1424,7 +1424,17 @@ fn compile_layer(
                 let board = setting_ref(v, bae_model::document::BOARD);
                 let info = match bae_model::document::shown(stage, &p, board.as_ref()) {
                     Some(shown) => drawing_info(shown),
-                    None => asset_info(&av),
+                    None => {
+                        let mut info = asset_info(&av);
+                        if let Some(photo) = bae_model::document::photo(stage, &p) {
+                            let photo = photo.seen_by(v);
+                            info.kind = "photo".into();
+                            [info.width, info.height] = photo.size;
+                            info.has_video = true;
+                            info.drawing = Some(photo.photo);
+                        }
+                        info
+                    }
                 };
                 CompiledSource::Asset(p, info)
             }

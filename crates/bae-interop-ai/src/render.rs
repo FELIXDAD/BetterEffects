@@ -22,9 +22,20 @@ use crate::footage::Stamp;
 /// A parsed file: as it was when read, and its drawing.
 type Parsed = (Option<Stamp>, Arc<VectorScene>);
 
+/// An optional renderer for a project document that supplies raster tiles.
+#[derive(Clone)]
+pub struct PhotoRenderer(
+    pub  Arc<
+        dyn Fn(&bae_model::Stage, &bae_model::PrimPath) -> Result<VectorScene, String>
+            + Send
+            + Sync,
+    >,
+);
+
 /// Draws vector footage items (`kind` `vector`).
 #[derive(Default)]
 pub struct VectorFootageProvider {
+    photo: Option<PhotoRenderer>,
     /// The parsed files.
     scenes: Mutex<FxHashMap<PathBuf, Parsed>>,
     /// The letters and pictures of drawings.
@@ -79,6 +90,11 @@ impl std::fmt::Debug for VectorFootageProvider {
 impl VectorFootageProvider {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_photos(mut self, photo: Option<PhotoRenderer>) -> Self {
+        self.photo = photo;
+        self
     }
 
     /// The first artboard of `file` as a display list. When the file cannot be
@@ -138,6 +154,15 @@ impl SourceProvider for VectorFootageProvider {
                 ))
             })?;
         let scene = match (&footage.drawing, &footage.file) {
+            (Some(drawing), _)
+                if bae_model::document::photo(&drawing.stage, &drawing.source).is_some() =>
+            {
+                let reader = self
+                    .photo
+                    .as_ref()
+                    .ok_or_else(|| RenderError::Other("Photo workspace unavailable".into()))?;
+                Arc::new((reader.0)(&drawing.stage, &drawing.source).map_err(RenderError::Other)?)
+            }
             (Some(drawing), _) => Arc::new(self.drawing(drawing)),
             (None, Some(file)) => self.scene(file),
             (None, None) => Arc::new(VectorScene::default()),

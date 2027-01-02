@@ -18,6 +18,44 @@ use bae_ui_panels::view::Screen;
 use bae_vector::kurbo::Point;
 use egui::{ColorImage, Rect, TextureHandle, TextureId, TextureOptions, Ui};
 
+/// Use the same compositor and project blocks as the canvas. Tiles stay independent
+/// so a sparse document does not require a canvas-sized temporary allocation.
+pub fn footage(
+    stage: &Stage,
+    source: &PrimPath,
+    blocks: &Blocks,
+) -> Result<bae_vector::VectorScene, String> {
+    use bae_vector::{DrawItem, ImageDraw, Picture, VectorScene, kurbo::Affine};
+    let shown = bae_photo::query::shown(stage, source).ok_or("Invalid photo source")?;
+    let plan = Plan::of_source(stage, &shown.photo.path, shown.layer.as_ref())
+        .ok_or("Invalid photo layers")?;
+    let side = i32::from(SIDE);
+    let [x, y] = shown.origin;
+    let [w, h] = shown.size.map(|v| v as i32);
+    let mut scene = VectorScene::default();
+    let mut read = |name| blocks.read(name).ok();
+    for j in y.div_euclid(side)..=(y + h - 1).div_euclid(side) {
+        for i in x.div_euclid(side)..=(x + w - 1).div_euclid(side) {
+            if plan.stamp([i, j]).is_none() {
+                continue;
+            }
+            let tile = plan.tile([i, j], &mut read);
+            if !tile.missing.is_empty() || !tile.unfit.is_empty() {
+                return Err("Photo blocks unavailable".into());
+            }
+            let pixels =
+                Picture::new([u32::from(SIDE); 2], tile.rgba, true).ok_or("Invalid image tile")?;
+            let transform = Affine::translate((f64::from(i * side - x), f64::from(j * side - y)));
+            scene.items.push(DrawItem::Image(ImageDraw {
+                picture: Arc::new(pixels),
+                transform,
+                opacity: 1.,
+            }));
+        }
+    }
+    Ok(scene)
+}
+
 /// So many tiles are handed to the graphics card in a frame at most.
 const UPLOADS: usize = 24;
 /// So many are being made at a time.

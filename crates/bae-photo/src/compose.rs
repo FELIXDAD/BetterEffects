@@ -129,6 +129,11 @@ pub struct Picture {
 
 impl Plan {
     pub fn of(stage: &Stage, photo: &PrimPath) -> Option<Self> {
+        Self::of_source(stage, photo, None)
+    }
+
+    /// A document, or a single layer used as footage by a composition.
+    pub fn of_source(stage: &Stage, photo: &PrimPath, layer: Option<&PrimPath>) -> Option<Self> {
         let info = query::photo_info(stage, photo)?;
         let mut lacks = Vec::new();
         let mut of_all = |what| {
@@ -141,7 +146,11 @@ impl Plan {
         if info.depth == 32 {
             of_all(Missing::Linear);
         }
-        let layers = nodes(stage, &info, query::layers(stage, photo), &mut lacks);
+        let layers = match layer {
+            Some(path) => vec![query::layer(stage, path)?],
+            None => query::layers(stage, photo),
+        };
+        let layers = nodes(stage, &info, layers, &mut lacks);
         Some(Plan {
             info,
             layers,

@@ -1215,7 +1215,7 @@ impl AnimEvaluator {
                     color: crate::input::FootageColor::of(stage, asset),
                 }),
                 // A drawing of the project, or a part of one: drawn as that footage is.
-                "vector" if let Some(drawing) = &info.drawing => {
+                "vector" | "photo" if let Some(drawing) = &info.drawing => {
                     let board = stage
                         .prim(&l.path)
                         .and_then(|v| v.value(bae_model::document::BOARD)?.as_prim_ref().cloned());

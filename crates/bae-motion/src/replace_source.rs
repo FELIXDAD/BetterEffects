@@ -20,7 +20,9 @@ pub fn kind_for_item(stage: &Stage, item: &PrimPath) -> Option<LayerKind> {
     if query::comp_info(stage, item).is_some() {
         return Some(LayerKind::PreComp);
     }
-    if bae_model::document::shown(stage, item, None).is_some() {
+    if bae_model::document::shown(stage, item, None).is_some()
+        || bae_model::document::photo(stage, item).is_some()
+    {
         return Some(LayerKind::Footage);
     }
     let view = stage.prim(item)?;
