@@ -14,6 +14,41 @@ use super::*;
 use bae_ui::skin::{Bar, SkinStyle};
 use std::cell::Cell;
 
+pub(super) const GRIP: f32 = 5.;
+pub(super) const NARROW: f32 = 40.;
+
+// Narrow durations need enough room for a move. Never round a grip up
+// past 15% of the bar. Below 12 points, trim only from outside.
+pub(super) fn grip_inside(width: f32, wide: f32) -> f32 {
+    if width < 12. {
+        0.
+    } else if width < NARROW {
+        (width * 0.15).floor().min(wide)
+    } else {
+        wide
+    }
+}
+
+pub(super) fn trim_edge(full: Rect, graph: Rect, x: f32) -> Option<bool> {
+    // The viewport clips the painting, never the actual edit points.
+    let out = x >= full.center().x;
+    let edge = if out { full.right() } else { full.left() };
+    let depth = if out { edge - x } else { x - edge };
+    let inside = grip_inside(full.width(), GRIP);
+    let in_grip = if full.width() < NARROW {
+        depth < inside
+    } else {
+        depth <= inside
+    };
+    (graph.x_range().contains(edge) && depth >= -GRIP && in_grip).then_some(out)
+}
+
+pub(super) fn trim_cursor(ui: &Ui, out: bool) {
+    if !bae_ui::cursor::set(ui.ctx(), bae_ui::cursor::Shape::Trim { out }) {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+    }
+}
+
 type PaintBar = fn(&egui::Painter, Rect, Color32, bool, f32);
 
 thread_local! {
@@ -629,19 +664,11 @@ impl TimelinePanel {
                 }
             }
         }
-        // The two five-point handles can overlap. Split them at the middle,
-        // keeping the outer margins and the body of wider bars unchanged.
-        let trim = |x: f32| {
-            // The viewport clips the painting, never the actual edit points.
-            // A movie longer than the comp can slide from either clipped end.
-            let out = x >= full.center().x;
-            let edge = if out { full.right() } else { full.left() };
-            (graph.x_range().contains(edge) && (x - edge).abs() <= 5.0).then_some(out)
-        };
+        let trim = |x: f32| trim_edge(full, graph, x);
         // An edge is caught from just outside the bar, too.
         let resp = ui
             .interact(
-                bar.expand2(vec2(3.0, 0.0)).intersect(graph),
+                bar.expand2(vec2(GRIP, 0.0)).intersect(graph),
                 ui.id().with(("bar", layer.as_str())),
                 Sense::click_and_drag(),
             )
@@ -674,10 +701,10 @@ impl TimelinePanel {
         } else {
             resp.hover_pos().and_then(|p| trim(p.x))
         };
-        if let Some(out) = edge {
-            if !bae_ui::cursor::set(ui.ctx(), bae_ui::cursor::Shape::Trim { out }) {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-            }
+        if let Some(out) = edge
+            && !locked
+        {
+            trim_cursor(ui, out);
         } else if slip {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }

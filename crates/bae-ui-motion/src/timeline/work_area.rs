@@ -102,11 +102,12 @@ impl TimelinePanel {
     ) {
         let area = (info.work_area.start, info.work_area.end);
         let whole = area == (Time::ZERO, info.duration);
-        let (left, right, mid) = (bar.left(), bar.right(), bar.center().x);
+        let (left, right) = (bar.left(), bar.right());
         let part = |from: f32, to: f32| {
             Rect::from_min_max(pos2(from, bar.top() - 2.0), pos2(to, bar.bottom() + 2.0))
         };
-        let (first, last) = ((left + HANDLE).min(mid), (right - HANDLE).max(mid));
+        let inset = layer_bar::grip_inside(bar.width(), HANDLE);
+        let (first, last) = (left + inset, right - inset);
         let id = ui.id().with("work_area");
         let drags = Sense::click_and_drag();
         let middle = ui
@@ -122,7 +123,11 @@ impl TimelinePanel {
         };
         let from = end_of(part(left - HANDLE, first), "start", "Work Area Start");
         let to = end_of(part(last, right + HANDLE), "end", "Work Area End");
-        if from.hovered() || to.hovered() || (middle.hovered() && !whole) {
+        if bar.width() < layer_bar::NARROW {
+            if from.hovered() || to.hovered() {
+                layer_bar::trim_cursor(ui, to.hovered());
+            }
+        } else if from.hovered() || to.hovered() || (middle.hovered() && !whole) {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         let primary = egui::PointerButton::Primary;
