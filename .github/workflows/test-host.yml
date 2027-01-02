@@ -1,0 +1,62 @@
+name: Check ofx-020-linux2
+on:
+  push:
+    branches: ['tmp/ofx-020-linux2']
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+  BAE_GPU_BACKEND: vulkan
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 80
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core
+          rustup toolchain install 1.100 --profile minimal -c clippy,rustfmt --no-self-update
+          printf '\n[profile.dev.package."*"]\nopt-level = 0\n' >> .cargo/config.toml
+          mkdir -m700 "$RUNNER_TEMP/xdg"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/xdg" >> "$GITHUB_ENV"
+          mkdir results
+          git rev-parse HEAD^ >results/source.txt
+      - name: Run ASWF 1.5.1 Basic and Invert in a helper
+        run: |
+          set -euo pipefail
+          curl --retry 2 -fsSL https://codeload.github.com/AcademySoftwareFoundation/openfx/tar.gz/refs/tags/OFX_Release_1.5.1 -o "$RUNNER_TEMP/ofx.tar.gz"
+          echo "8c5766e2e0896b79fab226a07c9effb52793f6bb14d0d30cf4631fddb5f87e84  $RUNNER_TEMP/ofx.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/ofx.tar.gz" -C "$RUNNER_TEMP"
+          src="$RUNNER_TEMP/openfx-OFX_Release_1.5.1"
+          export OFX_EXAMPLES="$RUNNER_TEMP" OFX_PROOFS="$PWD/results"
+          c++ -std=c++17 -O1 -fPIC -shared -I"$src/include" "$src/Examples/Basic/basic.cpp" -o "$OFX_EXAMPLES/Gain.ofx"
+          c++ -std=c++17 -O1 -fPIC -shared -I"$src/include" "$src/Examples/Invert/invert.cpp" -o "$OFX_EXAMPLES/Invert.ofx"
+          cargo test --locked -p bae-ofx-runner --test official -- --ignored --nocapture 2>&1 | tee results/official.log
+      - name: Check both crates
+        if: always() && !cancelled()
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p bae-ofx-host -p bae-ofx-runner --all-targets --no-deps --message-format short -- -D warnings 2>&1 | tee results/lint.log
+      - name: Measure stripped helper
+        if: always() && !cancelled() && hashFiles('results/Invert.ppm') != ''
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p bae-ofx-runner 2>&1 | tee results/build.log
+          stat -c '%s %n' target/release/bae-ofx-runner | tee results/size.txt
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks
+          path: results
+          retention-days: 3
+          if-no-files-found: error
