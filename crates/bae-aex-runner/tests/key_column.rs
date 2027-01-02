@@ -10,7 +10,19 @@ use std::path::Path;
 #[test]
 fn the_effect_controls_its_text_and_bad_rows_never_produce_a_partial_paste() {
     let dir = tempfile::tempdir().unwrap();
-    let plugin = install::install(dir.path(), "arbitrary_answers", false);
+    // The effect exports EffectMain only. AE and the runner both find it
+    // through the installed PiPL resource.
+    install::install_as(
+        dir.path(),
+        "arbitrary_answers",
+        "Keys",
+        "BAE Arbitrary Answers",
+    );
+    let plugin = dir.path().join(if cfg!(windows) {
+        "Keys.aex"
+    } else {
+        "Keys.plugin"
+    });
     std::fs::write(
         dir.path().join("examiner-folder.txt"),
         dir.path().to_str().unwrap(),

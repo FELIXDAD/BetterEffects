@@ -240,6 +240,7 @@ pub unsafe extern "C" fn EffectMain(
         } else if cmd as i64 == ae::PF_Cmd_RENDER as i64 {
             let i = &*input;
             let src = &raw mut (**params).u.ld;
+            #[allow(clippy::unnecessary_cast)] // Flags are signed on Windows.
             let deep = (*src).world_flags as u32 & ae::PF_WorldFlag_DEEP as u32 != 0;
             if log::first(if deep { "sample16" } else { "sample8" }) {
                 ask(i, src, deep);
