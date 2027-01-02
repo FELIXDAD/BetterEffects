@@ -753,6 +753,7 @@ pub(crate) fn paint_comp(
                         t,
                         scale,
                         true,
+                        None,
                     ) {
                         shapes.push(preview.shape(|p| screen(DVec2::from_array(p)), alpha as f32));
                     }

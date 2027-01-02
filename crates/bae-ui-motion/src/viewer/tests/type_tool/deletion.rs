@@ -172,7 +172,7 @@ fn deleting_the_last_ink_retires_the_previous_texture() {
             egui::Shape::Noop
         )
     };
-    let get = |id, text| shared_fonts(|| Preview::get(&painter, id, &doc(text), 1., true));
+    let get = |id, text| shared_fonts(|| Preview::get(&painter, id, &doc(text), 1., true, None));
     let first = get(id, "A");
     shared_fonts(|| visible(&first).then_some(()));
     let blank = get(id, "");
