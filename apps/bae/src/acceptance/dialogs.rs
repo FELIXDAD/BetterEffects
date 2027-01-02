@@ -37,6 +37,41 @@ fn click_label(h: &mut Ui, label: &str) {
 }
 
 #[test]
+fn entering_composition_values_replaces_the_whole_field() {
+    fn selection(h: &Ui) -> std::ops::Range<usize> {
+        let id = h.ctx.memory(|m| m.focused()).expect("focused field");
+        let state = egui::TextEdit::load_state(&h.ctx, id).unwrap();
+        let [a, b] = state.cursor.char_range().unwrap().sorted_cursors();
+        usize::from(a.index)..usize::from(b.index)
+    }
+    let mut h = gui();
+    key(&mut h, Modifiers::COMMAND, Key::N);
+    for (label, length) in [("Frame Rate", 2), ("Start Timecode", 10), ("Duration", 10)] {
+        let at = dialog_control(&h, label).center();
+        pause(&mut h);
+        click_at(&mut h, at);
+        assert_eq!(selection(&h), 0..length, "{label}");
+        pause(&mut h);
+        click_at(&mut h, at);
+        assert!(selection(&h).is_empty(), "{label}");
+    }
+    let name = dialog_control(&h, "Composition Name").center();
+    pause(&mut h);
+    click_at(&mut h, name);
+    ime_compose(&mut h, &["x", "xin"], "新");
+    let fps = dialog_control(&h, "Frame Rate").center();
+    pause(&mut h);
+    click_at(&mut h, fps);
+    type_text(&mut h, "24");
+    key(&mut h, Modifiers::NONE, Key::Tab);
+    click_label(&mut h, "OK");
+    let comp = h.state().active_comp().unwrap();
+    let info = bae_motion::query::comp_info(h.state().stage(), &comp).unwrap();
+    assert_eq!(info.name, "新");
+    assert_eq!(info.frame_rate.as_f64(), 24.);
+}
+
+#[test]
 fn new_composition_asks_for_settings_first() {
     let mut h = gui();
     key(&mut h, Modifiers::COMMAND, Key::N);
