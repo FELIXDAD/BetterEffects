@@ -1005,12 +1005,12 @@ pub(super) fn frame(
         .desired_rows(1)
         .margin(egui::Margin::ZERO)
         .min_size(rect.size());
-    let shown = ui
-        .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            ui.set_opacity(0.);
-            edit.show(ui)
-        })
-        .inner;
+    // This invisible IME surface must not participate in dock layout:
+    // an unwrapped line can be much wider than the Composition panel.
+    let mut input = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    input.shrink_clip_rect(area);
+    input.set_opacity(0.);
+    let shown = edit.show(&mut input);
     let out = shown.response.response.clone();
     if !e.focused_once {
         out.request_focus();

@@ -426,10 +426,18 @@ impl Editing {
         }
         if let Some(c) = cursor {
             let edge = self.screen_edge(view, self.caret(c.primary.index.0).0);
+            // Keep the insertion marker and IME anchor in view without
+            // moving the composition or reflowing the text.
+            let clip = painter.clip_rect();
+            let center = edge[0] + (edge[1] - edge[0]) * 0.5;
+            let shift = clip.shrink(2.).clamp(center) - center;
+            let edge = edge.map(|p| p + shift);
             painter.line_segment(edge, Stroke::new(1.5, Color32::WHITE));
             ui.ctx().output_mut(|out| {
                 if let Some(ime) = &mut out.ime {
-                    ime.cursor_rect = Rect::from_two_pos(edge[0], edge[1]).expand(1.);
+                    ime.cursor_rect = Rect::from_two_pos(edge[0], edge[1])
+                        .expand(1.)
+                        .intersect(clip);
                 }
             });
         }
