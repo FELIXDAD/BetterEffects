@@ -315,6 +315,7 @@ fn measured_writer() -> (PathBuf, MediaEncoders, EncodeSettings) {
 fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
     let (folder, set, mut s) = measured_writer();
     fs::write(folder.join("audio-test-mode"), "timing").unwrap();
+    fs::write(folder.join("measure-setters"), b"").unwrap();
     s.color = bae_media::ColorInfo::from_cicp(1, 13, 0, true);
     s.color.icc_profile = Some(
         bae_model::icc::rgb_profile(
@@ -370,6 +371,24 @@ fn b3ow_keeps_the_first_frame_and_exact_rate_for_both_movie_specs() {
         log.contains("icc=1 rgb=1 cicp=1/13/0/1 valid=1 errors=0,0,0,0,0"),
         "{log}"
     );
+    for setting in [
+        "HSF",
+        "InterlaceLabel",
+        "NativeFPS",
+        "Depth",
+        "AlphaLabel",
+        "SoundRate",
+        "SoundEncoding",
+        "SoundSampleSize",
+        "SoundChannels",
+    ] {
+        let marker = format!("AEGP_SetOutSpec{setting}\tOutputInfoChanged\t0\t");
+        assert!(
+            log.lines()
+                .any(|line| line.contains(&marker) && line.contains(" read=0 ")),
+            "{marker}: {log}"
+        );
+    }
     // AE 26.2.1, Cells: the writer has no corresponding live queue handles.
     assert!(
         log.lines()

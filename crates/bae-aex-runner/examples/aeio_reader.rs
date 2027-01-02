@@ -169,15 +169,7 @@ pub unsafe extern "C" fn StillMain(
 
 unsafe extern "C" fn open_still(data: Basic, path: *const u16, spec: Spec) -> i32 {
     // SAFETY: this is a live input and the host owns the name until we return.
-    unsafe {
-        let err = open_movie(data, path, spec, true);
-        if err != 0 {
-            return err;
-        }
-        input(data, |io, _| {
-            io.AEGP_SetInSpecStillSequenceNativeFPS.unwrap()(spec, 25 << 16)
-        })
-    }
+    unsafe { open_movie(data, path, spec, true, true) }
 }
 
 enum Probe {
@@ -253,8 +245,10 @@ unsafe fn register(basic: *mut ae::SPBasicSuite, id: i32, probe: Probe) -> i32 {
         calls.AEIO_DisposeInSpec = Some(dispose);
         let tag = match probe {
             Probe::Still => {
-                info.flags =
-                    (ae::AEIO_MFlag_INPUT | ae::AEIO_MFlag_FILE | ae::AEIO_MFlag_STILL) as _;
+                info.flags = (ae::AEIO_MFlag_INPUT
+                    | ae::AEIO_MFlag_FILE
+                    | ae::AEIO_MFlag_STILL
+                    | ae::AEIO_MFlag_NO_TIME) as _;
                 info.create_ext.extension = b"b3s".map(|b| b as _);
                 info.read_kinds[1].ext = info.create_ext;
                 calls.AEIO_InitInSpecFromFile = Some(open_still);
@@ -350,12 +344,12 @@ unsafe extern "C" fn verify(data: Basic, sig: i32, path: *const u16, yes: *mut u
 
 unsafe extern "C" fn open(data: Basic, path: *const u16, spec: Spec) -> i32 {
     // SAFETY: this is the host's live input and file name.
-    unsafe { open_movie(data, path, spec, true) }
+    unsafe { open_movie(data, path, spec, true, false) }
 }
 
 unsafe extern "C" fn open_unlabeled(data: Basic, path: *const u16, spec: Spec) -> i32 {
     // SAFETY: this is the host's live input and file name.
-    unsafe { open_movie(data, path, spec, false) }
+    unsafe { open_movie(data, path, spec, false, false) }
 }
 
 unsafe fn source_color(data: Basic, io: &Input, spec: Spec, tag: &[u8]) -> Option<i32> {
@@ -415,7 +409,7 @@ unsafe fn source_color(data: Basic, io: &Input, spec: Spec, tag: &[u8]) -> Optio
     }
 }
 
-unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -> i32 {
+unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool, still: bool) -> i32 {
     event("InitInSpecFromFile", "");
     // SAFETY: the host owns spec and path. Only our own locked handle
     // receives the bytes; on success it lives until DisposeInSpec.
@@ -432,14 +426,18 @@ unsafe fn open_movie(data: Basic, path: *const u16, spec: Spec, labeled: bool) -
             }
             set!(AEGP_SetInSpecDimensions, 65, 33);
             set!(AEGP_SetInSpecDepth, 32);
-            set!(AEGP_SetInSpecNativeFPS, (RATE << 16) as i32);
-            set!(
-                AEGP_SetInSpecDuration,
-                &ae::A_Time {
-                    value: 3,
-                    scale: RATE
-                }
-            );
+            if still {
+                set!(AEGP_SetInSpecStillSequenceNativeFPS, 25 << 16);
+            } else {
+                set!(AEGP_SetInSpecNativeFPS, (RATE << 16) as i32);
+                set!(
+                    AEGP_SetInSpecDuration,
+                    &ae::A_Time {
+                        value: 3,
+                        scale: RATE
+                    }
+                );
+            }
             if labeled {
                 let mut alpha: ae::AEIO_AlphaLabel = std::mem::zeroed();
                 alpha.alpha = ae::AEIO_Alpha_STRAIGHT as _;

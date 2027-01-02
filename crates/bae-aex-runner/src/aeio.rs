@@ -21,6 +21,7 @@ const ALPHA_CONVERTED: i32 = ae::AEIO_DFlags_DID_ALPHA_CONV as _;
 const VIDEO: u32 = ae::AEIO_MFlag_VIDEO as _;
 const FILE: u32 = ae::AEIO_MFlag_FILE as _;
 const STILL: u32 = ae::AEIO_MFlag_STILL as _;
+const NO_TIME: u32 = ae::AEIO_MFlag_NO_TIME as _;
 
 mod writer;
 pub use writer::Movie;
@@ -120,6 +121,9 @@ fn describe(info: &ae::AEIO_ModuleInfo) -> Option<FileFormat> {
             None
         },
         movie: None,
+        // STILL describes the output. AE imported a STILL reader that
+        // declared its own timeline as a movie and refused a sequence.
+        still_input: info.flags & (INPUT | NO_TIME) == INPUT | NO_TIME,
         flags: [info.flags, info.flags2],
     })
 }
@@ -675,6 +679,21 @@ mod tests {
         unsafe {
             report(27, c"Invalid movie header".as_ptr());
             report(28, std::ptr::null());
+        }
+    }
+
+    #[test]
+    fn still_outputs_and_numbered_inputs_are_independent_capabilities() {
+        // SAFETY: all arrays and kind counts are empty.
+        let mut info: ae::AEIO_ModuleInfo = unsafe { std::mem::zeroed() };
+        for (flags, still) in [
+            (INPUT | FILE | STILL, false),
+            (INPUT | FILE | STILL | NO_TIME, true),
+            (INPUT | FILE | NO_TIME, true),
+            (OUTPUT | FILE | NO_TIME, false),
+        ] {
+            info.flags = flags;
+            assert_eq!(describe(&info).unwrap().still_input, still);
         }
     }
 

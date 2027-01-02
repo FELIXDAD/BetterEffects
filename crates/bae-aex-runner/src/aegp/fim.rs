@@ -58,6 +58,7 @@ pub(super) unsafe extern "C" fn import_flavor(name: *const c_char, out: *mut i32
                 auxiliary: Vec::new(),
                 creates: None,
                 movie: None,
+                still_input: false,
                 flags: [0; 2],
             },
             guest: crate::general::starting_guest(),

@@ -475,13 +475,27 @@ unsafe fn inspect_duration(data: Basic, spec: Out, stage: &str) {
                 code,
                 &format!("{n}/{d}"),
             );
-            if stage == "changed" && log::is_bae() {
+            if stage == "changed"
+                && (log::is_bae()
+                    || log::folder()
+                        .as_ref()
+                        .is_some_and(|p| p.join("measure-setters").exists())
+                        && log::first("measure-duration"))
+            {
                 let one = ae::A_Time {
                     value: 1001,
                     scale: 24000,
                 };
                 let code = io.AEGP_SetOutSpecDuration.unwrap()(spec, &one);
                 log::note(SUITE, "AEGP_SetOutSpecDuration", stage, code, "1001/24000");
+                let rc = io.AEGP_GetOutSpecDuration.unwrap()(spec, &mut length);
+                log::note(
+                    SUITE,
+                    "AEGP_GetOutSpecDuration",
+                    "after setter",
+                    rc,
+                    &format!("{length:?}"),
+                );
             }
             0
         });
@@ -709,6 +723,40 @@ unsafe extern "C" fn changed(data: Basic, spec: Out) -> i32 {
             ask!(AEGP_GetOutSpecDuration, duration);
             ask!(AEGP_GetOutSpecDepth, depth);
             ask!(AEGP_GetOutSpecAlphaLabel, alpha);
+            // A one-shot, explicit measurement on a live options copy.
+            // Reapply the values the host supplied, and read each back
+            // before the next change. No fabricated handles or layouts.
+            if log::folder()
+                .as_ref()
+                .is_some_and(|p| p.join("measure-setters").exists())
+                && log::first("measure-setters")
+            {
+                macro_rules! readback {
+                    ($get:ident, $set:ident, $($borrow:tt)?) => {{
+                        let mut v = std::mem::zeroed();
+                        let get = io.$get.unwrap();
+                        if get(spec, &mut v) == 0 {
+                            log::at(stringify!($set));
+                            let prior = format!("{v:?}");
+                            let err = io.$set.unwrap()(spec, $($borrow)? v);
+                            let read = get(spec, &mut v);
+                            log::note(SUITE, stringify!($set), "OutputInfoChanged", err, &format!("{prior} read={read} {v:?}"));
+                        }
+                    }};
+                }
+                readback!(AEGP_GetOutSpecHSF, AEGP_SetOutSpecHSF, &);
+                readback!(AEGP_GetOutSpecInterlaceLabel, AEGP_SetOutSpecInterlaceLabel, &);
+                readback!(AEGP_GetOutSpecFPS, AEGP_SetOutSpecNativeFPS,);
+                readback!(AEGP_GetOutSpecDepth, AEGP_SetOutSpecDepth,);
+                readback!(AEGP_GetOutSpecAlphaLabel, AEGP_SetOutSpecAlphaLabel, &);
+                readback!(AEGP_GetOutSpecSoundRate, AEGP_SetOutSpecSoundRate,);
+                readback!(AEGP_GetOutSpecSoundEncoding, AEGP_SetOutSpecSoundEncoding,);
+                readback!(
+                    AEGP_GetOutSpecSoundSampleSize,
+                    AEGP_SetOutSpecSoundSampleSize,
+                );
+                readback!(AEGP_GetOutSpecSoundChannels, AEGP_SetOutSpecSoundChannels,);
+            }
             inspect_duration(data, spec, "changed");
             let _ = inspect_sound(io, spec, "changed");
             0

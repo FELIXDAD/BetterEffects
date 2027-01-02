@@ -98,6 +98,9 @@ pub struct FileFormat {
     /// Older caches only know the suffix and cannot authorize a movie export.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub movie: Option<MovieOutput>,
+    /// An input without its own timeline, eligible for numbered sequences.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub still_input: bool,
     /// The two words of module capabilities, preserved separately.
     pub flags: [u32; 2],
 }

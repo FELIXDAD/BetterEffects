@@ -1,6 +1,13 @@
 //! An import descriptor selects the sibling image with the same stem.
 use super::*;
 
+const FIM: &str = "AEGP File Import Manager Suite";
+
+fn observed(name: &str, stage: &str, rc: i32) -> i32 {
+    log::note(FIM, name, stage, rc, "");
+    rc
+}
+
 unsafe fn manager<'a>(basic: &'a ae::SPBasicSuite) -> Option<Suite<'a, ae::AEGP_FIMSuite4>> {
     // SAFETY: this name and version designate the fourth import suite.
     unsafe { acquire(basic, c"AEGP File Import Manager Suite", 4) }
@@ -40,11 +47,19 @@ pub unsafe extern "C" fn ImportMain(
             import_cb: Some(import),
         };
         let io = s.table;
-        if io.AEGP_RegisterImportFlavor.unwrap()(c"BAE Link".as_ptr(), &mut flavor) != 0
+        if observed(
+            "AEGP_RegisterImportFlavor",
+            "startup",
+            io.AEGP_RegisterImportFlavor.unwrap()(c"BAE Link".as_ptr(), &mut flavor),
+        ) != 0
             || flavor <= 0
             || io.AEGP_RegisterImportFlavorFileTypes.unwrap()(flavor, 2, legacy.as_ptr(), 1, &kind)
                 != 0
-            || io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 1, &calls) != 0
+            || observed(
+                "AEGP_RegisterImportFlavorImportCallbacks",
+                "footage",
+                io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 1, &calls),
+            ) != 0
         {
             return BAD;
         }
@@ -52,7 +67,12 @@ pub unsafe extern "C" fn ImportMain(
             import_cb: Some(comp_import),
             ..calls
         };
-        if io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 2, &comp) != 0 {
+        if observed(
+            "AEGP_RegisterImportFlavorImportCallbacks",
+            "composition",
+            io.AEGP_RegisterImportFlavorImportCallbacks.unwrap()(flavor, 2, &comp),
+        ) != 0
+        {
             return BAD;
         }
         register(basic, id, Probe::Still)
@@ -96,7 +116,11 @@ unsafe extern "C" fn comp_import(
             ) != 0
             || comps.table.AEGP_GetItemFromComp.unwrap()(made, &mut selected) != 0
             || selected.is_null()
-            || s.table.AEGP_SetImportedItem.unwrap()(options, selected) != 0
+            || observed(
+                "AEGP_SetImportedItem",
+                "composition",
+                s.table.AEGP_SetImportedItem.unwrap()(options, selected),
+            ) != 0
             || read(path).is_some_and(|b| b[4] == b'!')
         {
             return BAD;
@@ -142,17 +166,29 @@ unsafe extern "C" fn import(
             Some(b'e') => (1, 0, i32::MAX, any),
             _ => (1, 0, 2, 3),
         };
-        if action != -1
+        // The negative cases deliberately use invalid handles. They
+        // belong only to the isolated compatibility test process.
+        if log::is_bae() && get(null_mut(), &mut seq) == 0 {
+            return BAD;
+        }
+        let code = get(options, &mut seq);
+        let sequence = (
+            seq.all_in_folderB,
+            seq.force_alphabeticalB,
+            seq.start_frameL,
+            seq.end_frameL,
+        );
+        log::note(
+            FIM,
+            "AEGP_FileSequenceImportOptionsFromFIMImportOptions",
+            "import",
+            code,
+            &format!("action={action} new={} range={sequence:?}", item.is_null()),
+        );
+        if code != 0
             || !item.is_null()
-            || get(null_mut(), &mut seq) == 0
-            || get(options, &mut seq) != 0
-            || (
-                seq.all_in_folderB,
-                seq.force_alphabeticalB,
-                seq.start_frameL,
-                seq.end_frameL,
-            ) != expected
-            || select(options, null_mut()) == 0
+            || (log::is_bae()
+                && (action != -1 || sequence != expected || select(options, null_mut()) == 0))
         {
             return BAD;
         }
@@ -168,8 +204,8 @@ unsafe extern "C" fn import(
         if new(0, target.as_ptr(), null(), &seq, 0, null_mut(), &mut kept) != 0
             || add(kept, null_mut(), &mut added) != 0
             || added.is_null()
-            || select(null_mut(), added) == 0
-            || select(options, added) != 0
+            || (log::is_bae() && select(null_mut(), added) == 0)
+            || observed("AEGP_SetImportedItem", "footage", select(options, added)) != 0
         {
             return BAD;
         }

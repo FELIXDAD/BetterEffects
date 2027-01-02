@@ -22,7 +22,7 @@ use parking_lot::{Mutex, RwLock};
 
 use crate::gpu_frame::{FrameBuffers, FramePasses, MovieAlpha};
 
-const STILL: u32 = 8;
+const STILL_OUTPUT: u32 = 8;
 
 // AEIO descriptions only carry input suffixes when INPUT is set. FIM
 // registrations have no AEIO flags and can only resolve, never decode.
@@ -90,7 +90,9 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     );
     found.retain(|(_, m)| {
         importer(m)
-            || (m.flags[0] & INPUT != 0 && m.flags[0] & (VIDEO | STILL) != 0 && available(m))
+            || (m.flags[0] & INPUT != 0
+                && (m.still_input || m.flags[0] & (VIDEO | STILL_OUTPUT) != 0)
+                && available(m))
     });
     if found.is_empty() {
         return;
@@ -113,7 +115,7 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
     for still in [false, true] {
         let mut suffixes: Vec<_> = modules
             .iter()
-            .filter(|(_, m)| !importer(m) && (m.flags[0] & STILL != 0) == still)
+            .filter(|(_, m)| !importer(m) && m.still_input == still)
             .flat_map(|(_, m)| m.extensions.iter().map(String::as_str))
             .collect();
         suffixes.sort_unstable();
@@ -121,7 +123,7 @@ pub(super) fn publish(runner: &Path, mut found: Vec<(PathBuf, FileFormat)>) {
         if suffixes.is_empty()
             && !modules
                 .iter()
-                .any(|(_, m)| !importer(m) && (m.flags[0] & STILL != 0) == still)
+                .any(|(_, m)| !importer(m) && m.still_input == still)
         {
             continue;
         }
@@ -252,7 +254,7 @@ impl MediaFormat for Readers {
             self.modules
                 .iter()
                 .map(|(_, m)| m)
-                .filter(|m| !importer(m) && (m.flags[0] & STILL != 0) == self.still),
+                .filter(|m| !importer(m) && m.still_input == self.still),
         )
     }
     fn id(&self) -> &str {
@@ -321,7 +323,7 @@ impl Readers {
             !cfg!(target_os = "macos") || self.suffixes.iter().any(|e| e.eq_ignore_ascii_case(ext));
         for (plugin, reader) in self.modules {
             if importer(reader)
-                || (reader.flags[0] & STILL != 0) != self.still
+                || reader.still_input != self.still
                 || (sound && reader.flags[0] & AUDIO == 0)
             {
                 continue;
@@ -633,7 +635,7 @@ impl Process {
             .runner
             .open_file_with_color(reader, path)
             .map_err(|e| self.location.failed(path, e))?;
-        let still = reader.flags[0] & STILL != 0;
+        let still = reader.still_input;
         let mut video = video(input, &reader.name, still).map_err(|why| {
             let _ = self.runner.close_file(id);
             MediaError::decode(path, why)
@@ -716,12 +718,12 @@ impl Pools {
             source_color,
             info: MediaInfo {
                 path: path.into(),
-                kind: if reader.flags[0] & STILL != 0 {
+                kind: if reader.still_input {
                     MediaKind::Still
                 } else {
                     MediaKind::Movie
                 },
-                format: if reader.flags[0] & STILL != 0 {
+                format: if reader.still_input {
                     "aeio-still"
                 } else {
                     "aeio"
@@ -729,7 +731,7 @@ impl Pools {
                 .into(),
                 timecode: native_clock(input, video.frame_rate),
                 video: Some(video),
-                audio: if reader.flags[0] & STILL != 0 {
+                audio: if reader.still_input {
                     Vec::new()
                 } else {
                     audio(input)
